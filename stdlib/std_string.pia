@@ -1,0 +1,94 @@
+#[expose: repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote]
+
+def repeat(value: str, count: int) -> str:
+    let mut output = ""
+    let mut remaining = count
+    while remaining > 0:
+        output = output + value
+        remaining = remaining - 1
+    return output
+
+def pad_left(value: str, width: int, fill: str = " ") -> str:
+    if len(fill) != 1:
+        panic("pad_left fill must contain exactly one character")
+    let missing = width - len(value)
+    if missing <= 0:
+        return value
+    return repeat(fill, missing) + value
+
+def pad_right(value: str, width: int, fill: str = " ") -> str:
+    if len(fill) != 1:
+        panic("pad_right fill must contain exactly one character")
+    let missing = width - len(value)
+    if missing <= 0:
+        return value
+    return value + repeat(fill, missing)
+
+def center(value: str, width: int, fill: str = " ") -> str:
+    if len(fill) != 1:
+        panic("center fill must contain exactly one character")
+    let missing = width - len(value)
+    if missing <= 0:
+        return value
+    let left = missing / 2
+    let right = missing - left
+    return repeat(fill, left) + value + repeat(fill, right)
+
+def truncate(value: str, max_length: int, suffix: str = "...") -> str:
+    if len(value) <= max_length:
+        return value
+    if max_length <= len(suffix):
+        return slice(suffix, 0, max_length)
+    return slice(value, 0, max_length - len(suffix)) + suffix
+
+def slice(value: str, start: int, stop: int) -> str:
+    let mut lower = start
+    let mut upper = stop
+    if lower < 0:
+        lower = 0
+    if upper > len(value):
+        upper = len(value)
+    if upper < lower:
+        upper = lower
+    let mut output = ""
+    let mut index = lower
+    while index < upper:
+        output = output + value[index]
+        index = index + 1
+    return output
+
+def capitalize(value: str) -> str:
+    if len(value) == 0:
+        return value
+    return upper(slice(value, 0, 1)) + lower(slice(value, 1, len(value)))
+
+def lines(value: str) -> list[str]:
+    if value == "":
+        return []
+    return split(value, "\n")
+
+def words(value: str) -> list[str]:
+    let mut output: list[str] = []
+    let mut current = ""
+    let mut index = 0
+    while index < len(value):
+        let char = value[index]
+        if char == " " or char == "\n" or char == "\t" or char == "\r":
+            if current != "":
+                output = output + [current]
+                current = ""
+        else:
+            current = current + char
+        index = index + 1
+    if current != "":
+        output = output + [current]
+    return output
+
+def is_empty(value: str) -> bool:
+    return len(value) == 0
+
+def word_count(value: str) -> int:
+    return len(words(value))
+
+def quote(value: str) -> str:
+    return "\"" + replace(value, "\"", "\\\"") + "\""

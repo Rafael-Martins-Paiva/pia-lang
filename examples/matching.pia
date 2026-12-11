@@ -1,0 +1,22 @@
+#[expose: main]
+
+enum Shape:
+    Empty
+    Point(x: int, y: int)
+    Circle(x: int, y: int, radius: int)
+
+def inspect(shape: Shape) -> str:
+    match shape:
+        case Empty:
+            return "empty"
+        case Point(x=x, y=y) | Circle(x=x, y=y, radius=_) if x == y:
+            return "on diagonal"
+        case Point(x=x, y=y):
+            return "point at " + to_str(x) + "," + to_str(y)
+        case Circle(x=_, y=_, radius=radius):
+            return "circle radius " + to_str(radius)
+
+def main() -> unit:
+    print(inspect(Point(x=1, y=1)))
+    print(inspect(Point(x=1, y=2)))
+    print(inspect(Circle(x=3, y=4, radius=5)))

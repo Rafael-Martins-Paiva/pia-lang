@@ -1,0 +1,19 @@
+#[expose: main]
+
+from std_list import map, range, sum
+from std_math import clamp
+from std_option import unwrap_or
+from std_result import unwrap_or as result_unwrap
+from std_string import pad_left, truncate, words
+
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    print(sum(map(inc, range(0, 4))))
+    print(clamp(99, 0, 10))
+    print(pad_left("7", 3, "0"))
+    print(truncate("hello world", 8))
+    print(words("hello pia"))
+    print(unwrap_or(Some(4), 0))
+    print(result_unwrap(Ok(4), 0))

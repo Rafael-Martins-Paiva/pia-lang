@@ -1,0 +1,4 @@
+(install
+ (package pia)
+ (section share)
+ (files std_list.pia std_math.pia std_option.pia std_result.pia std_string.pia))

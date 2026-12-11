@@ -1,0 +1,67 @@
+#[expose: abs, min, max, clamp, sign, pow, factorial, gcd, is_even, is_odd, sum_squares]
+
+def abs(value: int) -> int:
+    if value < 0:
+        return -value
+    return value
+
+def min(left: int, right: int) -> int:
+    if left < right:
+        return left
+    return right
+
+def max(left: int, right: int) -> int:
+    if left > right:
+        return left
+    return right
+
+def clamp(value: int, lower: int, upper: int) -> int:
+    return max(lower, min(value, upper))
+
+def sign(value: int) -> int:
+    if value < 0:
+        return -1
+    if value > 0:
+        return 1
+    return 0
+
+def pow(base: int, exponent: int) -> int:
+    if exponent < 0:
+        panic("pow exponent must not be negative")
+    let mut output = 1
+    let mut remaining = exponent
+    while remaining > 0:
+        output = output * base
+        remaining = remaining - 1
+    return output
+
+def factorial(value: int) -> int:
+    if value < 0:
+        panic("factorial requires a non-negative integer")
+    let mut output = 1
+    let mut current = value
+    while current > 1:
+        output = output * current
+        current = current - 1
+    return output
+
+def gcd(left: int, right: int) -> int:
+    let mut a = abs(left)
+    let mut b = abs(right)
+    while b != 0:
+        let remainder = a % b
+        a = b
+        b = remainder
+    return a
+
+def is_even(value: int) -> bool:
+    return value % 2 == 0
+
+def is_odd(value: int) -> bool:
+    return value % 2 != 0
+
+def sum_squares(items: list[int]) -> int:
+    let mut total = 0
+    for item in items:
+        total = total + item * item
+    return total

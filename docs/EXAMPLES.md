@@ -1,0 +1,436 @@
+# Pia — Projeto exemplo
+
+> Exemplos propostos + exemplos executáveis em [`../examples/`](../examples/).  
+> Programa/profile verificado implementado: [`PROFILE.md`](PROFILE.md); exemplos avançados podem exigir recursos reservados.
+
+---
+
+## Estrutura
+
+```text
+projeto/
+├── project.pia          ← políticas do projeto
+├── crypto.pia           ← cofre fechado + trust assinado
+├── storage.pia          ← envelope fs + atenuação
+├── net.pia              ← envelope net + hash
+├── plugin.pia           ← rejeita plugin não assinado
+├── main.pia             ← aplicação
+├── storage_tests.pia    ← #[expose: all] restrito a dev
+└── errors.txt           ← saída hipotética do compilador
+```
+
+---
+
+## `project.pia`
+
+```python
+# project.pia
+#
+# Configuração do projeto. Declarativa, sem código executável.
+
+#[policy: no_expose_all]
+#[policy: require_trusted_imports]
+#[policy: no_ambient_capabilities]
+#[policy: no_dynamic_eval]
+#[policy: explicit_declassify]
+#[policy: explicit_unsafe]
+
+#[trust: root  "release-key.pub"]
+#[trust: allow "github.com/acme/*"]
+```
+
+---
+
+## `crypto.pia`
+
+```python
+# crypto.pia
+#
+# Criptografia. keygen:rng; encrypt/decrypt:pure; envelope #[cap: rng].
+# Só o que está em #[expose] atravessa a fronteira.
+
+#[trust:  signed "release-key.pub", hash "sha256:9f2a…"]
+#[cap:    rng]
+#[expose: Key, keygen, encrypt, decrypt]
+
+record Key:
+    stream: bytes
+    scheme: str = "aes256"
+
+#[effect: rng]
+def keygen() -> Key:
+    seed = Rng.bytes(32)
+    return _derive_key(seed)
+
+#[effect: pure]
+def encrypt(msg: bytes, key: Key) -> bytes:
+    return _xor(_pad(msg), key.stream)
+
+#[effect: pure]
+def decrypt(ct: bytes, key: Key) -> bytes:
+    return _unpad(_xor(ct, key.stream))
+
+# ─── interno: invisível fora de crypto.pia ───
+#[effect: pure]
+def _derive_key(seed: bytes) -> Key:  ...
+
+#[effect: pure]
+def _pad(msg: bytes)        -> bytes: ...
+
+#[effect: pure]
+def _unpad(p: bytes)        -> bytes: ...
+
+#[effect: pure]
+def _xor(a: bytes, b: bytes) -> bytes: ...
+```
+
+Contrato gerado conceitual:
+
+```ocaml
+(* crypto.mli — GERADO *)
+val keygen  : unit -> Key
+val encrypt : bytes -> Key -> bytes
+val decrypt : bytes -> Key -> bytes
+(* _derive_key, _pad, _unpad, _xor: ausentes → invisíveis *)
+```
+
+Contrato Pia:
+
+```text
+module crypto
+  expose Key, keygen, encrypt, decrypt
+  cap rng
+  effect keygen:rng encrypt:pure decrypt:pure
+  trust signed release-key.pub sha256:9f2a…
+```
+
+---
+
+## `storage.pia`
+
+```python
+# storage.pia
+#
+# O envelope é #[cap: fs], mas a única porta de leitura exposta
+# (public_read) atenua a autoridade: só "public/".
+
+#[cap:    fs]
+#[effect: io]
+#[expose: Config, public_read, save_config]
+
+#[derive: eq, show]
+record Config:
+    host: str
+    port: int = 443
+
+def public_read(path: str) -> bytes:
+    if not path.startswith("public/"):
+        raise PermissionError(f"acesso negado: {path}")
+    return _raw_read(path)
+
+def save_config(cfg: Config) -> unit:
+    fs.write("cfg.toml", _format(cfg))
+
+# ─── interno ───
+def _raw_read(path: str) -> bytes:
+    return fs.read(path)
+
+def _format(c: Config) -> str:
+    return f"host={c.host}\nport={c.port}\n"
+```
+
+---
+
+## `net.pia`
+
+```python
+# net.pia
+
+#[trust:  signed "release-key.pub", hash "sha256:3b7c…"]
+#[cap:    net]
+#[effect: net]
+#[expose: get, post]
+
+def get(url: UrlTrusted, timeout: int = 30) -> bytes:
+    return Net.request("GET", url, timeout=timeout)
+
+def post(url: UrlTrusted, body: bytes) -> bytes:
+    return Net.request("POST", url, body, timeout=30)
+```
+
+Se `get` e `post` recebem `UrlTrusted`, o caller precisa converter `UrlUntrusted` com `trust_url(url, allowlist)` antes. String crua não deve chegar ao sink.
+
+---
+
+## `plugin.pia`
+
+```python
+# plugin.pia
+#
+# Carrega plugins, mas só se a assinatura bater.
+
+#[cap:    fs]
+#[effect: io, unsafe]
+#[expose: load, UntrustedPlugin]
+
+#[derive: show]
+record UntrustedPlugin(message: str): ...
+
+def load(path: FilePathSafe) -> Plugin:
+    raw = fs.read(path)
+    if not Trust.verify(raw, signed_by="release-key.pub"):
+        raise UntrustedPlugin(f"assinatura inválida: {path}")
+    return Plugin.decode(raw)   # decodificação concreta; nada de eval/universal decode
+```
+
+Regras conceituais:
+
+- `fs.read` requer `Fs`;
+- `FilePathSafe` evita path traversal;
+- `Trust.verify` verifica assinatura;
+- `Plugin.decode` aceita tipo concreto;
+- plugin não recebe `Fs`, `Net`, `Db`, `Rng`, `Env`, `Unsafe`, salvo concessão;
+- `#[trust: require signed]` no caller pode exigir origem assinada;
+- plugin não assinado é rejeitado em runtime e/ou compile-time, conforme distribuição.
+
+---
+
+## `main.pia`
+
+```python
+# main.pia
+
+#[trust:  require signed by "release-key.pub"]
+#[cap:    fs, net, rng, env, stdio]
+#[effect: io, fs, net, rng, env, stdio]
+
+from crypto  import encrypt, keygen, Key
+from storage import public_read, save_config, Config
+from net     import get as http_get
+from plugin  import load as load_plugin, UntrustedPlugin
+
+#[cap: net]
+#[effect: net]
+def fetch_config(url: UrlTrusted) -> Config:
+    raw = http_get(url)
+    return _parse(raw)
+
+#[effect: pure]
+def _parse(raw: bytes) -> Config:
+    return Config(host="api.example.com", port=443)
+
+#[cap: stdio]
+#[effect: stdio]
+def secure_log(msg: str) -> unit:
+    Stdio.write(Stdio.stderr, f"[seguro] {msg}\n")
+
+def main(argv: list[str]) -> unit:
+    with fs: Fs, net: Net, rng: Rng, env: Env, stdio: Stdio:
+
+        api_key = Env.get("API_KEY")   # classificação inferida/declarada: secret
+
+        cfg = fetch_config(trust_url(
+            "https://cfg.example.com/app",
+            allowlist=["cfg.example.com"],
+        ))
+        save_config(cfg)
+
+        key = keygen()
+        cipher = encrypt(api_key.encode(), key)
+
+        plugin_path = FilePathSafe.under_root("plugins", "analytics.plg")
+
+        match load_plugin(plugin_path):
+            case Plugin() as p:
+                secure_log(f"plugin ok: {p.name}")
+            case UntrustedPlugin(m):
+                secure_log(f"plugin rejeitado: {m}")
+
+        hosts = [c.host for c in [cfg] if c.port == 443]
+
+        match cfg.port:
+            case 443:
+                print("modo seguro")
+            case 80:
+                print("tráfego em claro")
+            case _:
+                print(f"porta custom: {cfg.port}")
+
+        # print(api_key)   # erro: secret → sink público
+        # print(cipher)    # erro se classificação proibir
+
+        print(f"ok, cipher_len={len(cipher)}, hosts={hosts}")
+
+# runtime chama `main`, passando argv; nenhuma capacidade é ambiente.
+```
+
+Anotação no exemplo `print(f"ok, cipher_len={len(cipher)}, hosts={hosts}")`: `len(cipher)` só deve ser público se a política provar que revelar tamanho não vaza informação. O exemplo da linguagem permite imprimir; um perfil `secret` mais conservador rejeitaria `cipher_len`.
+
+---
+
+## `storage_tests.pia`
+
+```python
+# storage_tests.pia
+#
+# Testes que precisam de função interna. Só compila em dev.
+
+#[expose: all]
+#[confirm: dev_only]
+#[cap: fs]
+#[effect: io]
+
+from storage import _raw_read
+
+def test_raw_read_any_path() -> unit:
+    assert _raw_read("tmp/x.bin") == b""
+```
+
+Tentar compilar com release:
+
+```text
+$ pia build --release
+Erro: #[confirm: dev_only] rejeitado em build --release
+  storage_tests.pia:4
+  dica: remova storage_tests.pia do build de produção.
+```
+
+Projeto com `#[policy: no_expose_all]` rejeita `#[expose: all]` mesmo em dev; alternativa é expor só `_raw_read` num módulo de testes com `#[expose: _raw_read]`, sem `all`, ainda com `#[confirm: dev_only]`, ou testar através de API pública.
+
+---
+
+## `errors.txt`
+
+```text
+═══ Erro 1: capacidade faltando ═══
+
+main.pia:22 — chamada a net.get em fetch_config
+
+    raw = http_get(url)
+          ^^^^^^^^ requer "net"
+
+  chamado de main.pia:33 (dentro de `with fs: Fs`)
+
+  dica: `with fs: Fs, net: Net:` resolve.
+
+═══ Erro 2: dado secreto vazando em sumidouro ═══
+
+main.pia:60 — print
+
+    print(API_KEY)
+          ^^^^^^^ tem classificação [data: secret]
+
+  `print` é sumidouro público (aceita apenas [data: public])
+
+  dica: use `secure_log(API_KEY)` se o sumidouro for autorizado,
+        ou remova #[data: secret] (não recomendado).
+
+═══ Erro 3: import não exposto ═══
+
+main.pia:9 — from storage import _raw_read
+
+  "_raw_read" NÃO está em #[expose] de storage.pia
+  storage.pia expõe: Config, public_read, save_config
+
+  dica: use `public_read`, versão atenuada restrita a "public/".
+
+═══ Erro 4: trust exigido não satisfeito ═══
+
+plugin.pia:12 — fs.read
+
+  origem: "untrusted-mirror.com" (não assinado)
+  política: #[trust: require signed by "release-key.pub"]
+
+  dica: assine o pacote, ou adicione à allowlist em project.pia.
+
+═══ Erro 5: capacidade fora do envelope ═══
+
+storage.pia:8 — função "sync"
+
+  envelope do módulo: #[cap: fs]
+  função pede:        #[cap: net]   ← excede o teto
+
+  dica: mova "sync" para um módulo com #[cap: fs, net],
+        ou remova "net" desta função.
+
+═══ Aviso: #[expose: all] em modo dev ═══
+
+storage_tests.pia:2
+
+  #[expose: all]
+  ^^^^^^^^^^^^^^ expõe _raw_read, _format
+
+  permitido porque #[confirm: dev_only] está presente e o build é dev.
+  rejeitado por #[policy: no_expose_all], se o projeto ativar policy.
+  SERÁ REJEITADO em --release.
+```
+
+---
+
+## O que este projeto demonstra
+
+1. **Cofre fechado por padrão:** `_raw_read`, `_pad`, `_format`, `_sanitize` não aparecem fora; o contrato público só contém `#[expose]`.
+2. **Envelope ≠ autoridade da função:** `storage.pia` tem `#[cap: fs]`, mas `public_read` atenua para `public/`; a capacidade ampla fica interna.
+3. **Capacidade viaja pelo `with`:** `main` só compila com `fs`, `net`, `rng`; se faltar `rng`, `keygen()` falha em compile-time.
+4. **Efeitos verificados:** função `pure` não pode fazer I/O; `save_config`, `http_get`, `load_plugin` marcam efeitos.
+5. **Data-flow estático:** `print(API_KEY)` falha; `secure_log` só passa se for sumidouro autorizado; `declassify` seria explícito.
+6. **Supply chain rastreável:** `crypto` e `net` carregam trust + hash; `main` exige signed; `plugin` verifica assinatura; lista `#[expose]` limita ataque.
+7. **Tipos opacos:** `UrlTrusted`, `TrustedSqlString`, `SafeHtml`, `ShellCommand`, `FilePathSafe`, `TenantScoped`, `Secret`, `Untrusted` são usados onde a segurança exige construção controlada.
+8. **Modo dev controlado:** `#[expose: all]` só com `#[confirm: dev_only]`, não com `#[policy: no_expose_all]`, e rejeitado em release.
+
+---
+
+## O que acontece se tentar burlar
+
+```python
+from storage import _raw_read              # erro 3
+print(API_KEY)                             # erro 2
+http_get("https://x")  # sem `with net`   # erro 1 + URL não confiável
+load_plugin("x.plg")   # não assinado      # erro 4
+eval(user_input)                           # erro: eval proibido
+UNSAFE.get("https://x")                    # erro: unsafe sem capacidade/audit
+```
+
+Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existir, quando o verificador estiver implementado.
+
+
+## Perfil verificado — exemplos executáveis
+
+- `examples/hello.pia`: mínimo.
+- `examples/records.pia`: records + defaults + mutable fields + enum named payload.
+- `examples/matching.pia`: named payload matching + shared or-patterns + guards + exhaustiveness.
+- `examples/exceptions.pia`: `raise` + `try/case` + payloads + guards + shared or-patterns.
+- `examples/functions.pia`: first-class functions + indirect calls + reassignment.
+- `examples/mutation.pia`: list element + field + nested field assignment.
+- `examples/stdlib.pia`: libraries `std_list`, `std_math`, `std_option`, `std_result`, `std_string`.
+- `examples/aliases.pia`, `examples/token.pia`: `type` aliases + `opaque` + exposure.
+
+Run every example except library-only `token.pia`, which needs no `main`, with `pia run <file>`. `pia check examples/token.pia` verifies the opaque type + exposed wrappers. `stdlib/` contains implementações Pia independentes do compiler core; ver `stdlib/README.md`.
+
+
+### `examples/generic.pia`
+
+```pia
+def id[T](value: T) -> T:
+    return value
+
+def choose[T](condition: bool, left: T, right: T) -> T:
+    if condition:
+        return left
+    return right
+
+def wrap[T](value: T) -> option[T]:
+    return Some(value)
+```
+
+Per-call type variables são independentes; generated C usa `PValue`; contract exposed type params. Genéricos em records/enums + constraints permanecem reservados.
+
+
+### `examples/closures.pia`
+
+`fn(param: T) -> Ret:` + expression `fn(param:T): expr`; shared captured cells; `let mut`; nested + returned `fn`; higher-order calls; environment equality. Optional closure params + anonymous recursion reservados.
+
+
+### `examples/nested_modules.pia`
+
+Recursive `module`, namespaced types/functions/constructors + `Inner.Deep`, per-module `#[expose]`, local shadowing. `from Outer.Inner` + `from Outer.Inner.Deep`, aliases, root + nested `.piai`, existing file modules precedence documented in `PROFILE.md`.

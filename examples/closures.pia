@@ -1,0 +1,35 @@
+#[expose: main]
+
+def apply(transform: int -> int, value: int) -> int:
+    return transform(value)
+
+def make_counter() -> int -> int:
+    let mut count = 0
+    return fn(dummy: int) -> int:
+        count = count + 1
+        return count
+
+def make_adder(value: int) -> int -> int:
+    let extra = value + 1
+    return fn(amount: int) -> int:
+        return value + extra + amount
+
+def main() -> unit:
+    let mut total = 10
+    let add = fn(value: int) -> int:
+        total = total + value
+        return total
+    print(add(1))
+    print(add(2))
+    print(total)
+
+    let first = make_counter()
+    let second = make_counter()
+    print(first(0))
+    print(first(0))
+    print(second(0))
+    print(first == second)
+
+    let add3 = make_adder(2)
+    print(add3(3))
+    print(apply(fn(value: int): value + 1, 4))

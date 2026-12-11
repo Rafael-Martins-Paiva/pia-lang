@@ -1,0 +1,25 @@
+module Math:
+    #[expose: Public, inc, id, Deep]
+
+    record Public:
+        value: int
+
+    def inc(value: int) -> int:
+        return value + 1
+
+    def id[T](value: T) -> T:
+        return value
+
+    module Deep:
+        #[expose: add]
+        def add(left: int, right: int) -> int:
+            return inc(left) + right
+
+def main() -> unit:
+    let item: Math.Public = Math.Public(value=1)
+    print(Math.inc(item.value))
+    print(Math.id("pia"))
+    print(Math.Deep.add(1, 2))
+    let inc = fn(value: int): value + 100
+    print(inc(1))
+    print(Math.inc(1))

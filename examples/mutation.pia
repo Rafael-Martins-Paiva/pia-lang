@@ -1,0 +1,19 @@
+#[expose: main]
+
+record Inner:
+    value: int
+
+record Outer:
+    inner: Inner
+    name: str
+
+def main() -> unit:
+    let mut values = [1, 2, 3]
+    let mut index = 0
+    values[index] = values[index] + 10
+    values[1] = 4
+    let mut output = Outer(inner=Inner(value=1), name="before")
+    output.name = "after"
+    output.inner.value = output.inner.value + 1
+    print(values)
+    print(output)

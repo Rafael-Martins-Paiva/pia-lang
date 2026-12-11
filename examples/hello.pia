@@ -1,0 +1,4 @@
+#[expose: main]
+
+def main() -> unit:
+    print("hello, pia")

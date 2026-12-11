@@ -1,0 +1,46 @@
+#[expose: is_some, is_none, unwrap_or, map, filter, flatten, or_else]
+
+def is_some[T](value: option[T]) -> bool:
+    match value:
+        case Some(_):
+            return true
+        case None:
+            return false
+
+def is_none[T](value: option[T]) -> bool:
+    return not is_some(value)
+
+def unwrap_or[T](value: option[T], default: T) -> T:
+    match value:
+        case Some(inner):
+            return inner
+        case None:
+            return default
+
+def map[T, U](transform: T -> U, value: option[T]) -> option[U]:
+    match value:
+        case Some(inner):
+            return Some(transform(inner))
+        case None:
+            return None
+
+def filter[T](predicate: T -> bool, value: option[T]) -> option[T]:
+    match value:
+        case Some(inner) if predicate(inner):
+            return Some(inner)
+        case _:
+            return None
+
+def flatten[T](value: option[option[T]]) -> option[T]:
+    match value:
+        case Some(inner):
+            return inner
+        case None:
+            return None
+
+def or_else[T](value: option[T], fallback: option[T]) -> option[T]:
+    match value:
+        case Some(_):
+            return value
+        case None:
+            return fallback

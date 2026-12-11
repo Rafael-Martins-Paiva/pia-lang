@@ -1,0 +1,198 @@
+# Pia
+
+**Pia** é uma linguagem estaticamente tipada com módulos fechados por padrão, capacidades e efeitos verificáveis quando declarados, contratos públicos `.piai`, pattern matching, registros, enums e backend C99. O compilador é implementado em **OCaml 4.14+** com **Dune 3+**; não requer dependências externas. Gerar um executável nativo requer um compilador C disponível como `cc`.
+
+## Regra central de módulos
+
+```text
+Nada atravessa a fronteira do módulo sem um #[expose: ...] explícito.
+```
+
+Dentro de um módulo, tudo o que ele define pode ser usado. Fora, somente nomes listados em `#[expose]`. Nomes iniciados por `_` não mudam exposição. Módulos são arquivos `.pia`; imports usam `from storage import public_read`, `from storage import Config as C` e são verificados contra `#[expose]`. `#[expose: all]` exige `#[confirm: dev_only]`, `legacy`, ou `migration`, é rejeitado em `--release`, e pode ser bloqueado por `#[policy: no_expose_all]`. `--unseal=module|*`, somente para builds dev, abre a fronteira para aquele build sem editar o fonte; `--release` rejeita `unseal`, `legacy`, `dev_only` quando aplicável.
+
+## Núcleo implementado
+
+```text
+Lexer             comentários `#`, atributos `#[...]`, indentação, strings, bytes,
+                  f-strings, escapes, inteiros, floats, keywords, spans
+Parser            módulos, attrs, funções, defaults, named args, records + defaults,
+                  enums + named payloads, value decls, exceptions, imports + aliases,
+                  let / let mut / shadowing, assignment + field + index assignment,
+                  if / elif / else,
+                  while, for, with, match/case + guards + nested patterns + named payloads,
+                  recursive or-patterns + shared bindings, lists, tuples,
+                  option, result, raise, try/case, returns, unit,
+                  arithmetic, comparison, boolean short-circuit, conditional,
+                  field access, indexing, method-call sugar, f-strings
+Typechecker       unit bool int float str bytes list[T] tuple option[T] result[T,E],
+                  named records/enums, type aliases + opaque, constructors, field checks, return checks,
+                  recursion, arity, type inference for locals/constructors,
+                  pattern exhaustiveness, pattern types, pattern guards,
+                  mutability, field assignment, name resolution, cross-module types + exposure,
+                  match constructor exposure, diagnostic codes + item spans
+Capabilities      #[cap], per-function overrides, transitive inference,
+                  module envelope, caller checks, `with`, explicit subset checks;
+                  verification applies when module/function/policy requires it
+Effects           #[effect: pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe],
+                  transitive inference, caller checks, module envelope,
+                  pure verification; verification applies when declared
+Trust             signed, hash, require signed [by key], reject if unsigned,
+                  root, allow, require_trusted_imports; checks *declared* clauses,
+                  module→exposed propagation, caller checks; no cryptographic verification
+Information flow  #[data: secret|public|trusted|untrusted|tenant]; secret→public
+                  sink checking for `print`, explicit `declassify`; secure sink `secure_log`
+Contract `.piai`  deterministic JSON schema 0.1, exposed items only, type/field/
+                  constructor rendering, inferred caps/effects, trust, data, policy,
+                  origin, sha256 source hash, stable ordering; generated types are
+                  checked against exposure rules
+C backend         C99 emission + runtime, checked allocation, checked bounds, checked integer arithmetic,
+                  length-preserved strings/bytes, safe constructors, records,
+                  enums, recursion, match, exceptions-as-raise, control flow,
+                  module initializers, native `cc` compilation, `main` / `main(argv)`
+CLI               check / contract / build / run / test / fmt / doc / new / clean
+                  explain / repl / watch / version / help
+```
+
+Built-in functions in this profile: `print`, `secure_log`, `len`, `clone`, `to_str`, `to_int`, `to_float`, `panic`, `assert`, `starts_with`, `ends_with`, `trim`, `lower`, `upper`, `replace`, `split`, `join`, `declassify`. First-class checked top-level functions + `fn` closures, shared lexical cells, nested/returned closures + indirect calls are supported. Option constructors `Some`, `None`; result constructors `Ok`, `Err`. Memory is reclaimed conservatively at process exit; checked code has no exposed raw pointers, unchecked indexing, or null dereference.
+
+## Shipped Pia libraries
+
+Features can be added without expanding compiler core. `stdlib/` contains checked **Pia source** modules:
+
+```pia
+from std_list import map, range, sum
+from std_math import clamp
+from std_string import pad_left
+
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    print(sum(map(inc, range(0, 4))))
+    print(clamp(99, 0, 10))
+    print(pad_left("7", 3, "0"))
+```
+
+Modules include `std_list`, `std_string`, `std_math`, `std_option`, `std_result`. See `stdlib/README.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
+
+**Checked typeclasses + traits:** `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked `where`; checked-kind runtime dictionary dispatch `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked user-defined `trait`, `trait Container[T]`, `impl`, `impl Container[int] for list[int]`, `Self`, methods + `where X: Container[int]`; partial checked associated types `type Item`, `Self::Item`, `X::Item`, `type Item = ...` in impls; generated-C + contract; runtime dictionary dispatch + inference for `X: Container[T]` type-param type args; first-class aliases + alias chains + shadowing + per-call dictionary inference. Full typeclass + `where` features remain reserved.
+
+## Explicitly outside this profile
+
+The long documents in [`docs/`](docs/) also describe a broader target. The following are **not implemented**, not silently approximated:
+
+```text
+async / spawn runtime           linearity                    ownership/borrow checking
+runtime capability grants       no-ambient-capabilities hard enforcement unless checked profile requires it
+full secret/trusted/untrusted/tenant IFC
+cryptographic signatures, hashes-at-import verification, trust roots verification,
+revocation, allowlist matching against real sources
+SafeHtml / TrustedSqlString / UrlTrusted / ShellCommand / FilePathSafe sink construction
+advanced `unsafe`, `migration`, `legacy` proof obligations beyond parsing/checks listed above
+contract rendering beyond the generated `.piai` JSON shown above
+```
+
+`#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[derive]`, `#[policy]`, and `#[confirm]` attributes are checked where supported; none is inert decoration. Unknown attributes, unknown caps/effects/policies, malformed trust clauses, and contradictory `pure` combinations are rejected. The `Reserved` OCaml module remains only infrastructure for scaffold extensions; it is not a Pia checking path.
+
+## Build
+
+```bash
+dune build
+dune test
+
+dune exec bin/main.exe -- check example.pia
+dune exec bin/main.exe -- contract example.pia
+dune exec bin/main.exe -- build example.pia
+dune exec bin/main.exe -- run example.pia
+dune exec bin/main.exe -- version
+```
+
+`build` writes `<name>.exe`, `<name>.exe.c`, and temporary `<name>.exe.build.log` only on failure; generated C remains available for inspection. The output executable receives ordinary process arguments when `main(argv: list[str])` is used.
+
+### Expor o comando `pia`
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "$PWD/_build/default/bin/main.exe" ~/.local/bin/pia
+# garanta que ~/.local/bin está no PATH
+pia run examples/hello.pia
+```
+
+## CLI
+
+```text
+pia check [--release] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
+pia contract [--release] [--unseal=module|*] <file.pia>
+pia build [--release] [--unseal=module|*] <file.pia>
+pia run [--release] [--unseal=module|*] <file.pia>
+pia test [file-or-directory] [--snapshot|--update-snapshots]
+pia fmt [--check|--write] <file.pia>
+pia doc <file.pia>
+pia new <directory>
+pia clean [directory]
+pia explain <diagnostic-code>
+pia repl
+pia watch [file.pia] [check|build|run|test] [--once]
+pia version
+pia help
+```
+
+## Examples
+
+```bash
+dune exec bin/main.exe -- run examples/hello.pia
+dune exec bin/main.exe -- run examples/records.pia
+dune exec bin/main.exe -- run examples/matching.pia
+dune exec bin/main.exe -- run examples/generic.pia
+dune exec bin/main.exe -- run examples/exceptions.pia
+dune exec bin/main.exe -- run examples/functions.pia
+dune exec bin/main.exe -- run examples/closures.pia
+dune exec bin/main.exe -- run examples/nested_modules.pia
+dune exec bin/main.exe -- run examples/mutation.pia
+dune exec bin/main.exe -- run examples/stdlib.pia
+dune exec bin/main.exe -- run examples/aliases.pia
+```
+
+| Example | Features |
+| --- | --- |
+| `hello.pia` | minimal `main` + `print` |
+| `records.pia` | records, defaults, mutable fields, enums, named payload matching |
+| `matching.pia` | recursive patterns, named payloads, shared or-patterns, guards, exhaustiveness |
+| `generic.pia` | user-defined generic functions, independent instantiations, `option[T]`, conditional selection |
+| `exceptions.pia` | `raise`, `try`, `case`, payloads, guards, nested patterns, or-patterns, rethrow paths |
+| `functions.pia` | first-class checked functions, indirect calls, reassignment, shadowing |
+| `closures.pia` | `fn` closures, shared mutation, nested + returned closures, higher-order calls, shadowing |
+| `nested_modules.pia` | recursive `module`, `Inner.X`, `Inner.Deep`, type + constructor namespaces, per-module exposure |
+| `mutation.pia` | mutable list elements, field assignment, nested record fields |
+| `stdlib.pia` | shipped `std_list`, `std_math`, `std_option`, `std_result`, `std_string` |
+| `aliases.pia` + `token.pia` | transparent type aliases, opaque nominal types, exposed abstract APIs, local-to-stdlib modules |
+
+```python
+#[expose: main]
+
+record Config:
+    host: str
+    port: int = 443
+
+def main() -> unit:
+    let config = Config(host="api.example.com")
+    print(f"host={config.host} port={config.port}")
+```
+
+## Architecture review
+
+A avaliação arquitetural completa, pontos fortes + problemas, comparação com OCaml, Rust, Go, Haskell, Elm, Gleam, Koka, Zig, Roc, Lean, F*, arquitetura recomendada + prioridades está em [`docs/ARCHITECTURE_REVIEW.md`](docs/ARCHITECTURE_REVIEW.md).
+
+## Source style
+
+- readable names; small functions; immutable `let` unless `mut` is required;
+- explicit module `#[expose]`; narrow exposed wrappers over private authority;
+- no `print(secret)`; explicit authorized `declassify`, not accidental flow;
+- results/options instead of `null`; pattern matching with checked exhaustiveness;
+- structured `Diagnostic`, stable `E_...` codes, notes and hints.
+
+For implementation, see `lib/lexer.ml`, `lib/parser.ml`, `lib/check.ml`, `lib/check_driver.ml`, `lib/security_checks.ml`, `lib/trust_checks.ml`, `lib/contract.ml`, `lib/cgen.ml`, `lib/c_runtime.ml`, and `lib/driver.ml`.
+
+## Code comment policy
+
+Comments explain **why**, never **what**. Code should be readable without narration. Pia source comments begin with `#`. See `docs/PROFILE.md` for precisely what this checked profile verifies versus what remains reserved in `docs/`.

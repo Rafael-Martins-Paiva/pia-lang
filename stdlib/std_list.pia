@@ -1,0 +1,143 @@
+#[expose: map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique]
+
+def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return [transform(first)] + map(transform, rest)
+
+def filter[T](predicate: T -> bool, items: list[T]) -> list[T]:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            let rest_filtered = filter(predicate, rest)
+            if predicate(first):
+                return [first] + rest_filtered
+            return rest_filtered
+
+def reverse[T](items: list[T]) -> list[T]:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return reverse(rest) + [first]
+
+def append[T](items: list[T], extra: list[T]) -> list[T]:
+    let mut output = items
+    output = output + extra
+    return output
+
+def flatten[T](items: list[list[T]]) -> list[T]:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return first + flatten(rest)
+
+def range(start: int, stop: int) -> list[int]:
+    let mut output: list[int] = []
+    let mut value = start
+    while value < stop:
+        output = output + [value]
+        value = value + 1
+    return output
+
+def sum(items: list[int]) -> int:
+    let mut total = 0
+    for item in items:
+        total = total + item
+    return total
+
+def product(items: list[int]) -> int:
+    let mut total = 1
+    for item in items:
+        total = total * item
+    return total
+
+def any[T](predicate: T -> bool, items: list[T]) -> bool:
+    let mut found = false
+    for item in items:
+        if not found and predicate(item):
+            found = true
+    return found
+
+def every[T](predicate: T -> bool, items: list[T]) -> bool:
+    let mut ok = true
+    for item in items:
+        if ok and not predicate(item):
+            ok = false
+    return ok
+
+def find[T](predicate: T -> bool, items: list[T]) -> option[T]:
+    match items:
+        case []:
+            return None
+        case [first, ...rest]:
+            if predicate(first):
+                return Some(first)
+            return find(predicate, rest)
+
+def max_value(items: list[int]) -> option[int]:
+    let mut result: option[int] = None
+    for item in items:
+        match result:
+            case None:
+                result = Some(item)
+            case Some(current) if item > current:
+                result = Some(item)
+            case _:
+                unit
+    return result
+
+def min_value(items: list[int]) -> option[int]:
+    let mut result: option[int] = None
+    for item in items:
+        match result:
+            case None:
+                result = Some(item)
+            case Some(current) if item < current:
+                result = Some(item)
+            case _:
+                unit
+    return result
+
+def take[T](items: list[T], count: int) -> list[T]:
+    if count <= 0:
+        return []
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return [first] + take(rest, count - 1)
+
+def drop[T](items: list[T], count: int) -> list[T]:
+    if count <= 0:
+        return items
+    match items:
+        case []:
+            return []
+        case [_first, ...rest]:
+            return drop(rest, count - 1)
+
+def zip[T, U](left: list[T], right: list[U]) -> list[(T, U)]:
+    let mut output: list[(T, U)] = []
+    let mut index = 0
+    for item in left:
+        if index < len(right):
+            output = output + [(item, right[index])]
+            index = index + 1
+    return output
+
+def contains[T](items: list[T], value: T) -> bool:
+    return value in items
+
+def unique[T](items: list[T]) -> list[T]:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            if first in rest:
+                return unique(rest)
+            return [first] + unique(rest)

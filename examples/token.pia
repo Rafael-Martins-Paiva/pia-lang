@@ -1,0 +1,9 @@
+#[expose: Token, make, render]
+
+opaque Token
+
+def make() -> Token:
+    return Token()
+
+def render(value: Token) -> str:
+    return "opaque token"

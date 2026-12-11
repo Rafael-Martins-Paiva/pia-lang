@@ -1,0 +1,18 @@
+#[expose: main]
+
+def inc(value: int) -> int:
+    return value + 1
+
+def dec(value: int) -> int:
+    return value - 1
+
+def apply(transform: int -> int, value: int) -> int:
+    return transform(value)
+
+def main() -> unit:
+    let transform = inc
+    let mut selected = transform
+    selected = dec
+    print(apply(transform, 4))
+    print(apply(selected, 4))
+    print(apply(inc, 4))

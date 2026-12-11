@@ -1,0 +1,14 @@
+_build/
+*.cmi
+*.cmo
+*.cmx
+*.o
+*.a
+*.exe
+*.so
+*.dll
+*.dylib
+*.annot
+*.cmt
+*.cmti
+.dune/

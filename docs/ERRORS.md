@@ -1,0 +1,482 @@
+# Pia — Catálogo inicial de erros
+
+> Códigos estáveis propostos.  
+> Cada erro precisa conter span, causa, contexto, dica acionável e código `E_...`.  
+> Catálogo ativo + extensões reservadas; ver [`PROFILE.md`](PROFILE.md).
+
+---
+
+## Formato
+
+```text
+E_EXPOSE_UNKNOWN
+  storage.pia:2:12
+  nome em #[expose] não existe neste módulo
+  nome: _raw_read
+  expostos atuais: Config, public_read, save_config
+  dica: renomeie _raw_read para raw_read só se puder expor, ou remova da lista;
+        para testar interno, crie teste dentro do módulo ou wrapper público atenuado.
+```
+
+Campos sugeridos:
+
+```ocaml
+type diagnostic = {
+  severity : [ `Error | `Warning ];
+  code : string;
+  span : Span.t option;
+  message : string;
+  notes : string list;
+  hints : string list;
+}
+```
+
+---
+
+## Léxico / parser
+
+```text
+E_LEX_INVALID_CHAR
+E_LEX_UNTERMINATED_STRING
+E_LEX_UNTERMINATED_COMMENT
+E_LEX_BAD_ESCAPE
+E_LEX_BAD_NUMBER
+E_PARSE_UNEXPECTED_TOKEN
+E_PARSE_EXPECTED_EXPRESSION
+E_PARSE_EXPECTED_TYPE
+E_PARSE_EXPECTED_BLOCK
+E_PARSE_EXPECTED_INDENT
+E_PARSE_EXPECTED_DEDENT
+E_PARSE_UNKNOWN_ATTRIBUTE
+E_PARSE_BAD_ATTRIBUTE
+E_PARSE_DUPLICATE_ATTRIBUTE
+E_PARSE_BAD_EXPOSE_LIST
+E_PARSE_BAD_CAP_LIST
+E_PARSE_BAD_EFFECT_LIST
+E_PARSE_BAD_TRUST_CLAUSE
+E_PARSE_BAD_POLICY
+E_PARSE_BAD_CONFIRM
+```
+
+---
+
+## Módulo / `#[expose]`
+
+```text
+E_EXPOSE_UNKNOWN
+E_EXPOSE_DUPLICATE
+E_EXPOSE_RESERVED
+E_EXPOSE_ALL_DEV
+E_EXPOSE_ALL_RELEASE
+E_EXPOSE_ALL_REQUIRES_DEV_ONLY
+E_EXPOSE_ALL_REQUIRES_CONFIRM
+E_EXPOSE_ALL_POLICY_BLOCKED
+E_EXPOSE_ALL_POLICY_BLOCKED_RELEASE
+E_EXPOSE_LEGACY_REQUIRES_CONFIRM
+E_EXPOSE_MIGRATION_REQUIRES_CONFIRM
+E_IMPORT_UNEXPOSED
+E_IMPORT_UNKNOWN_MODULE
+E_IMPORT_UNKNOWN_NAME
+E_IMPORT_PRIVATE_TYPE
+E_IMPORT_ALIAS
+E_TYPE_PRIVATE
+E_TYPE_SIGNATURE_PRIVATE
+E_TYPE_DEPENDENCY_PRIVATE
+E_MEMBER_UNEXPOSED
+E_FIELD_UNEXPOSED
+E_CONSTRUCTOR_UNEXPOSED
+E_REEXPORT_UNEXPOSED
+```
+
+Dicas típicas:
+
+```text
+use `public_read`, versão atenuada restrita a `public/`
+crie wrapper exposto em vez de expor `_raw_read`
+adicione `Y` ao #[expose] de `X`
+exponha tipo abstrato `T`, ou remova `T` da assinatura pública
+remova `#[expose: all]`; liste nomes explicitamente
+use `#[expose: all] #[confirm: dev_only]` só em dev
+remova `#[confirm: dev_only]` em `--release`
+```
+
+---
+
+## Tipos / typecheck
+
+```text
+E_TYPE_UNKNOWN
+E_TYPE_MISMATCH
+E_TYPE_EXPECTED
+E_TYPE_ARITY
+E_TYPE_FIELD_UNKNOWN
+E_TYPE_FIELD_PRIVATE
+E_TYPE_CONSTRUCTOR_UNKNOWN
+E_TYPE_CONSTRUCTOR_PRIVATE
+E_TYPE_CONSTRUCTOR_ARITY
+E_TYPE_CONSTRUCTOR_FIELD
+E_TYPE_CONSTRUCTOR_FIELD_UNKNOWN
+E_TYPE_CONSTRUCTOR_FIELD_DUPLICATE
+E_TYPE_DEFAULT
+E_TYPE_RECORD
+E_TYPE_ENUM
+E_TYPE_ALIAS
+E_TYPE_OPAQUE_CONSTRUCT
+E_TYPE_NULL
+E_TYPE_UNIT
+E_TYPE_BOUNDS
+E_TYPE_NUMERIC
+E_TYPE_STRING
+E_TYPE_BYTES
+E_TYPE_LIST
+E_TYPE_OPTION
+E_TYPE_RESULT
+E_TYPE_RETURN
+E_TYPE_PARAM
+E_TYPE_NAME
+```
+
+Pia não tem `null`. Use `option[T]`. Conversões inseguras exigem construtor/capability explícita.
+
+---
+
+## Pattern matching
+
+```text
+E_MATCH_NON_EXHAUSTIVE
+E_MATCH_REDUNDANT_CASE
+E_MATCH_IMPOSSIBLE_CASE
+E_MATCH_PATTERN_TYPE
+E_MATCH_PATTERN_ARITY
+E_MATCH_PATTERN_FIELD
+E_MATCH_PATTERN_FIELD_UNKNOWN
+E_MATCH_PATTERN_CONSTRUCTOR
+E_MATCH_PATTERN_CONSTRUCTOR_PRIVATE
+E_MATCH_GUARD_TYPE
+E_MATCH_BINDING_TYPE
+E_MATCH_BINDING_SHADOW
+E_MATCH_CASE_AFTER_WILDCARD
+```
+
+---
+
+## Capacidades
+
+```text
+E_CAP_UNKNOWN
+E_CAP_NAME
+E_CAP_TYPE
+E_CAP_NOT_SUBSET
+E_CAP_OUTSIDE_MODULE
+E_CAP_MISSING_CALLER
+E_CAP_NOT_AVAILABLE
+E_CAP_FORGED
+E_CAP_DUPLICATED
+E_CAP_CONSUMED
+E_CAP_BORROWED
+E_CAP_MOVED
+E_CAP_WIDENED
+E_CAP_NOT_ATTENUATED
+E_CAP_ROOT
+E_CAP_ROOTCAPABILITY
+E_CAP_LINEARITY
+E_CAP_NO_AMBIENT
+E_CAP_WITH_TYPE
+E_CAP_WITH_NAME
+E_CAP_WITH_MISSING
+E_CAP_CALLER_NOT_COVER
+E_CAP_MODULE_NOT_COVER
+E_CAP_FUNCTION_NOT_COVER
+E_NO_AMBIENT_CAPABILITIES
+```
+
+Exemplo:
+
+```text
+E_CAP_OUTSIDE_MODULE
+  storage.pia, linha 8 — função "sync"
+  envelope do módulo: #[cap: fs]
+  função pede:        #[cap: net]   ← excede o teto
+  dica: mova "sync" para um módulo com #[cap: fs, net],
+        ou remova "net" desta função.
+```
+
+Exemplo:
+
+```text
+E_CAP_MISSING_CALLER
+  main.pia:22 — chamada a net.get em fetch_config
+  raw = http_get(url)
+        ^^^^^^^^ requer "net"
+  chamado de main.pia:33 (dentro de `with fs: Fs`)
+  dica: `with fs: Fs, net: Net:` resolve.
+```
+
+---
+
+## Efeitos
+
+```text
+E_PURE_VIOLATION
+E_EFFECT_UNKNOWN
+E_EFFECT_NOT_SUBSET
+E_EFFECT_HIDDEN
+E_EFFECT_OUTSIDE_MODULE
+E_EFFECT_MISSING_CALLER
+E_EFFECT_CALLER_NOT_COVER
+E_EFFECT_MODULE_NOT_COVER
+E_EFFECT_FUNCTION_NOT_COVER
+E_EFFECT_COMBINATION_INVALID
+E_EFFECT_PURE_COMBINATION
+E_EFFECT_IO
+E_EFFECT_FS
+E_EFFECT_NET
+E_EFFECT_RNG
+E_EFFECT_ENV
+E_EFFECT_STDIO
+E_EFFECT_TIME
+E_EFFECT_FAIL
+E_EFFECT_ASYNC
+E_EFFECT_SPAWN
+E_EFFECT_UNSAFE
+```
+
+Código específico proposto:
+
+```text
+E_EFFECT_PURE_COMBINATION
+  crypto.pia:4
+  #[effect: pure, rng]
+  `pure` não pode ser combinado com `rng`.
+  dica: use #[effect: rng] em keygen; #[effect: pure] em encrypt/decrypt.
+```
+
+---
+
+## Trust / supply chain
+
+```text
+E_TRUST_UNSIGNED
+E_TRUST_BAD_HASH
+E_TRUST_HASH_MISMATCH
+E_TRUST_KEY_UNKNOWN
+E_TRUST_KEY_REVOKED
+E_TRUST_KEY_MISMATCH
+E_TRUST_ROOT
+E_TRUST_ALLOWLIST
+E_TRUST_SOURCE
+E_TRUST_ORIGIN
+E_TRUST_REQUIRE
+E_TRUST_REQUIRE_SIGNED
+E_TRUST_REQUIRE_SIGNED_BY
+E_TRUST_POLICY
+E_TRUST_TRANSITIVE
+E_TRUST_INJECTED
+E_TRUST_CACHE
+E_TRUST_REJECT_UNSIGNED
+E_TRUST_NO_EXPOSE_ALL
+E_REQUIRE_TRUSTED_IMPORTS
+```
+
+Exemplo:
+
+```text
+E_TRUST_REQUIRE
+  app.pia:5 — login
+  encrypt vem de crypto (não assinado)
+  política: #[trust: require signed]
+  dica: adicione "crypto" à lista de exceções, ou assine o pacote.
+```
+
+---
+
+## `#[data]` / IFC
+
+```text
+E_SECRET_PUBLIC
+E_SECRET_SINK
+E_PUBLIC_SECRET
+E_UNTRUSTED_SINK
+E_UNTRUSTED_AUTHORIZATION
+E_UNTRUSTED_QUERY
+E_UNTRUSTED_URL
+E_UNTRUSTED_HTML
+E_UNTRUSTED_SQL
+E_UNTRUSTED_SHELL
+E_UNTRUSTED_PATH
+E_UNTRUSTED_DESERIALIZATION
+E_TENANT_LEAK
+E_TENANT_MISMATCH
+E_TENANT_UNPROVEN
+E_TENANT_CACHE
+E_DATA_LABEL
+E_DATA_FLOW
+E_DECLASSIFY
+E_DECLASSIFY_AUTHORITY
+E_DECLASSIFY_REASON
+E_DECLASSIFY_AUDIT
+E_TRUST_CONVERSION
+E_SAFE_HTML_CONSTRUCT
+E_TRUSTED_SQL_CONSTRUCT
+E_URL_TRUST_CONSTRUCT
+E_URL_ALLOWLIST
+E_URL_SCHEME
+E_URL_HOST
+E_URL_INTERNAL
+E_URL_REDIRECT
+E_SHELL_CONSTRUCT
+E_FILE_PATH_CONSTRUCT
+E_FILE_PATH_CONFINEMENT
+```
+
+Exemplo:
+
+```text
+E_SECRET_PUBLIC
+  main.pia:60 — print
+  print(API_KEY)
+        ^^^^^^^ tem classificação [data: secret]
+  `print` é sumidouro público (aceita apenas [data: public])
+  dica: use `secure_log(API_KEY)` se o sumidouro for autorizado,
+        ou remova #[data: secret] (não recomendado).
+```
+
+---
+
+## `unsafe`, `unseal`, `legacy`, `migration`, `release`
+
+```text
+E_UNSAFE
+E_UNSAFE_BLOCK
+E_UNSAFE_MODULE
+E_UNSAFE_CAPABILITY
+E_UNSAFE_REASON
+E_UNSAFE_AUDIT
+E_UNSAFE_NO_EXPOSE_BYPASS
+E_UNSAFE_NO_CAP_BYPASS
+E_UNSAFE_NO_EFFECT_BYPASS
+E_UNSAFE_NO_TRUST_BYPASS
+E_UNSAFE_NO_SECRET_BYPASS
+E_UNSAFE_EVAL
+E_DYNAMIC_EVAL
+E_UNCHECKED_DESERIALIZATION
+
+E_UNSEAL
+E_UNSEAL_RELEASE
+E_UNSEAL_UNKNOWN_MODULE
+E_UNSEAL_ALL_WARNING
+E_UNSEAL_CACHE
+E_UNSEAL_TRUST
+
+E_LEGACY
+E_LEGACY_VISIBILITY
+E_LEGACY_RELEASE
+E_LEGACY_CONFIRM
+E_LEGACY_TEMPORARY
+
+E_MIGRATION
+E_MIGRATION_CONFIRM
+E_MIGRATION_RELEASE
+E_MIGRATION_DYNAMIC
+E_MIGRATION_VERIFY
+
+E_CONFIRM_DEV_ONLY
+E_CONFIRM_DEV_ONLY_RELEASE
+E_CONFIRM_LEGACY
+E_CONFIRM_MIGRATION
+
+E_RELEASE
+E_RELEASE_POLICY
+E_RELEASE_DEV_ONLY
+E_RELEASE_UNSEAL
+E_RELEASE_LEGACY
+E_RELEASE_UNTRUSTED
+E_RELEASE_UNSIGNED
+```
+
+---
+
+## Contrato `.piai` / `.mli`
+
+```text
+E_CONTRACT_SCHEMA
+E_CONTRACT_VERSION
+E_CONTRACT_STALE
+E_CONTRACT_MISSING
+E_CONTRACT_EXTRA_ITEM
+E_CONTRACT_MISSING_ITEM
+E_CONTRACT_TYPE_MISMATCH
+E_CONTRACT_CAP_MISMATCH
+E_CONTRACT_EFFECT_MISMATCH
+E_CONTRACT_TRUST_MISMATCH
+E_CONTRACT_DATA_MISMATCH
+E_CONTRACT_POLICY_MISMATCH
+E_CONTRACT_HASH_MISMATCH
+E_CONTRACT_SIGNATURE_MISMATCH
+E_CONTRACT_DEPENDENCY
+E_MLI_TYPE_PRIVATE
+E_MLI_MISSING_TYPE
+E_MLI_MISSING_VAL
+E_MLI_DIVERGENT
+```
+
+---
+
+## Memória / concorrência
+
+```text
+E_USE_AFTER_MOVE
+E_USE_AFTER_FREE
+E_DOUBLE_FREE
+E_BORROW_CONFLICT
+E_BORROW_ESCAPE
+E_LIFETIME
+E_ALIAS
+E_MUTABILITY
+E_BUFFER_OVERFLOW
+E_BOUNDS
+E_NULL
+E_DATA_RACE
+E_SEND
+E_SYNC
+E_THREAD
+E_ATOMIC
+E_CHANNEL
+E_DEADLOCK ?
+```
+
+---
+
+## Avisos
+
+```text
+W_EXPOSE_ALL
+W_UNSEAL
+W_UNSEAL_ALL
+W_LEGACY_VISIBILITY
+W_DEV_ONLY
+W_UNSIGNED
+W_UNSAFE
+W_DECLASSIFY
+W_TENANT
+W_SECRET
+W_POLICY
+W_MIGRATION
+W_DEPRECATED
+```
+
+---
+
+## Regra de qualidade
+
+```text
+erro não pode só dizer "type mismatch"
+erro precisa mostrar esperado vs recebido
+erro precisa mostrar exposto vs interno
+erro precisa mostrar permitido vs pedido
+erro precisa mostrar trust exigido vs trust real
+erro precisa mostrar caller caps vs required caps
+erro precisa mostrar caller effects vs required effects
+erro precisa mostrar secret/public, trusted/untrusted, tenant
+erro precisa sugerir #[expose], #[cap], #[effect], #[trust], #[confirm], with, wrapper, unseal, allowlist, assinatura
+```

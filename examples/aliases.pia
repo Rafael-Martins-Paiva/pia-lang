@@ -1,0 +1,11 @@
+#[expose: main]
+
+from token import Token, make, render
+
+type DisplayName = str
+type UserId = int
+
+def main() -> unit:
+    let id: UserId = 1
+    let name: DisplayName = render(make())
+    print(to_str(id) + ": " + name)

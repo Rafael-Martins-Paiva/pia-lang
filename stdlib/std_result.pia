@@ -1,0 +1,53 @@
+#[expose: is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err]
+
+def is_ok[T, E](value: result[T, E]) -> bool:
+    match value:
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+
+def is_err[T, E](value: result[T, E]) -> bool:
+    return not is_ok(value)
+
+def unwrap_or[T, E](value: result[T, E], default: T) -> T:
+    match value:
+        case Ok(inner):
+            return inner
+        case Err(_):
+            return default
+
+def map[T, U, E](transform: T -> U, value: result[T, E]) -> result[U, E]:
+    match value:
+        case Ok(inner):
+            return Ok(transform(inner))
+        case Err(error):
+            return Err(error)
+
+def map_err[T, E, U](transform: E -> U, value: result[T, E]) -> result[T, U]:
+    match value:
+        case Ok(inner):
+            return Ok(inner)
+        case Err(error):
+            return Err(transform(error))
+
+def flatten[T, E](value: result[result[T, E], E]) -> result[T, E]:
+    match value:
+        case Ok(inner):
+            return inner
+        case Err(error):
+            return Err(error)
+
+def ok[T, E](value: result[T, E]) -> option[T]:
+    match value:
+        case Ok(inner):
+            return Some(inner)
+        case Err(_):
+            return None
+
+def err[T, E](value: result[T, E]) -> option[E]:
+    match value:
+        case Ok(_):
+            return None
+        case Err(error):
+            return Some(error)

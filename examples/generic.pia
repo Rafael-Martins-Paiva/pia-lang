@@ -1,0 +1,23 @@
+#[expose: main]
+
+def id[T](value: T) -> T:
+    return value
+
+def choose[T](condition: bool, left: T, right: T) -> T:
+    if condition:
+        return left
+    return right
+
+def wrap[T](value: T) -> option[T]:
+    return Some(value)
+
+def main() -> unit:
+    print(id(1))
+    print(id("pia"))
+    print(choose(true, 1, 2))
+    print(choose(false, "a", "b"))
+    match wrap(4):
+        case Some(value):
+            print(value)
+        case None:
+            print(0)

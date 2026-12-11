@@ -1,0 +1,25 @@
+#[expose: main]
+
+record Config:
+    host: str
+    port: int = 443
+
+enum Status:
+    Success
+    Warning(message: str)
+    Failed(message: str)
+
+def render(status: Status) -> str:
+    match status:
+        case Success:
+            return "ok"
+        case Warning(message=text):
+            return "warning: " + text
+        case Failed(message=text):
+            return "failed: " + text
+
+def main() -> unit:
+    let mut config = Config(host="api.example.com")
+    config.port = 443
+    print(f"{config.host}:{config.port}")
+    print(render(Warning(message="check configuration")))
