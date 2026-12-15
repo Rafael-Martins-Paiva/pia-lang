@@ -1,0 +1,30 @@
+#ifndef PIA_RUNTIME_INTERNAL_H
+#define PIA_RUNTIME_INTERNAL_H
+
+#include "pia_runtime.h"
+
+/* Internal helpers shared between pia_runtime.c and pia_runtime_gc.c.
+   Not part of the installed public runtime surface. */
+size_t pia_checked_size_add(size_t left, size_t right);
+size_t pia_checked_size_mul(size_t left, size_t right);
+char *pia_copy_len(const char *data, size_t len);
+char *pia_copy(const char *data);
+PValue pia_make(PiaTag tag);
+size_t pia_len(PValue value);
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t capacity;
+} PiaBuf;
+
+void pia_buf_init(PiaBuf *buffer);
+void pia_buf_grow(PiaBuf *buffer, size_t extra);
+void pia_buf_add_len(PiaBuf *buffer, const char *data, size_t len);
+void pia_buf_add(PiaBuf *buffer, const char *data);
+void pia_buf_char(PiaBuf *buffer, char value);
+void pia_buf_int(PiaBuf *buffer, long long value);
+void pia_buf_float(PiaBuf *buffer, double value);
+PValue pia_buf_to_str(PiaBuf *buffer);
+
+#endif

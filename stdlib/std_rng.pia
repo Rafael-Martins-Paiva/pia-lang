@@ -1,0 +1,4 @@
+#[expose(random_int)]
+
+def random_int(minimum: int, maximum: int) -> int:
+    __random_int(minimum, maximum)

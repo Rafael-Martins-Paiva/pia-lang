@@ -19,34 +19,26 @@ end)
 
 let rec gen_expression emitter registry current_module expression =
   let expression =
-    Mir_convert.to_hir_mir_expression
-      (Mir_erase.erase_expression_types
-         (Mir_ssa.ssa_rename_expression
-            (Mir_mono.rewrite_function_value_expression
-               (mono_clone_for emitter registry current_module)
-               (optimize_expression_named emitter current_module
-                  (Mir_mono.rewrite_expression
-                     (mono_clone_for emitter registry current_module)
-                     (Mir_mono.lower_expression expression))))))
-  in
-  gen_expression_ast emitter registry current_module (Hir.to_ast expression)
-
-and gen_expression_ast emitter registry current_module expression =
-  let expression =
-    Hir.to_ast
-      (Mir_convert.to_hir_mir_expression
-         (Mir_erase.erase_expression_types
-            (Mir_ssa.ssa_rename_expression
-               (Mir_mono.rewrite_function_value_expression
+    Mir_erase.erase_expression_types
+      (Mir_ssa.ssa_rename_expression
+         (Mir_mono.rewrite_function_value_expression
+            (mono_clone_for emitter registry current_module)
+            (optimize_expression_named emitter current_module
+               (Mir_mono.rewrite_expression
                   (mono_clone_for emitter registry current_module)
-                  (optimize_expression_named emitter current_module
-                     (Mir_mono.rewrite_expression
-                        (mono_clone_for emitter registry current_module)
-                        (Mir_mono.lower_expression (Hir.lower expression))))))))
+                  (Mir_mono.lower_expression expression)))))
   in
-  match expression with
-  | Ast.Literal literal -> Literals.gen_literal emitter literal
-  | Ast.Variable name ->
+  gen_mir_expression emitter registry current_module expression
+
+and gen_mir_expression emitter registry current_module expression =
+  (* Direct emission from MIR nodes (typed-IR path): the common scrutinee
+     shapes are emitted here without any Hir/Ast conversion; complex
+     subtrees fall back to the established Ast emitter via conversion of
+     just that subtree. Temp naming and runtime calls mirror
+     the corresponding Ast arms exactly so generated C is unchanged. *)
+  match expression.Mir_types.node with
+  | Mir_types.Literal literal -> Literals.gen_literal emitter literal
+  | Mir_types.Variable name ->
       let result = temp emitter "var" in
       let rendered_name =
         if
@@ -62,14 +54,12 @@ and gen_expression_ast emitter registry current_module expression =
       in
       emitf emitter "PValue %s = %s;" result rendered_name;
       result
-  | Ast.Constructor name ->
-      gen_named_call emitter registry current_module name []
-  | Ast.ConstructorValue _ ->
+  | Mir_types.Constructor name ->
+      gen_mir_named_call emitter registry current_module name []
+  | Mir_types.ConstructorValue _ ->
       Check_error.fail ~code:"E_CODEGEN" ~message:"unexpanded constructor value" ()
-  | Ast.List items ->
-      let item_names =
-        List.map (gen_expression_ast emitter registry current_module) items
-      in
+  | Mir_types.List items ->
+      let item_names = List.map (gen_mir_expression emitter registry current_module) items in
       let result = temp emitter "list" in
       let count = List.length item_names in
       (if count = 0 then emitf emitter "PValue %s = pia_list(0, NULL);" result
@@ -79,10 +69,8 @@ and gen_expression_ast emitter registry current_module expression =
            (String.concat ", " item_names);
          emitf emitter "PValue %s = pia_list(%d, %s);" result count array);
       result
-  | Ast.Tuple items ->
-      let item_names =
-        List.map (gen_expression_ast emitter registry current_module) items
-      in
+  | Mir_types.Tuple items ->
+      let item_names = List.map (gen_mir_expression emitter registry current_module) items in
       let result = temp emitter "tuple" in
       let count = List.length item_names in
       (if count = 0 then emitf emitter "PValue %s = pia_tuple(0, NULL);" result
@@ -92,64 +80,60 @@ and gen_expression_ast emitter registry current_module expression =
            (String.concat ", " item_names);
          emitf emitter "PValue %s = pia_tuple(%d, %s);" result count array);
       result
-  | Ast.Call (callee, arguments) ->
-      gen_call emitter registry current_module callee arguments
-  | Ast.CallIndirect (callee, arguments) ->
-      gen_indirect_call emitter registry current_module callee arguments
-  | Ast.Closure closure ->
-      gen_closure emitter registry current_module (Hir.lower_closure closure)
-  | Ast.Field (record, field_name) ->
-      let record_name =
-        gen_expression_ast emitter registry current_module record
-      in
+  | Mir_types.Field (record, field_name) ->
+      let record_name = gen_mir_expression emitter registry current_module record in
       let result = temp emitter "field" in
       emitf emitter "PValue %s = pia_field(%s, %s);" result record_name
         (c_string field_name);
       result
-  | Ast.Binary (operator, left, right) ->
-      gen_binary emitter registry current_module operator left right
-  | Ast.Unary (operator, operand) ->
-      let operand_name =
-        gen_expression_ast emitter registry current_module operand
-      in
+  | Mir_types.Binary (operator, left, right) ->
+      gen_mir_binary emitter registry current_module operator left right
+  | Mir_types.Unary (operator, operand) ->
+      let operand_name = gen_mir_expression emitter registry current_module operand in
       let result = temp emitter "unary" in
       (match operator with
       | Ast.Not ->
-          emitf emitter "PValue %s = pia_bool(!pia_truth(%s));" result
-            operand_name
+          emitf emitter "PValue %s = pia_bool(!pia_truth(%s));" result operand_name
       | Ast.Negate ->
           emitf emitter "PValue %s = pia_neg(%s);" result operand_name);
       result
-  | Ast.Conditional (condition, then_value, else_value) ->
+  | Mir_types.Raise operand ->
+      let operand_name = gen_mir_expression emitter registry current_module operand in
+      let result = temp emitter "raise" in
+      emitf emitter "PValue %s = pia_raise(%s);" result operand_name;
+      result
+  | Mir_types.Index (collection, index) ->
+      let collection_name = gen_mir_expression emitter registry current_module collection in
+      let index_name = gen_mir_expression emitter registry current_module index in
+      let result = temp emitter "index" in
+      emitf emitter "PValue %s = pia_index(%s, %s);" result collection_name index_name;
+      result
+  | Mir_types.Call (callee, arguments) ->
+      gen_mir_call emitter registry current_module callee arguments
+  | Mir_types.CallIndirect (callee, arguments) ->
+      gen_mir_indirect_call emitter registry current_module callee arguments
+  | Mir_types.Conditional (condition, then_value, else_value) ->
       let condition_name =
-        gen_expression_ast emitter registry current_module condition
+        gen_mir_expression emitter registry current_module condition
       in
       let result = temp emitter "conditional" in
       emitf emitter "PValue %s;" result;
       emitf emitter "if (pia_truth(%s)) {" condition_name;
-      let then_name =
-        gen_expression_ast emitter registry current_module then_value
-      in
+      let then_name = gen_mir_expression emitter registry current_module then_value in
       emitf emitter "%s = %s;" result then_name;
       emit emitter "}";
       emit emitter "else {";
-      let else_name =
-        gen_expression_ast emitter registry current_module else_value
-      in
+      let else_name = gen_mir_expression emitter registry current_module else_value in
       emitf emitter "%s = %s;" result else_name;
       emit emitter "}";
       result
-  | Ast.Match (scrutinee, cases) ->
-      gen_match emitter registry current_module (Hir.lower scrutinee)
-        (List.map Hir.lower_case cases)
-  | Ast.Raise exception_ ->
-      let exception_name =
-        gen_expression_ast emitter registry current_module exception_
-      in
-      let result = temp emitter "raise" in
-      emitf emitter "PValue %s = pia_raise(%s);" result exception_name;
-      result
-  | Ast.Try (body, cases) ->
+  | Mir_types.Closure closure ->
+      gen_closure emitter registry current_module
+        (Mir_convert.to_hir_mir_closure_decl closure)
+  | Mir_types.Match (match_scrutinee, match_cases) ->
+      gen_match_ast emitter registry current_module match_scrutinee
+        (prepare_mir_cases emitter registry current_module match_cases)
+  | Mir_types.Try (try_body, try_cases) ->
       let result = temp emitter "try" in
       let frame = temp emitter "exn_frame" in
       let caught = temp emitter "caught" in
@@ -162,7 +146,7 @@ and gen_expression_ast emitter registry current_module expression =
       emitf emitter "pia_exn_top = &%s;" frame;
       emitf emitter "if (setjmp(%s.env) == 0) {" frame;
       emitter.exn_frames <- frame :: emitter.exn_frames;
-      emit_block_value emitter registry current_module body result;
+      emit_mir_block_value emitter registry current_module try_body result;
       (match emitter.exn_frames with
       | _ :: rest -> emitter.exn_frames <- rest
       | [] -> ());
@@ -173,27 +157,26 @@ and gen_expression_ast emitter registry current_module expression =
       emitf emitter "pia_exn_top = %s.prev;" frame;
       emitf emitter "int %s = 0;" catch_done;
       emitter.exn_frames <- frame :: emitter.exn_frames;
-      gen_match_cases emitter registry current_module caught result catch_done
-        cases;
+      gen_mir_match_cases emitter registry current_module caught result
+        catch_done
+        (prepare_mir_cases emitter registry current_module try_cases);
       (match emitter.exn_frames with
       | _ :: rest -> emitter.exn_frames <- rest
       | [] -> ());
       emitf emitter "if (!%s) pia_raise(%s);" catch_done caught;
       emit emitter "}";
       result
-  | Ast.TryFinally (body, cases, finalizer) ->
-      gen_try_finally emitter registry current_module body cases finalizer
-  | Ast.FString parts ->
+  | Mir_types.FString parts ->
       let result = temp emitter "fstring" in
       emitf emitter "PValue %s = pia_str(\"\");" result;
       List.iter
         (fun part ->
           let piece =
             match part with
-            | Ast.FLiteral text -> Literals.literal_string emitter text
-            | Ast.FExpression expression ->
+            | Mir_types.FLiteral text -> Literals.literal_string emitter text
+            | Mir_types.FExpression mir_expression ->
                 let value =
-                  gen_expression_ast emitter registry current_module expression
+                  gen_mir_expression emitter registry current_module mir_expression
                 in
                 let rendered = temp emitter "rendered" in
                 emitf emitter "PValue %s = pia_to_str(%s);" rendered value;
@@ -204,80 +187,191 @@ and gen_expression_ast emitter registry current_module expression =
           emitf emitter "%s = %s;" result appended)
         parts;
       result
-  | Ast.Index (collection, index) ->
-      let collection_name =
-        gen_expression_ast emitter registry current_module collection
-      in
-      let index_name =
-        gen_expression_ast emitter registry current_module index
-      in
-      let result = temp emitter "index" in
-      emitf emitter "PValue %s = pia_index(%s, %s);" result collection_name
-        index_name;
-      result
+  | Mir_types.TryFinally (try_body, try_cases, try_finalizer) ->
+      gen_try_finally_mir emitter registry current_module try_body try_cases
+        try_finalizer
 
-and gen_binary emitter registry current_module operator left right =
+and gen_mir_binary emitter registry current_module operator left right =
   match operator with
   | Ast.And ->
       let result = temp emitter "and" in
-      let left_name = gen_expression_ast emitter registry current_module left in
+      let left_name = gen_mir_expression emitter registry current_module left in
       emitf emitter "PValue %s = pia_bool(0);" result;
       emitf emitter "if (pia_truth(%s)) {" left_name;
-      let right_name =
-        gen_expression_ast emitter registry current_module right
-      in
+      let right_name = gen_mir_expression emitter registry current_module right in
       emitf emitter "%s = pia_bool(pia_truth(%s));" result right_name;
       emit emitter "}";
       result
   | Ast.Or ->
       let result = temp emitter "or" in
-      let left_name = gen_expression_ast emitter registry current_module left in
+      let left_name = gen_mir_expression emitter registry current_module left in
       emitf emitter "PValue %s = pia_bool(1);" result;
       emitf emitter "if (!pia_truth(%s)) {" left_name;
-      let right_name =
-        gen_expression_ast emitter registry current_module right
-      in
+      let right_name = gen_mir_expression emitter registry current_module right in
       emitf emitter "%s = pia_bool(pia_truth(%s));" result right_name;
       emit emitter "}";
       result
   | _ ->
-      let left_name = gen_expression_ast emitter registry current_module left in
-      let right_name =
-        gen_expression_ast emitter registry current_module right
-      in
+      let left_name = gen_mir_expression emitter registry current_module left in
+      let right_name = gen_mir_expression emitter registry current_module right in
       let result = temp emitter "binary" in
       let runtime =
         match operator with
         | Ast.Add -> Printf.sprintf "pia_add(%s, %s)" left_name right_name
-        | Ast.Subtract ->
-            Printf.sprintf "pia_arith(%s, %s, 2)" left_name right_name
-        | Ast.Multiply ->
-            Printf.sprintf "pia_arith(%s, %s, 3)" left_name right_name
-        | Ast.Divide ->
-            Printf.sprintf "pia_arith(%s, %s, 5)" left_name right_name
-        | Ast.Modulo ->
-            Printf.sprintf "pia_arith(%s, %s, 4)" left_name right_name
-        | Ast.Equal ->
-            Printf.sprintf "pia_bool(pia_equal(%s, %s))" left_name right_name
+        | Ast.Subtract -> Printf.sprintf "pia_arith(%s, %s, 2)" left_name right_name
+        | Ast.Multiply -> Printf.sprintf "pia_arith(%s, %s, 3)" left_name right_name
+        | Ast.Divide -> Printf.sprintf "pia_arith(%s, %s, 5)" left_name right_name
+        | Ast.Modulo -> Printf.sprintf "pia_arith(%s, %s, 4)" left_name right_name
+        | Ast.Equal -> Printf.sprintf "pia_bool(pia_equal(%s, %s))" left_name right_name
         | Ast.NotEqual ->
             Printf.sprintf "pia_bool(!pia_equal(%s, %s))" left_name right_name
         | Ast.Less ->
-            Printf.sprintf "pia_bool(pia_compare(%s, %s) < 0)" left_name
-              right_name
+            Printf.sprintf "pia_bool(pia_compare(%s, %s) < 0)" left_name right_name
         | Ast.LessEqual ->
-            Printf.sprintf "pia_bool(pia_compare(%s, %s) <= 0)" left_name
-              right_name
+            Printf.sprintf "pia_bool(pia_compare(%s, %s) <= 0)" left_name right_name
         | Ast.Greater ->
-            Printf.sprintf "pia_bool(pia_compare(%s, %s) > 0)" left_name
-              right_name
+            Printf.sprintf "pia_bool(pia_compare(%s, %s) > 0)" left_name right_name
         | Ast.GreaterEqual ->
-            Printf.sprintf "pia_bool(pia_compare(%s, %s) >= 0)" left_name
-              right_name
+            Printf.sprintf "pia_bool(pia_compare(%s, %s) >= 0)" left_name right_name
         | Ast.In -> Printf.sprintf "pia_in(%s, %s)" left_name right_name
         | Ast.And | Ast.Or -> assert false
       in
       emitf emitter "PValue %s = %s;" result runtime;
       result
+
+
+and gen_mir_named_call emitter registry current_module name
+    (arguments : Mir_types.mir_argument list) =
+  let render_plain_argument (argument : Mir_types.mir_argument) =
+    gen_mir_expression emitter registry current_module argument.value
+  in
+  let render_dictionary_argument (argument : Mir_types.mir_argument) =
+    match argument.value.node with
+    | Mir_types.Variable dict_name -> local_value dict_name
+    | Mir_types.Literal (Ast.StringLiteral key) ->
+        render_dictionary_from_key emitter registry key
+    | _ -> render_plain_argument argument
+  in
+  let rec take count items =
+    if count = 0 then []
+    else
+      match items with
+      | [] -> []
+      | item :: rest -> item :: take (count - 1) rest
+  in
+  let rec drop count items =
+    if count = 0 then items
+    else match items with [] -> [] | _ :: rest -> drop (count - 1) rest
+  in
+  let rendered_arguments =
+    let checked_kind_dispatch =
+      String.starts_with ~prefix:"__trait_dispatch_Ordered_" name
+      || String.starts_with ~prefix:"__trait_dispatch_Eq_" name
+      || String.starts_with ~prefix:"__trait_dispatch_Num_" name
+      || String.starts_with ~prefix:"__trait_dispatch_Show_" name
+      || String.starts_with ~prefix:"__trait_dispatch_Clone_" name
+    in
+    if checked_kind_dispatch then
+      let explicit_count = List.length arguments - 1 in
+      let explicit = take explicit_count arguments in
+      let dictionary = drop explicit_count arguments in
+      List.map render_plain_argument explicit
+      @ List.map render_dictionary_argument dictionary
+    else
+      let func =
+        match find_in registry.Check_registry.functions name with
+        | Some func -> Some func
+        | None ->
+            find_in registry.Check_registry.functions
+              (constructor_key current_module name)
+      in
+      match func with
+      | Some func ->
+          let explicit_count = List.length func.func_params in
+          let dictionary_count =
+            List.length (Check_traits.trait_dictionary_requirements registry func)
+          in
+          let supplied_count = List.length arguments in
+          if
+            dictionary_count > 0
+            && supplied_count = explicit_count + dictionary_count
+          then
+            let explicit = take explicit_count arguments in
+            let dictionary = drop explicit_count arguments in
+            List.map render_plain_argument explicit
+            @ List.map render_dictionary_argument dictionary
+          else List.map render_plain_argument arguments
+      | None -> List.map render_plain_argument arguments
+  in
+  emit_named_call_result emitter registry current_module name rendered_arguments
+
+and gen_mir_call emitter registry current_module callee
+    (arguments : Mir_types.mir_argument list) =
+  match callee.node with
+  | Mir_types.Constructor name ->
+      let key = constructor_key current_module name in
+      let argument_names =
+        List.map
+          (fun (argument : Mir_types.mir_argument) ->
+            gen_mir_expression emitter registry current_module argument.value)
+          arguments
+      in
+      let result = temp emitter "call" in
+      if key = "Some" then (
+        let array = temp emitter "args" in
+        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
+        emitf emitter "PValue %s = pia_enum_new(\"Some\", 1, %s);" result array)
+      else if key = "None" then
+        emitf emitter "PValue %s = pia_enum_new(\"None\", 0, NULL);" result
+      else if key = "Ok" then (
+        let array = temp emitter "args" in
+        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
+        emitf emitter "PValue %s = pia_enum_new(\"Ok\", 1, %s);" result array)
+      else if key = "Err" then (
+        let array = temp emitter "args" in
+        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
+        emitf emitter "PValue %s = pia_enum_new(\"Err\", 1, %s);" result array)
+      else
+        emitf emitter "PValue %s = %s(%s);" result (constructor_name key)
+          (String.concat ", " argument_names);
+      result
+  | Mir_types.Variable name ->
+      gen_mir_named_call emitter registry current_module name arguments
+  | _ -> gen_mir_indirect_call emitter registry current_module callee arguments
+
+and gen_mir_indirect_call emitter registry current_module callee
+    (arguments : Mir_types.mir_argument list) =
+  let callee_name = gen_mir_expression emitter registry current_module callee in
+  let render_plain_argument (argument : Mir_types.mir_argument) =
+    gen_mir_expression emitter registry current_module argument.value
+  in
+  let render_dictionary_value (value : Mir_types.mir_expression) =
+    match value.node with
+    | Mir_types.Variable dict_name -> local_value dict_name
+    | Mir_types.Literal (Ast.StringLiteral key) ->
+        let result = temp emitter "dictionary" in
+        emitf emitter "PValue %s = pia_dictionary_from_dispatch_name(%s);"
+          result (c_string key);
+        result
+    | _ -> gen_mir_expression emitter registry current_module value
+  in
+  let render_argument (argument : Mir_types.mir_argument) =
+    if argument.name = Some "__pia_dictionary" then
+      render_dictionary_value argument.value
+    else render_plain_argument argument
+  in
+  let argument_names = List.map render_argument arguments in
+  let result = temp emitter "indirect_call" in
+  let count = List.length argument_names in
+  (if count = 0 then
+     emitf emitter "PValue %s = pia_indirect_call(%s, NULL);" result callee_name
+   else
+     let array = temp emitter "args" in
+     emitf emitter "PValue %s[%d] = { %s };" array count
+       (String.concat ", " argument_names);
+     emitf emitter "PValue %s = pia_indirect_call(%s, %s);" result callee_name
+       array);
+  result
 
 and gen_closure emitter registry current_module closure =
   let converted =
@@ -302,19 +396,18 @@ and emit_converted_closure emitter registry current_module converted =
   emitter.finalizers <- [];
   let result = temp emitter "closure_result" in
   emitf emitter "PValue %s = pia_unit();" result;
-  emit_block_value emitter registry current_module
-    (List.map
-       (fun statement ->
-         Hir.to_ast_statement (Mir_convert.to_hir_mir_statement statement))
+  emit_mir_block_value emitter registry current_module
+    (finish_mir_block emitter registry current_module
        converted.Mir_types.body)
     result;
   let rendered_body = Buffer.contents generated_body in
   emitter.output <- saved_output;
   emitter.exn_frames <- saved_exn_frames;
   emitter.finalizers <- saved_finalizers;
-  emitf_aux emitter "PValue %s(PValue *pia_args, void *pia_env) {" closure_name;
+  emitf_aux emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {" closure_name;
   if captures = [] then emit_aux emitter "    (void)pia_env;"
   else emit_aux emitter "    PValue **pia_captures = (PValue **)pia_env;";
+  if param_names = [] then emit_aux emitter "    (void)pia_args;";
   List.iteri
     (fun index name ->
       let cell = local_name name in
@@ -351,83 +444,7 @@ and emit_converted_closure emitter registry current_module converted =
        closure_name capture_array count);
   result_name
 
-and gen_indirect_call emitter registry current_module callee
-    (arguments : Ast.argument list) =
-  let callee_name = gen_expression_ast emitter registry current_module callee in
-  let render_plain_argument (argument : Ast.argument) =
-    gen_expression_ast emitter registry current_module argument.value
-  in
-  let render_dictionary_value value =
-    match value with
-    | Ast.Variable name -> local_value name
-    | Ast.Literal (Ast.StringLiteral key) ->
-        let result = temp emitter "dictionary" in
-        emitf emitter "PValue %s = pia_dictionary_from_dispatch_name(%s);"
-          result (c_string key);
-        result
-    | _ -> gen_expression_ast emitter registry current_module value
-  in
-  let render_argument (argument : Ast.argument) =
-    if argument.name = Some "__pia_dictionary" then
-      render_dictionary_value argument.value
-    else render_plain_argument argument
-  in
-  let argument_names = List.map render_argument arguments in
-  let result = temp emitter "indirect_call" in
-  let count = List.length argument_names in
-  (if count = 0 then
-     emitf emitter "PValue %s = pia_indirect_call(%s, NULL);" result callee_name
-   else
-     let array = temp emitter "args" in
-     emitf emitter "PValue %s[%d] = { %s };" array count
-       (String.concat ", " argument_names);
-     emitf emitter "PValue %s = pia_indirect_call(%s, %s);" result callee_name
-       array);
-  result
-
-and gen_call emitter registry current_module callee
-    (arguments : Ast.argument list) =
-  match callee with
-  | Ast.Constructor name ->
-      let key = constructor_key current_module name in
-      let argument_names =
-        List.map
-          (fun (argument : Ast.argument) ->
-            gen_expression_ast emitter registry current_module argument.value)
-          arguments
-      in
-      let result = temp emitter "call" in
-      if key = "Some" then (
-        let array = temp emitter "args" in
-        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
-        emitf emitter "PValue %s = pia_enum_new(\"Some\", 1, %s);" result array)
-      else if key = "None" then
-        emitf emitter "PValue %s = pia_enum_new(\"None\", 0, NULL);" result
-      else if key = "Ok" then (
-        let array = temp emitter "args" in
-        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
-        emitf emitter "PValue %s = pia_enum_new(\"Ok\", 1, %s);" result array)
-      else if key = "Err" then (
-        let array = temp emitter "args" in
-        emitf emitter "PValue %s[1] = { %s };" array (List.hd argument_names);
-        emitf emitter "PValue %s = pia_enum_new(\"Err\", 1, %s);" result array)
-      else
-        emitf emitter "PValue %s = %s(%s);" result (constructor_name key)
-          (String.concat ", " argument_names);
-      result
-  | Ast.Variable name ->
-      gen_named_call emitter registry current_module name arguments
-  | callee -> gen_indirect_call emitter registry current_module callee arguments
-
-and gen_named_call emitter registry current_module name
-    (arguments : Ast.argument list) =
-  let render_plain_argument (argument : Ast.argument) =
-    gen_expression_ast emitter registry current_module argument.value
-  in
-  let render_dictionary_argument (argument : Ast.argument) =
-    match argument.value with
-    | Ast.Variable name -> local_value name
-    | Ast.Literal (Ast.StringLiteral key) ->
+and render_dictionary_from_key emitter registry key =
         let result = temp emitter "dictionary" in
         emitf emitter "PValue %s = pia_dictionary_from_dispatch_name(%s);"
           result (c_string key);
@@ -505,68 +522,41 @@ and gen_named_call emitter registry current_module name
                 emitf emitter "pia_dictionary_add_nested(%s, %s);" result nested)
               impl.Check_registry.impl_associated_types);
         result
-    | _ -> render_plain_argument argument
-  in
-  let rec take count items =
-    if count = 0 then []
-    else
-      match items with
-      | [] -> []
-      | item :: rest -> item :: take (count - 1) rest
-  in
-  let rec drop count items =
-    if count = 0 then items
-    else match items with [] -> [] | _ :: rest -> drop (count - 1) rest
-  in
-  let rendered_arguments =
-    let checked_kind_dispatch =
-      String.starts_with ~prefix:"__trait_dispatch_Ordered_" name
-      || String.starts_with ~prefix:"__trait_dispatch_Eq_" name
-      || String.starts_with ~prefix:"__trait_dispatch_Num_" name
-      || String.starts_with ~prefix:"__trait_dispatch_Show_" name
-      || String.starts_with ~prefix:"__trait_dispatch_Clone_" name
-    in
-    if checked_kind_dispatch then
-      let explicit_count = List.length arguments - 1 in
-      let explicit = take explicit_count arguments in
-      let dictionary = drop explicit_count arguments in
-      List.map render_plain_argument explicit
-      @ List.map render_dictionary_argument dictionary
-    else
-      let func =
-        match find_in registry.Check_registry.functions name with
-        | Some func -> Some func
-        | None ->
-            find_in registry.Check_registry.functions
-              (constructor_key current_module name)
-      in
-      match func with
-      | Some func ->
-          let explicit_count = List.length func.Check_registry.func_params in
-          let dictionary_count =
-            List.length (Check_traits.trait_dictionary_requirements registry func)
-          in
-          let supplied_count = List.length arguments in
-          if
-            dictionary_count > 0
-            && supplied_count = explicit_count + dictionary_count
-          then
-            let explicit = take explicit_count arguments in
-            let dictionary = drop explicit_count arguments in
-            List.map render_plain_argument explicit
-            @ List.map render_dictionary_argument dictionary
-          else List.map render_plain_argument arguments
-      | None -> List.map render_plain_argument arguments
-  in
-  let argument_names = rendered_arguments in
+
+
+and emit_named_call_result emitter registry current_module name argument_names =
   let result = temp emitter "call" in
   match name with
-  | "print" ->
+  | "__print" ->
       emitf emitter "PValue %s = pia_print(%s);" result
         (String.concat ", " argument_names);
       result
-  | "secure_log" ->
+  | "__secure_log" ->
       emitf emitter "PValue %s = pia_secure_log(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__read_file" ->
+      emitf emitter "PValue %s = pia_read_file(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__write_file" ->
+      emitf emitter "PValue %s = pia_write_file(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__get_env" ->
+      emitf emitter "PValue %s = pia_get_env(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__now" ->
+      emitf emitter "PValue %s = pia_now(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__random_int" ->
+      emitf emitter "PValue %s = pia_random_int(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__read_line" ->
+      emitf emitter "PValue %s = pia_read_line(%s);" result
         (String.concat ", " argument_names);
       result
   | "len" ->
@@ -647,116 +637,135 @@ and gen_named_call emitter registry current_module name
           ~message:("unknown call target `" ^ name ^ "`")
           ()
 
+
+and prepare_mir_cases emitter registry current_module
+    (cases : Mir_types.mir_case list) =
+  List.map
+    (fun case ->
+      let case = optimize_case_named emitter current_module case in
+      let guard =
+        Option.map
+          (fun guard ->
+            Mir_erase.erase_expression_types
+              (Mir_ssa.ssa_rename_expression
+                 (Mir_mono.rewrite_function_value_expression
+                    (mono_clone_for emitter registry current_module)
+                    (optimize_expression_named emitter current_module
+                       (Mir_mono.rewrite_expression
+                          (mono_clone_for emitter registry current_module)
+                          guard)))))
+          case.guard
+      in
+      let body =
+        Mir_erase.erase_block_types
+          (Mir_dce.eliminate_dead_code
+             (Mir_ssa.ssa_rename_block
+                (Mir_mono.rewrite_aliased_function_values
+                   (mono_clone_for emitter registry current_module)
+                   (Mir_mono.rewrite_calls
+                      (mono_clone_for emitter registry current_module)
+                      (optimize_block_named emitter current_module
+                         (Mir_mono.rewrite_function_values
+                            (mono_clone_for emitter registry current_module)
+                            case.body))))))
+      in
+      { Cgen_match.pattern = case.pattern; guard; body; span = case.span })
+    cases
+
+and gen_mir_match_cases emitter registry current_module scrut result done_name
+    cases =
+  let module Match_cases_mir = Cgen_match.MakeMirGuard (struct
+    let emit = emit emitter
+    let emitf fmt = Cgen_emitter.emitf emitter fmt
+
+    let emit_pattern scrut pattern success =
+      Patterns.emit_pattern emitter registry scrut pattern success
+
+    let emit_block_value statements result =
+      emit_mir_block_value emitter registry current_module statements result
+
+    let gen_expression_mir expression =
+      gen_mir_expression emitter registry current_module expression
+  end) in
+  Match_cases_mir.gen_match_cases scrut result done_name cases
+
 and gen_match emitter registry current_module scrutinee cases =
   let scrutinee =
-    Mir_convert.to_hir_mir_expression
-      (Mir_erase.erase_expression_types
+      Mir_erase.erase_expression_types
          (Mir_ssa.ssa_rename_expression
             (Mir_mono.rewrite_function_value_expression
                (mono_clone_for emitter registry current_module)
                (optimize_expression_named emitter current_module
                   (Mir_mono.rewrite_expression
                      (mono_clone_for emitter registry current_module)
-                     (Mir_mono.lower_expression scrutinee))))))
+                     (Mir_mono.lower_expression scrutinee)))))
   in
   let cases =
-    List.map Mir_convert.to_hir_mir_case
-      (List.map Mir_erase.erase_case_types
-         (List.map
-            (fun case ->
-              let case = optimize_case_named emitter current_module case in
-              let guard =
-                Option.map
-                  (fun guard ->
-                    Mir_mono.rewrite_function_value_expression
-                      (mono_clone_for emitter registry current_module)
-                      (Mir_mono.rewrite_expression
-                         (mono_clone_for emitter registry current_module)
-                         guard))
-                  case.guard
-              in
-              {
-                case with
-                guard;
-                body =
-                  Mir_mono.rewrite_function_values
-                    (mono_clone_for emitter registry current_module)
-                    case.body;
-              })
-            (Mir_mono.lower_cases cases)))
+    prepare_mir_cases emitter registry current_module
+      (Mir_mono.lower_cases cases)
   in
-  gen_match_ast emitter registry current_module (Hir.to_ast scrutinee)
-    (List.map Hir.to_ast_case cases)
+  gen_match_ast emitter registry current_module scrutinee cases
 
 and gen_match_ast emitter registry current_module scrutinee cases =
   let module Match_gen = Cgen_match.MakeGenMatch (struct
     let gen_expression expression =
-      gen_expression emitter registry current_module (Hir.lower expression)
+      gen_mir_expression emitter registry current_module expression
 
     let temp prefix = temp emitter prefix
     let emitf fmt = emitf emitter fmt
 
     let gen_match_cases scrut result done_name cases =
-      gen_match_cases emitter registry current_module scrut result done_name
+      gen_mir_match_cases emitter registry current_module scrut result done_name
         cases
   end) in
   Match_gen.gen_match scrutinee cases
 
-and gen_match_cases emitter registry current_module scrut result done_name cases
-    =
-  let module Match_cases = Cgen_match.Make (struct
-    let emit = emit emitter
-    let emitf fmt = emitf emitter fmt
-
-    let emit_pattern scrut pattern success =
-      Patterns.emit_pattern emitter registry scrut pattern success
-
-    let emit_block_value statements result =
-      emit_block_value emitter registry current_module statements result
-
-    let gen_expression expression =
-      gen_expression emitter registry current_module (Hir.lower expression)
-  end) in
-  Match_cases.gen_match_cases scrut result done_name cases
-
-and gen_try_finally emitter registry current_module body cases finalizer =
-  let module Exceptions = Cgen_exceptions.Make (struct
-    let emit = emit emitter
-    let emitf fmt = emitf emitter fmt
-    let temp prefix = temp emitter prefix
-
-    let gen_expression expression =
-      gen_expression emitter registry current_module (Hir.lower expression)
-
-    let gen_match_cases scrut result done_name cases =
-      gen_match_cases emitter registry current_module scrut result done_name
-        cases
-
-    let emit_block_value statements result =
-      emit_block_value emitter registry current_module statements result
-
-    let emit_finalizer_block scope rest =
-      emit_finalizer_block emitter registry current_module scope rest
-
-    let emit_return_restore () = emit_return_restore emitter
-
-    let unwind_return scopes =
-      unwind_return emitter registry current_module scopes
-
-    let emit_return_cleanup () =
-      emit_return_cleanup emitter registry current_module
-
-    let exn_frames () = emitter.exn_frames
-    let set_exn_frames frames = emitter.exn_frames <- frames
-    let finalizers () = emitter.finalizers
-    let set_finalizers scopes = emitter.finalizers <- scopes
-  end) in
-  Exceptions.gen_try_finally body cases finalizer
+and gen_try_finally_mir emitter registry current_module body cases finalizer =
+  let result = temp emitter "try_finally" in
+  let frame = temp emitter "exn_frame" in
+  let caught = temp emitter "caught" in
+  let saved_exn_frames = emitter.exn_frames in
+  let saved_finalizers = emitter.finalizers in
+  let scope = { frame; statements = finalizer } in
+  emitf emitter "PValue %s = pia_unit();" result;
+  emitf emitter "PiaExnFrame %s;" frame;
+  emitf emitter "PValue %s = pia_unit();" caught;
+  emitf emitter "%s.value = pia_unit();" frame;
+  emitf emitter "%s.prev = pia_exn_top;" frame;
+  emitf emitter "pia_exn_top = &%s;" frame;
+  emitf emitter "if (setjmp(%s.env) == 0) {" frame;
+  emitter.exn_frames <- frame :: emitter.exn_frames;
+  emitter.finalizers <- scope :: emitter.finalizers;
+  let inner =
+    gen_mir_expression emitter registry current_module
+      { type_ = None; node = Mir_types.Try (body, cases) }
+  in
+  emitf emitter "%s = %s;" result inner;
+  emitter.exn_frames <-
+    (match emitter.exn_frames with _ :: rest -> rest | [] -> []);
+  emitter.finalizers <-
+    (match emitter.finalizers with _ :: rest -> rest | [] -> []);
+  emit_finalizer_block emitter registry current_module scope saved_finalizers;
+  emit emitter "}";
+  emit emitter "else {";
+  emitf emitter "%s = %s.value;" caught frame;
+  emitf emitter "pia_exn_top = %s.prev;" frame;
+  emitter.exn_frames <- frame :: emitter.exn_frames;
+  emitter.finalizers <- scope :: emitter.finalizers;
+  emit_finalizer_block emitter registry current_module scope saved_finalizers;
+  emitf emitter "pia_raise(%s);" caught;
+  (match emitter.exn_frames with _ :: rest -> emitter.exn_frames <- rest | [] -> ());
+  emitter.finalizers <-
+    (match emitter.finalizers with _ :: rest -> rest | [] -> []);
+  emit emitter "}";
+  emitter.exn_frames <- saved_exn_frames;
+  emitter.finalizers <- saved_finalizers;
+  result
 
 and emit_finalizer_block emitter registry current_module scope rest =
   let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
     let emitf fmt = emitf emitter fmt
-    let emit_block = emit_block_ast emitter registry current_module
+    let emit_block = emit_mir_block_ast emitter registry current_module
     let exn_frames () = emitter.exn_frames
     let finalizers () = emitter.finalizers
     let set_finalizers scopes = emitter.finalizers <- scopes
@@ -776,7 +785,7 @@ and emit_return_restore emitter =
 and unwind_return emitter registry current_module scopes =
   let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
     let emitf fmt = emitf emitter fmt
-    let emit_block = emit_block_ast emitter registry current_module
+    let emit_block = emit_mir_block_ast emitter registry current_module
     let exn_frames () = emitter.exn_frames
     let finalizers () = emitter.finalizers
     let set_finalizers finalizers = emitter.finalizers <- finalizers
@@ -786,89 +795,94 @@ and unwind_return emitter registry current_module scopes =
 and emit_return_cleanup emitter registry current_module =
   let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
     let emitf fmt = emitf emitter fmt
-    let emit_block = emit_block_ast emitter registry current_module
+    let emit_block = emit_mir_block_ast emitter registry current_module
     let exn_frames () = emitter.exn_frames
     let finalizers () = emitter.finalizers
     let set_finalizers finalizers = emitter.finalizers <- finalizers
   end) in
   Finalizers.emit_return_cleanup ()
 
-and emit_block_ast emitter registry current_module statements =
+and finish_mir_block emitter registry current_module statements =
+  Mir_erase.erase_block_types
+    (Mir_dce.eliminate_dead_code
+       (Mir_ssa.ssa_rename_block
+          (Mir_mono.rewrite_aliased_function_values
+             (mono_clone_for emitter registry current_module)
+             (Mir_mono.rewrite_function_values
+                (mono_clone_for emitter registry current_module)
+                (Mir_mono.rewrite_calls
+                   (mono_clone_for emitter registry current_module)
+                   (optimize_block_named emitter current_module
+                      statements))))))
+
+and emit_block_value_hir emitter registry current_module statements result =
+  (* Function-body path: statements arrive already lowered to typed Hir by
+     the checker, so preparation skips Hir.lower (and its identity-table
+     lookup) entirely. *)
+  emit_mir_block_value emitter registry current_module
+    (finish_mir_block emitter registry current_module
+       (Mir_mono.lower_block statements))
+    result
+
+and emit_mir_block_ast emitter registry current_module statements =
   emit emitter "{";
-  List.iter (emit_statement_ast emitter registry current_module) statements;
+  List.iter (emit_mir_statement emitter registry current_module) statements;
   emit emitter "}"
 
-and emit_block_value emitter registry current_module statements result =
-  let statements =
-    List.map Hir.to_ast_statement
-      (List.map Mir_convert.to_hir_mir_statement
-         (Mir_erase.erase_block_types
-            (Mir_dce.eliminate_dead_code
-               (Mir_ssa.ssa_rename_block
-                  (Mir_mono.rewrite_aliased_function_values
-                     (mono_clone_for emitter registry current_module)
-                     (Mir_mono.rewrite_function_values
-                        (mono_clone_for emitter registry current_module)
-                        (Mir_mono.rewrite_calls
-                           (mono_clone_for emitter registry current_module)
-                           (optimize_block_named emitter current_module
-                              (Mir_mono.lower_block
-                                 (List.map Hir.lower_statement
-                                    statements))))))))))
-  in
+and emit_mir_block_value emitter registry current_module statements result =
   emit emitter "{";
   let rec scan remaining =
     match remaining with
     | [] -> emitf emitter "%s = pia_unit();" result
-    | [ Ast.Expr expression ] ->
-        let value =
-          gen_expression_ast emitter registry current_module expression
-        in
+    | [ Mir_types.Expr expression ] ->
+        let value = gen_mir_expression emitter registry current_module expression in
         emitf emitter "%s = %s;" result value
     | [ statement ] ->
-        emit_statement_ast emitter registry current_module statement;
+        emit_mir_statement emitter registry current_module statement;
         emitf emitter "%s = pia_unit();" result
     | statement :: rest ->
-        emit_statement_ast emitter registry current_module statement;
+        emit_mir_statement emitter registry current_module statement;
         scan rest
   in
   scan statements;
   emit emitter "}"
 
-and emit_statement_ast emitter registry current_module statement =
+and emit_mir_statement emitter registry current_module statement =
+  (* MIR statement emission; Phi (SSA join) reads the phi target cell. *)
   match statement with
-  | Ast.Expr expression ->
-      ignore (gen_expression_ast emitter registry current_module expression)
-  | Ast.Let let_decl ->
-      let cell = local_name let_decl.let_name in
+  | Mir_types.Phi phi ->
+      let value =
+        gen_mir_expression emitter registry current_module
+          { type_ = None; node = Mir_types.Variable phi.phi_target }
+      in
+      emitf emitter "(void)%s;" value
+  | Mir_types.Expr expression ->
+      let value = gen_mir_expression emitter registry current_module expression in
+      emitf emitter "(void)%s;" value
+  | Mir_types.Let let_decl ->
+      let cell = local_name let_decl.Mir_types.let_name in
       if let_decl.let_recursive then (
         emitf emitter "PValue *%s = pia_alloc();" cell;
         emitf emitter "*%s = pia_unit();" cell;
         let value =
-          gen_expression_ast emitter registry current_module let_decl.let_value
+          gen_mir_expression emitter registry current_module let_decl.let_value
         in
         emitf emitter "*%s = %s;" cell value)
       else
         let value =
-          gen_expression_ast emitter registry current_module let_decl.let_value
+          gen_mir_expression emitter registry current_module let_decl.let_value
         in
         emitf emitter "PValue *%s = pia_alloc();" cell;
         emitf emitter "*%s = %s;" cell value
-  | Ast.Assign (name, value, _) ->
-      let value_name =
-        gen_expression_ast emitter registry current_module value
-      in
+  | Mir_types.Assign (name, value, _) ->
+      let value_name = gen_mir_expression emitter registry current_module value in
       emitf emitter "*%s = %s;" (local_name name) value_name
-  | Ast.FieldAssign (name, field, value, _) ->
-      let value_name =
-        gen_expression_ast emitter registry current_module value
-      in
+  | Mir_types.FieldAssign (name, field, value, _) ->
+      let value_name = gen_mir_expression emitter registry current_module value in
       emitf emitter "pia_field_set(*%s, %s, %s);" (local_name name)
         (c_string field) value_name
-  | Ast.NestedFieldAssign (name, field_path, value, _) -> (
-      let value_name =
-        gen_expression_ast emitter registry current_module value
-      in
+  | Mir_types.NestedFieldAssign (name, field_path, value, _) -> (
+      let value_name = gen_mir_expression emitter registry current_module value in
       match List.rev field_path with
       | final_field :: reversed_parents ->
           let rec render_record rendered remaining =
@@ -879,70 +893,54 @@ and emit_statement_ast emitter registry current_module statement =
                   (Printf.sprintf "pia_field(%s, %s)" rendered (c_string field))
                   rest
           in
-          let record =
-            render_record (local_value name) (List.rev reversed_parents)
-          in
+          let record = render_record (local_value name) (List.rev reversed_parents) in
           emitf emitter "pia_field_set(%s, %s, %s);" record
             (c_string final_field) value_name
       | [] -> Check_error.fail ~code:"E_CODEGEN" ~message:"empty nested field path" ()
       )
-  | Ast.IndexAssign (name, index, value, _) ->
-      let index_name =
-        gen_expression_ast emitter registry current_module index
-      in
-      let value_name =
-        gen_expression_ast emitter registry current_module value
-      in
-      emitf emitter "pia_index_set(*%s, %s, %s);" (local_name name) index_name
-        value_name
-  | Ast.Return (value, _) -> (
+  | Mir_types.IndexAssign (name, index, value, _) ->
+      let index_name = gen_mir_expression emitter registry current_module index in
+      let value_name = gen_mir_expression emitter registry current_module value in
+      emitf emitter "pia_index_set(*%s, %s, %s);" (local_name name) index_name value_name
+  | Mir_types.Return (value, _) -> (
       match value with
       | None ->
           emit_return_cleanup emitter registry current_module;
           emit emitter "return pia_unit();"
       | Some value ->
-          let value_name =
-            gen_expression_ast emitter registry current_module value
-          in
+          let value_name = gen_mir_expression emitter registry current_module value in
           emit_return_cleanup emitter registry current_module;
           emitf emitter "return %s;" value_name)
-  | Ast.If if_stmt ->
+  | Mir_types.If if_stmt ->
       let rec emit_if condition then_body elifs else_body =
-        let condition_name =
-          gen_expression_ast emitter registry current_module condition
-        in
+        let condition_name = gen_mir_expression emitter registry current_module condition in
         emitf emitter "if (pia_truth(%s))" condition_name;
-        emit_block_ast emitter registry current_module then_body;
+        emit_mir_block_ast emitter registry current_module then_body;
         match elifs with
         | [] -> (
             match else_body with
             | None -> ()
             | Some body ->
                 emit emitter "else";
-                emit_block_ast emitter registry current_module body)
+                emit_mir_block_ast emitter registry current_module body)
         | (next_condition, next_body) :: rest ->
             emit emitter "else {";
             emit_if next_condition next_body rest else_body;
             emit emitter "}"
       in
-      emit_if if_stmt.condition if_stmt.then_body if_stmt.elifs
+      emit_if if_stmt.Mir_types.condition if_stmt.then_body if_stmt.elifs
         if_stmt.else_body
-  | Ast.While (condition, body, _) ->
+  | Mir_types.While (condition, body, _) ->
       emit emitter "for (;;) {";
-      let condition_value =
-        gen_expression_ast emitter registry current_module condition
-      in
+      let condition_value = gen_mir_expression emitter registry current_module condition in
       emitf emitter "if (!pia_truth(%s)) break;" condition_value;
-      List.iter (emit_statement_ast emitter registry current_module) body;
+      List.iter (emit_mir_statement emitter registry current_module) body;
       emit emitter "}"
-  | Ast.For (name, iterable, body, _) ->
-      let list_name =
-        gen_expression_ast emitter registry current_module iterable
-      in
+  | Mir_types.For (name, iterable, body, _) ->
+      let list_name = gen_mir_expression emitter registry current_module iterable in
       let index_name = temp emitter "index" in
       let count_name = temp emitter "count" in
-      emitf emitter
-        "if (%s.tag != P_LIST) pia_fail(\"`for` requires list iterable\");"
+      emitf emitter "if (%s.tag != P_LIST) pia_fail(\"`for` requires list iterable\");"
         list_name;
       emitf emitter "size_t %s = %s.item_count;" count_name list_name;
       emitf emitter "for (size_t %s = 0; %s < %s; %s++) {" index_name index_name
@@ -950,10 +948,11 @@ and emit_statement_ast emitter registry current_module statement =
       let cell = local_name name in
       emitf emitter "PValue *%s = pia_alloc();" cell;
       emitf emitter "*%s = %s.items[%s];" cell list_name index_name;
-      emit_block_ast emitter registry current_module body;
+      emit_mir_block_ast emitter registry current_module body;
       emit emitter "}"
-  | Ast.With (_, body, _) -> emit_block_ast emitter registry current_module body
-  | Ast.Errdefer _ -> ()
+  | Mir_types.With (_, body, _) ->
+      emit_mir_block_ast emitter registry current_module body
+  | Mir_types.Errdefer _ -> ()
 
 let emit_pattern = Patterns.emit_pattern
 let _ = emit_pattern
@@ -975,7 +974,7 @@ let emit_concrete_dispatch emitter name arity body =
     else String.concat ", " (List.map (fun name -> "PValue " ^ name) args)
   in
   emitf emitter "PValue %s(%s);" rendered_dispatch_name rendered_dispatch_params;
-  emitf emitter "PValue %s(%s) {" rendered_dispatch_name
+  emitf emitter "PIA_WEAK PValue %s(%s) {" rendered_dispatch_name
     rendered_dispatch_params;
   emitf emitter "return %s;" body;
   emit emitter "}"
@@ -997,8 +996,11 @@ let emit_checked_dispatch emitter name arity body keys =
       emit_concrete_dispatch emitter concrete_name arity body)
     keys;
   emitf emitter "PValue %s(%s);" rendered_dispatch_name rendered_dispatch_params;
-  emitf emitter "PValue %s(%s) {" rendered_dispatch_name
+  emitf emitter "PIA_WEAK PValue %s(%s) {" rendered_dispatch_name
     rendered_dispatch_params;
+  (* Synthetic stubs may have no keys/impls referencing every parameter;
+     void casts keep generated C warning-free under -Wextra. *)
+  List.iter (fun param -> emitf emitter "(void)%s;" param) dispatch_args;
   List.iter
     (fun key ->
       let concrete_name = checked_kind_concrete_dispatch_name name key in
@@ -1158,8 +1160,11 @@ let emit_trait_dispatch emitter registry =
       in
       emitf emitter "PValue %s(%s);" rendered_dispatch_name
         rendered_dispatch_params;
-      emitf emitter "PValue %s(%s) {" rendered_dispatch_name
+      emitf emitter "PIA_WEAK PValue %s(%s) {" rendered_dispatch_name
         rendered_dispatch_params;
+      List.iter
+        (fun param -> emitf emitter "(void)%s;" param)
+        dispatch_arg_names;
       let emit_impl_call impl =
         let call =
           func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
@@ -1209,7 +1214,7 @@ let emit_function_ptr_wrappers emitter registry =
       in
       let total_count = count + dictionary_count in
       let wrapper_name = function_pointer_name name in
-      emitf emitter "PValue %s(PValue *pia_args, void *pia_env) {" wrapper_name;
+      emitf emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {" wrapper_name;
       emit emitter "    (void)pia_env;";
       if total_count = 0 then emit emitter "    (void)pia_args;";
       let arguments =
@@ -1222,7 +1227,7 @@ let emit_function_ptr_wrappers emitter registry =
         (fun suffix ->
           let clone_name = name ^ "__mono_" ^ suffix in
           if Hashtbl.mem emitter.mono_value_clones clone_name then (
-            emitf emitter "PValue %s(PValue *pia_args, void *pia_env) {"
+            emitf emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {"
               (function_pointer_name clone_name);
             emit emitter "    (void)pia_env;";
             if total_count = 0 then emit emitter "    (void)pia_args;";
@@ -1251,7 +1256,7 @@ let emit_function_named emitter registry current_module ~name checked_function =
   let params =
     if rendered_params = [] then "void" else String.concat ", " rendered_params
   in
-  emitf emitter "PValue %s(%s) {" (func_name name) params;
+  emitf emitter "PIA_WEAK PValue %s(%s) {" (func_name name) params;
   List.iter
     (fun param ->
       let cell = local_name param.Check_registry.param_name in
@@ -1271,8 +1276,8 @@ let emit_function_named emitter registry current_module ~name checked_function =
       (fun requirement -> requirement.Check_registry.dictionary_param_name)
       dictionary_requirements;
   emitf emitter "PValue %s = pia_unit();" result;
-  emit_block_value emitter registry current_module
-    checked_function.checked_function_body result;
+  emit_block_value_hir emitter registry current_module
+    checked_function.checked_function_body_hir result;
   emitf emitter "return %s;" result;
   emit emitter "}";
   emitter.current_dictionary_params <- previous_dictionary_params
@@ -1307,15 +1312,15 @@ let emit_module_init emitter registry current_module
     (checked_module : Checker.checked_module) =
   let init_name = "pia_init_" ^ mangle current_module in
   emitf emitter "void %s(void);" init_name;
-  emitf emitter "void %s(void) {" init_name;
+  emitf emitter "PIA_WEAK void %s(void) {" init_name;
   List.iter
     (fun checked_value ->
       let info = checked_value.Checker.checked_value_info in
       let value_name = value_name info.value_qualified_name in
       emit emitter "{";
       let rendered =
-        gen_expression_ast emitter registry current_module
-          checked_value.checked_value_expression
+        gen_expression emitter registry current_module
+          checked_value.checked_value_hir
       in
       emitf emitter "%s = %s;" value_name rendered;
       emit emitter "}")
@@ -1363,6 +1368,7 @@ let emit_c_main emitter checked_modules =
                          = pia_str(argv[pia_argv_index]);";
                         "PValue pia_argv_list = pia_list((size_t)(argc - 1), \
                          pia_argv_values);";
+                        "pia_gc_register_root(&pia_argv_list, sizeof(PValue));";
                         call_name ^ "(pia_argv_list);";
                         "return 0;";
                       ]
@@ -1380,6 +1386,16 @@ let emit_c_main emitter checked_modules =
               ())
   in
   emit emitter "int main(int argc, char **argv) {";
+  emit emitter "pia_gc_init();";
+  List.iter
+    (fun checked_module ->
+      List.iter
+        (fun checked_value ->
+          emitf emitter "pia_gc_register_root(&%s, sizeof(PValue));"
+            (value_name
+               checked_value.Checker.checked_value_info.value_qualified_name))
+        checked_module.Checker.checked_values)
+    checked_modules;
   List.iter (emit emitter) inits;
   let argc_used =
     match find_main checked_modules with
@@ -1391,14 +1407,25 @@ let emit_c_main emitter checked_modules =
   List.iter (emit emitter) main_call;
   emit emitter "}"
 
-let generate checked =
+let is_contract_module (checked_module : Checker.checked_module) =
+  String.ends_with ~suffix:".piai" checked_module.Checker.checked_module_path
+
+let generate checked ~object_mode =
   let registry = checked.Checker.registry in
   let checked_modules = checked.modules in
+  let contract_prefixes =
+    List.filter_map
+      (fun checked_module ->
+        if is_contract_module checked_module then
+          Some (checked_module.Checker.checked_module_name ^ "::")
+        else None)
+      checked_modules
+  in
   let emitter = create_emitter () in
   collect_monomorphization_clones emitter registry checked_modules;
   collect_inline_functions emitter checked_modules;
   emit emitter "#include \"pia_runtime.h\"";
-  emit_constructor_definitions emitter registry;
+  emit_constructor_definitions emitter registry ~skip_prefixes:contract_prefixes;
   emit_function_prototypes emitter registry;
   emit_checked_kind_dispatch emitter
     (checked_kind_dictionary_keys registry checked_modules);
@@ -1410,21 +1437,27 @@ let generate checked =
       emitf emitter "void pia_init_%s(void);"
         (mangle checked_module.Checker.checked_module_name))
     checked_modules;
-  List.iter (emit_module_values emitter) checked_modules;
   List.iter
     (fun checked_module ->
-      let current_module = checked_module.Checker.checked_module_name in
-      List.iter
-        (emit_function emitter registry current_module)
-        checked_module.checked_functions)
+      if not (is_contract_module checked_module) then
+        emit_module_values emitter checked_module)
     checked_modules;
   List.iter
     (fun checked_module ->
-      emit_module_init emitter registry
-        checked_module.Checker.checked_module_name checked_module)
+      if not (is_contract_module checked_module) then
+        let current_module = checked_module.Checker.checked_module_name in
+        List.iter
+          (emit_function emitter registry current_module)
+          checked_module.checked_functions)
+    checked_modules;
+  List.iter
+    (fun checked_module ->
+      if not (is_contract_module checked_module) then
+        emit_module_init emitter registry
+          checked_module.Checker.checked_module_name checked_module)
     checked_modules;
   emit emitter (Buffer.contents emitter.auxiliary);
-  emit_c_main emitter checked_modules;
+  if not object_mode then emit_c_main emitter checked_modules;
   Buffer.contents emitter.output
 
 let write_file path contents =
@@ -1483,10 +1516,10 @@ let find_runtime_dir () =
       in
       List.find_opt has_runtime candidates
 
-let build checked ~output_path =
+let build checked ~output_path ~object_mode ~extra_objects =
   let generated_c = output_path ^ ".c" in
   let log_path = output_path ^ ".build.log" in
-  let c_source = generate checked in
+  let c_source = generate checked ~object_mode in
   (try write_file generated_c c_source
    with Sys_error message ->
      Check_error.fail ~code:"E_BUILD"
@@ -1508,11 +1541,27 @@ let build checked ~output_path =
           ()
   in
   let runtime_c = Filename.concat runtime_dir "pia_runtime.c" in
+  let runtime_gc_c = Filename.concat runtime_dir "pia_runtime_gc.c" in
+  let runtime_dict_c = Filename.concat runtime_dir "pia_runtime_dict.c" in
+  let runtime_values_c = Filename.concat runtime_dir "pia_runtime_values.c" in
+  let runtime_strings_c = Filename.concat runtime_dir "pia_runtime_strings.c" in
+  let extra_objects_text =
+    String.concat " " (List.map shell_quote extra_objects)
+  in
   let command =
-    Printf.sprintf "%s -std=c99 -O2 -I%s -o %s %s %s -lm 2>%s"
-      (shell_quote c_compiler) (shell_quote runtime_dir)
-      (shell_quote output_path) (shell_quote generated_c)
-      (shell_quote runtime_c) (shell_quote log_path)
+    if object_mode then
+      Printf.sprintf "%s -std=c99 -O2 -I%s -c %s -o %s 2>%s"
+        (shell_quote c_compiler) (shell_quote runtime_dir)
+        (shell_quote generated_c) (shell_quote output_path)
+        (shell_quote log_path)
+    else
+      Printf.sprintf "%s -std=c99 -O2 -I%s -o %s %s %s %s %s %s %s %s -lm 2>%s"
+        (shell_quote c_compiler) (shell_quote runtime_dir)
+        (shell_quote output_path) (shell_quote generated_c)
+        (shell_quote runtime_c) (shell_quote runtime_gc_c)
+        (shell_quote runtime_dict_c) (shell_quote runtime_values_c)
+        (shell_quote runtime_strings_c)
+        extra_objects_text (shell_quote log_path)
   in
   let status = Sys.command command in
   (if status <> 0 then

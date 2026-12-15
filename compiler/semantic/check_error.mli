@@ -7,6 +7,7 @@ type error = {
 }
 
 exception Check_error of error
+exception Errors of Diagnostic.t list
 
 val current_span : Span.t option ref
 

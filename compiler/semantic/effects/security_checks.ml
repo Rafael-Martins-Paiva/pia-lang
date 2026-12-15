@@ -96,9 +96,21 @@ and scan_call requirements callee =
   match callee with
   | Ast.Variable name | Ast.Constructor name -> (
       match name with
-      | "print" | "secure_log" ->
+      | "__print" | "__secure_log" | "__read_line" ->
           add_effect requirements "stdio" |> fun requirements ->
           add_cap requirements "stdio"
+      | "__read_file" | "__write_file" ->
+          add_effect requirements "fs" |> fun requirements ->
+          add_cap requirements "fs"
+      | "__get_env" ->
+          add_effect requirements "env" |> fun requirements ->
+          add_cap requirements "env"
+      | "__now" ->
+          add_effect requirements "time" |> fun requirements ->
+          add_cap requirements "time"
+      | "__random_int" ->
+          add_effect requirements "rng" |> fun requirements ->
+          add_cap requirements "rng"
       | "panic" -> add_effect requirements "fail"
       | "assert" -> add_effect requirements "fail"
       | _ -> if String.contains name ':' then requirements else requirements)
@@ -307,10 +319,34 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                   })
             empty called_names
         in
+        (* Body-less declarations (functions reconstructed from a .piai
+           contract) carry their requirements only in explicit
+           #[cap]/#[effect] attributes; seed those as the requirements
+           when there is no body to scan. *)
+        let declared =
+          if checked_function.checked_function_body = [] then
+            {
+              caps =
+                Option.value
+                  ~default:[]
+                  checked_function.Checker.checked_function_info
+                    .func_caps;
+              effects =
+                Option.value
+                  ~default:[]
+                  checked_function.Checker.checked_function_info
+                    .func_effects;
+            }
+          else empty
+        in
         let next =
           {
-            caps = merge_unique own.caps called_requirements.caps;
-            effects = merge_unique own.effects called_requirements.effects;
+            caps =
+              merge_unique (merge_unique own.caps declared.caps)
+                called_requirements.caps;
+            effects =
+              merge_unique (merge_unique own.effects declared.effects)
+                called_requirements.effects;
           }
         in
         let current = Hashtbl.find inferred name in
@@ -365,7 +401,13 @@ let check ~registry (checked_modules : Checker.checked_module list) =
   in
   let builtin_requirements name =
     match name with
-    | "print" | "secure_log" -> { caps = [ "stdio" ]; effects = [ "stdio" ] }
+    | "__print" | "__secure_log" | "__read_line" ->
+        { caps = [ "stdio" ]; effects = [ "stdio" ] }
+    | "__read_file" | "__write_file" ->
+        { caps = [ "fs" ]; effects = [ "fs" ] }
+    | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ] }
+    | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
+    | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
     | "panic" | "assert" -> { caps = []; effects = [ "fail" ] }
     | _ -> empty
   in
@@ -432,7 +474,20 @@ let check ~registry (checked_modules : Checker.checked_module list) =
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects:[] ~called_name:name ~span:None ()
         | Ast.Variable name
-          when List.mem name [ "print"; "secure_log"; "panic"; "assert" ] ->
+          when
+            List.mem name
+              [
+                "__print";
+                "__secure_log";
+                "__read_line";
+                "__read_file";
+                "__write_file";
+                "__get_env";
+                "__now";
+                "__random_int";
+                "panic";
+                "assert";
+              ] ->
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects:[] ~called_name:name ~span:None ()
         | _ -> recurse callee);

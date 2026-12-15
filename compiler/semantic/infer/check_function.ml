@@ -1,6 +1,9 @@
 type checked_function = {
   checked_function_info : Check_registry.function_info;
   checked_function_body : Ast.statement list;
+  (* Typed lowering of the body, computed here while the expression-type
+     table is warm so codegen function emission never re-consults it. *)
+  checked_function_body_hir : Hir.statement list;
 }
 
 let has_return statements =
@@ -80,9 +83,16 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
   in
   List.iter
     (fun (scheme_var : Check_types.tyvar) ->
-      match scheme_var.link with
-      | None -> ()
-      | Some _ ->
+      (* A scheme variable unified with a still-free anonymous inference
+         variable (e.g. the element type of an annotated `[]` literal) is
+         not actually constrained: detach it so downstream rendering and
+         instantiation still see the named parameter. Any other link
+         (concrete type, structure, or another named parameter) is a real
+         constraint acquired inside the body. *)
+      match Check_types.prune (Check_types.TVar scheme_var) with
+      | Check_types.TVar var when var == scheme_var || var.name = "_" ->
+          scheme_var.link <- None
+      | _ ->
           Check_error.fail ~code:"E_TYPE_MISMATCH"
             ~message:
               ("unconstrained type parameter `" ^ scheme_var.name
@@ -94,4 +104,5 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
     checked_function_info =
       { checked_func_info with func_params = checked_params };
     checked_function_body = checked_body;
+    checked_function_body_hir = List.map Hir.lower_statement checked_body;
   }

@@ -10,6 +10,16 @@
 #include <math.h>
 #include <setjmp.h>
 
+/* Weak definitions let separately compiled modules share identical
+  generated infrastructure (trait dispatch stubs, stdlib bodies, fnptr
+   wrappers, module initializers, constructors) without multiple-definition
+   link errors. */
+#if defined(__GNUC__) || defined(__clang__)
+#define PIA_WEAK __attribute__((weak))
+#else
+#define PIA_WEAK
+#endif
+
 typedef enum { P_UNIT, P_BOOL, P_INT, P_FLOAT, P_STR, P_BYTES, P_LIST, P_TUPLE, P_RECORD, P_ENUM, P_EXCEPTION, P_FUNCTION, P_DICTIONARY } PiaTag;
 
 typedef struct PValue PValue;
@@ -53,6 +63,11 @@ struct PiaExnFrame {
 
 extern PiaExnFrame *pia_exn_top;
 
+void pia_gc_init(void);
+void pia_gc_register_root(void *slot, size_t size);
+void pia_gc_free(void *memory);
+void *pia_xmalloc(size_t size);
+void *pia_xrealloc(void *pointer, size_t size);
 void pia_fail(const char *message);
 void pia_fail2(const char *message, const char *detail);
 PValue pia_function(PFn fn);
@@ -85,6 +100,12 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement);
 PValue pia_index(PValue collection, PValue index_value);
 PValue pia_to_str(PValue value);
 PValue pia_print(PValue value);
+PValue pia_read_file(PValue path);
+PValue pia_write_file(PValue path, PValue content);
+PValue pia_get_env(PValue name);
+PValue pia_now(void);
+PValue pia_random_int(PValue minimum, PValue maximum);
+PValue pia_read_line(void);
 PValue pia_secure_log(PValue value);
 PValue pia_len_value(PValue value);
 PValue pia_trim(PValue value);

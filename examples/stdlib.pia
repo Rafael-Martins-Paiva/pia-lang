@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 from std_list import map, range, sum
 from std_math import clamp
 from std_option import unwrap_or

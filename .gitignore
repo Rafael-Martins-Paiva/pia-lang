@@ -5,6 +5,9 @@ _build/
 *.o
 *.a
 *.exe
+# Artifacts written next to sources by `pia build` (see README)
+*.exe.c
+*.build.log
 *.so
 *.dll
 *.dylib

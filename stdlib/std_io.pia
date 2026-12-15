@@ -1,0 +1,10 @@
+#[expose(print, secure_log, read_line)]
+
+def print[T](value: T) -> unit:
+    __print(value)
+
+def secure_log(value: str) -> unit:
+    __secure_log(value)
+
+def read_line() -> option[str]:
+    __read_line()

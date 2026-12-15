@@ -1,0 +1,1455 @@
+module Diagnostic = Pia.Diagnostic
+module Source_file = Pia.Source_file
+module Span = Pia.Span
+
+open Harness
+
+let test_rejections () =
+  expect_error "unknown function" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    missing(1)";
+  expect_error "closure duplicate parameter" "E_TYPE_PARAM"
+    "def main() -> unit:\n    let f = fn(x: int, x: int): x\n    unit";
+  expect_error "closure result type conflict" "E_TYPE_MISMATCH"
+    "def main() -> unit:\n\
+    \    let f = fn(x: int) -> int:\n\
+    \        return \"x\"\n\
+    \    unit";
+  expect_error "closure call type conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ndef main() -> unit:\n    let f = fn(x: int): x + 1\n    print(f(\"x\"))";
+  expect_error "generic body cannot constrain type parameter" "E_TYPE_MISMATCH"
+    "def id[T](value: T) -> T:\n    return 1";
+  expect_error "generic call type conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ndef choose[T](left: T, right: T) -> T:\n\
+    \    return left\n\n\
+     def main() -> unit:\n\
+    \    print(choose(1, \"x\"))";
+  expect_error "duplicate type parameter" "E_TYPE_PARAM"
+    "def id[T, T](value: T) -> T:\n    return value";
+  expect_error "try handler type" "E_TYPE_MISMATCH"
+    "exception E\n\n\
+     def f() -> int:\n\
+    \    return try:\n\
+    \        raise E\n\
+    \    case E:\n\
+    \        \"x\"";
+  expect_error "unknown exception constructor" "E_MATCH_PATTERN_CONSTRUCTOR"
+    "exception E\n\n\
+     def f() -> unit:\n\
+    \    try:\n\
+    \        raise E\n\
+    \    case Missing:\n\
+    \        unit";
+  expect_error "list element immutable" "E_MUTABILITY"
+    "def main() -> unit:\n    let xs = [1]\n    xs[0] = 2";
+  expect_error "list element type" "E_TYPE_MISMATCH"
+    "def main() -> unit:\n    let mut xs = [1]\n    xs[0] = \"x\"";
+  expect_error "recursive type alias rejected" "E_TYPE_ALIAS_CYCLE"
+    "type A = A\n\ndef main() -> unit:\n    unit";
+  expect_error "or-pattern variable mismatch rejected" "E_MATCH_PATTERN_VARS"
+    "def f(x: option[int]) -> int:\n\
+    \    match x:\n\
+    \        case Some(value) | None:\n\
+    \            return 1";
+  expect_error "field assignment immutable" "E_MUTABILITY"
+    "record R:\n    x: int\n\ndef f() -> unit:\n    let r = R(1)\n    r.x = 2";
+  expect_error "field assignment type" "E_TYPE_MISMATCH"
+    "record R:\n\
+    \    x: int\n\n\
+     def f() -> unit:\n\
+    \    let mut r = R(1)\n\
+    \    r.x = \"x\"";
+  expect_error "unknown type" "E_TYPE_UNKNOWN"
+    "def f(x: Nope) -> unit:\n    unit";
+  expect_error "type mismatch" "E_TYPE_MISMATCH"
+    "def main() -> int:\n    return \"x\"";
+  expect_error "unknown field" "E_TYPE_FIELD_UNKNOWN"
+    "record C:\n    x: int\n\ndef f(c: C) -> int:\n    return c.y";
+  expect_error "non exhaustive match" "E_MATCH_NON_EXHAUSTIVE"
+    "def f(x: bool) -> int:\n\
+    \    match x:\n\
+    \        case true:\n\
+    \            return 1";
+  expect_error "immutable assignment" "E_MUTABILITY"
+    "def main() -> unit:\n    let x = 1\n    x = 2";
+  expect_error "unknown expose" "E_EXPOSE_UNKNOWN"
+    "#[expose(missing)]\n\ndef main() -> unit:\n    unit";
+  expect_error "legacy colon attribute syntax" "E_PARSE_UNKNOWN_ATTRIBUTE"
+    "#[expose: main]\n\ndef main() -> unit:\n    unit";
+  expect_error "constructor arity" "E_MATCH_PATTERN_ARITY"
+    "enum C:\n\
+    \    A\n\
+    \    B\n\n\
+     def f(c: C) -> int:\n\
+    \    match c:\n\
+    \        case A(1):\n\
+    \            return 1\n\
+    \        case _:\n\
+    \            return 2";
+  expect_error "pure violation" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\nfrom std_io import print\n\ndef main() -> unit:\n    print(\"x\")";
+  expect_error "cap outside module" "E_CAP_OUTSIDE_MODULE"
+    "#[cap()]\n\n\
+from std_io import print\n\ndef main() -> unit:\n\
+    \    with stdio: Stdio:\n\
+    \        print(\"x\")";
+  expect_error "cap missing caller" "E_CAP_MISSING_CALLER"
+    "from std_io import print\n\ndef _placeholder() -> unit:\n\
+    \    unit\n\n\
+     #[cap(stdio)]\n\
+     def inner() -> unit:\n\
+    \    print(\"x\")\n\n\
+     #[cap()]\n\
+     def main() -> unit:\n\
+    \    inner()";
+  expect_error "secret public" "E_SECRET_PUBLIC"
+    "from std_io import print\n\n#[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    print(API_KEY)";
+  expect_error "print requires std_io import" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    print(\"x\")";
+  expect_error "internal __print primitive outside std_io" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __print(\"x\")";
+  expect_error "lexer attribute comment disambiguation"
+    "E_LEX_UNTERMINATED_STRING" "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")"
+
+let test_cross_module () =
+  let directory = Filename.temp_file "pia-modules" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let storage_path = Filename.concat directory "storage.pia" in
+  let main_path = Filename.concat directory "main.pia" in
+  let write_file path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  write_file storage_path
+    {pia|
+#[expose(Config, public_read)]
+
+record Config:
+    host: str
+    port: int = 443
+
+def public_read(path: str) -> bytes:
+    return b""
+
+def _raw_read(path: str) -> bytes:
+    return b""
+|pia};
+  let check_with options contents =
+    Pia.check_source ~source_name:main_path ~contents ~options ()
+  in
+  let check_default contents = check_with Pia.Driver.default_options contents in
+  (match
+     check_default
+       "from storage import _raw_read\n\ndef main() -> unit:\n    unit"
+   with
+  | Error diagnostics ->
+      check "private import rejected"
+        (List.exists
+           (fun reported -> reported.Diagnostic.code = "E_IMPORT_UNEXPOSED")
+           diagnostics)
+  | Ok () -> check "private import rejected" false);
+  let unseal = { Pia.Driver.default_options with unseal = [ "storage" ] } in
+  (match
+     check_with unseal
+       "from std_io import print\n\nfrom storage import _raw_read\n\n\
+        def main() -> unit:\n\
+       \    print(len(_raw_read(\"x\")))"
+   with
+  | Ok () -> check "explicit unseal opens import and call" true
+  | Error diagnostics ->
+      check "explicit unseal opens import and call" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  (match
+     check_default
+       "from std_io import print\n\nfrom storage import public_read as read\n\n\
+        def main() -> unit:\n\
+       \    print(len(read(\"x\")))"
+   with
+  | Ok () -> check "cross-module alias" true
+  | Error diagnostics ->
+      check "cross-module alias" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  match
+    check_default
+      "from storage import Config\n\n\
+       def make() -> Config:\n\
+      \    return Config(host=1)"
+  with
+  | Error diagnostics ->
+      check "cross-module field type checked"
+        (List.exists
+           (fun reported -> reported.Diagnostic.code = "E_TYPE_MISMATCH")
+           diagnostics)
+  | Ok () -> check "cross-module field type checked" false
+
+let test_contract () =
+  match
+    Pia.contract_source ~source_name:"test.pia"
+      ~contents:
+        {pia|
+#[expose(Config, make, version)]
+#[cap(stdio)]
+#[effect(stdio)]
+#[trust(signed "release-key.pub", hash "sha256:abc")]
+#[policy(no_dynamic_eval)]
+
+record Config:
+    host: str
+    port: int = 443
+
+def make(host: str) -> Config:
+    return Config(host=host)
+
+version = 1
+|pia}
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "contract generated" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok rendered ->
+      check "contract generated" true;
+      check "contract includes schema"
+        (string_contains rendered "\"schema_version\":\"0.1\"");
+      check "contract includes exposed only"
+        (string_contains rendered "\"name\":\"make\"");
+      check "contract excludes internals"
+        (not (string_contains rendered "_raw"));
+      check "contract includes caps"
+        (string_contains rendered "\"module_cap_ceiling\":[\"stdio\"]");
+      check "contract includes effects"
+        (string_contains rendered "\"effect_module_ceiling\":[\"stdio\"]");
+      check "contract includes trust"
+        (string_contains rendered "release-key.pub");
+      check "contract includes hash" (string_contains rendered "sha256:");
+      check "contract includes field defaults"
+        (string_contains rendered "\"name\":\"port\"");
+      check "contract includes has_default"
+        (string_contains rendered "\"has_default\":true");
+      check "contract includes policy"
+        (string_contains rendered "no_dynamic_eval")
+
+let test_c_backend () =
+  let directory = Filename.temp_file "pia-test" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "pia_regression.pia" in
+  let source =
+    {pia|
+#[expose(main)]
+
+from std_io import print
+
+def main() -> unit:
+    let total = 1 + 2
+    print(f"total={total}")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      check "C backend builds" (Sys.file_exists artifact);
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "C backend runs" (status = 0);
+      check_string "C backend output" "total=3\n" output
+
+let test_extended_c_backend () =
+  let directory = Filename.temp_file "pia-extended" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "extended.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+from std_string import trim, lower, replace, split, join
+
+record User:
+    name: str
+    age: int
+
+enum Shape:
+    Named(value: int, label: str, extra: bool)
+    Other
+
+def inc(x: int) -> int:
+    return x + 1
+
+def apply(f: int -> int, value: int) -> int:
+    return f(value)
+
+def check_guard() -> bool:
+    print("guard")
+    return true
+
+def main() -> unit:
+    match 1:
+        case 1 | 2:
+            print("or")
+        case _:
+            print("no")
+    match Named(value=3, label="x", extra=true):
+        case Named(label="x", value=number, extra=_):
+            print(number)
+        case Named(extra=_, label=_, value=_):
+            print(0)
+        case Other:
+            print(0)
+    let mut user = User(name="pia", age=1)
+    user.age = user.age + 1
+    print(user.age)
+    print(apply(inc, 4))
+    print(trim(" pia ") + lower("ABC"))
+    print(replace("a,b", ",", "-"))
+    print(split("a,b,c", ","))
+    print(join(["a", "b"], "-"))
+    match Some(1):
+        case Some(_) | Some(1) if check_guard():
+            print("or-guard")
+        case _:
+            print("no")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "extended C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "extended C backend builds" true;
+      check "extended C backend runs" (status = 0);
+      check_string "extended C backend output"
+        (String.concat "\n"
+           [
+             "or";
+             "3";
+             "2";
+             "5";
+             "piaabc";
+             "a-b";
+             "[a, b, c]";
+             "a-b";
+             "guard";
+             "or-guard";
+             "";
+           ])
+        output;
+      if output <> "" && status <> 0 then prerr_endline output
+
+let test_test_snapshots () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let directory = Filename.temp_file "pia-test-snapshots" ".tmp" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "sample_test.pia" in
+  let snapshot_name = Filename.concat directory "sample_test.snap" in
+  let write_source output =
+    let channel = open_out_bin source_name in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () ->
+        output_string channel
+          ("from std_io import print\n\ndef main() -> unit:\n    print(\"x\")\n    print("
+         ^ string_of_int output ^ ")"))
+  in
+  let run mode =
+    let log = Filename.temp_file "pia-snapshot-test" ".log" in
+    let status =
+      Sys.command
+        (Filename.quote executable ^ " test " ^ Filename.quote source_name ^ " "
+       ^ mode ^ " > " ^ Filename.quote log ^ " 2>&1")
+    in
+    if Sys.file_exists log then Sys.remove log;
+    status
+  in
+  write_source 1;
+  check "pia test snapshot creates"
+    (run "--snapshot" = 0 && Sys.file_exists snapshot_name);
+  check "pia test snapshot verifies" (run "--snapshot" = 0);
+  write_source 2;
+  check "pia test snapshot rejects mismatch" (run "--snapshot" <> 0);
+  check "pia test snapshot updates"
+    (run "--update-snapshots" = 0 && run "--snapshot" = 0);
+  check "pia test snapshot cleans generated test artifacts"
+    ((not (Sys.file_exists (Filename.concat directory "sample_test.exe")))
+    && (not (Sys.file_exists (Filename.concat directory "sample_test.exe.c")))
+    && (not
+          (Sys.file_exists (Filename.concat directory "sample_test.build.log")))
+    && not (Sys.file_exists (Filename.concat directory "sample_test.test.log"))
+    )
+
+let test_formatter () =
+  let source = "from std_io import print\n\ndef main() -> unit:\r\n\r\n\n\tprint(\"x\")   \n\n\n" in
+  let expected = "from std_io import print\n\ndef main() -> unit:\n\n    print(\"x\")\n" in
+  check_string
+    "formatter normalizes blank space trailing space tabs final newline"
+    expected
+    (Pia.Pia_format.format_source source);
+  let once = Pia.Pia_format.format_source source in
+  check_string "formatter idempotent" once (Pia.Pia_format.format_source once);
+  check_string "formatter empty source" ""
+    (Pia.Pia_format.format_source " \n\n");
+  let messy =
+    "def main() -> unit:\n  if true:\n        print(\"x\")\n  else:\n            print(\"y\")\n"
+  in
+  let canonical =
+    "def main() -> unit:\n    if true:\n        print(\"x\")\n    else:\n        print(\"y\")\n"
+  in
+  check_string "formatter reindents blocks canonically" canonical
+    (Pia.Pia_format.format_source messy);
+  check_string "formatter reindent idempotent" canonical
+    (Pia.Pia_format.format_source canonical);
+  check_string "formatter preserves comments at canonical depth"
+    "def main() -> unit:\n    # note\n    print(\"x\")\n"
+    (Pia.Pia_format.format_source
+       "def main() -> unit:\n        # note\n  print(\"x\")\n");
+  check_string "formatter bracket continuation and closing"
+    "def main() -> unit:\n    let xs = [\n        1,\n        2,\n    ]\n"
+    (Pia.Pia_format.format_source
+       "def main() -> unit:\n  let xs = [\n1,\n        2,\n  ]\n");
+  check_string "formatter falls back when lexer rejects indentation"
+    "def main() -> unit:\n    print(1)\n  print(2)\n"
+    (Pia.Pia_format.format_source
+       "def main() -> unit:\n    print(1)\n  print(2)\n")
+
+let test_cli_tools () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let read_file path =
+    try
+      let channel = open_in_bin path in
+      let contents =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      Ok contents
+    with Sys_error message -> Error message
+  in
+  let remove_if_exists path =
+    if Sys.file_exists path then try Sys.remove path with Sys_error _ -> ()
+  in
+  let command args output =
+    let log = Filename.temp_file "pia-cli-tool" ".log" in
+    let status =
+      Sys.command
+        (Filename.quote executable ^ " " ^ args ^ " > " ^ Filename.quote log
+       ^ " 2>&1")
+    in
+    let contents =
+      match read_file log with Ok contents -> contents | Error _ -> ""
+    in
+    remove_if_exists log;
+    let _ = output in
+    (status, contents)
+  in
+  let directory = Filename.temp_file "pia-cli-tools" ".tmp" in
+  Sys.remove directory;
+  let source_name = Filename.concat directory "messy.pia" in
+  let run_source = Filename.concat directory "run.pia" in
+  let _ = directory in
+  Sys.mkdir directory 0o700;
+  let write path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  write source_name "from std_io import print\n\ndef main() -> unit:   \n\n\n    print(\"x\")\n\n\n";
+  let fmt_status, _ =
+    command ("fmt --write " ^ Filename.quote source_name) ""
+  in
+  check "pia fmt --write status" (fmt_status = 0);
+  let formatted =
+    match read_file source_name with Ok contents -> contents | Error _ -> ""
+  in
+  check "pia fmt rewrites source"
+    ((not (String.ends_with ~suffix:"\n\n\n" formatted))
+    && not (String.ends_with ~suffix:"   \n" formatted));
+  let check_status, _ =
+    command ("fmt --check " ^ Filename.quote source_name) ""
+  in
+  check "pia fmt --check accepts formatted" (check_status = 0);
+  write run_source "from std_io import print\n\ndef main() -> unit:\n    print(\"x\")\n";
+  let doc_status, doc_output =
+    command ("doc " ^ Filename.quote run_source) ""
+  in
+  check "pia doc status" (doc_status = 0);
+  check "pia doc checked contract markdown"
+    (string_contains doc_output "# run"
+    && string_contains doc_output "```json"
+    && string_contains doc_output "\"schema_version\":\"0.1\"");
+  write run_source
+    "#[expose(inc, main)]\n\n# Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
+  let doc_comment_status, doc_comment_output =
+    command ("doc " ^ Filename.quote run_source) ""
+  in
+  check "pia doc renders item sections from comments"
+    (doc_comment_status = 0
+    && string_contains doc_comment_output "## inc"
+    && string_contains doc_comment_output "Adds one to the input.");
+  let explain_status, explain_output = command "explain E_TYPE_MISMATCH" "" in
+  check "pia explain"
+    (explain_status = 0 && string_contains explain_output "E_TYPE_MISMATCH");
+  let project = Filename.temp_file "pia-new-project" ".tmp" in
+  Sys.remove project;
+  let new_status, _ = command ("new " ^ Filename.quote project) "" in
+  let generated_main = Filename.concat project "main.pia" in
+  check "pia new scaffolds project"
+    (new_status = 0 && Sys.file_exists generated_main);
+  let new_run_status, new_run_output =
+    command ("run " ^ Filename.quote generated_main) ""
+  in
+  check "pia new generated program runs"
+    (new_run_status = 0 && string_contains new_run_output "hello, pia");
+  List.iter
+    (fun name ->
+      let path = Filename.concat project name in
+      if Sys.file_exists path then Sys.remove path else write path "artifact")
+    [
+      "main.exe";
+      "main.exe.c";
+      "main.build.log";
+      "main.test.log";
+      "main.piai";
+      "main.test";
+    ];
+  let clean_status, _ = command ("clean " ^ Filename.quote project) "" in
+  check "pia clean removes generated artifacts preserves source"
+    (clean_status = 0
+    && Sys.file_exists generated_main
+    && (not (Sys.file_exists (Filename.concat project "main.exe")))
+    && (not (Sys.file_exists (Filename.concat project "main.exe.c")))
+    && (not (Sys.file_exists (Filename.concat project "main.build.log")))
+    && (not (Sys.file_exists (Filename.concat project "main.test.log")))
+    && (not (Sys.file_exists (Filename.concat project "main.piai")))
+    && not (Sys.file_exists (Filename.concat project "main.test")));
+  let watch_status, watch_output =
+    command ("watch " ^ Filename.quote run_source ^ " check --once") ""
+  in
+  check "pia watch runs check once"
+    (watch_status = 0 && string_contains watch_output "ok");
+  let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
+  let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
+  write repl_input
+    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\n";
+  let repl_status =
+    Sys.command
+      (Filename.quote executable ^ " repl < " ^ Filename.quote repl_input
+     ^ " > " ^ Filename.quote repl_output ^ " 2>&1")
+  in
+  let repl_contents =
+    match read_file repl_output with Ok contents -> contents | Error _ -> ""
+  in
+  remove_if_exists repl_input;
+  remove_if_exists repl_output;
+  check "pia repl evaluates checked expressions"
+    (repl_status = 0
+    && string_contains repl_contents "2"
+    && string_contains repl_contents "x");
+  check "pia repl bindings and definitions persist across lines"
+    (string_contains repl_contents "42")
+
+let test_generic_stdlib () =
+  check_ok "shipped generic std_option std_result std_list APIs"
+    {pia|from std_io import print
+
+
+from std_list import map, filter, reverse, append, flatten, take, drop, zip, contains, find
+from std_option import unwrap_or, map as option_map
+from std_result import map as result_map, map_err, unwrap_or as result_unwrap
+
+def inc(value: int) -> int:
+    return value + 1
+
+def inc_str(value: int) -> str:
+    return to_str(value + 1)
+
+def main() -> unit:
+    let numbers = [1, 2, 3]
+    print(map(inc, numbers))
+    print(map(inc_str, numbers))
+    print(filter(fn(value: int): value > 1, numbers))
+    print(reverse(numbers))
+    print(append(numbers, [4]))
+    print(flatten([[1], [2, 3]]))
+    print(take(numbers, 2))
+    print(drop(numbers, 1))
+    print(zip(numbers, ["a", "b"]))
+    print(contains(numbers, 2))
+    print(unwrap_or(find(fn(value: int): value > 1, numbers), 0))
+    print(unwrap_or(option_map(inc, Some(1)), 0))
+    print(result_unwrap(result_map(inc, Ok(1)), 0))
+    print(result_unwrap(map_err(fn(value: str): value + "!", Err("x")), Ok(0)))
+|pia}
+
+let test_stdlib_libraries () =
+  let directory = Filename.temp_file "pia-stdlib" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "main.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+from std_list import map, filter, range, sum, find, zip, max_value
+from std_string import pad_left, truncate, words, repeat, center
+from std_math import clamp, gcd, pow, factorial
+from std_option import unwrap_or
+from std_result import map as result_map, unwrap_or as result_unwrap
+
+def inc(x: int) -> int:
+    return x + 1
+
+def positive(x: int) -> bool:
+    return x > 0
+
+def main() -> unit:
+    let values = map(inc, range(0, 5))
+    print(values)
+    print(sum(values))
+    print(unwrap_or(find(positive, values), -1))
+    print(unwrap_or(max_value(values), -1))
+    print(pad_left("7", 3, "0"))
+    print(center("x", 5, "-"))
+    print(truncate("hello world", 8))
+    print(words("hello pia world"))
+    print(repeat("ab", 3))
+    print(clamp(99, 0, 10))
+    print(gcd(84, 30))
+    print(pow(2, 8))
+    print(factorial(5))
+    print(result_unwrap(result_map(inc, Ok(1)), 0))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "stdlib libraries build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "stdlib libraries build" (Sys.file_exists artifact);
+      check "stdlib libraries run" (status = 0);
+      check_string "stdlib libraries output"
+        (String.concat "\n"
+           [
+             "[1, 2, 3, 4, 5]";
+             "15";
+             "1";
+             "5";
+             "007";
+             "--x--";
+             "hello...";
+             "[hello, pia, world]";
+             "ababab";
+             "10";
+             "6";
+             "256";
+             "120";
+             "2";
+             "";
+           ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_local_module_precedence () =
+  let directory = Filename.temp_file "pia-stdlib-local" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_file path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  write_file
+    (Filename.concat directory "std_list.pia")
+    "#[expose(sum)]\n\ndef sum(items: list[int]) -> int:\n    return 99\n";
+  let source_name = Filename.concat directory "main.pia" in
+  let log_path = directory ^ "/local.log" in
+  let source =
+    "from std_io import print\n\nfrom std_list import sum\n\ndef main() -> unit:\n    print(sum([1]))"
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "local modules shadow shipped stdlib" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "local modules shadow shipped stdlib" (status = 0 && output = "99\n")
+
+let test_strict_c_warnings () =
+  let directory = Filename.temp_file "pia-strict" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "strict.pia" in
+  let source =
+    {pia|
+#[expose(main)]
+
+from std_io import print
+
+def main() -> unit:
+    print("strict")
+|pia}
+  in
+  let root_directory =
+    match Sys.getenv_opt "DUNE_SOURCROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let runtime_dir =
+    let from_env = Sys.getenv_opt "PIA_RUNTIME_DIR" in
+    let cwd = Sys.getcwd () in
+    let exe_dir = Filename.dirname Sys.executable_name in
+    let canonical_exe_dir =
+      if Filename.is_relative exe_dir then Filename.concat cwd exe_dir
+      else exe_dir
+    in
+    let repo_root =
+      Filename.dirname
+        (Filename.dirname (Filename.dirname canonical_exe_dir))
+    in
+    let candidates =
+      (match from_env with Some dir when dir <> "" -> [ dir ] | _ -> [])
+      @ [
+          Filename.concat root_directory "runtime";
+          "runtime";
+          Filename.concat cwd "../runtime";
+          Filename.concat canonical_exe_dir "../runtime";
+          Filename.concat repo_root "runtime";
+        ]
+    in
+    match
+      List.find_opt
+        (fun dir ->
+          Sys.file_exists (Filename.concat dir "pia_runtime.c")
+          && Sys.file_exists (Filename.concat dir "pia_runtime.h"))
+        candidates
+    with
+    | Some dir -> dir
+    | None -> Filename.concat root_directory "runtime"
+  in
+  let cc =
+    match Sys.getenv_opt "CC" with Some c when c <> "" -> c | _ -> "cc"
+  in
+  let strict_compile name args =
+    let log_path = Filename.concat directory (name ^ ".log") in
+    let command =
+      String.concat " "
+        ([ Filename.quote cc; "-std=c99"; "-Wall"; "-Wextra"; "-Werror" ]
+        @ args
+        @ [ "2>" ^ Filename.quote log_path ])
+    in
+    let status = Sys.command command in
+    check name (status = 0);
+    if status <> 0 then (
+      let channel = open_in_bin log_path in
+      let contents =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      prerr_endline contents)
+  in
+  (match
+     Pia.build_source ~source_name ~contents:source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Error diagnostics ->
+      check "strict generated C compiles" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      strict_compile "strict generated C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-fsyntax-only";
+          Filename.quote (artifact ^ ".c");
+        ];
+      strict_compile "strict runtime C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-c";
+          Filename.quote (Filename.concat runtime_dir "pia_runtime.c");
+          "-o";
+          Filename.quote (Filename.concat directory "pia_runtime.o");
+        ];
+      strict_compile "strict runtime dict C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-c";
+          Filename.quote (Filename.concat runtime_dir "pia_runtime_dict.c");
+          "-o";
+          Filename.quote (Filename.concat directory "pia_runtime_dict.o");
+        ];
+      strict_compile "strict runtime values C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-c";
+          Filename.quote (Filename.concat runtime_dir "pia_runtime_values.c");
+          "-o";
+          Filename.quote (Filename.concat directory "pia_runtime_values.o");
+        ];
+      strict_compile "strict runtime strings C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-c";
+          Filename.quote (Filename.concat runtime_dir "pia_runtime_strings.c");
+          "-o";
+          Filename.quote (Filename.concat directory "pia_runtime_strings.o");
+        ];
+      strict_compile "strict runtime GC C compiles"
+        [
+          "-I" ^ Filename.quote runtime_dir;
+          "-c";
+          Filename.quote (Filename.concat runtime_dir "pia_runtime_gc.c");
+          "-o";
+          Filename.quote (Filename.concat directory "pia_runtime_gc.o");
+        ])
+
+let test_bare_none () =
+  check_ok "bare None construction"
+    "def main() -> unit:\n\
+    \    let value = None\n\
+    \    match value:\n\
+    \        case None:\n\
+    \            unit\n\
+    \        case Some(_):\n\
+    \            unit"
+
+
+let test_gated_primitives () =
+  expect_error "internal __read_file primitive outside std_fs" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __read_file(\"x\")";
+  expect_error "internal __get_env primitive outside std_env" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __get_env(\"X\")";
+  expect_error "internal __now primitive outside std_time" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __now()";
+  expect_error "internal __random_int primitive outside std_rng" "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __random_int(1, 6)";
+  expect_error "read_file under pure effect" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\nfrom std_fs import read_file\n\ndef main() -> unit:\n\
+     \    match read_file(\"x\"):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  expect_error "read_file wrong argument type" "E_TYPE_MISMATCH"
+    "from std_fs import read_file\n\ndef main() -> unit:\n\
+     \    match read_file(1):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  check_ok "write_file partial application"
+    "from std_fs import write_file\n\ndef main() -> unit:\n\
+     \    let write = write_file(\"x\")\n\
+     \    match write(\"y\"):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  let directory = Filename.temp_file "pia-primitives" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let data_path = Filename.concat directory "data.txt" in
+  let input_path = Filename.concat directory "input.txt" in
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  write_text input_path "typed line\n";
+  let source_name = Filename.concat directory "primitives.pia" in
+  let source =
+    {pia|
+#[expose(main)]
+
+from std_io import print, read_line
+from std_fs import read_file, write_file
+from std_env import get_env
+from std_time import now_unix
+from std_rng import random_int
+
+def main() -> unit:
+    match write_file("__DATA__", "hello io"):
+        case Ok(_):
+            print("write ok")
+        case Err(_):
+            assert(false)
+    match read_file("__DATA__"):
+        case Ok(content):
+            assert(content == "hello io")
+        case Err(_):
+            assert(false)
+    match read_file("__MISSING__"):
+        case Ok(_):
+            assert(false)
+        case Err(_):
+            unit
+    assert(get_env("PIA_TEST_ENV") == Some("present"))
+    assert(get_env("PIA_TEST_ENV_ABSENT_X") == None)
+    assert(now_unix() > 0)
+    let mut index = 0
+    while index < 50:
+        let value = random_int(1, 6)
+        assert(value >= 1 and value <= 6)
+        index = index + 1
+    match read_line():
+        case Some(line):
+            print(line)
+        case None:
+            assert(false)
+|pia}
+  in
+  let replace_all needle replacement haystack =
+    let needle_length = String.length needle in
+    let rec loop index accumulated =
+      if index + needle_length > String.length haystack then
+        String.concat ""
+          (List.rev (String.sub haystack index (String.length haystack - index) :: accumulated))
+      else if String.sub haystack index needle_length = needle then
+        loop (index + needle_length) (replacement :: accumulated)
+      else loop (index + 1) (String.sub haystack index 1 :: accumulated)
+    in
+    loop 0 []
+  in
+  let source =
+    source |> replace_all "__DATA__" data_path
+    |> replace_all "__MISSING__" (Filename.concat directory "missing.txt")
+  in
+  (match
+     Pia.build_source ~source_name ~contents:source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error diagnostics ->
+       check "gated primitives build" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok artifact ->
+       check "gated primitives build" (Sys.file_exists artifact);
+       let log_path = artifact ^ ".test.log" in
+       let command =
+         "PIA_TEST_ENV=present "
+         ^ Filename.quote artifact
+         ^ " < "
+         ^ Filename.quote input_path
+         ^ " > "
+         ^ Filename.quote log_path
+         ^ " 2>&1"
+       in
+       let status = Sys.command command in
+       let output =
+         let channel = open_in_bin log_path in
+         Fun.protect
+           ~finally:(fun () -> close_in_noerr channel)
+           (fun () -> really_input_string channel (in_channel_length channel))
+       in
+       check "gated primitives run" (status = 0);
+       check "gated primitives output"
+         (string_contains output "write ok"
+           && string_contains output "typed line"));
+  let argv_source_name = Filename.concat directory "argv.pia" in
+  let argv_source =
+    {pia|
+#[expose(main)]
+
+from std_io import print
+
+def main(argv: list[str]) -> unit:
+    print(argv)
+|pia}
+  in
+  (match
+     Pia.build_source ~source_name:argv_source_name ~contents:argv_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error diagnostics ->
+       check "argv main builds" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok artifact ->
+       let log_path = artifact ^ ".test.log" in
+       let status =
+         Sys.command
+           (Filename.quote artifact ^ " hello world > "
+              ^ Filename.quote log_path ^ " 2>&1")
+       in
+       let output =
+         let channel = open_in_bin log_path in
+         Fun.protect
+           ~finally:(fun () -> close_in_noerr channel)
+           (fun () ->
+             really_input_string channel (in_channel_length channel))
+       in
+       check "argv main runs" (status = 0);
+       check_string "argv main output" "[hello, world]\n" output)
+
+
+let test_lsp_protocol () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let frame payload =
+    Printf.sprintf "Content-Length: %d\r\n\r\n%s" (String.length payload) payload
+  in
+  let uri = "file:///tmp/pia-lsp-doc.pia" in
+  let bad_source = "def main() -> int:\n    return \"x\"\n" in
+  let good_source = "def main() -> int:\n    return 1\n" in
+  let json_escape value =
+    let buffer = Buffer.create (String.length value) in
+    String.iter
+      (fun c ->
+        match c with
+        | '"' -> Buffer.add_string buffer "\\\""
+        | '\\' -> Buffer.add_string buffer "\\\\"
+        | '\n' -> Buffer.add_string buffer "\\n"
+        | '\r' -> Buffer.add_string buffer "\\r"
+        | c -> Buffer.add_char buffer c)
+      value;
+    Buffer.contents buffer
+  in
+  let messages =
+    [
+      frame
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+      frame
+        (Printf.sprintf
+           "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}}"
+           uri (json_escape bad_source));
+      frame
+        (Printf.sprintf
+           "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"version\":2},\"contentChanges\":[{\"text\":\"%s\"}]}}"
+           uri (json_escape good_source));
+      frame
+        (Printf.sprintf
+           "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":5}}}"
+           uri);
+      frame
+        (Printf.sprintf
+           "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":1,\"character\":4}}}"
+           uri);
+      frame "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\",\"params\":null}";
+      frame "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
+    ]
+  in
+  let input_path = Filename.temp_file "pia-lsp-input" ".txt" in
+  let output_path = Filename.temp_file "pia-lsp-output" ".txt" in
+  let channel = open_out_bin input_path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr channel)
+    (fun () -> output_string channel (String.concat "" messages));
+  let status =
+    Sys.command
+      (Filename.quote executable ^ " lsp < " ^ Filename.quote input_path
+     ^ " > " ^ Filename.quote output_path ^ " 2>&1")
+  in
+  let output =
+    let channel = open_in_bin output_path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  (try Sys.remove input_path with Sys_error _ -> ());
+  (try Sys.remove output_path with Sys_error _ -> ());
+  check "pia lsp initialize and shutdown lifecycle"
+    (status = 0 && string_contains output "\"textDocumentSync\":1");
+  check "pia lsp publishes checker diagnostics on open"
+    (string_contains output "E_TYPE_MISMATCH");
+  check "pia lsp clears diagnostics after fix"
+    (string_contains output "\"diagnostics\":[]");
+  check "pia lsp hover returns declaration signature"
+    (string_contains output "def main() -> int");
+  check "pia lsp completion lists declarations and keywords"
+    (string_contains output "\"label\":\"main\""
+    && string_contains output "\"label\":\"def\"")
+
+
+let test_gc_stress () =
+  let directory = Filename.temp_file "pia-gc" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "gc.pia" in
+  let source =
+    {pia|
+#[expose(main)]
+
+from std_io import print
+
+let numbers = [10, 20, 30]
+
+record Node:
+    value: int
+    next: option[Node]
+
+def main() -> unit:
+    let mut total = 0
+    let mut index = 0
+    while index < 400000:
+        let xs = [index, index + 1, index + 2]
+        let text = f"garbage-{index}-padding-padding-padding"
+        assert(len(text) > 0)
+        total = total + xs[0]
+        index = index + 1
+    assert(total == 79999800000)
+    assert(numbers[1] == 20)
+    let mut node = Node(value=7, next=None)
+    node.next = Some(node)
+    let read_value = fn(extra: int): extra + node.value
+    let mut rounds = 0
+    while rounds < 200000:
+        let junk = f"junk-{rounds}-more-padding-to-allocate"
+        assert(len(junk) > 0)
+        rounds = rounds + 1
+    match node.next:
+        case Some(inner):
+            assert(read_value(inner.value) == 14)
+        case None:
+            assert(false)
+    print("gc ok")
+|pia}
+  in
+  (match
+     Pia.build_source ~source_name ~contents:source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error diagnostics ->
+       check "gc stress builds" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok artifact ->
+       let log_path = artifact ^ ".test.log" in
+       let status =
+         Sys.command
+           (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+       in
+       let output =
+         let channel = open_in_bin log_path in
+         Fun.protect
+           ~finally:(fun () -> close_in_noerr channel)
+           (fun () -> really_input_string channel (in_channel_length channel))
+       in
+       check "gc stress runs" (status = 0);
+       check_string "gc stress output" "gc ok\n" output)
+
+
+let test_piai_consumable () =
+  let directory = Filename.temp_file "pia-piai" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(Config, Shape, One, make_config, describe, read_it)]
+from std_fs import read_file
+
+record Config:
+    host: str
+    port: int = 443
+
+enum Shape:
+    Empty
+    One(int)
+
+def make_config(host: str) -> Config:
+    return Config(host=host)
+
+def describe(shape: Shape) -> str:
+    match shape:
+        case Empty:
+            return "empty"
+        case One(value):
+            return to_str(value)
+
+#[cap(fs)]
+#[effect(fs)]
+def read_it(path: str) -> result[str, str]:
+    return read_file(path)
+|pia}
+  in
+  write_text dep_path dep_source;
+  (match
+     Pia.contract_source ~source_name:dep_path ~contents:dep_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error diagnostics ->
+       check "piai consumable: contract generation" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok rendered ->
+       check "piai consumable: contract generation" true;
+       write_text (Filename.concat directory "dep.piai") rendered);
+  Sys.remove dep_path;
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    {pia|
+from dep import Config, Shape, One, make_config, describe
+
+def f(shape: Shape) -> str:
+    match shape:
+        case One(value):
+            return describe(shape)
+        case _:
+            return "other"
+
+def main() -> unit:
+    let cfg: Config = make_config("example.com")
+    let text = f(One(3))
+    unit
+|pia}
+  in
+  write_text main_path main_source;
+  (match
+     Pia.check_source ~source_name:main_path ~contents:main_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Ok () -> check "piai consumable: check against contract only" true
+   | Error diagnostics ->
+       check "piai consumable: check against contract only" false;
+       prerr_endline (Diagnostic.render_all diagnostics));
+  let bad_source =
+    "from dep import make_config\n\ndef main() -> unit:\n\
+     \    let cfg = make_config(123)\n    unit\n"
+  in
+  (match
+     Pia.check_source ~source_name:main_path ~contents:bad_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Ok () -> check "piai consumable: type error through contract" false
+   | Error diagnostics ->
+       check "piai consumable: type error through contract"
+         (List.exists
+            (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_MISMATCH")
+            diagnostics));
+  let pure_source =
+    "#[expose(main)]\n#[effect(pure)]\nfrom dep import read_it\n\n\
+     def main() -> unit:\n\
+     \    match read_it(\"x\"):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit\n"
+  in
+  (match
+     Pia.check_source ~source_name:main_path ~contents:pure_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Ok () -> check "piai consumable: contract caps enforced" false
+   | Error diagnostics ->
+       check "piai consumable: contract caps enforced"
+         (List.exists
+            (fun diagnostic ->
+              diagnostic.Diagnostic.code = "E_PURE_VIOLATION")
+            diagnostics));
+  (match
+     Pia.build_source ~source_name:main_path ~contents:main_source
+       ~options:Pia.Driver.default_options ()
+   with
+   | Ok _ -> check "piai consumable: build rejected check-only" false
+   | Error diagnostics ->
+       check "piai consumable: build rejected check-only"
+         (List.exists
+            (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
+            diagnostics))
+
+
+let test_piai_linking () =
+  let directory = Filename.temp_file "pia-piai-link" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(Config, make_config, greeting)]
+
+record Config:
+    host: str
+    port: int = 443
+
+greeting = "hello from dep"
+
+def make_config(host: str) -> Config:
+    return Config(host=host)
+|pia}
+  in
+  write_text dep_path dep_source;
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  let object_artifact =
+    match
+      Pia.build_source ~source_name:dep_path ~contents:dep_source
+        ~options:object_options ()
+    with
+    | Ok artifact -> Some artifact
+    | Error diagnostics ->
+        check "piai linking: object build" false;
+        prerr_endline (Diagnostic.render_all diagnostics);
+        None
+  in
+  (match object_artifact with
+  | Some artifact ->
+      check "piai linking: object build"
+        (Sys.file_exists artifact
+        && Filename.check_suffix artifact ".o");
+      write_text (Filename.concat directory "dep.piai")
+        (match
+           Pia.contract_source ~source_name:dep_path ~contents:dep_source
+             ~options:Pia.Driver.default_options ()
+         with
+         | Ok rendered -> rendered
+         | Error _ -> "");
+      Sys.remove dep_path;
+      let main_path = Filename.concat directory "main.pia" in
+      let main_source =
+        {pia|
+#[expose(main)]
+from std_io import print
+from dep import Config, make_config, greeting
+
+def main() -> unit:
+    let cfg: Config = make_config("example.com")
+    print(greeting)
+    print(cfg.host)
+    print(cfg.port)
+|pia}
+      in
+      write_text main_path main_source;
+      (match
+         Pia.build_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+       | Error diagnostics ->
+           check "piai linking: separate build links" false;
+           prerr_endline (Diagnostic.render_all diagnostics)
+       | Ok artifact ->
+           let log_path = artifact ^ ".test.log" in
+           let status =
+             Sys.command
+               (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+                ^ " 2>&1")
+           in
+           let output =
+             let channel = open_in_bin log_path in
+             Fun.protect
+               ~finally:(fun () -> close_in_noerr channel)
+               (fun () ->
+                 really_input_string channel (in_channel_length channel))
+           in
+           check "piai linking: separate build links" (status = 0);
+           check_string "piai linking: linked program output"
+             "hello from dep\nexample.com\n443\n" output;
+           Sys.remove artifact);
+      Sys.remove artifact;
+      (match
+         Pia.build_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+       | Ok _ -> check "piai linking: missing object rejected" false
+       | Error diagnostics ->
+           check "piai linking: missing object rejected"
+             (List.exists
+                (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
+                diagnostics))
+  | None -> ())
+
+let () =
+  Harness.finish [
+    test_rejections;
+    test_cross_module;
+    test_contract;
+    test_test_snapshots;
+    test_formatter;
+    test_cli_tools;
+    test_c_backend;
+    test_extended_c_backend;
+    test_generic_stdlib;
+    test_stdlib_libraries;
+    test_local_module_precedence;
+    test_strict_c_warnings;
+    test_bare_none;
+    test_gated_primitives;
+    test_lsp_protocol;
+    test_gc_stress;
+    test_piai_consumable;
+    test_piai_linking;
+  ]

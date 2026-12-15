@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 from std_path import join, basename, extension, normalize, is_within
 
 def main() -> unit:

@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 exception PermissionError(str, int)
 exception Unavailable
 

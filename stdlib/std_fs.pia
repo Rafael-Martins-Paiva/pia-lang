@@ -1,0 +1,7 @@
+#[expose(read_file, write_file)]
+
+def read_file(path: str) -> result[str, str]:
+    __read_file(path)
+
+def write_file(path: str, content: str) -> result[unit, str]:
+    __write_file(path, content)

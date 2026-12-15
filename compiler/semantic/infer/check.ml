@@ -10,7 +10,9 @@ let rec check_expression current_module current_function aliases registry vars
       expression
   in
   Check_types.record_expression_type checked_expression type_;
-  fill_synthetic_types registry aliases current_module type_ checked_expression;
+  ignore
+    (fill_synthetic_types registry aliases current_module vars type_
+       checked_expression);
   (type_, checked_expression)
 
 and check_expression_raw current_module current_function aliases registry vars
@@ -255,9 +257,9 @@ and check_builtin_value name =
   in
   let call name args = Ast.Call (Ast.Variable name, args) in
   match name with
-  | "print" ->
+  | "__print" ->
       checked_closure [ fresh_var () ] TUnit (fun args -> call name args)
-  | "secure_log" -> checked_closure [ TStr ] TUnit (fun args -> call name args)
+  | "__secure_log" -> checked_closure [ TStr ] TUnit (fun args -> call name args)
   | "len" ->
       checked_closure [ TList (fresh_var ()) ] TInt (fun args -> call name args)
   | "to_str" ->
@@ -274,7 +276,7 @@ and check_builtin_value name =
       fail ~code:"E_TYPE_UNKNOWN" ~message:("unknown builtin `" ^ name ^ "`") ()
 
 and builtin_function = function
-  | "print" | "secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
+  | "__print" | "__secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
   | "assert" | "declassify" ->
       true
   | _ -> false
@@ -390,10 +392,28 @@ and check_call_regular current_module current_function aliases registry vars
             check_arity name 0 arguments;
             check_expression current_module current_function aliases registry
               vars (Ast.Variable name))
-          else if name = "print" then
+          else if name = "__print" then
             check_builtin_call current_module current_function aliases registry
               vars callee name arguments
-          else if name = "secure_log" then
+          else if name = "__secure_log" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__read_file" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__write_file" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__get_env" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__now" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__random_int" then
+            check_builtin_call current_module current_function aliases registry
+              vars callee name arguments
+          else if name = "__read_line" then
             check_builtin_call current_module current_function aliases registry
               vars callee name arguments
           else if name = "len" then
@@ -1274,6 +1294,22 @@ and check_function_call current_module current_function aliases registry vars
             vars callee name arguments)
   | Some original_func ->
       check_call_exposure current_module name original_func;
+      (* `std_io.print` is the public output sink: secret arguments are
+         rejected here, at the call site, since the wrapper body only
+         sees its own type parameter. *)
+      if original_func.func_qualified_name = "std_io::print" then
+        List.iter
+          (fun (argument : Ast.argument) ->
+            if
+              secret_expression current_module aliases registry []
+                argument.value
+            then
+              fail ~code:"E_SECRET_PUBLIC"
+                ~message:"secret data cannot flow to public sink `print`"
+                ~hints:
+                  [ "use `secure_log` if authorized; `declassify` is explicit" ]
+                ())
+          arguments;
       let recursive =
         original_func.func_qualified_name = current_function.func_qualified_name
       in
@@ -1359,10 +1395,13 @@ and check_function_call current_module current_function aliases registry vars
           trait_dictionary_arguments current_function registry original_func
             type_args
         in
+        let callee = Ast.Variable original_func.func_qualified_name in
+        Check_types.record_expression_type callee
+          (TFun
+             ( List.map (fun param -> param.param_type) func.func_params,
+               func.func_return ));
         ( func.func_return,
-          Ast.Call
-            ( Ast.Variable original_func.func_qualified_name,
-              checked_arguments @ dictionary_arguments ) )
+          Ast.Call (callee, checked_arguments @ dictionary_arguments) )
 
 and instantiate_function_with_replacements func =
   let replacements =
@@ -2748,9 +2787,27 @@ and check_builtin_call_regular current_module current_function aliases registry
     check_arity name 1 arguments;
     List.hd checked_types
   in
+  (* The stdio primitives are library implementation details (the `write`
+     under the `stdio`): only the `std_io` module may call them directly. *)
+  let assert_primitive_module ~allowed name public_name =
+    if
+      not
+        (current_module = allowed
+        || String.starts_with ~prefix:(allowed ^ "::") current_module)
+    then
+      fail ~code:"E_TYPE_UNKNOWN"
+        ~message:
+          ("`" ^ name ^ "` is internal to the `" ^ allowed ^ "` library")
+        ~hints:[ "from " ^ allowed ^ " import " ^ public_name ]
+        ()
+  in
+  let assert_std_io_primitive name public_name =
+    assert_primitive_module ~allowed:"std_io" name public_name
+  in
   match name with
-  | "print" ->
-      ignore (one "print");
+  | "__print" ->
+      assert_std_io_primitive name "print";
+      ignore (one "__print");
       if
         secret_expression current_module aliases registry []
           (List.hd arguments).value
@@ -2759,12 +2816,13 @@ and check_builtin_call_regular current_module current_function aliases registry
           ~message:"secret data cannot flow to public sink `print`"
           ~hints:[ "use `secure_log` if authorized; `declassify` is explicit" ]
           ();
-      (TUnit, Ast.Call (Ast.Variable "print", [ List.hd checked_arguments ]))
-  | "secure_log" ->
-      let type_ = one "secure_log" in
+      (TUnit, Ast.Call (Ast.Variable "__print", [ List.hd checked_arguments ]))
+  | "__secure_log" ->
+      assert_std_io_primitive name "secure_log";
+      let type_ = one "__secure_log" in
       unify type_ TStr;
       ( TUnit,
-        Ast.Call (Ast.Variable "secure_log", [ List.hd checked_arguments ]) )
+        Ast.Call (Ast.Variable "__secure_log", [ List.hd checked_arguments ]) )
   | "len" ->
       let type_ = one "len" in
       (match prune type_ with
@@ -2838,6 +2896,38 @@ and check_builtin_call_regular current_module current_function aliases registry
       if List.length checked_types = 2 then
         unify (List.nth checked_types 1) TStr;
       (TUnit, Ast.Call (Ast.Variable "assert", checked_arguments))
+  | "__read_file" ->
+      assert_primitive_module ~allowed:"std_fs" name "read_file";
+      let type_ = one "__read_file" in
+      unify type_ TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__read_file", checked_arguments) )
+  | "__write_file" ->
+      assert_primitive_module ~allowed:"std_fs" name "write_file";
+      check_arity "__write_file" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__write_file", checked_arguments) )
+  | "__get_env" ->
+      assert_primitive_module ~allowed:"std_env" name "get_env";
+      let type_ = one "__get_env" in
+      unify type_ TStr;
+      (TOption TStr, Ast.Call (Ast.Variable "__get_env", checked_arguments))
+  | "__now" ->
+      assert_primitive_module ~allowed:"std_time" name "now_unix";
+      check_arity "__now" 0 arguments;
+      (TInt, Ast.Call (Ast.Variable "__now", checked_arguments))
+  | "__random_int" ->
+      assert_primitive_module ~allowed:"std_rng" name "random_int";
+      check_arity "__random_int" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TInt;
+      (TInt, Ast.Call (Ast.Variable "__random_int", checked_arguments))
+  | "__read_line" ->
+      assert_std_io_primitive name "read_line";
+      check_arity "__read_line" 0 arguments;
+      (TOption TStr, Ast.Call (Ast.Variable "__read_line", checked_arguments))
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")

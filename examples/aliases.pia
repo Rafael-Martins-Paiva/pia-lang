@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 from token import Token, make, render
 
 type DisplayName = str

@@ -1,0 +1,228 @@
+type tyvar = Check_types.tyvar = {
+  id : int;
+  name : string;
+  mutable link : ty option;
+}
+
+and ty = Check_types.ty =
+  | TUnit
+  | TBool
+  | TInt
+  | TFloat
+  | TStr
+  | TBytes
+  | TList of ty
+  | TTuple of ty list
+  | TOption of ty
+  | TResult of ty * ty
+  | TNamed of string * ty list
+  | TFun of ty list * ty
+  | TFunNamed of (string * ty * Ast.expression option) list * ty
+  | TVar of tyvar
+  | TError
+
+type trust_clause = Check_attributes.trust_clause =
+  | TSigned of string
+  | THash of string
+  | TRequireSigned of string option
+  | TRejectIfUnsigned
+  | TRoot of string
+  | TAllow of string
+
+let trust_clause_name = Check_attributes.trust_clause_name
+let known_caps = Check_attributes.known_caps
+let known_effects = Check_attributes.known_effects
+let known_policies = Check_attributes.known_policies
+let known_confirmations = Check_attributes.known_confirmations
+
+type error = Check_error.error = {
+  code : string;
+  message : string;
+  span : Span.t option;
+  notes : string list;
+  hints : string list;
+}
+
+exception Check_error = Check_error.Check_error
+
+let current_span = Check_error.current_span
+let fail = Check_error.fail
+let fresh_var = Check_types.fresh_var
+let fresh_named_var = Check_types.fresh_named_var
+let prune = Check_types.prune
+let occurs = Check_types.occurs
+let unify = Check_types.unify
+let type_mismatch = Check_types.type_mismatch
+let type_name = Check_types.type_name
+
+type field_info = Check_patterns.field_info = {
+  field_name : string;
+  field_type : ty;
+  field_default : Ast.expression option;
+}
+
+type enum_case_info = Check_patterns.enum_case_info = {
+  enum_case_name : string;
+  enum_payload : ty list;
+  enum_payload_names : string list;
+}
+
+type type_kind = Check_patterns.type_kind =
+  | RecordType of field_info list
+  | EnumType of enum_case_info list
+
+type type_info = Check_patterns.type_info = {
+  type_qualified_name : string;
+  type_module : string;
+  type_short_name : string;
+  type_attributes : Ast.attribute list;
+  type_params : string list;
+  kind : type_kind;
+}
+
+type constructor_kind = Check_patterns.constructor_kind =
+  | EnumConstructor
+  | RecordConstructor
+  | ExceptionConstructor
+
+type constructor_info = Check_patterns.constructor_info = {
+  ctor_qualified_name : string;
+  ctor_short_name : string;
+  ctor_module : string;
+  ctor_kind : constructor_kind;
+  ctor_type : string;
+}
+
+type param_info = {
+  param_name : string;
+  param_type : ty;
+  param_default : Ast.expression option;
+}
+
+type function_info = {
+  func_qualified_name : string;
+  func_short_name : string;
+  func_module : string;
+  func_type_params : string list;
+  func_type_constraints : (string * string list) list;
+  func_type_constraint_args : (string * string * ty list) list;
+  func_scheme_vars : tyvar list;
+  func_params : param_info list;
+  func_return : ty;
+  func_attributes : Ast.attribute list;
+  func_caps : string list option;
+  func_effects : string list option;
+  func_trust : trust_clause list;
+  func_secret_return : bool;
+  func_exposed : bool;
+}
+
+type value_info = {
+  value_qualified_name : string;
+  value_short_name : string;
+  value_module : string;
+  value_type : ty;
+  value_attributes : Ast.attribute list;
+  value_secret : bool;
+}
+
+type trait_method_info = {
+  trait_method_name : string;
+  trait_method_params : (string * ty) list;
+  trait_method_return : ty;
+}
+
+type trait_info = {
+  trait_qualified_name : string;
+  trait_short_name : string;
+  trait_type_params : string list;
+  trait_associated_types : string list;
+  trait_methods : trait_method_info list;
+}
+
+type trait_dictionary_requirement = {
+  dictionary_param_name : string;
+  dictionary_type_param : string;
+  dictionary_trait_name : string;
+  dictionary_type_args : ty list;
+  dictionary_method_name : string;
+}
+
+type trait_impl_info = {
+  impl_trait_name : string;
+  impl_type_key : string;
+  impl_trait_type_args : ty list;
+  impl_associated_types : (string * ty) list;
+  impl_method_name : string;
+  impl_func_name : string;
+  impl_runtime_tag : string;
+  impl_runtime_name : string;
+}
+
+type registry = {
+  types : (string, type_info) Hashtbl.t;
+  type_aliases : (string, string * string list * Ast.type_expr) Hashtbl.t;
+  constructors : (string, constructor_info) Hashtbl.t;
+  functions : (string, function_info) Hashtbl.t;
+  traits : (string, trait_info) Hashtbl.t;
+  trait_impls : (string, trait_impl_info list) Hashtbl.t;
+  values : (string, value_info) Hashtbl.t;
+  exception_payloads : (string, ty list) Hashtbl.t;
+  exception_payload_names : (string, string list) Hashtbl.t;
+  exception_type_params : (string, string list) Hashtbl.t;
+  modules : (string, module_info) Hashtbl.t;
+}
+
+and module_info = {
+  module_name : string;
+  module_path : string;
+  exposed_names : string list;
+  exposed_all : bool;
+  defined_names : string list;
+  module_caps : string list option;
+  module_effects : string list option;
+  module_trust : trust_clause list;
+  module_policy : string list;
+  module_confirmations : string list;
+}
+
+let registry () =
+  {
+    types = Hashtbl.create 64;
+    type_aliases = Hashtbl.create 32;
+    constructors = Hashtbl.create 64;
+    functions = Hashtbl.create 64;
+    traits = Hashtbl.create 32;
+    trait_impls = Hashtbl.create 32;
+    values = Hashtbl.create 64;
+    exception_payloads = Hashtbl.create 32;
+    exception_payload_names = Hashtbl.create 32;
+    exception_type_params = Hashtbl.create 32;
+    modules = Hashtbl.create 32;
+  }
+
+type aliases = Check_types.aliases = {
+  names : (string, string) Hashtbl.t;
+  type_names : (string, string) Hashtbl.t;
+}
+
+let aliases = Check_types.aliases
+let module_key name = String.concat "::" (String.split_on_char '.' name)
+let qualified module_name name = module_key module_name ^ "::" ^ name
+let attribute = Check_attributes.attribute
+let attribute_payload = Check_attributes.attribute_payload
+let has_attribute = Check_attributes.has_attribute
+let check_duplicate_attributes = Check_attributes.check_duplicate_attributes
+let check_unknown_attributes = Check_attributes.check_unknown_attributes
+let check_values = Check_attributes.check_values
+let caps_of = Check_attributes.caps_of
+let effects_of = Check_attributes.effects_of
+let quoted_after = Check_attributes.quoted_after
+let quoted_required = Check_attributes.quoted_required
+let parse_trust_clause = Check_attributes.parse_trust_clause
+let trust_of = Check_attributes.trust_of
+let secret_of = Check_attributes.secret_of
+let validate_confirm = Check_attributes.validate_confirm
+let validate_policy = Check_attributes.validate_policy
+let validate_derive = Check_attributes.validate_derive
+

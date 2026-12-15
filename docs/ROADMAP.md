@@ -1,0 +1,189 @@
+# Roadmap — organização e completude da linguagem
+
+Este documento é o plano de organização (ver `docs/adr/`) e a
+matriz do que falta para a linguagem estar completa. O perfil
+implementado continua sendo `docs/PROFILE.md` + testes.
+
+## Feito (reestruturação incremental, ADR 0001)
+
+- Baseline: goldens de contrato `.piai` para os 13 exemplos
+  (`tests/golden/contracts/`), script `scripts/verify.sh`.
+- Estado global confinado em `Check_session` (span, unseal,
+  contadores de frescor MIR/SSA, contador de type-vars);
+  `begin_compilation` é o ponto único de reset por compilação.
+- God modules divididos por responsabilidade, goldens
+  byte-idênticos ao final (606 checks; 598 após remover os
+  testes de `Phase`/`Pipeline`/`Reserved` e de `Result_ext`):
+  - `compiler/middle/mir/` — 11 módulos por passada (types,
+    analysis, lower, fold, optimize, inline_named, ssa, dce,
+    mono, convert, erase); a fachada `mir.ml` foi eliminada e
+    os consumidores referenciam os módulos diretamente;
+  - `compiler/semantic/infer/` — `Check_registry`, `Check_resolve`,
+    `Check_traits`, `Check_synthetic` extraídos;
+  - `compiler/backends/c99/` — `Cgen_emitter`, `Cgen_mono`,
+    `Cgen_decls` extraídos;
+  - `bin/` — um `cli_<comando>.ml` por comando, `main.ml` fino;
+  - `tests/` — harness comum (`tests/support/`) e suites por tema
+    (`test_core_types`, `test_language`, `test_generics`,
+    `test_traits`, `test_constraints`, `test_functions`,
+    `test_backend_cli`).
+- Consolidação anti-fragmentação (ADR 0001, adendo): as fachadas
+  `Env`/`Subst`/`Unify` e `semantic/types/check_literal` foram
+  fundidas em `Check_types`; a pasta `semantic/types/` foi
+  removida; `Mir_order` fundiu-se em `Mir_analysis`. Nenhuma
+  divisão por tamanho a partir daqui — os núcleos recursivos
+  restantes exigem contexto único, não cortes.
+- Fachadas de re-export eliminadas: `Phase`/`Pipeline`/`Reserved`
+  removidos; `mir.ml`/`mir.mli`, `check.mli` e `cgen.mli`
+  apagados, com todos os consumidores migrados para os módulos
+  de passada/responsabilidade (`grep "^include "` em
+  `compiler/` → vazio). Os núcleos `Check` e `Cgen` continuam
+  como módulos reais via `open` interno.
+- Micro-módulos auditados por conteúdo: `Result_ext` removido;
+  `Check_driver_pure`/`Check_modules` fundidos (helpers para as
+  folhas `Check_resolve`/`Check_types`, sem ciclo);
+  `check_imports` fundido em `Check_registration`; `options`
+  unificado em `Check_session`; drivers renomeados
+  `Driver`/`Loader`/`Checker`; pastas de módulo único achatadas
+  (`semantic/`: 9 → 5 subpastas). `.mli` pequenos restantes são
+  interfaces de implementações reais (lexer, parser, sha256,
+  source_file, pattern_util…).
+- **`print`/`secure_log` fora do core** (modelo `stdio.h`): biblioteca
+  `std_io` em fonte Pia sobre primitivas internas `__print`/`__secure_log`
+  (só resolvidas em `std_io`); import explícito obrigatório, sink de
+  `secret` preservado no call site — ver `docs/CORE.md` §5b. O checker
+  passou a registar tipos sintéticos dos callees de chamadas diretas
+  (lacuna pré-existente em chamadas genéricas cross-module).
+
+## Fundação restante (antes de linguagem nova)
+
+1. **Contexto de inferência** — o núcleo recursivo de `check.ml`
+   (`check_expression_raw` e suas ~60 ramificações) e o cluster
+   `gen_*` de `cgen.ml` só se dividem com um contexto único
+   (functor/record de serviços, como `Check_patterns.Make`),
+   não por corte de texto.
+2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
+   tabela por identidade física de `Check_types` e os roundtrips
+   HIR↔AST; `Cgen` consome MIR, não o registry.
+   Passos feitos: o pipeline MIR roda uma única vez por expressão
+   (`gen_expression` termina em `gen_mir_expression` sobre nós
+   `Mir_types.mir_expression` — literal/variable/constructor/
+   list/tuple/field/binary/unary/index/raise diretos, demais
+   formas via conversão apenas da subárvore para o terminal Ast
+   `emit_processed_expression`, sem re-pipeline); guards e corpos
+   de `gen_match` seguem o mesmo caminho (pipeline completo no
+   preparo, emissão MIR direta via `MakeMirGuard` e
+   `emit_mir_statement`/`emit_mir_block_value`, fallback por
+   conversão só para `Phi`); `emit_block_value` emite o scan de
+   blocos direto de statements MIR. Arms MIR diretos agora
+   cobrem também `Call`/`CallIndirect`/`Conditional`
+   (`gen_mir_call`/`gen_mir_named_call` compartilhando
+   `emit_named_call_result` e `render_dictionary_from_key` com o
+   caminho Ast), `Match`/`Try`/`FString`/`Closure`/
+   `TryFinally` (`prepare_mir_cases` extraído de `gen_match` e
+   reutilizado pelos arms MIR; `Closure` converte só o decl para
+   `gen_closure`; `format` de `TryFinally` espelha o functor Ast
+   com escopos de finalizer unificados em statements MIR).
+   `gen_mir_expression` é exaustivo sobre os nós MIR — o fallback
+   por conversão e o terminal `emit_processed_expression` foram
+   aposentados. Saída em C idêntica, exceto nomes SSA com menos
+   prefixos redundantes em `matching`/`nested_modules`. O emitter
+   Ast de statements foi aposentado em seguida: `Phi` emite direto
+   (leitura da célula-alvo), corpos de closure passam pelo
+   pipeline MIR de bloco (`finish_mir_block`) sem roundtrip por
+   Ast, e `emit_statement_ast`/`emit_block_ast`/`gen_binary`/
+   `gen_call`/`gen_named_call`/`gen_indirect_call` (versões Ast)
+   foram removidos do `cgen.ml` — não há mais nenhum `Hir.to_ast`
+   no backend. Dois usos da tabela aposentados em seguida:
+   valores de módulo são baixados para `Hir` tipado já no checker
+   (`checked_value_hir` — o codegen não reconsulta a tabela nesse
+   caminho) e `Hir.to_ast` não registra mais tipos na tabela
+   (stripping Hir→Ast é só estrutural; sem chamadores em
+   produção). Em seguida, corpos de função também são baixados
+   para `Hir` tipado no checker (`checked_function_body_hir`) e
+   emitidos por `emit_block_value_hir` sem `Hir.lower`; os
+   candidatos de inline em `cgen_mono` consomem o mesmo campo
+   (e `checked_value_hir`), e as entradas Ast mortas
+   (`gen_expression_ast`, `prepare_block_mir`, `emit_block_value`
+   Ast) foram removidas — não há nenhum `Hir.lower` restante em
+   `compiler/backends`. Literais não leem mais a tabela no
+   `fill_synthetic_types` (tipo determinístico via
+   `literal_type`, inclusive como argumentos de chamada). Resta
+   aposentar a tabela por identidade física de `Check_types` no
+   checker (`Hir.lower` genérico anexa `type_` via
+   `expression_type` nos pontos de attach do checker; a síntese
+   ainda lê a tabela no lookup genérico fora do escopo threaded
+   (statements internos e binders novos, onde o `vars` threaded
+   é vazio por segurança), para callees genéricas e para os
+   demais construtos — literais, f-strings e comparações/lógica
+   (tipos determinísticos), variáveis locais via `vars`
+   threaded (checadas primeiro, como no checker), callees
+   não-genéricas de registry/builtins, variáveis qualificadas e
+   `List`/`Tuple` (o fill agora retorna o tipo do nó e deriva
+   listas/tuplas dos filhos já preenchidos) já derivam seus
+   tipos sem consultar a tabela).
+3. **Pipeline real** — resultados tipados por estágio no lugar de
+   exceções como fluxo.
+   (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com
+   as fachadas `Mir`/`Check`/`Cgen`, a duplicação de
+   `Driver.options`/`Pia_driver.options` — hoje um só tipo em
+   `Check_session` — e a colisão de nomes dos três drivers:
+   `Driver`/`Loader`/`Checker` — ver ADR 0001.)
+4. **Runtime** — GC conservador implementado (ADR 0002: registro
+   em `pia_xmalloc`, raízes de globais de módulo + frames de exceção
+   + scan da stack C, free total via `atexit`; leak-check ligado no
+   CI com `detect_leaks=1`). `-Wall -Wextra -Werror -pedantic`
+   já é gate (teste em `test_backend_cli`, CI e `scripts/verify.sh`)
+   para o runtime e todo C gerado. Runtime dividido por
+   subsistema: GC (`pia_runtime_gc.c`), dicionários de traits
+   (`pia_runtime_dict.c`), valores/clone/aritmética
+   (`pia_runtime_values.c`), strings/render/conversões
+   (`pia_runtime_strings.c`) e núcleo (`pia_runtime.c`: falhas,
+   primitivas gated, print, raise); `pia_runtime_internal.h`
+   declara os helpers compartilhados. Build/verify/CI compilam
+   os cinco arquivos.
+5. **Compilação separada** — `.piai` 0.1 consumível implementado:
+   loader reconstrói AST sintética do contrato quando só há
+   `.piai`; `pia build --object` compila um módulo para `.o` e o
+   build do importador linka os objetos dos módulos-contrato
+   (infra compartilhada como símbolos fracos `PIA_WEAK`).
+   Resta schema v2 (exceções/traits/defaults no contrato,
+   instanciações genéricas linkáveis) e integração com lockfile.
+
+## Completude da linguagem (ordem de dependência)
+
+Cada item exige RFC em `docs/rfcs/`, gramática, checker, IR,
+C99/runtime, contrato, `PROFILE.md` e goldens (positivos e
+negativos) antes de ser declarado implementado:
+
+1. Exaustividade completa de padrões + avisos de caso inalcançável.
+   Avisos existem via subsunção estrutural conservadora
+   (`E_MATCH_REDUNDANT_CASE`, sem falsos positivos); cobertura por
+   união de casos e escalares fora dos tipos provados ainda pendem.
+2. Traits completos: supertraits/implicações, coerência/órfão,
+   GATs e defaults de associados, métodos genéricos, `where` em
+   `fn`/records — isolados em `Check_traits`.
+3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
+   tipos-sink (`SafeHtml`, `TrustedSqlString`, `ShellCommand`…)
+   como tipos stdlib + fluxo IFC como lattice no IR; grants e
+   atenuação de capacidades em runtime.
+4. Trust criptográfico: verificação real de assinatura sobre o
+   hash do `.piai`, raízes, revogação (ADR 0003, item 3).
+5. Async/spawn: só após IR tipado + GC + RFC do modelo
+   (handlers vs concorrência estruturada) — ADR 0003.
+6. `unsafe`/FFI e serialização segura com fronteira explícita.
+
+## Tooling
+
+Feito: `pia fmt` reindentador canônico via tokens do lexer
+(idempotente, preserva comentários; sem reescrita de sintaxe),
+recuperação multi-erro em granularidade de função/módulo/
+dependência, `pia lsp` mínimo (diagnósticos via checker,
+sincronização full, hover textual por declaração/comentário),
+`pia doc` com seções por item a partir de comentários `#`,
+REPL persistente por acumulação de declarações, smoke de
+robustez tipo-fuzz do frontend no harness.
+Resta: pretty-printer sobre a AST, completion com assinaturas
+cross-module resolvidas e sync incremental no LSP, compilação
+incremental/cache, REPL com expressões multiline, source
+maps MIR→C e matriz de portabilidade (Windows/MSVC) no CI.

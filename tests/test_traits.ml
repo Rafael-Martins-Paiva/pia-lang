@@ -1,0 +1,1252 @@
+module Diagnostic = Pia.Diagnostic
+module Source_file = Pia.Source_file
+module Span = Pia.Span
+
+open Harness
+
+let test_user_defined_trait_constraints () =
+  check_ok
+    "user-defined trait registration propagation inference dispatch \
+     multi-method checked impls"
+    {pia|from std_io import print
+
+
+record Pair:
+    value: int
+
+trait Render:
+    def render(value: Self) -> str
+    def label(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return to_str(value)
+
+    def label(value: int) -> str:
+        return "int"
+
+impl Render for Pair:
+    def render(value: Pair) -> str:
+        return to_str(value.value)
+
+    def label(value: Pair) -> str:
+        return "pair"
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value)
+
+def render_with_label[T](value: T) -> str where T: Render:
+    return render(value) + ":" + label(value)
+
+def caller[T](value: T) -> str where T: Render:
+    return render_with_label(value)
+
+def main() -> unit:
+    print(render(1))
+    print(render(Pair(1)))
+    let value = 1
+    print(value.render())
+    print(render_it(1))
+    print(render_it(Pair(1)))
+    print(render_it(1))
+    print(render_it(Pair(1)))
+    print(render_with_label(1))
+    print(render_with_label(Pair(1)))
+    print(caller(1))
+    print(caller(Pair(1)))
+|pia};
+  expect_error "trait rejects concrete invalid type" "E_TYPE_CONSTRAINT"
+    "from std_io import print\n\ntrait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)\n\
+     def main()->unit:\n\
+    \    print(render(1.5))";
+  expect_error "trait rejects concrete type conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ntrait Render:\n\
+    \    def render(left: Self, right: Self) -> bool\n\
+     impl Render for int:\n\
+    \    def render(left: int, right: int) -> bool:\n\
+    \        return left == right\n\
+     def main()->unit:\n\
+    \    print(render(1, \"x\"))";
+  expect_error "trait rejects type argument conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ntrait Render:\n\
+    \    def render(left: Self, right: Self) -> bool\n\
+     impl Render for int:\n\
+    \    def render(left: int, right: int) -> bool:\n\
+    \        return left == right\n\
+     def main()->unit:\n\
+    \    print(render(1, \"x\"))";
+  expect_error "trait rejects caller missing bound" "E_TYPE_CONSTRAINT"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def caller[T](value: T) -> str:\n\
+    \    return render(value)";
+  expect_error "trait rejects caller wrong bound" "E_TYPE_CONSTRAINT"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def caller[T](value: T) -> str where T: Eq:\n\
+    \    return render(value)";
+  expect_error "trait rejects unknown type parameter" "E_TYPE_CONSTRAINT"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def id[T](a: T) -> T where U: Render:\n\
+    \    return a";
+  expect_error "trait rejects unknown type constraint" "E_TYPE_CONSTRAINT"
+    "def id[T](a: T) -> T where T: Nope:\n    return a";
+  expect_error "trait rejects duplicate type parameter" "E_TYPE_PARAM"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def id[T, T](a: T) -> T where T: Render:\n\
+    \    return a";
+  expect_error "trait rejects duplicate constraint" "E_TYPE_CONSTRAINT"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def id[T](a: T) -> T where T: Render, T: Render:\n\
+    \    return a";
+  expect_error "trait rejects arity conflict" "E_TYPE_ARITY"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def id[T](a: T) -> T where T: Render:\n\
+    \    return render(a, a)";
+  expect_error "trait rejects invalid impl target" "E_TRAIT_IMPL_TARGET"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int -> int:\n\
+    \    def render(value: int -> int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects unknown trait impl" "E_TRAIT_UNKNOWN"
+    "impl Nope for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects unknown method impl" "E_TRAIT_METHOD"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def nope(value: int) -> str:\n\
+    \        return to_str(value)\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects missing method impl" "E_TRAIT_METHOD_MISSING"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+    \    def label(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects duplicate impl" "E_TRAIT_IMPL_DUPLICATE"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects impl param mismatch" "E_TRAIT_IMPL_MISMATCH"
+    "trait Render:\n\
+    \    def render(value: Self) -> int\n\
+     impl Render for int:\n\
+    \    def render(value: str) -> int:\n\
+    \        return 1";
+  expect_error "trait rejects impl return mismatch" "E_TRAIT_IMPL_MISMATCH"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> int:\n\
+    \        return value";
+  expect_error "trait rejects impl arity mismatch" "E_TYPE_ARITY"
+    "trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int, extra: int) -> str:\n\
+    \        return to_str(value)";
+  expect_error "trait rejects ambiguous method" "E_TRAIT_METHOD_AMBIGUOUS"
+    "from std_io import print\n\ntrait Render:\n\
+    \    def render(value: Self) -> str\n\
+     impl Render for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)\n\
+     trait Showable:\n\
+    \    def render(value: Self) -> str\n\
+     impl Showable for int:\n\
+    \    def render(value: int) -> str:\n\
+    \        return to_str(value)\n\
+     def main()->unit:\n\
+    \    print(render(1))";
+  match
+    Pia.contract_source ~source_name:"test.pia"
+      ~contents:
+        {pia|
+#[expose(Render, render_it)]
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return to_str(value)
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value)
+|pia}
+      ~options:Pia.Driver.default_options ()
+  with
+  | Ok rendered -> (
+      check "trait contract type_param_constraints"
+        (string_contains rendered
+           "\"name\":\"T\",\"constraints\":[\"test::Render\"]");
+      check "trait contract type_params"
+        (string_contains rendered "\"type_params\":[\"T\"]");
+      check "trait contract kind + methods + implementations"
+        (string_contains rendered "\"kind\":\"trait\""
+        && string_contains rendered "\"name\":\"Render\""
+        && string_contains rendered "\"type_signature\":\"(Self) -> str\""
+        && string_contains rendered "\"implementations\":[\"int\"]");
+      match
+        Pia.contract_source ~source_name:"test.pia"
+          ~contents:
+            {pia|
+#[expose(Render, render_it)]
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return to_str(value)
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value)
+|pia}
+          ~options:Pia.Driver.default_options ()
+      with
+      | Ok again -> check "trait contract reproducible" (again = rendered)
+      | Error diagnostics ->
+          check "trait contract reproducible" false;
+          prerr_endline (Diagnostic.render_all diagnostics))
+  | Error diagnostics ->
+      check "trait contract type_param_constraints" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+
+let test_user_defined_trait_c_backend () =
+  let directory = Filename.temp_file "pia-trait" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "trait.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+record Pair:
+    value: int
+
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return to_str(value)
+
+impl Render for Pair:
+    def render(value: Pair) -> str:
+        return to_str(value.value)
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value)
+
+def main() -> unit:
+    print(render_it(1))
+    print(render_it(Pair(1)))
+    print(render(1))
+    print(render(Pair(1)))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "trait C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "trait C backend builds" true;
+      check "trait C backend runs" (status = 0);
+      check_string "trait C backend output"
+        (String.concat "\n" [ "1"; "1"; "1"; "1"; "" ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_container_trait_type_arguments () =
+  check_ok
+    "checked trait type params impl type args inference propagation conflicts"
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    def first(value: Self) -> T
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 1
+
+impl Container[str] for list[str]:
+    def first(value: list[str]) -> str:
+        return "x"
+
+def first_int[X](input: X) -> int where X: Container[int]:
+    return first(input)
+
+def first_str[X](input: X) -> str where X: Container[str]:
+    return first(input)
+
+def first_it[X, T](input: X) -> T where X: Container[T]:
+    return first(input)
+
+def caller[X](input: X) -> int where X: Container[int]:
+    return first_int(input)
+
+def main() -> unit:
+    print(first([1]))
+    print(first(["x"]))
+    print(first_int([1]))
+    print(first_str(["x"]))
+    print(first_int([1]))
+    print(first_str(["x"]))
+    print(caller([1]))
+|pia};
+  check_ok "trait type args permit matching checked type args"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "trait rejects concrete type argument mismatch"
+    "E_TYPE_CONSTRAINT"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def main()->unit:\n\
+    \    print(first([\"x\"]))";
+  expect_error "trait rejects concrete type argument conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def main()->unit:\n\
+    \    print(first([1, \"x\"]))";
+  expect_error "trait rejects where type argument mismatch" "E_TYPE_CONSTRAINT"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def first_int[X](input: X) -> int where X: Container[int]:\n\
+    \    return first(input)\n\
+     def main()->unit:\n\
+    \    print(first_int([\"x\"]))";
+  expect_error "trait rejects where type argument conflict" "E_TYPE_MISMATCH"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def first_int[X](input: X) -> int where X: Container[int]:\n\
+    \    return first(input)\n\
+     def main()->unit:\n\
+    \    print(first_int([1, \"x\"]))";
+  expect_error "trait rejects wrong where type argument" "E_TYPE_CONSTRAINT"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def first_str[X](input: X) -> str where X: Container[str]:\n\
+    \    return first(input)\n\
+     def main()->unit:\n\
+    \    print(first_str([1]))";
+  expect_error "trait rejects unknown where type argument" "E_TYPE_UNKNOWN"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     def first_int[X](input: X) -> int where X: Container[Nope]:\n\
+    \    return 1";
+  expect_error "trait rejects where type argument arity" "E_TYPE_ARITY"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     def first_int[X](input: X) -> int where X: Container[int, str]:\n\
+    \    return 1";
+  expect_error "trait rejects missing where type argument" "E_TYPE_ARITY"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     def first_int[X](input: X) -> int where X: Container:\n\
+    \    return 1";
+  expect_error "trait rejects impl type argument arity" "E_TYPE_ARITY"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int, str] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "trait rejects impl type argument unknown" "E_TYPE_UNKNOWN"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[Nope] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "trait rejects impl type argument mismatch"
+    "E_TRAIT_IMPL_MISMATCH"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[str] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "trait rejects impl return type argument mismatch"
+    "E_TRAIT_IMPL_MISMATCH"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> str:\n\
+    \        return \"x\"";
+  expect_error "trait rejects duplicate trait type parameter" "E_TYPE_PARAM"
+    "trait Container[T, T]:\n    def first(value: Self) -> T";
+  expect_error "trait rejects duplicate impl type instantiation"
+    "E_TRAIT_IMPL_DUPLICATE"
+    "trait Container[T]:\n\
+    \    def first(value: Self) -> T\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  match
+    Pia.contract_source ~source_name:"test.pia"
+      ~contents:
+        {pia|
+#[expose(Container, first_int, first_it)]
+trait Container[T]:
+    def first(value: Self) -> T
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 1
+
+def first_int[X](input: X) -> int where X: Container[int]:
+    return first(input)
+
+def first_it[X, T](input: X) -> T where X: Container[T]:
+    return first(input)
+|pia}
+      ~options:Pia.Driver.default_options ()
+  with
+  | Ok rendered -> (
+      check "container contract kind"
+        (string_contains rendered "\"kind\":\"trait\"");
+      check "container contract rendered checked type argument"
+        (string_contains rendered
+           "\"name\":\"X\",\"constraints\":[\"test::Container[int]\"]");
+      check "container contract type param propagation"
+        (string_contains rendered
+           "\"name\":\"X\",\"constraints\":[\"test::Container[T]\"]");
+      check "container contract trait type_params"
+        (string_contains rendered "\"name\":\"Container\""
+        && string_contains rendered "\"type_params\":[\"T\"]");
+      check "container contract impl target"
+        (string_contains rendered "\"implementations\":[\"list[int]\"]");
+      match
+        Pia.contract_source ~source_name:"test.pia"
+          ~contents:
+            {pia|
+#[expose(Container, first_int, first_it)]
+trait Container[T]:
+    def first(value: Self) -> T
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 1
+
+def first_int[X](input: X) -> int where X: Container[int]:
+    return first(input)
+
+def first_it[X, T](input: X) -> T where X: Container[T]:
+    return first(input)
+|pia}
+          ~options:Pia.Driver.default_options ()
+      with
+      | Ok again -> check "container contract reproducible" (again = rendered)
+      | Error diagnostics ->
+          check "container contract reproducible" false;
+          prerr_endline (Diagnostic.render_all diagnostics))
+  | Error diagnostics ->
+      check "container contract checked type args" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+
+let test_container_trait_c_backend () =
+  let directory = Filename.temp_file "pia-container" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "container.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    def first(value: Self) -> T
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 1
+
+impl Container[str] for list[str]:
+    def first(value: list[str]) -> str:
+        return "x"
+
+def first_int[X](input: X) -> int where X: Container[int]:
+    return first(input)
+
+def first_str[X](input: X) -> str where X: Container[str]:
+    return first(input)
+
+def main() -> unit:
+    print(first_int([1]))
+    print(first_str(["x"]))
+    print(first([1]))
+    print(first(["x"]))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "container C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "container C backend builds" true;
+      check "container C backend runs" (status = 0);
+      check_string "container C backend output"
+        (String.concat "\n" [ "1"; "x"; "1"; "x"; "" ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_checked_kind_runtime_dictionaries () =
+  let directory = Filename.temp_file "pia-checked-kind-dict" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "checked-kind-dict.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+record Pair:
+    value: int
+
+enum Choice:
+    Empty
+    One(int)
+
+def ordered[T: Ordered](a: T, b: T) -> bool:
+    return a < b
+
+def eq[T: Eq](a: T, b: T) -> bool:
+    return a == b
+
+def num[T: Num](a: T, b: T) -> T:
+    return a + b - a * b + a / b
+
+def num_neg[T: Num](value: T) -> T:
+    return -value
+
+def show[T: Show](value: T) -> str:
+    return to_str(value)
+
+def cloned[T: Clone](value: T) -> T:
+    return clone(value)
+
+def ordered_caller[T: Ordered](a: T, b: T) -> bool:
+    let f = ordered
+    let g = f
+    return g(a, b)
+
+def eq_shadowed[T: Eq](a: T, b: T) -> bool:
+    let f = eq
+    if true:
+        let f = 1
+        print(f)
+    return f(a, b)
+
+def show_alias[T: Show](value: T) -> str:
+    let f = show
+    let g = f
+    return g(value)
+
+def cloned_alias[T: Clone](value: T) -> T:
+    let f = cloned
+    return f(value)
+
+def num_alias[T: Num](a: T, b: T) -> T:
+    let f = num
+    return f(a, b)
+
+def main() -> unit:
+    print(ordered(1, 2))
+    print(ordered(1.5, 2.5))
+    print(ordered("a", "b"))
+    print(ordered(b"a", b"b"))
+    print(ordered_caller(1, 2))
+    print(ordered_caller("a", "b"))
+    print(eq(unit, unit))
+    print(eq(true, true))
+    print(eq(1, 1))
+    print(eq(1.5, 1.5))
+    print(eq("x", "x"))
+    print(eq(b"x", b"x"))
+    print(eq([1], [1]))
+    print(eq((1, "x"), (1, "x")))
+    print(eq(Some(1), Some(1)))
+    print(eq(Ok(1), Ok(1)))
+    print(eq(Err("x"), Err("x")))
+    print(eq(Pair(1), Pair(1)))
+    print(eq(Empty, Empty))
+    print(eq(One(1), One(1)))
+    print(eq_shadowed(1, 1))
+    print(eq_shadowed("x", "x"))
+    print(num(1, 2))
+    print(num(1.5, 2.5))
+    print(num_alias(1, 2))
+    print(num_alias(1.5, 2.5))
+    print(num_neg(1))
+    print(num_neg(1.5))
+    print(show(unit))
+    print(show(true))
+    print(show(1))
+    print(show(1.5))
+    print(show("x"))
+    print(show(b"x"))
+    print(show([1]))
+    print(show((1, "x")))
+    print(show(Some(1)))
+    print(show(Ok(1)))
+    print(show(Err("x")))
+    print(show(Pair(1)))
+    print(show(Empty))
+    print(show(One(1)))
+    print(show_alias(1))
+    print(show_alias(1.5))
+    print(cloned(unit))
+    print(cloned(1))
+    print(cloned(1.5))
+    print(cloned("x"))
+    print(cloned(b"x"))
+    print(cloned([1]))
+    print(cloned((1, "x")))
+    print(cloned(Some(1)))
+    print(cloned(Ok(1)))
+    print(cloned(Err("x")))
+    print(cloned(Pair(1)))
+    print(cloned(Empty))
+    print(cloned(One(1)))
+    print(cloned_alias(1))
+    print(cloned_alias("x"))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "checked kind runtime dictionary C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "checked kind runtime dictionary C backend builds" true;
+      check "checked kind runtime dictionary C backend runs" (status = 0);
+      let generated_c =
+        let generated_c_path = artifact ^ ".c" in
+        let channel = open_in_bin generated_c_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "checked kind generated concrete keyed Ordered int"
+        (string_contains generated_c
+           "__trait_dispatch_Ordered_less_concrete_int");
+      check "checked kind shared Ordered dictionary"
+        (string_contains generated_c "__pia_dict_T_Ordered"
+        || string_contains generated_c "__pia_dict_X_Ordered");
+      check "checked kind no per-operation dictionary keys"
+        ((not (string_contains generated_c "__pia_dict_T_Ordered_less"))
+        && not (string_contains generated_c "__pia_dict_T_Ordered_less_equal"));
+      check "checked kind shared Eq dictionary"
+        (string_contains generated_c "__pia_dict_T_Eq"
+        || string_contains generated_c "__pia_dict_X_Eq");
+      check "checked kind shared Num dictionary"
+        (string_contains generated_c "__pia_dict_T_Num"
+        || string_contains generated_c "__pia_dict_X_Num");
+      check "checked kind shared Show dictionary"
+        (string_contains generated_c "__pia_dict_T_Show"
+        || string_contains generated_c "__pia_dict_X_Show");
+      check "checked kind shared Clone dictionary"
+        (string_contains generated_c "__pia_dict_T_Clone"
+        || string_contains generated_c "__pia_dict_X_Clone");
+      check "checked kind generated concrete keyed Ordered float"
+        (string_contains generated_c
+           "__trait_dispatch_Ordered_less_concrete_float");
+      check "checked kind generated concrete keyed Ordered str"
+        (string_contains generated_c
+           "__trait_dispatch_Ordered_less_concrete_str");
+      check "checked kind generated concrete keyed Ordered bytes"
+        (string_contains generated_c
+           "__trait_dispatch_Ordered_less_concrete_bytes");
+      check "checked kind generated concrete keyed Eq unit"
+        (string_contains generated_c "__trait_dispatch_Eq_equal_concrete_unit");
+      check "checked kind generated concrete keyed Eq bool"
+        (string_contains generated_c "__trait_dispatch_Eq_equal_concrete_bool");
+      check "checked kind generated concrete keyed Eq list[int]"
+        (string_contains generated_c
+           "__trait_dispatch_Eq_equal_concrete_list_int_");
+      check "checked kind generated matching key list[int]"
+        (string_contains generated_c
+           "pia_dictionary_key_is(pia_dict_key, \"list[int]\")");
+      check "checked kind generated concrete keyed Eq tuple"
+        (string_contains generated_c
+           "__trait_dispatch_Eq_equal_concrete__int__str_");
+      check "checked kind generated matching key rendered tuple"
+        (string_contains generated_c
+           "pia_dictionary_key_is(pia_dict_key, \"(int, str)\")");
+      check "checked kind generated concrete keyed Eq option"
+        (string_contains generated_c
+           "__trait_dispatch_Eq_equal_concrete_option_int_");
+      check "checked kind generated concrete keyed Eq result"
+        (string_contains generated_c
+           "__trait_dispatch_Eq_equal_concrete_result_int____");
+      check "checked kind generated concrete keyed Eq record"
+        (string_contains generated_c "::Pair");
+      check "checked kind generated concrete keyed Eq enum"
+        (string_contains generated_c "::Choice");
+      check "checked kind generated concrete keyed Num int"
+        (string_contains generated_c "__trait_dispatch_Num_add_concrete_int");
+      check "checked kind generated concrete keyed Num float"
+        (string_contains generated_c "__trait_dispatch_Num_add_concrete_float");
+      check "checked kind generated concrete keyed Show list[int]"
+        (string_contains generated_c
+           "__trait_dispatch_Show_to_str_concrete_list_int_");
+      check "checked kind generated concrete keyed Clone list[int]"
+        (string_contains generated_c
+           "__trait_dispatch_Clone_clone_concrete_list_int_");
+      check "checked kind generated no checked trait implementation"
+        (string_contains generated_c "no checked trait implementation");
+      check "checked kind generated no universal key fallback"
+        (not
+           (string_contains generated_c
+              "if (pia_dict_key.tag == P_STR && pia_dict_key.data != NULL) \
+               return pia_bool(pia_compare(a0, a1) < 0);"));
+      check_string "checked kind runtime dictionary C backend output"
+        (String.concat "\n"
+           [
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "true";
+             "1";
+             "true";
+             "1";
+             "true";
+             "1";
+             "0.85";
+             "1";
+             "0.85";
+             "-1";
+             "-1.5";
+             "unit";
+             "true";
+             "1";
+             "1.5";
+             "x";
+             "x";
+             "[1]";
+             "(1, x)";
+             "Some(1)";
+             "Ok(1)";
+             "Err(x)";
+             "Pair(value=1)";
+             "Empty";
+             "One(1)";
+             "1";
+             "1.5";
+             "unit";
+             "1";
+             "1.5";
+             "x";
+             "x";
+             "[1]";
+             "(1, x)";
+             "Some(1)";
+             "Ok(1)";
+             "Err(x)";
+             "Pair(value=1)";
+             "Empty";
+             "One(1)";
+             "1";
+             "x";
+             "";
+           ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_checked_associated_types () =
+  check_ok
+    "associated types registration Self propagation inference valid matching"
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+    def replace(value: Self, replacement: Self::Item) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return 1
+
+    def replace(value: list[int], replacement: int) -> int:
+        return replacement
+
+impl Container[str] for list[str]:
+    type Item = str
+    def first(value: list[str]) -> str:
+        return "x"
+
+    def replace(value: list[str], replacement: str) -> str:
+        return replacement
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+
+def first_it[X](input: X) -> X::Item where X: Container[int]:
+    return replace(input, first(input))
+
+def caller[X](input: X) -> X::Item where X: Container[int]:
+    return first_item(input)
+
+def main() -> unit:
+    print(first([1]))
+    print(first(["x"]))
+    print(replace([1], 2))
+    print(replace(["x"], "y"))
+    print(first_item([1]))
+    print(first_it([1]))
+    print(caller([1]))
+|pia};
+  expect_error "associated rejects unknown projection type" "E_TYPE_UNKNOWN"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     def f[X](value: X) -> X::Nope where X: Container[int]:\n\
+    \    return value";
+  expect_error "associated rejects projection on unconstrained type"
+    "E_TYPE_UNKNOWN" "def f[X](value: X) -> X::Item:\n    return value";
+  expect_error "associated rejects projection on wrong trait" "E_TYPE_UNKNOWN"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     trait Render:\n\
+    \    def render(value: Self) -> str\n\
+     def f[X](value: X) -> X::Item where X: Render:\n\
+    \    return value";
+  expect_error "associated rejects Self projection on unknown associated"
+    "E_TYPE_UNKNOWN"
+    "trait Container[T]:\n    def first(value: Self) -> Self::Item";
+  expect_error "associated rejects concrete type argument conflict"
+    "E_TYPE_MISMATCH"
+    "from std_io import print\n\ntrait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = int\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def first_item[X](input: X) -> X::Item where X: Container[int]:\n\
+    \    return first(input)\n\
+     def main()->unit:\n\
+    \    print(first_item([1, \"x\"]))";
+  expect_error "associated rejects return type conflict" "E_TYPE_MISMATCH"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = int\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1\n\
+     def first_item[X](input: X) -> X::Item where X: Container[int]:\n\
+    \    return \"x\"";
+  expect_error "associated rejects impl type conflict" "E_TRAIT_IMPL_MISMATCH"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = int\n\
+    \    def first(value: list[int]) -> str:\n\
+    \        return \"x\"";
+  expect_error "associated rejects impl type mismatch" "E_TRAIT_IMPL_MISMATCH"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = str\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "associated rejects impl unknown associated"
+    "E_TRAIT_ASSOC_UNKNOWN"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = int\n\
+    \    type Nope = int\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "associated rejects impl missing associated"
+    "E_TRAIT_ASSOC_MISSING"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "associated rejects impl duplicate associated"
+    "E_TRAIT_ASSOC_DUPLICATE"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item\n\
+     impl Container[int] for list[int]:\n\
+    \    type Item = int\n\
+    \    type Item = int\n\
+    \    def first(value: list[int]) -> int:\n\
+    \        return 1";
+  expect_error "associated rejects trait duplicate associated" "E_TYPE_PARAM"
+    "trait Container[T]:\n\
+    \    type Item\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item";
+  expect_error "associated rejects trait type param conflict" "E_TYPE_PARAM"
+    "trait Container[Item]:\n\
+    \    type Item\n\
+    \    def first(value: Self) -> Self::Item";
+  match
+    Pia.contract_source ~source_name:"test.pia"
+      ~contents:
+        {pia|
+#[expose(Container, first_item)]
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return 1
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+|pia}
+      ~options:Pia.Driver.default_options ()
+  with
+  | Ok rendered -> (
+      check "associated contract Self projection"
+        (string_contains rendered "\"type_signature\":\"(Self) -> Self::Item\"");
+      check "associated contract X projection"
+        (string_contains rendered "\"type_signature\":\"(X) -> X::Item\"");
+      match
+        Pia.contract_source ~source_name:"test.pia"
+          ~contents:
+            {pia|
+#[expose(Container, first_item)]
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return 1
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+|pia}
+          ~options:Pia.Driver.default_options ()
+      with
+      | Ok again -> check "associated contract reproducible" (again = rendered)
+      | Error diagnostics ->
+          check "associated contract reproducible" false;
+          prerr_endline (Diagnostic.render_all diagnostics))
+  | Error diagnostics ->
+      check "associated contract projections" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+
+let test_checked_associated_types_c_backend () =
+  let directory = Filename.temp_file "pia-associated" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "associated.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return 1
+
+impl Container[str] for list[str]:
+    type Item = str
+    def first(value: list[str]) -> str:
+        return "x"
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+
+def main() -> unit:
+    print(first_item([1]))
+    print(first([1]))
+    print(first(["x"]))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "associated C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "associated C backend builds" true;
+      check "associated C backend runs" (status = 0);
+      check_string "associated C backend output"
+        (String.concat "\n" [ "1"; "1"; "x"; "" ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_checked_associated_types_runtime_dictionaries () =
+  let directory = Filename.temp_file "pia-associated-dict" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "associated-dict.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return 1
+
+impl Container[str] for list[str]:
+    type Item = str
+    def first(value: list[str]) -> str:
+        return "x"
+
+def typed_arg[X, T](input: X) -> X::Item where X: Container[T]:
+    return first(input)
+
+def caller[X, T](input: X) -> X::Item where X: Container[T]:
+    let f = typed_arg
+    let g = f
+    return g(input)
+
+def main() -> unit:
+    print(caller([1]))
+    print(caller(["x"]))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "runtime dictionary C backend builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "runtime dictionary C backend builds" true;
+      check "runtime dictionary C backend runs" (status = 0);
+      check_string "runtime dictionary C backend output"
+        (String.concat "\n" [ "1"; "x"; "" ])
+        output;
+      let generated_c =
+        let generated_c_path = artifact ^ ".c" in
+        let channel = open_in_bin generated_c_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      let runtime_text =
+        let candidates =
+          [
+            "runtime/pia_runtime.h";
+            "runtime/pia_runtime.c";
+            "../../../runtime/pia_runtime.h";
+            "../../../runtime/pia_runtime.c";
+          ]
+        in
+        String.concat "\n"
+          (List.filter_map
+             (fun path ->
+               if Sys.file_exists path then
+                 let channel = open_in_bin path in
+                 Some
+                   (Fun.protect
+                      ~finally:(fun () -> close_in_noerr channel)
+                      (fun () ->
+                        really_input_string channel (in_channel_length channel)))
+               else None)
+             candidates)
+      in
+      let generated_and_runtime = generated_c ^ runtime_text in
+      check "PiaDict dictionary records"
+        (string_contains generated_and_runtime "typedef struct PiaDict PiaDict;"
+        && string_contains generated_and_runtime "struct PiaDict {");
+      check "PiaDict key + rendered type args"
+        (string_contains generated_and_runtime "char *key;"
+        && string_contains generated_and_runtime "char *rendered_type_args;");
+      check "PiaDict concrete dispatch targets"
+        (string_contains generated_and_runtime
+           "char **concrete_dispatch_targets;"
+        && string_contains generated_and_runtime
+             "size_t concrete_dispatch_count;");
+      check "PiaDict associated type mappings"
+        (string_contains generated_and_runtime "char **associated_type_names;"
+        && string_contains generated_and_runtime
+             "char **associated_type_mappings;");
+      check "PiaDict nested dictionaries"
+        (string_contains generated_and_runtime "PiaDict **nested;"
+        && string_contains generated_and_runtime "size_t nested_count;");
+      check "PiaDict concrete dispatch matching keys"
+        (string_contains generated_and_runtime "pia_dictionary_has_target"
+        && string_contains generated_and_runtime "pia_dictionary_key_is");
+      check "PiaDict rendered type args matching key"
+        (string_contains generated_and_runtime
+           "pia_dictionary_rendered_type_args_is"
+        && string_contains generated_and_runtime
+             "pia_dictionary_set_rendered_type_args");
+      check "PiaDict rendered type args int"
+        (string_contains generated_c "\"[int]\"");
+      check "PiaDict rendered type args str"
+        (string_contains generated_c "\"[str]\"");
+      check "PiaDict associated type Item int"
+        (string_contains generated_c "pia_dictionary_add_associated_type"
+        && string_contains generated_c "\"Item\", \"int\"");
+      check "PiaDict associated type Item str"
+        (string_contains generated_c "\"Item\", \"str\"");
+      check "PiaDict nested Self::Item"
+        (string_contains generated_c "pia_dictionary_add_nested"
+        && string_contains generated_c "\"Self::Item\"");
+      check "PiaDict X::Item caller dispatch"
+        (string_contains generated_c "__trait_dispatch_Container__T__first");
+      check "shared PiaDict per type param + trait"
+        (string_contains generated_c "__pia_dict_X_Container");
+      check "no per-method dictionary forwarding"
+        ((not (string_contains generated_c "__pia_dict_X_Container_T_first"))
+        && not (string_contains generated_c "__pia_dict_X_Container_T_replace")
+        );
+      check "shared PiaDict concrete dispatch targets"
+        (string_contains generated_c "pia_dictionary_add_target");
+      check "shared PiaDict concrete target count"
+        (string_contains generated_and_runtime "concrete_dispatch_count");
+      check "shared PiaDict rendered type args + assoc + nested + key"
+        (string_contains generated_and_runtime "rendered_type_args"
+        && string_contains generated_and_runtime "associated_type_mappings"
+        && string_contains generated_and_runtime "nested");
+      if status <> 0 then prerr_endline output
+
+let () =
+  Harness.finish [
+    test_user_defined_trait_constraints;
+    test_user_defined_trait_c_backend;
+    test_container_trait_type_arguments;
+    test_container_trait_c_backend;
+    test_checked_kind_runtime_dictionaries;
+    test_checked_associated_types;
+    test_checked_associated_types_c_backend;
+    test_checked_associated_types_runtime_dictionaries;
+  ]

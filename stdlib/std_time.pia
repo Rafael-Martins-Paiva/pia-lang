@@ -1,0 +1,4 @@
+#[expose(now_unix)]
+
+def now_unix() -> int:
+    __now()

@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 def id[T](value: T) -> T:
     return value
 

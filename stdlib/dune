@@ -7,4 +7,11 @@
   std_option.pia
   std_result.pia
   std_string.pia
-  std_path.pia))
+  std_path.pia
+  std_io.pia
+  std_set.pia
+  std_map.pia
+  std_fs.pia
+  std_env.pia
+  std_time.pia
+  std_rng.pia))

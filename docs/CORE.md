@@ -43,7 +43,7 @@ explicitamente (`from std_string import trim`), como qualquer outro módulo.
 
 - inferência/unificação, registro de módulos e exposição;
 - inferência transitiva de caps/efeitos e checagem de `pure`;
-- checagens de trust declaradas e fluxo mínimo `secret → print`;
+- checagens de trust declaradas e fluxo mínimo `secret → std_io.print`;
 - contrato público determinístico `.piai`.
 
 ### Backend C99
@@ -59,12 +59,22 @@ de domínio:
 
 | Builtin | Por que é core |
 |---|---|
-| `print`, `secure_log` | único sink de saída do processo; ponto de enforcement de `secret` |
+| `__print`, `__secure_log` | escrita crua no único sink de saída do processo; primitivas internas, só resolvidas dentro de `std_io` — a API pública `std_io.print`/`std_io.secure_log` é biblioteca, mas o checker conhece `std_io::print` como sumidouro público para enforcement de `secret` |
 | `len` | tamanho intrínseco de `list`/`str`/`bytes`/tupla na representação |
 | `clone` | cópia profunda da representação; semântica do checked kind `Clone` |
 | `to_str`, `to_int`, `to_float` | conversão de representação; `to_str` participa do checked kind `Show` |
 | `panic`, `assert` | aborto controlado do processo |
 | `declassify` | escape hatch explícito do IFC mínimo; mecanismo, não política |
+| `__print`/`__secure_log`/`__read_line` | internos de `std_io` (gate por módulo); `read_line` é a única fonte de stdin |
+| `__read_file`/`__write_file` | internos de `std_fs`; primitivas mínimas de arquivo do runtime |
+| `__get_env` | interno de `std_env` |
+| `__now` | interno de `std_time` (segundos desde a época) |
+| `__random_int` | interno de `std_rng` (`/dev/urandom` com fallback `rand`) |
+
+As primitivas `__*` não são superfície do usuário: só o módulo
+`std_*` dono pode chamá-las (gate no checker por nome de módulo);
+fora dele são `E_TYPE_UNKNOWN`. O wrapper público correspondente
+carrega caps/efeitos inferidos (`fs`, `env`, `time`, `rng`, `stdio`).
 
 Critério operacional: se o checker ou o codegen precisa conhecer o nome
 para preservar uma garantia, é core. Se é apenas um algoritmo sobre
@@ -84,6 +94,7 @@ apenas do core e de outras bibliotecas declaradas por import:
 | `std_path` | paths lexicais: `join`, `basename`, `dirname`, `extension`, `normalize`, `is_within` |
 | `std_math` | matemática inteira |
 | `std_option` / `std_result` | combinadores de `option`/`result` |
+| `std_io` | saída de processo: `print`/`secure_log` sobre as primitivas internas `__print`/`__secure_log` |
 
 Regras para código novo:
 
@@ -91,12 +102,18 @@ Regras para código novo:
    pacote futuro) como fonte Pia. Nenhuma mudança de compilador é necessária
    para adicioná-la — esse é o teste da fronteira.
 2. **Só promova a primitiva de core se passar no checklist da seção 4.**
-3. **Primitiva de core é mecanismo mínimo.** Ex.: leitura/escrita de arquivos
-   no futuro será uma primitiva gated pequena no runtime; a política
-   (confinamento de paths, tipos opacos de domínio) morará numa biblioteca
-   `std_fs` escrita em Pia, nunca como casos especiais no checker.
+3. **Primitiva de core é mecanismo mínimo.** Leitura/escrita de arquivos é
+   exatamente isso: primitivas gated pequenas no runtime (`__read_file`/
+   `__write_file` retornando `result`, nunca `panic` por falha esperada);
+   a política (confinamento de paths, tipos opacos de domínio) mora nas
+   bibliotecas `std_fs`/`std_path` escritas em Pia, nunca como casos
+   especiais no checker.
 4. **Nome de biblioteca nunca é caso especial no compilador.** O checker não
    conhece `std_string`, `std_path` etc.; resolução é só busca de módulos.
+   Exceção registada: `std_io::print` é nomeado pelo checker apenas como
+   sumidouro público de IFC (seção 4, item 2) — garantia de segurança, não
+   algoritmo; e as primitivas `__print`/`__secure_log` só são resolvidas
+   dentro do módulo `std_io`.
 5. **Exposição estreita.** Biblioteca expõe wrappers intencionais; helpers
    internos ficam fora do `#[expose]`.
 
@@ -134,6 +151,7 @@ indexação, concatenação e igualdade. A semântica foi preservada:
 Uso passa a exigir import explícito:
 
 ```pia
+from std_io import print
 from std_string import trim, split, join
 
 def main() -> unit:
@@ -150,6 +168,31 @@ Trade-off aceito: implementações em fonte Pia são menos eficientes que C
 dedicado. Correção e fronteira têm prioridade; otimização futura, se
 necessária, entra como primitiva mínima medida (seção 4), não como
 conjunto de builtins por algoritmo.
+
+## 5b. Migração registada: saída (`print`) fora do core
+
+`print`/`secure_log` eram builtins do compilador (resolvidos por nome no
+checker, sem import — ao contrário de `stdio.h` em C, onde usar `printf`
+sem `#include <stdio.h>` é erro). Foram movidos para `std_io` como fonte
+Pia comum, sobre as primitivas internas `__print`/`__secure_log` (o
+`write` por baixo do `stdio`): só o módulo `std_io` resolve essas
+primitivas; fora dele, `__print` é nome desconhecido com hint de import.
+
+Uso passa a exigir import explícito, como qualquer biblioteca:
+
+```pia
+from std_io import print
+
+def main() -> unit:
+    print("hello, pia")
+```
+
+Sem o import, `print` é nome desconhecido (breaking change registado no
+`CHANGELOG.md`). As garantias foram preservadas na mudança: caps/efeitos
+`stdio` são inferidos da primitiva chamada pelo corpo de `std_io.print`
+(propagação transitiva comum), e o fluxo `secret → std_io.print` continua
+rejeitado — agora no call site, porque dentro do wrapper genérico só se
+vê o parâmetro de tipo (exceção à regra 4 da seção 3).
 
 ---
 

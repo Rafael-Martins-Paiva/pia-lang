@@ -783,7 +783,7 @@ let () =
             argument.Pia__Mir_types.value.Pia__Mir_types.node = Pia__Mir_types.Variable "identity"
         | _ -> false)
     | _ -> false);
-  check "HIR Ast roundtrip preserves propagated expression types"
+  check "HIR Ast roundtrip preserves structure only (types stay on Hir)"
     (let hir_expression : Hir.expression =
        {
          type_ = Some Pia__Check_types.TInt;
@@ -812,16 +812,18 @@ let () =
      let roundtripped = Hir.lower (Hir.to_ast hir_expression) in
      match roundtripped.Hir.node with
      | Hir.Call (callee, [ argument ]) -> (
-         (match callee.Hir.type_ with
-         | Some type_ ->
-             Pia__Check_types.type_name (Pia__Check_types.prune type_)
-             = "(value: int) -> int"
-         | None -> false)
+         (* Ast carries no types and to_ast no longer registers them in the
+            identity table: after the roundtrip the structure survives but
+            type_ annotations are gone by design. *)
+         callee.Hir.type_ = None
+         && argument.value.Hir.type_ = None
+         && (match callee.Hir.node with
+             | Hir.Variable "identity" -> true
+             | _ -> false)
          &&
-         match argument.value.Hir.type_ with
-         | Some type_ ->
-             Pia__Check_types.type_name (Pia__Check_types.prune type_) = "int"
-         | None -> false)
+         match argument.value.Hir.node with
+         | Hir.Literal (Ast.IntLiteral "1") -> true
+         | _ -> false)
      | _ -> false);
   let complex_arg_block =
     Pia__Mir_mono.lower_block

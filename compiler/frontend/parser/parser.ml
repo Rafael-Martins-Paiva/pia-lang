@@ -484,6 +484,7 @@ and parse_match_after_keyword state =
     if match_dedent state then List.rev accumulated
     else if check_eof state then List.rev accumulated
     else (
+      let case_span = current_span state in
       expect_keyword state "case";
       let pattern = parse_pattern state in
       let guard =
@@ -491,7 +492,6 @@ and parse_match_after_keyword state =
       in
       expect_op state ":";
       let body = parse_block state in
-      let case_span = current_span state in
       cases ({ Ast.pattern; guard; body; span = Some case_span } :: accumulated))
   in
   Ast.Match (scrutinee, cases [])
@@ -603,6 +603,24 @@ and parse_statement state =
     Ast.Expr (Ast.Raise (parse_expression state))
   else if match_keyword state "try" then
     Ast.Expr (parse_try_after_keyword state)
+  else if
+    (match (current state).kind with Token.Ident "assert" -> true | _ -> false)
+    && (match (peek state 1).kind with
+        | Token.Op "(" | Token.Newline | Token.Dedent | Token.Eof -> false
+        | _ -> true)
+  then (
+    (* Bare assert statement: `assert <condition>` (optionally followed by
+       `, <message>`) desugars to the assert builtin call. A parenthesized
+       `assert(...)` keeps the ordinary call path below. *)
+    ignore (advance state);
+    let condition = parse_expression state in
+    let arguments =
+      { Ast.name = None; value = condition }
+      :: (if match_op state "," then
+            [ { name = None; value = parse_expression state } ]
+          else [])
+    in
+    Ast.Expr (Ast.Call (Ast.Variable "assert", arguments)))
   else
     let expression = parse_expression state in
     if match_op state "=" then

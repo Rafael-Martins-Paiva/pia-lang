@@ -1,0 +1,105 @@
+module Diagnostic = Pia.Diagnostic
+
+let diagnostic_explanation code =
+  match code with
+  | "E_TYPE_MISMATCH" ->
+      Some
+        "Two checked types cannot unify, or an operation received operands it \
+         does not support. Compare expected + actual types, conversions, \
+         fields, return values, and argument types."
+  | "E_TYPE_UNKNOWN" ->
+      Some
+        "A named type, constructor, value, or type parameter is not in scope. \
+         Check spelling, scope, imports, #[expose], and type-param \
+         declarations."
+  | "E_TYPE_ARITY" ->
+      Some
+        "A constructor or type received the wrong number of arguments or type \
+         arguments. Check declaration + call arity."
+  | "E_TYPE_PARAM" ->
+      Some
+        "A type parameter or ordinary parameter is duplicated or invalid. Type \
+         params use `def name[T](...)`, `record Name[T]`, `enum Name[T]`."
+  | "E_TYPE_FIELD_UNKNOWN" ->
+      Some
+        "A record field does not exist on the inferred record type. Check \
+         field spelling + inferred construction type."
+  | "E_TYPE_CONSTRUCTOR_FIELD" | "E_TYPE_CONSTRUCTOR_FIELD_UNKNOWN"
+  | "E_TYPE_CONSTRUCTOR_FIELD_DUPLICATE" ->
+      Some
+        "A constructor field is missing, unknown, duplicated, or incompatible. \
+         Named matching + construction require declared `name: type` payloads."
+  | "E_MATCH_REDUNDANT_CASE" ->
+      Some
+        "A match case can never run because an earlier unguarded case already          matches every value it matches. Remove the case or narrow the earlier          pattern. Guarded earlier cases do not make later cases redundant."
+  | "E_MATCH_NON_EXHAUSTIVE" ->
+      Some
+        "A match does not cover every possible constructor + scalar value. Add \
+         missing cases or `case _:`."
+  | "E_MATCH_PATTERN" | "E_MATCH_PATTERN_TYPE" | "E_MATCH_PATTERN_ARITY"
+  | "E_MATCH_PATTERN_FIELD" | "E_MATCH_PATTERN_VARS" ->
+      Some
+        "A pattern does not match the scrutinee, arity, payload fields, or \
+         shared OR bindings. See `pia check` notes + docs/PROFILE matching \
+         rules."
+  | "E_MUTABILITY" ->
+      Some
+        "A mutation target is immutable. Use `let mut`, mutate a mutable \
+         record field, or rebind immutably."
+  | "E_LEX" ->
+      Some
+        "The lexer rejected source text. Check indentation, string escapes, \
+         numeric literals, attributes, or invalid characters."
+  | "E_PARSE_UNEXPECTED_TOKEN" | "E_PARSE_EXPECTED_EXPRESSION"
+  | "E_PARSE_EXPECTED_INDENT" ->
+      Some
+        "The parser found a token that cannot occur at this position. Check \
+         preceding syntax, indentation, `:`, `case`, `else`, and block \
+         structure."
+  | "E_IO" ->
+      Some
+        "A source or artifact path could not be read or written. Check path, \
+         permissions, and directory existence."
+  | "E_USAGE" -> Some "The CLI command or options are invalid. Run `pia help`."
+  | "E_BUILD" ->
+      Some
+        "The generated C build failed. Inspect the `.build.log`, C compiler \
+         output, and generated `.exe.c`."
+  | "E_RUN" ->
+      Some
+        "The built program exited non-zero. Inspect runtime diagnostics above."
+  | "E_TEST" ->
+      Some
+        "One or more `pia test` test programs failed. Inspect per-test output."
+  | "E_CAP_UNAUTHORIZED" | "E_CAP" ->
+      Some
+        "A capability required by called code is not available. Add an \
+         appropriate `#[cap]` or `with`, respecting module ceilings."
+  | "E_EFFECT_UNAUTHORIZED" | "E_EFFECT" ->
+      Some
+        "An effect required by called code is not permitted. Add an \
+         appropriate `#[effect]`, respecting `pure` + module ceilings."
+  | "E_TRUST" ->
+      Some
+        "A trust requirement cannot be established from checked module + \
+         caller trust. No cryptographic trust root is implied."
+  | "E_SECRET_PUBLIC" ->
+      Some
+        "Secret-derived data cannot flow to a public output. Use \
+         `declassify(value, reason=\"...\", authority=\"...\")` explicitly."
+  | _ -> None
+
+let run_explain code =
+  match diagnostic_explanation code with
+  | Some explanation ->
+      print_endline code;
+      print_endline explanation;
+      Ok ()
+  | None ->
+      Error
+        [
+          Diagnostic.error ~code:"E_USAGE"
+            ~message:("no extended explanation registered for `" ^ code ^ "`")
+            ~hints:[ "run `pia check --json` for stable machine diagnostics" ]
+            ();
+        ]

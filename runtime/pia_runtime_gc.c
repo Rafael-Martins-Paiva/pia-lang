@@ -1,0 +1,285 @@
+#include "pia_runtime.h"
+#include "pia_runtime_internal.h"
+
+size_t pia_checked_size_add(size_t left, size_t right) {
+    if (left > SIZE_MAX - right) pia_fail("allocation size overflow");
+    return left + right;
+}
+
+size_t pia_checked_size_mul(size_t left, size_t right) {
+    if (left != 0 && right > SIZE_MAX / left) pia_fail("allocation size overflow");
+    return left * right;
+}
+
+/* ------------------------------------------------------------------ */
+/* Conservative mark-sweep collector over every allocation.           */
+/*                                                                    */
+/* All Pia heap memory funnels through pia_xmalloc, so each block    */
+/* carries a small header and is registered. Collection marks from   */
+/* registered roots (module globals), the exception-frame chain and  */
+/* a conservative scan of the C stack, then traces marked blocks by  */
+/* scanning their contents as potential pointers (interior pointers  */
+/* resolve by address range). False positives only retain garbage;   */
+/* the collector never needs type information, which suits the       */
+/* by-value PValue representation. Cycles are handled by marking.    */
+/* At process exit an atexit handler frees every remaining block so  */
+/* leak checkers see no abandoned allocations.                       */
+/* ------------------------------------------------------------------ */
+
+typedef struct PiaGcHeader {
+    size_t size;
+    size_t index;
+} PiaGcHeader;
+
+typedef struct PiaGcBlock {
+    void *base;
+    size_t size;
+    int marked;
+} PiaGcBlock;
+
+typedef struct PiaGcRoot {
+    void *slot;
+    size_t size;
+} PiaGcRoot;
+
+static PiaGcBlock *pia_gc_blocks = NULL;
+static size_t pia_gc_count = 0;
+static size_t pia_gc_capacity = 0;
+static PiaGcRoot *pia_gc_roots = NULL;
+static size_t pia_gc_root_count = 0;
+static size_t pia_gc_root_capacity = 0;
+static size_t pia_gc_live_bytes = 0;
+static size_t pia_gc_since_collect = 0;
+static int pia_gc_collecting = 0;
+static int pia_gc_initialized = 0;
+static volatile char *pia_gc_stack_bottom = NULL;
+#define PIA_GC_COLLECT_BYTES ((size_t)4 * 1024 * 1024)
+
+static void pia_gc_free_all_at_exit(void);
+
+static void pia_gc_ensure_init(void) {
+    if (pia_gc_initialized) return;
+    pia_gc_initialized = 1;
+    volatile char marker = 0;
+    pia_gc_stack_bottom = &marker;
+    (void)marker;
+    if (atexit(pia_gc_free_all_at_exit) != 0) pia_fail("cannot register gc exit handler");
+}
+
+void pia_gc_init(void) { pia_gc_ensure_init(); }
+
+void pia_gc_register_root(void *slot, size_t size) {
+    pia_gc_ensure_init();
+    if (pia_gc_root_count == pia_gc_root_capacity) {
+        size_t next_capacity = pia_gc_root_capacity == 0 ? 16 : pia_gc_root_capacity * 2;
+        PiaGcRoot *grown = (PiaGcRoot *)realloc(pia_gc_roots, next_capacity * sizeof(PiaGcRoot));
+        if (grown == NULL) pia_fail("out of memory");
+        pia_gc_roots = grown;
+        pia_gc_root_capacity = next_capacity;
+    }
+    pia_gc_roots[pia_gc_root_count].slot = slot;
+    pia_gc_roots[pia_gc_root_count].size = size;
+    pia_gc_root_count++;
+}
+
+static PiaGcHeader *pia_gc_header_of(void *base) {
+    return ((PiaGcHeader *)base) - 1;
+}
+
+static void pia_gc_register(void *base, size_t size) {
+    if (pia_gc_count == pia_gc_capacity) {
+        size_t next_capacity = pia_gc_capacity == 0 ? 1024 : pia_gc_capacity * 2;
+        PiaGcBlock *grown = (PiaGcBlock *)realloc(pia_gc_blocks, next_capacity * sizeof(PiaGcBlock));
+        if (grown == NULL) pia_fail("out of memory");
+        pia_gc_blocks = grown;
+        pia_gc_capacity = next_capacity;
+    }
+    pia_gc_blocks[pia_gc_count].base = base;
+    pia_gc_blocks[pia_gc_count].size = size;
+    pia_gc_blocks[pia_gc_count].marked = 0;
+    pia_gc_header_of(base)->index = pia_gc_count;
+    pia_gc_count++;
+    pia_gc_live_bytes += size;
+}
+
+static void pia_gc_unregister_index(size_t index) {
+    PiaGcHeader *header = pia_gc_header_of(pia_gc_blocks[index].base);
+    pia_gc_live_bytes -= pia_gc_blocks[index].size;
+    free(header);
+    pia_gc_count--;
+    if (index != pia_gc_count) {
+        pia_gc_blocks[index] = pia_gc_blocks[pia_gc_count];
+        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    }
+}
+
+void pia_gc_free(void *memory) {
+    if (memory == NULL) return;
+    PiaGcHeader *header = pia_gc_header_of(memory);
+    pia_gc_unregister_index(header->index);
+}
+
+static int pia_gc_compare_blocks(const void *left, const void *right) {
+    const PiaGcBlock *a = (const PiaGcBlock *)left;
+    const PiaGcBlock *b = (const PiaGcBlock *)right;
+    uintptr_t x = (uintptr_t)a->base;
+    uintptr_t y = (uintptr_t)b->base;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
+    size_t low = 0;
+    size_t high = pia_gc_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        uintptr_t base = (uintptr_t)pia_gc_blocks[middle].base;
+        if (address < base) high = middle;
+        else if (address >= base + pia_gc_blocks[middle].size) low = middle + 1;
+        else return &pia_gc_blocks[middle];
+    }
+    return NULL;
+}
+
+static void pia_gc_mark_from_words(const char *start, size_t length, size_t **queue, size_t *queue_count, size_t *queue_capacity) {
+    size_t offset = 0;
+    while (offset + sizeof(void *) <= length) {
+        void *word = NULL;
+        memcpy(&word, start + offset, sizeof(void *));
+        offset += sizeof(void *);
+        if (word == NULL) continue;
+        PiaGcBlock *block = pia_gc_find_block((uintptr_t)word);
+        if (block != NULL && !block->marked) {
+            block->marked = 1;
+            if (*queue_count == *queue_capacity) {
+                size_t next_capacity = *queue_capacity == 0 ? 1024 : *queue_capacity * 2;
+                size_t *grown = (size_t *)realloc(*queue, next_capacity * sizeof(size_t));
+                if (grown == NULL) pia_fail("out of memory");
+                *queue = grown;
+                *queue_capacity = next_capacity;
+            }
+            (*queue)[(*queue_count)++] = (size_t)(block - pia_gc_blocks);
+        }
+    }
+}
+
+static void pia_gc_collect(void) {
+    if (pia_gc_collecting || pia_gc_count == 0) return;
+    pia_gc_collecting = 1;
+    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
+    size_t index = 0;
+    for (index = 0; index < pia_gc_count; index++) {
+        pia_gc_blocks[index].marked = 0;
+        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    }
+    size_t *queue = NULL;
+    size_t queue_count = 0;
+    size_t queue_capacity = 0;
+    for (index = 0; index < pia_gc_root_count; index++)
+        pia_gc_mark_from_words((const char *)pia_gc_roots[index].slot, pia_gc_roots[index].size, &queue, &queue_count, &queue_capacity);
+    for (PiaExnFrame *frame = pia_exn_top; frame != NULL; frame = frame->prev)
+        pia_gc_mark_from_words((const char *)&frame->value, sizeof(frame->value), &queue, &queue_count, &queue_capacity);
+    pia_gc_mark_from_words((const char *)&pia_exn_top, sizeof(pia_exn_top), &queue, &queue_count, &queue_capacity);
+    {
+        jmp_buf registers;
+        (void)setjmp(registers);
+        pia_gc_mark_from_words((const char *)&registers, sizeof(registers), &queue, &queue_count, &queue_capacity);
+    }
+    {
+        volatile char marker = 0;
+        char *current = (char *)&marker;
+        char *bottom = (char *)pia_gc_stack_bottom;
+        if (bottom != NULL) {
+            char *low = current < bottom ? current : bottom;
+            char *high = current < bottom ? bottom : current;
+            uintptr_t aligned = (uintptr_t)low & ~(uintptr_t)(sizeof(void *) - 1);
+            pia_gc_mark_from_words((const char *)aligned, (size_t)(high - (char *)aligned), &queue, &queue_count, &queue_capacity);
+        }
+        (void)marker;
+    }
+    while (queue_count > 0) {
+        queue_count--;
+        PiaGcBlock *block = &pia_gc_blocks[queue[queue_count]];
+        pia_gc_mark_from_words((const char *)block->base, block->size, &queue, &queue_count, &queue_capacity);
+    }
+    free(queue);
+    for (index = 0; index < pia_gc_count;) {
+        if (!pia_gc_blocks[index].marked) pia_gc_unregister_index(index);
+        else {
+            pia_gc_blocks[index].marked = 0;
+            index++;
+        }
+    }
+    pia_gc_since_collect = 0;
+    pia_gc_collecting = 0;
+}
+
+static void pia_gc_free_all_at_exit(void) {
+    if (pia_gc_collecting) return;
+    pia_gc_collecting = 1;
+    while (pia_gc_count > 0) pia_gc_unregister_index(pia_gc_count - 1);
+    free(pia_gc_blocks);
+    pia_gc_blocks = NULL;
+    pia_gc_capacity = 0;
+    free(pia_gc_roots);
+    pia_gc_roots = NULL;
+    pia_gc_root_count = 0;
+    pia_gc_root_capacity = 0;
+    pia_gc_live_bytes = 0;
+    pia_gc_collecting = 0;
+}
+
+void *pia_xmalloc(size_t size) {
+    pia_gc_ensure_init();
+    size_t requested = size == 0 ? 1 : size;
+    size_t total = pia_checked_size_add(sizeof(PiaGcHeader), requested);
+    PiaGcHeader *header = (PiaGcHeader *)malloc(total);
+    if (header == NULL) pia_fail("out of memory");
+    header->size = requested;
+    header->index = 0;
+    void *memory = (void *)(header + 1);
+    pia_gc_register(memory, requested);
+    pia_gc_since_collect += requested;
+    if (!pia_gc_collecting && pia_gc_since_collect > PIA_GC_COLLECT_BYTES) {
+        pia_gc_header_of(memory)->index = pia_gc_header_of(memory)->index;
+        pia_gc_collect();
+        /* Collection sorts and may have moved registry entries, but the
+           block just allocated is reachable from this frame's stack slot
+           and from its own header; nothing frees it while in flight. */
+    }
+    return memory;
+}
+
+void *pia_xrealloc(void *pointer, size_t size) {
+    pia_gc_ensure_init();
+    if (pointer == NULL) return pia_xmalloc(size);
+    size_t requested = size == 0 ? 1 : size;
+    PiaGcHeader *old_header = pia_gc_header_of(pointer);
+    size_t old_size = old_header->size;
+    size_t total = pia_checked_size_add(sizeof(PiaGcHeader), requested);
+    PiaGcHeader *header = (PiaGcHeader *)malloc(total);
+    if (header == NULL) pia_fail("out of memory");
+    header->size = requested;
+    header->index = 0;
+    void *memory = (void *)(header + 1);
+    pia_gc_register(memory, requested);
+    pia_gc_since_collect += requested;
+    memcpy(memory, pointer, old_size < requested ? old_size : requested);
+    pia_gc_free(pointer);
+    return memory;
+}
+
+char *pia_copy_len(const char *data, size_t len) {
+    char *copy = (char *)pia_xmalloc(pia_checked_size_add(len, 1));
+    if (len != 0) memcpy(copy, data, len);
+    copy[len] = '\0';
+    return copy;
+}
+
+char *pia_copy(const char *data) { return pia_copy_len(data, strlen(data)); }
+
+PValue pia_make(PiaTag tag) {
+    PValue value;
+    memset(&value, 0, sizeof(value));
+    value.tag = tag;
+    return value;
+}

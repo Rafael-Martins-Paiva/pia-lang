@@ -45,9 +45,79 @@ let rec drop_trailing_blank = function
   | "" :: rest -> drop_trailing_blank rest
   | rest -> rest
 
+let finish lines =
+  let trimmed = lines |> collapse_blank false [] |> drop_leading_blank in
+  let trimmed = List.rev trimmed |> drop_trailing_blank |> List.rev in
+  match trimmed with [] -> "" | _ -> String.concat "\n" trimmed ^ "\n"
+
+let lstrip line =
+  let rec advance index =
+    if
+      index < String.length line
+      && (line.[index] = ' ' || line.[index] = '\t')
+    then advance (index + 1)
+    else index
+  in
+  let first = advance 0 in
+  String.sub line first (String.length line - first)
+
+let indent_of_line tokens line_count =
+  let depths : int option array = Array.make line_count None in
+  let apply token (depth, bracket) =
+    match token.Token.kind with
+    | Token.Indent -> (depth + 1, bracket)
+    | Token.Dedent -> (max 0 (depth - 1), bracket)
+    | Token.Newline | Token.Eof -> (depth, bracket)
+    | kind ->
+        let bracket =
+          match kind with
+          | Token.Op ("(" | "[" | "{") -> bracket + 1
+          | Token.Op (")" | "]" | "}") -> max 0 (bracket - 1)
+          | _ -> bracket
+        in
+        let line_index = token.Token.span.start_pos.line - 1 in
+        if line_index >= 0 && line_index < line_count then
+          (match depths.(line_index) with
+          | Some _ -> ()
+          | None ->
+              depths.(line_index) <-
+                Some (depth + if bracket > 0 then 1 else 0));
+        (depth, bracket)
+  in
+  ignore (List.fold_left (fun state token -> apply token state) (0, 0) tokens);
+  (* Lines without tokens are blank or comment-only (comments are dropped
+     by the lexer); they take the depth of the next known line. *)
+  let next_depth = ref 0 in
+  for index = line_count - 1 downto 0 do
+    match depths.(index) with
+    | Some depth -> next_depth := depth
+    | None -> depths.(index) <- Some !next_depth
+  done;
+  depths
+
+let reindent lines =
+  let source = String.concat "\n" lines ^ "\n" in
+  match Lexer.lex_or_diagnostic ~file:"<format>" source with
+  | Error _ -> None
+  | Ok tokens ->
+      let line_array = Array.of_list lines in
+      let depths = indent_of_line tokens (Array.length line_array) in
+      let formatted =
+        List.mapi
+          (fun index line ->
+            if line = "" then ""
+            else
+              let depth =
+                match depths.(index) with Some depth -> depth | None -> 0
+              in
+              String.make (4 * depth) ' ' ^ lstrip line)
+          lines
+      in
+      Some formatted
+
 let format_source source =
   let lines = String.split_on_char '\n' source in
-  let formatted =
+  let normalized =
     List.map
       (fun raw_line ->
         let line = rstrip raw_line in
@@ -59,6 +129,4 @@ let format_source source =
         if String.trim line = "" then "" else convert_leading_tabs line)
       lines
   in
-  let trimmed = formatted |> collapse_blank false [] |> drop_leading_blank in
-  let trimmed = List.rev trimmed |> drop_trailing_blank |> List.rev in
-  match trimmed with [] -> "" | _ -> String.concat "\n" trimmed ^ "\n"
+  match reindent normalized with Some formatted -> finish formatted | None -> finish normalized

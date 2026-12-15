@@ -110,7 +110,7 @@ pia/
 └── docs/
 ```
 
-A estrutura acima descreve o destino recomendado. O scaffold atual já cria `dune-project`, `bin`, `lib`, `test`, `docs`; muitos arquivos listados como futuros ainda não existem. Os módulos já criados são `Span`, `Source_file`, `Diagnostic`, `Result_ext`, `Pipeline`, `Phase`, `Ast`, `Reserved`, `Driver`, `Pia`, além da CLI `bin/main.ml`.
+A estrutura acima descreve o destino recomendado. O layout atual (ADR 0001) é `compiler/frontend/` (`Ast`, `Span`, `Source_file`, `Diagnostic`, `Lexer`, `Parser`), `compiler/semantic/` (`Checker` + `Check_*`), `compiler/middle/` (`Hir`, `Mir_*`), `compiler/backends/c99/` (`Cgen_*`), `compiler/contract/`, `Driver`/`Loader` em `compiler/`, a fachada pública `Pia` e a CLI em `bin/main.ml` + `bin/cli_<comando>.ml`. Os antigos `Result_ext`/`Pipeline`/`Phase`/`Reserved` foram removidos (ver `docs/adr/0001-incremental-restructure.md`).
 
 ---
 

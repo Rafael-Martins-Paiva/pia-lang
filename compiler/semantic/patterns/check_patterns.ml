@@ -733,7 +733,72 @@ module Make (R : S) = struct
                     non_exhaustive (String.concat ", " missing)))
       | _ -> ()
 
+  and pattern_subsumes earlier later =
+    (* Sound structural subsumption: true only when every value matching
+       `later` also matches `earlier`. Incomplete (no union coverage), so
+       it never warns on a reachable case. *)
+    match (earlier, later) with
+    | Ast.AnyPattern, _ | Ast.VariablePattern _, _ | Ast.RestPattern _, _ ->
+        true
+    | Ast.OrPattern (left, right), _ ->
+        pattern_subsumes left later || pattern_subsumes right later
+    | _, Ast.OrPattern (left, right) ->
+        pattern_subsumes earlier left && pattern_subsumes earlier right
+    | Ast.LiteralPattern left, Ast.LiteralPattern right -> left = right
+    | Ast.ConstructorPattern (left_name, left_args),
+      Ast.ConstructorPattern (right_name, right_args) ->
+        constructor_short left_name = constructor_short right_name
+        && List.length left_args = List.length right_args
+        && List.for_all2 pattern_subsumes left_args right_args
+    | Ast.ConstructorNamedPattern (left_name, left_fields),
+      Ast.ConstructorNamedPattern (right_name, right_fields) ->
+        constructor_short left_name = constructor_short right_name
+        && List.for_all
+             (fun (field, left_pattern) ->
+               match List.assoc_opt field right_fields with
+               | Some right_pattern -> pattern_subsumes left_pattern right_pattern
+               | None -> false)
+             left_fields
+        && List.for_all
+             (fun (field, _) -> List.mem_assoc field left_fields)
+             right_fields
+    | Ast.TuplePattern left_items, Ast.TuplePattern right_items ->
+        List.length left_items = List.length right_items
+        && List.for_all2 pattern_subsumes left_items right_items
+    | Ast.ListPattern left_items, Ast.ListPattern right_items ->
+        pattern_subsumes
+          (Check_pattern_util.list_pattern_to_cons left_items)
+          (Check_pattern_util.list_pattern_to_cons right_items)
+    | _ -> false
+
+  and warn_redundant_cases cases =
+    let rec scan earlier_patterns = function
+      | [] -> ()
+      | (case : Ast.case) :: rest ->
+          if
+            List.exists
+              (fun pattern -> pattern_subsumes pattern case.pattern)
+              earlier_patterns
+          then
+            Check_session.warnings :=
+              Diagnostic.warning ~code:"E_MATCH_REDUNDANT_CASE"
+                ~message:
+                  "unreachable match case: an earlier case already matches these values"
+                ?span:case.span
+                ~hints:[ "remove this case or narrow the earlier pattern" ]
+                ()
+              :: !Check_session.warnings;
+          let earlier_patterns =
+            if case.guard = None then
+              earlier_patterns @ Check_pattern_util.pattern_roots case.pattern
+            else earlier_patterns
+          in
+          scan earlier_patterns rest
+    in
+    scan [] cases
+
   and check_exhaustiveness registry scrutinee_type (cases : Ast.case list) =
+    warn_redundant_cases cases;
     let patterns =
       List.concat_map
         (fun (case : Ast.case) ->

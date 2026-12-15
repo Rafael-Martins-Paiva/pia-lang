@@ -1,0 +1,4 @@
+#[expose(get_env)]
+
+def get_env(name: str) -> option[str]:
+    __get_env(name)

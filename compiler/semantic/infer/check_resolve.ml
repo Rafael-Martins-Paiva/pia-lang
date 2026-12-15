@@ -1,0 +1,536 @@
+open Check_registry
+
+let find_in table name =
+  if Hashtbl.mem table name then Some (Hashtbl.find table name) else None
+
+let known_named_type registry name =
+  Hashtbl.mem registry.types name || Hashtbl.mem registry.type_aliases name
+
+let named_type_arity registry name =
+  match find_in registry.types name with
+  | Some type_info -> List.length type_info.type_params
+  | None -> (
+      match find_in registry.type_aliases name with
+      | Some (_, type_params, _) -> List.length type_params
+      | None -> 0)
+
+let rec find_type_in_ancestors current_module registry name =
+  let key = current_module ^ "::" ^ name in
+  if known_named_type registry key then Some key
+  else
+    match String.rindex_opt current_module ':' with
+    | Some colon when colon > 0 && current_module.[colon - 1] = ':' ->
+        find_type_in_ancestors
+          (String.sub current_module 0 (colon - 1))
+          registry name
+    | _ -> None
+
+let find_module_key current_module registry name =
+  if Hashtbl.mem registry.modules name then Some name
+  else
+    let rec scan current =
+      let candidate = current ^ "::" ^ name in
+      if Hashtbl.mem registry.modules candidate then Some candidate
+      else
+        match String.rindex_opt current ':' with
+        | Some colon when colon > 0 && current.[colon - 1] = ':' ->
+            scan (String.sub current 0 (colon - 1))
+        | _ -> None
+    in
+    scan current_module
+
+let resolve_type_name current_module aliases registry name =
+  if known_named_type registry name then name
+  else
+    let name_key = module_key name in
+    let relative_name = qualified current_module name_key in
+    if known_named_type registry relative_name then relative_name
+    else
+      match find_type_in_ancestors current_module registry name_key with
+      | Some key -> key
+      | None -> (
+          match String.rindex_opt name '.' with
+          | Some dot -> (
+              let module_name = String.sub name 0 dot in
+              let type_name =
+                String.sub name (dot + 1) (String.length name - dot - 1)
+              in
+              let absolute_name = qualified module_name type_name in
+              if known_named_type registry absolute_name then absolute_name
+              else
+                match
+                  find_module_key current_module registry
+                    (module_key module_name)
+                with
+                | Some module_key ->
+                    let key = module_key ^ "::" ^ type_name in
+                    if known_named_type registry key then key else name
+                | None -> name)
+          | None ->
+              if Hashtbl.mem aliases.type_names name then
+                Hashtbl.find aliases.type_names name
+              else name)
+
+let substitute_type = Check_types.substitute_type
+
+let func_type_scheme_vars func =
+  let rec take count items =
+    if count = 0 then []
+    else
+      match items with
+      | [] -> []
+      | item :: rest -> item :: take (count - 1) rest
+  in
+  take (List.length func.func_type_params) func.func_scheme_vars
+
+let func_projection_scheme_vars func =
+  let rec drop count items =
+    if count = 0 then items
+    else match items with [] -> [] | _ :: rest -> drop (count - 1) rest
+  in
+  drop (List.length func.func_type_params) func.func_scheme_vars
+
+let func_type_param_names func =
+  func.func_type_params
+  @ List.map (fun var -> var.name) (func_projection_scheme_vars func)
+
+let func_type_param_env func =
+  let real_params =
+    List.map
+      (fun (name, var) -> (name, TVar var))
+      (List.combine func.func_type_params (func_type_scheme_vars func))
+  in
+  let projections =
+    List.map
+      (fun var -> (var.name, TVar var))
+      (func_projection_scheme_vars func)
+  in
+  real_params @ projections
+
+let type_contains_vars type_ =
+  let rec scan type_ =
+    match type_ with
+    | TVar _ -> true
+    | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> false
+    | TList item | TOption item -> scan item
+    | TTuple items | TNamed (_, items) -> List.exists scan items
+    | TResult (ok, error) -> scan ok || scan error
+    | TFun (params, return) -> List.exists scan params || scan return
+    | TFunNamed (params, return) ->
+        List.exists (fun (_, type_, _) -> scan type_) params || scan return
+  in
+  scan type_
+
+let rec type_of current_module aliases registry type_expr =
+  type_of_with_params current_module aliases registry [] type_expr
+
+and type_of_with_params current_module aliases registry type_params type_expr =
+  type_of_expanding current_module aliases registry [] type_params type_expr
+
+and type_of_expanding current_module aliases registry expanding type_params
+    type_expr =
+  match type_expr with
+  | Ast.Unit -> TUnit
+  | Ast.Bool -> TBool
+  | Ast.Int -> TInt
+  | Ast.Float -> TFloat
+  | Ast.Str -> TStr
+  | Ast.Bytes -> TBytes
+  | Ast.TypeProjection (base, associated_type) -> (
+      let projection_key = base ^ "::" ^ associated_type in
+      match List.assoc_opt projection_key type_params with
+      | Some type_ -> type_
+      | None ->
+          fail ~code:"E_TYPE_UNKNOWN"
+            ~message:("unknown type projection `" ^ projection_key ^ "`")
+            ())
+  | Ast.Named name -> (
+      match List.assoc_opt name type_params with
+      | Some type_ -> type_
+      | None -> (
+          let resolved =
+            resolve_type_name current_module aliases registry name
+          in
+          match find_in registry.type_aliases resolved with
+          | Some (alias_module, _, target) ->
+              if List.mem resolved expanding then
+                fail ~code:"E_TYPE_ALIAS_CYCLE"
+                  ~message:("recursive type alias `" ^ name ^ "`")
+                  ();
+              type_of_expanding alias_module aliases registry
+                (resolved :: expanding) [] target
+          | None -> TNamed (resolved, [])))
+  | Ast.Apply (name, args) -> (
+      let args =
+        List.map
+          (type_of_expanding current_module aliases registry expanding
+             type_params)
+          args
+      in
+      let check_arity expected =
+        let actual = List.length args in
+        if actual <> expected then
+          fail ~code:"E_TYPE_ARITY"
+            ~message:
+              ("type `" ^ name ^ "` expects " ^ string_of_int expected
+             ^ " type argument(s), got " ^ string_of_int actual)
+            ()
+      in
+      match name with
+      | "list" ->
+          check_arity 1;
+          TList (List.hd args)
+      | "option" ->
+          check_arity 1;
+          TOption (List.hd args)
+      | "result" ->
+          check_arity 2;
+          TResult (List.nth args 0, List.nth args 1)
+      | _ -> (
+          let resolved =
+            resolve_type_name current_module aliases registry name
+          in
+          match find_in registry.type_aliases resolved with
+          | Some (alias_module, alias_params, target) ->
+              check_arity (List.length alias_params);
+              if List.mem resolved expanding then
+                fail ~code:"E_TYPE_ALIAS_CYCLE"
+                  ~message:("recursive type alias `" ^ name ^ "`")
+                  ();
+              let alias_env =
+                if List.length alias_params = List.length args then
+                  List.map2 (fun name value -> (name, value)) alias_params args
+                else []
+              in
+              type_of_expanding alias_module aliases registry
+                (resolved :: expanding) alias_env target
+          | None -> TNamed (resolved, args)))
+  | Ast.ListOf item ->
+      TList
+        (type_of_expanding current_module aliases registry expanding type_params
+           item)
+  | Ast.OptionOf item ->
+      TOption
+        (type_of_expanding current_module aliases registry expanding type_params
+           item)
+  | Ast.ResultOf (ok, error) ->
+      TResult
+        ( type_of_expanding current_module aliases registry expanding
+            type_params ok,
+          type_of_expanding current_module aliases registry expanding
+            type_params error )
+  | Ast.TupleOf items ->
+      TTuple
+        (List.map
+           (type_of_expanding current_module aliases registry expanding
+              type_params)
+           items)
+  | Ast.FunctionOf (params, return) ->
+      TFun
+        ( List.map
+            (type_of_expanding current_module aliases registry expanding
+               type_params)
+            params,
+          type_of_expanding current_module aliases registry expanding
+            type_params return )
+
+let rec check_type_known current_module aliases registry type_expr =
+  check_type_known_with_params current_module aliases registry [] type_expr
+
+and check_type_known_with_params current_module aliases registry type_params
+    type_expr =
+  let rec check = function
+    | Ast.TypeProjection (base, associated_type) ->
+        let projection_key = base ^ "::" ^ associated_type in
+        if List.mem projection_key type_params then ()
+        else
+          fail ~code:"E_TYPE_UNKNOWN"
+            ~message:("unknown type projection `" ^ projection_key ^ "`")
+            ()
+    | Ast.Named name ->
+        if List.mem name type_params then ()
+        else
+          let resolved =
+            resolve_type_name current_module aliases registry name
+          in
+          if not (known_named_type registry resolved) then
+            fail ~code:"E_TYPE_UNKNOWN"
+              ~message:("unknown type `" ^ name ^ "`")
+              ();
+          let expected_arity = named_type_arity registry resolved in
+          if expected_arity <> 0 then
+            fail ~code:"E_TYPE_ARITY"
+              ~message:
+                ("type `" ^ name ^ "` expects "
+                ^ string_of_int expected_arity
+                ^ " type argument(s), got 0")
+              ()
+    | Ast.Apply (name, args) ->
+        List.iter check args;
+        let actual_arity = List.length args in
+        let check_arity expected =
+          if actual_arity <> expected then
+            fail ~code:"E_TYPE_ARITY"
+              ~message:
+                ("type `" ^ name ^ "` expects " ^ string_of_int expected
+               ^ " type argument(s), got " ^ string_of_int actual_arity)
+              ()
+        in
+        if name = "list" then check_arity 1
+        else if name = "option" then check_arity 1
+        else if name = "result" then check_arity 2
+        else
+          let resolved =
+            resolve_type_name current_module aliases registry name
+          in
+          if not (known_named_type registry resolved) then
+            fail ~code:"E_TYPE_UNKNOWN"
+              ~message:("unknown type `" ^ name ^ "`")
+              ();
+          let expected_arity = named_type_arity registry resolved in
+          check_arity expected_arity
+    | Ast.ListOf item | Ast.OptionOf item -> check item
+    | Ast.ResultOf (ok, error) ->
+        check ok;
+        check error
+    | Ast.TupleOf items -> List.iter check items
+    | Ast.FunctionOf (params, return) ->
+        List.iter check params;
+        check return
+    | _ -> ()
+  in
+  check type_expr
+
+let int_of_literal = Check_types.int_of_literal
+let render_integer_literal = Check_types.render_integer_literal
+let float_of_literal = Check_types.float_of_literal
+
+let resolve_name _current_module aliases name =
+  let name = String.concat "::" (String.split_on_char '.' name) in
+  if String.contains name ':' then name
+  else if Hashtbl.mem aliases.names name then Hashtbl.find aliases.names name
+  else name
+
+let rec find_in_ancestors table current_module name =
+  match find_in table (current_module ^ "::" ^ name) with
+  | Some _ as found -> found
+  | None -> (
+      match String.rindex_opt current_module ':' with
+      | Some colon when colon > 0 && current_module.[colon - 1] = ':' ->
+          find_in_ancestors table (String.sub current_module 0 (colon - 1)) name
+      | _ -> None)
+
+let find_function current_module aliases registry name =
+  let name = resolve_name current_module aliases name in
+  match find_in registry.functions name with
+  | Some _ as found -> found
+  | None -> (
+      let local = qualified current_module name in
+      match find_in registry.functions local with
+      | Some _ as found -> found
+      | None -> find_in_ancestors registry.functions current_module name)
+
+let find_constructor current_module aliases registry name =
+  let name = String.concat "::" (String.split_on_char '.' name) in
+  match find_in registry.constructors name with
+  | Some _ as found -> found
+  | None -> (
+      match find_in aliases.names name with
+      | Some target -> find_in registry.constructors target
+      | None -> (
+          match
+            find_in registry.constructors (qualified current_module name)
+          with
+          | Some _ as found -> found
+          | None -> find_in_ancestors registry.constructors current_module name)
+      )
+
+let find_value current_module aliases registry name =
+  let name = resolve_name current_module aliases name in
+  match find_in registry.values name with
+  | Some _ as found -> found
+  | None -> (
+      match find_in registry.values (qualified current_module name) with
+      | Some _ as found -> found
+      | None -> find_in_ancestors registry.values current_module name)
+
+let unseal_modules = Check_session.unseal_modules
+
+let check_ctor_exposure registry current_module (ctor : constructor_info) =
+  if ctor.ctor_module <> current_module then (
+    let module_info =
+      match find_in registry.modules ctor.ctor_module with
+      | Some module_info -> module_info
+      | None ->
+          fail ~code:"E_IMPORT_UNKNOWN_MODULE"
+            ~message:"unknown constructor module" ()
+    in
+    let type_short_name =
+      match find_in registry.types ctor.ctor_type with
+      | Some type_info -> type_info.type_short_name
+      | None -> ctor.ctor_short_name
+    in
+    let unseal_allowed =
+      List.mem "*" !unseal_modules || List.mem ctor.ctor_module !unseal_modules
+    in
+    let type_opaque =
+      match find_in registry.types ctor.ctor_type with
+      | Some type_info ->
+          List.exists
+            (fun (attribute : Ast.attribute) -> attribute.name = "opaque")
+            type_info.type_attributes
+      | None -> false
+    in
+    if type_opaque && not unseal_allowed then
+      fail ~code:"E_CONSTRUCTOR_UNEXPOSED"
+        ~message:
+          ("opaque type `" ^ type_short_name
+         ^ "` cannot be constructed outside `" ^ ctor.ctor_module ^ "`")
+        ();
+    if
+      (not module_info.exposed_all)
+      && (not unseal_allowed)
+      && not
+           (List.mem ctor.ctor_short_name module_info.exposed_names
+           || List.mem type_short_name module_info.exposed_names
+           || List.mem ctor.ctor_type module_info.exposed_names)
+    then
+      fail ~code:"E_CONSTRUCTOR_UNEXPOSED"
+        ~message:
+          ("constructor `" ^ ctor.ctor_short_name
+         ^ "` is not exposed by module `" ^ ctor.ctor_module ^ "`")
+        ~hints:
+          [
+            "expose the constructor, expose only the type for opaque \
+             construction, or call an exposed wrapper";
+          ]
+        ())
+
+let check_call_exposure current_module name func =
+  let unseal_allowed =
+    List.mem "*" !unseal_modules || List.mem func.func_module !unseal_modules
+  in
+  if
+    func.func_module <> current_module
+    && (not func.func_exposed) && not unseal_allowed
+  then
+    fail ~code:"E_IMPORT_UNEXPOSED"
+      ~message:
+        ("`" ^ func.func_short_name ^ "` is not exposed by module `"
+       ^ func.func_module ^ "`")
+      ~notes:
+        [
+          "inside a module all items are visible; outside only #[expose] names";
+        ]
+      ~hints:
+        [
+          "add `" ^ func.func_short_name ^ "` to #[expose] in `"
+          ^ func.func_module ^ "`, or call an exposed wrapper";
+        ]
+      ();
+  ignore name
+
+let check_no_dynamic_eval name =
+  if name = "eval" || name = "exec" then
+    fail ~code:"E_DYNAMIC_EVAL" ~message:"dynamic eval/exec is prohibited" ()
+
+let rec secret_expression current_module aliases registry vars expression =
+  match expression with
+  | Ast.Variable name -> (
+      match find_value current_module aliases registry name with
+      | Some value -> value.value_secret
+      | None -> false)
+  | Ast.Call (Ast.Variable "declassify", _) -> false
+  | Ast.Call (Ast.Variable name, arguments) ->
+      (match find_function current_module aliases registry name with
+      | Some func when func.func_secret_return -> true
+      | _ -> false)
+      || List.exists
+           (fun (argument : Ast.argument) ->
+             secret_expression current_module aliases registry vars
+               argument.value)
+           arguments
+  | Ast.CallIndirect (callee, arguments) ->
+      secret_expression current_module aliases registry vars callee
+      || List.exists
+           (fun (argument : Ast.argument) ->
+             secret_expression current_module aliases registry vars
+               argument.value)
+           arguments
+  | Ast.Binary (_, left, right) ->
+      secret_expression current_module aliases registry vars left
+      || secret_expression current_module aliases registry vars right
+  | Ast.Unary (_, operand) ->
+      secret_expression current_module aliases registry vars operand
+  | Ast.FString parts ->
+      List.exists
+        (fun part ->
+          match part with
+          | Ast.FExpression expression ->
+              secret_expression current_module aliases registry vars expression
+          | Ast.FLiteral _ -> false)
+        parts
+  | _ -> false
+
+let type_params_for registry type_name =
+  match find_in registry.types type_name with
+  | Some type_info -> type_info.type_params
+  | None -> []
+
+let replacements = Check_types.replacements
+let instantiate = Check_types.instantiate
+let fresh_type_args = Check_types.fresh_type_args
+
+let constructor_type_args registry (ctor : constructor_info) scrutinee_type =
+  let type_params = type_params_for registry ctor.ctor_type in
+  let arity = List.length type_params in
+  match prune scrutinee_type with
+  | TNamed (type_name, args)
+    when type_name = ctor.ctor_type && List.length args = arity ->
+      args
+  | _ ->
+      let args = fresh_type_args type_params in
+      unify scrutinee_type (TNamed (ctor.ctor_type, args));
+      args
+
+module Patterns = Check_patterns.Make (struct
+  type nonrec registry = registry
+  type nonrec aliases = aliases
+
+  let find_constructor = find_constructor
+  let check_ctor_exposure = check_ctor_exposure
+  let constructor_type_args = constructor_type_args
+  let find_type registry name = Hashtbl.find registry.types name
+  let find_type_opt registry name = find_in registry.types name
+
+  let find_exception_payload registry name =
+    find_in registry.exception_payloads name
+
+  let find_exception_payload_names registry name =
+    find_in registry.exception_payload_names name
+
+  let find_exception_type_params registry name =
+    find_in registry.exception_type_params name
+end)
+
+let collect_defined_names (module_ : Ast.module_) =
+  let names = ref [] in
+  List.iter
+    (fun item ->
+      match item with
+      | Ast.Function func -> names := func.name :: !names
+      | Ast.Record record -> names := record.name :: !names
+      | Ast.Opaque opaque -> names := opaque.name :: !names
+      | Ast.Enum enum ->
+          names := enum.name :: !names;
+          List.iter
+            (fun (case : Ast.enum_case) -> names := case.name :: !names)
+            enum.cases
+      | Ast.Value value -> names := value.name :: !names
+      | Ast.Trait trait -> names := trait.name :: !names
+      | Ast.Exception exception_ -> names := exception_.name :: !names
+      | Ast.TypeAlias type_alias -> names := type_alias.name :: !names
+      | _ -> ())
+    module_.items;
+  List.rev !names
+

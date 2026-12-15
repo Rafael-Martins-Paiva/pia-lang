@@ -1,91 +1,199 @@
 #include "pia_runtime.h"
 PValue pia_fn_hello__main(void);
 PValue pia_fnptr_hello__main(PValue *pia_args, void *pia_env);
+PValue pia_fn_std_io__print(PValue a0);
+PValue pia_fn_std_io__print__mono_str(PValue a0);
+PValue pia_fnptr_std_io__print(PValue *pia_args, void *pia_env);
+PValue pia_fnptr_std_io__print__mono_str(PValue *pia_args, void *pia_env);
+PValue pia_fn_std_io__read_line(void);
+PValue pia_fnptr_std_io__read_line(PValue *pia_args, void *pia_env);
+PValue pia_fn_std_io__secure_log(PValue a0);
+PValue pia_fnptr_std_io__secure_log(PValue *pia_args, void *pia_env);
 PValue __trait_dispatch_Ordered_less(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Ordered_less(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Ordered_less(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Ordered_less_equal(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Ordered_less_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Ordered_less_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Ordered_greater(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Ordered_greater(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Ordered_greater(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Ordered_greater_equal(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Ordered_greater_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Ordered_greater_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Eq_equal(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Eq_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Eq_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Eq_not_equal(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Eq_not_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Eq_not_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Num_add(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Num_add(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Num_add(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Num_subtract(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Num_subtract(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Num_subtract(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Num_multiply(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Num_multiply(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Num_multiply(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Num_divide(PValue a0, PValue a1, PValue pia_dict_key);
-PValue __trait_dispatch_Num_divide(PValue a0, PValue a1, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Num_divide(PValue a0, PValue a1, PValue pia_dict_key) {
+(void)a0;
+(void)a1;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Num_negate(PValue a0, PValue pia_dict_key);
-PValue __trait_dispatch_Num_negate(PValue a0, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Num_negate(PValue a0, PValue pia_dict_key) {
+(void)a0;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Show_to_str(PValue a0, PValue pia_dict_key);
-PValue __trait_dispatch_Show_to_str(PValue a0, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Show_to_str(PValue a0, PValue pia_dict_key) {
+(void)a0;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
 PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key);
-PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key) {
+PIA_WEAK PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key) {
+(void)a0;
+(void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
 }
-PValue pia_fnptr_hello__main(PValue *pia_args, void *pia_env) {
+PIA_WEAK PValue pia_fnptr_hello__main(PValue *pia_args, void *pia_env) {
     (void)pia_env;
     (void)pia_args;
     return pia_fn_hello__main();
 }
+PIA_WEAK PValue pia_fnptr_std_io__print(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    return pia_fn_std_io__print(pia_args[0]);
+}
+PIA_WEAK PValue pia_fnptr_std_io__print__mono_str(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    return pia_fn_std_io__print__mono_str(pia_args[0]);
+}
+PIA_WEAK PValue pia_fnptr_std_io__read_line(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    (void)pia_args;
+    return pia_fn_std_io__read_line();
+}
+PIA_WEAK PValue pia_fnptr_std_io__secure_log(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    return pia_fn_std_io__secure_log(pia_args[0]);
+}
+void pia_init_std_io(void);
 void pia_init_hello(void);
-PValue pia_fn_hello__main(void) {
+PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
+PValue *pia_var_value = pia_alloc();
+*pia_var_value = pia_var_value_arg;
 PValue pia_t0_result = pia_unit();
 {
-PValue pia_t1_literal = pia_str_len("hello, pia", 10);
-PValue pia_t2_call = pia_print(pia_t1_literal);
+PValue pia_t1_var = (*pia_var_value);
+PValue pia_t2_call = pia_print(pia_t1_var);
 pia_t0_result = pia_t2_call;
 }
 return pia_t0_result;
 }
+PIA_WEAK PValue pia_fn_std_io__print__mono_str(PValue pia_var_value_arg) {
+PValue *pia_var_value = pia_alloc();
+*pia_var_value = pia_var_value_arg;
+PValue pia_t3_result = pia_unit();
+{
+PValue pia_t4_var = (*pia_var_value);
+PValue pia_t5_call = pia_print(pia_t4_var);
+pia_t3_result = pia_t5_call;
+}
+return pia_t3_result;
+}
+PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
+PValue *pia_var_value = pia_alloc();
+*pia_var_value = pia_var_value_arg;
+PValue pia_t6_result = pia_unit();
+{
+PValue pia_t7_var = (*pia_var_value);
+PValue pia_t8_call = pia_secure_log(pia_t7_var);
+pia_t6_result = pia_t8_call;
+}
+return pia_t6_result;
+}
+PIA_WEAK PValue pia_fn_std_io__read_line(void) {
+PValue pia_t9_result = pia_unit();
+{
+PValue pia_t10_call = pia_read_line();
+pia_t9_result = pia_t10_call;
+}
+return pia_t9_result;
+}
+PIA_WEAK PValue pia_fn_hello__main(void) {
+PValue pia_t11_result = pia_unit();
+{
+PValue pia_t12_literal = pia_str_len("hello, pia", 10);
+PValue pia_t13_call = pia_fn_std_io__print__mono_str(pia_t12_literal);
+pia_t11_result = pia_t13_call;
+}
+return pia_t11_result;
+}
+void pia_init_std_io(void);
+PIA_WEAK void pia_init_std_io(void) {
+}
 void pia_init_hello(void);
-void pia_init_hello(void) {
+PIA_WEAK void pia_init_hello(void) {
 }
 
 int main(int argc, char **argv) {
+pia_gc_init();
+pia_init_std_io();
 pia_init_hello();
 (void)argc; (void)argv;
 pia_fn_hello__main();

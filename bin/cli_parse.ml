@@ -1,0 +1,168 @@
+module Driver = Pia.Driver
+module Check_session = Pia__Check_session
+
+open Cli_common
+
+type check_request = { source_name : string; options : Driver.options }
+
+type command =
+  | Check of check_request
+  | Check_json of check_request
+  | Contract of check_request
+  | Build of check_request
+  | Run of check_request
+  | Test of check_request
+  | Test_snapshot of check_request * bool
+  | Fmt of string * bool * bool
+  | Doc of check_request
+  | New of string
+  | Clean of string
+  | Explain of string
+  | Repl
+  | Lsp
+  | Watch of check_request * string * bool
+  | Version
+  | Help
+let add_unseal options value =
+  { options with Check_session.unseal = options.Check_session.unseal @ [ value ] }
+let parse_fmt args =
+  let rec loop source_name write check remaining =
+    match remaining with
+    | [] -> (
+        match source_name with
+        | None -> Error [ usage_diagnostic "missing source file" ]
+        | Some name -> Ok (name, write, check))
+    | "--write" :: rest | "-w" :: rest -> loop source_name true check rest
+    | "--check" :: rest -> loop source_name write true rest
+    | arg :: _ when String.starts_with ~prefix:"--" arg ->
+        Error [ usage_diagnostic ("unknown option `" ^ arg ^ "`") ]
+    | value :: rest -> (
+        match source_name with
+        | None -> loop (Some value) write check rest
+        | Some _ -> Error [ usage_diagnostic "multiple source files" ])
+  in
+  loop None false false args
+
+let parse_watch args =
+  let rec loop source_name action once remaining =
+    match remaining with
+    | [] ->
+        let source_name =
+          match source_name with None -> "main.pia" | Some name -> name
+        in
+        Ok (source_name, action, once)
+    | "--once" :: rest -> loop source_name action true rest
+    | value :: rest
+      when Option.is_some source_name
+           && (value = "check" || value = "build" || value = "run"
+             || value = "test") ->
+        loop source_name value once rest
+    | value :: rest -> (
+        match source_name with
+        | None -> loop (Some value) action once rest
+        | Some _ -> Error [ usage_diagnostic "multiple source files" ])
+  in
+  loop None "check" false args
+
+let parse_check args =
+  let rec loop options source_name remaining =
+    match remaining with
+    | [] -> (
+        match source_name with
+        | None -> Error [ usage_diagnostic "missing source file" ]
+        | Some name -> Ok { source_name = name; options })
+    | "--release" :: rest ->
+        loop { options with Check_session.release = true } source_name rest
+    | "--object" :: rest ->
+        loop { options with Check_session.emit_object = true } source_name rest
+    | "--legacy-visibility" :: rest ->
+        loop { options with Check_session.legacy_visibility = true } source_name rest
+    | "--no-expose-all" :: rest ->
+        loop { options with Check_session.no_expose_all = true } source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--unseal=" arg ->
+        let value = String.sub arg 9 (String.length arg - 9) in
+        loop (add_unseal options value) source_name rest
+    | "--unseal" :: value :: rest ->
+        loop (add_unseal options value) source_name rest
+    | arg :: _ when String.starts_with ~prefix:"--" arg ->
+        Error [ usage_diagnostic ("unknown option `" ^ arg ^ "`") ]
+    | value :: rest -> (
+        match source_name with
+        | None -> loop options (Some value) rest
+        | Some _ -> Error [ usage_diagnostic "multiple source files" ])
+  in
+  loop Driver.default_options None args
+
+let parse_argv argv =
+  match Array.to_list argv with
+  | [] -> Ok Help
+  | _program :: args -> (
+      match args with
+      | [] -> Ok Help
+      | [ "help" ] | [ "--help" ] | [ "-h" ] -> Ok Help
+      | [ "version" ] | [ "--version" ] -> Ok Version
+      | "check" :: rest -> (
+          let json = List.mem "--json" rest in
+          let rest = List.filter (fun argument -> argument <> "--json") rest in
+          match parse_check rest with
+          | Ok request ->
+              if json then Ok (Check_json request) else Ok (Check request)
+          | Error diagnostics -> Error diagnostics)
+      | "contract" :: rest ->
+          Result.map (fun request -> Contract request) (parse_check rest)
+      | "build" :: rest ->
+          Result.map (fun request -> Build request) (parse_check rest)
+      | "run" :: rest ->
+          Result.map (fun request -> Run request) (parse_check rest)
+      | "test" :: rest ->
+          let snapshot =
+            List.mem "--snapshot" rest || List.mem "--update-snapshots" rest
+          in
+          let update_snapshots = List.mem "--update-snapshots" rest in
+          let rest =
+            List.filter
+              (fun argument ->
+                argument <> "--snapshot" && argument <> "--update-snapshots")
+              rest
+          in
+          let request =
+            parse_check (match rest with [] -> [ "." ] | _ -> rest)
+          in
+          Result.map
+            (fun request ->
+              if snapshot then Test_snapshot (request, update_snapshots)
+              else Test request)
+            request
+      | "fmt" :: rest ->
+          Result.map
+            (fun (source_name, write, check) -> Fmt (source_name, write, check))
+            (parse_fmt rest)
+      | "doc" :: rest ->
+          Result.map (fun request -> Doc request) (parse_check rest)
+      | "new" :: [ name ] -> Ok (New name)
+      | "new" :: _ ->
+          Error [ usage_diagnostic "`pia new` expects one directory name" ]
+      | "clean" :: [] -> Ok (Clean ".")
+      | "clean" :: [ directory ] -> Ok (Clean directory)
+      | "clean" :: _ ->
+          Error [ usage_diagnostic "`pia clean` expects at most one directory" ]
+      | "explain" :: [ code ] -> Ok (Explain (String.uppercase_ascii code))
+      | "explain" :: _ ->
+          Error [ usage_diagnostic "`pia explain` expects one diagnostic code" ]
+      | [ "lsp" ] -> Ok Lsp
+      | "lsp" :: _ ->
+          Error [ usage_diagnostic "`pia lsp` expects no arguments" ]
+      | [ "repl" ] -> Ok Repl
+      | "repl" :: _ ->
+          Error [ usage_diagnostic "`pia repl` expects no arguments" ]
+      | "watch" :: rest -> (
+          match parse_watch rest with
+          | Error diagnostics -> Error diagnostics
+          | Ok (source_name, action, once) ->
+              Ok
+                (Watch
+                   ( { source_name; options = Driver.default_options },
+                     action,
+                     once )))
+      | command :: _ ->
+          Error [ usage_diagnostic ("unknown command `" ^ command ^ "`") ])

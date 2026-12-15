@@ -1,4 +1,4 @@
-#[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique)]
+#[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_descending, is_sorted)]
 
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
     match items:
@@ -141,3 +141,46 @@ def unique[T](items: list[T]) -> list[T]:
             if first in rest:
                 return unique(rest)
             return [first] + unique(rest)
+
+def insert_sorted[T](value: T, items: list[T]) -> list[T] where T: Ordered:
+    match items:
+        case []:
+            return [value]
+        case [first, ...rest] if value <= first:
+            return [value, first] + rest
+        case [first, ...rest]:
+            return [first] + insert_sorted(value, rest)
+
+def sort[T](items: list[T]) -> list[T] where T: Ordered:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return insert_sorted(first, sort(rest))
+
+def insert_sorted_descending[T](value: T, items: list[T]) -> list[T] where T: Ordered:
+    match items:
+        case []:
+            return [value]
+        case [first, ...rest] if value >= first:
+            return [value, first] + rest
+        case [first, ...rest]:
+            return [first] + insert_sorted_descending(value, rest)
+
+def sort_descending[T](items: list[T]) -> list[T] where T: Ordered:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return insert_sorted_descending(first, sort_descending(rest))
+
+def is_sorted[T](items: list[T]) -> bool where T: Ordered:
+    match items:
+        case []:
+            return true
+        case [_only]:
+            return true
+        case [first, second, ...rest]:
+            if first <= second:
+                return is_sorted([second] + rest)
+            return false

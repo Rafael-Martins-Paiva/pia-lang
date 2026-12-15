@@ -1,0 +1,68 @@
+#[expose(Map, empty, get, put, remove, contains_key, keys, values, from_pairs, size, is_empty)]
+
+type Map[K, V] = list[(K, V)]
+
+def empty[K, V]() -> Map[K, V]:
+    return []
+
+def get[K, V](value: Map[K, V], key: K) -> option[V] where K: Eq:
+    match value:
+        case []:
+            return None
+        case [(entry_key, entry_value), ...rest]:
+            if entry_key == key:
+                return Some(entry_value)
+            return get(rest, key)
+
+def contains_key[K, V](value: Map[K, V], key: K) -> bool where K: Eq:
+    match get(value, key):
+        case Some(_):
+            return true
+        case None:
+            return false
+
+def put[K, V](value: Map[K, V], key: K, entry: V) -> Map[K, V] where K: Eq:
+    match value:
+        case []:
+            return [(key, entry)]
+        case [(entry_key, entry_value), ...rest]:
+            if entry_key == key:
+                return [(entry_key, entry)] + rest
+            return [(entry_key, entry_value)] + put(rest, key, entry)
+
+def remove[K, V](value: Map[K, V], key: K) -> Map[K, V] where K: Eq:
+    match value:
+        case []:
+            return []
+        case [(entry_key, entry_value), ...rest]:
+            if entry_key == key:
+                return remove(rest, key)
+            return [(entry_key, entry_value)] + remove(rest, key)
+
+def keys[K, V](value: Map[K, V]) -> list[K]:
+    match value:
+        case []:
+            return []
+        case [(entry_key, _entry_value), ...rest]:
+            return [entry_key] + keys(rest)
+
+def values[K, V](value: Map[K, V]) -> list[V]:
+    match value:
+        case []:
+            return []
+        case [(_entry_key, entry_value), ...rest]:
+            return [entry_value] + values(rest)
+
+def from_pairs[K, V](pairs: list[(K, V)]) -> Map[K, V] where K: Eq:
+    let mut output: Map[K, V] = []
+    for pair in pairs:
+        match pair:
+            case (key, entry):
+                output = put(output, key, entry)
+    return output
+
+def size[K, V](value: Map[K, V]) -> int:
+    return len(value)
+
+def is_empty[K, V](value: Map[K, V]) -> bool:
+    return len(value) == 0

@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 def apply(transform: int -> int, value: int) -> int:
     return transform(value)
 

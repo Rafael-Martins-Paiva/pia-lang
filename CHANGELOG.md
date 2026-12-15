@@ -1,0 +1,213 @@
+# Changelog
+
+All notable changes to Pia are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed (breaking)
+
+- `print`/`secure_log` moved from compiler core builtins to the new
+  `std_io` standard library, modelled on C's `stdio.h`: they now require
+  an explicit `from std_io import print` (without it, `print` is an
+  unknown name). Underneath, `std_io` wraps the internal
+  `__print`/`__secure_log` primitives, which resolve only inside the
+  `std_io` module. Preserved guarantees: `stdio` cap/effect inference
+  and the `secret → std_io.print` rejection (now at the call site).
+  See `docs/CORE.md` §5b. All shipped examples, stdlib tests, the
+  `pia new` scaffold, and the REPL were migrated.
+
+### Fixed
+
+- Generated C is now warning-free under `-Wall -Wextra -Werror -pedantic`:
+  synthetic trait-dispatch stubs, closure functions, and statement-expression
+  results emit `(void)` casts for otherwise unused parameters/variables.
+  The 5 `tests/golden/generated_c/` goldens were regenerated accordingly
+  (additions only).
+- C runtime: `pia_clone_inner`, `pia_equal`, and `pia_render` now handle
+  `P_DICTIONARY` explicitly instead of falling through (previously a
+  `-Wswitch` warning and silent fallthrough to unit/false/empty render).
+- C runtime: removed dead static helpers
+  `pia_dictionary_associated_type` and `pia_dictionary_nested`.
+- Checker: direct function-call callees now register a synthetic type
+  (previously missing for cross-module generic calls such as the new
+  `std_io::print`, which the synthetic-coverage test now verifies).
+
+### Added
+
+- Gated I/O primitives + stdlib wrappers: `std_fs` (`read_file`/`write_file`
+  returning `result`), `std_env` (`get_env`), `std_time` (`now_unix`),
+  `std_rng` (`random_int`), `std_io.read_line`; internal `__*` primitives are
+  callable only from their owning `std_*` module and carry inferred
+  caps/effects (`fs`/`env`/`time`/`rng`/`stdio`).
+- Conservative mark-sweep GC in the C runtime (ADR 0002): every allocation
+  registered, module-global roots emitted in generated `main`, stack scan,
+  cycles safe, `atexit` free-all so ASan `detect_leaks=1` passes in CI.
+- `std_set` and `std_map` libraries (unique-list / association-list
+  invariants) and `sort`/`sort_descending`/`is_sorted` in `std_list`.
+- `pia fmt` canonical re-indentation from lexer token depths (comments and
+  line contents preserved, idempotent, whitespace fallback for unlexable
+  indentation).
+- Persistent `pia repl`: imports, bindings, sequential assignments and
+  `def`/`record`/etc. blocks accumulate across lines.
+- `pia lsp`: minimal stdio language server (initialize/shutdown/exit,
+  full-sync documents, checker-driven `publishDiagnostics` incl. warnings).
+- Warnings channel end-to-end (session -> checker result -> driver ->
+  CLI/JSON/LSP): unreachable-case warnings `E_MATCH_REDUNDANT_CASE` by
+  sound structural pattern subsumption; guarded earlier cases never subsume.
+- Multi-error recovery at function/module/dependency granularity: one run
+  reports all independent type errors and dependency parse errors.
+- `pia doc` per-item sections from `#` comment blocks above items, plus the
+  contract JSON block.
+- Bare `assert <condition>` statement syntax (desugars to the `assert`
+  builtin call), as the stdlib test suites already assumed.
+- LSP `textDocument/completion` (document declarations, imports, keywords,
+  builtins) alongside hover.
+- Runtime split by subsystem: GC/allocator (`pia_runtime_gc.c`), trait
+  dictionaries (`pia_runtime_dict.c`), values/clone/arithmetic
+  (`pia_runtime_values.c`) and strings/rendering/conversions
+  (`pia_runtime_strings.c`) extracted from `pia_runtime.c` (now the core:
+  failure helpers, gated primitives, print, raise), sharing
+  `pia_runtime_internal.h`; build, `scripts/verify.sh`, CI and the strict-C
+  test compile all five runtime files.
+- Separate compilation linking: `pia build <file>.pia --object` emits a
+  relocatable object (no `main`); building an importer links the `.o` files
+  of contract-loaded dependencies (missing object is a clear `E_BUILD`).
+  Shared generated infrastructure (trait dispatch, fnptr wrappers, stdlib
+  bodies, module initializers, constructors) is emitted `PIA_WEAK` so
+  multiple translation units link without duplicate-symbol errors.
+- Consumable `.piai` contracts: when a dependency's `.pia` is absent, the
+  loader reconstructs a synthetic module from the sibling `.piai`
+  (functions/records/enums/opaque/values, caps and effects enforced across
+  the boundary for checking; see the linking entry above for builds). Shared hand-written JSON module in the compiler
+  library (`compiler/json.ml`) now backs both contract loading and `pia lsp`.
+
+### Changed
+
+- Identity-table step: `fill_synthetic_types` now returns the filled node
+  type; `List`/`Tuple` node types derive from their already-filled children
+  (recording the derived type) instead of an `expression_type` table read.
+- Identity-table step: deterministic constructs (f-strings always `str`,
+  comparisons/logic/membership always `bool`, `not` always `bool`) join
+  literals in bypassing the identity-table lookup in the synthetic-fill
+  pass, including as call arguments.
+- Identity-table step: the synthetic-fill pass now threads the checker
+  variable environment (`vars`) through expression positions, deriving
+  plain-variable types locals-first (matching checker resolution) and
+  registry types otherwise — no identity-table read for plain variables
+  outside nested binders/statements (which keep the recorded fallback).
+- Identity-table step: qualified variables (`mod::name`, which locals
+  cannot shadow) now derive their types from the registry in the
+  synthetic-fill pass instead of an `expression_type` lookup (function
+  results converted back to the plain `TFun` shape the checker records).
+- Identity-table step: in call position, non-generic callee types in the
+  synthetic-fill pass now come from the registry
+  (`synthetic_variable_type`) instead of an `expression_type` lookup;
+  generic instantiations and indirect locals keep the recorded fallback.
+- Identity-table step: the synthetic-fill pass no longer reads the
+  expression-type table for literals (types come from
+  `Check_types.literal_type`, including literal call arguments); remaining
+  table reads are the generic `Hir.lower` attach and non-literal synthetic
+  synthesis. Generated C unchanged.
+- Typed-IR/table step: function bodies are lowered to typed `Hir` in the
+  checker (`checked_function_body_hir`) and emitted via
+  `emit_block_value_hir` without `Hir.lower`; mono inline-candidate
+  collection consumes the same typed fields, and the dead Ast entry points
+  (`gen_expression_ast`, `prepare_block_mir`, Ast `emit_block_value`) are
+  removed — no `Hir.lower` remains in the C backends. Generated C unchanged.
+- Typed-IR/table step: module values are lowered to typed `Hir` in the
+  checker (`checked_value_hir`) so codegen module initialization no longer
+  re-consults the identity table via `Hir.lower`; `Hir.to_ast` no longer
+  registers types into the table (Ast stripping is structural only now);
+  the dead Ast `gen_match_cases` emission function is removed. Generated C
+  unchanged.
+- Codegen MIR emission (Ast statement emitter retired): `Phi` joins emit
+  directly (read of the target cell), closure bodies finish through the MIR
+  block pipeline (`finish_mir_block`) without an Ast roundtrip, and the Ast
+  `emit_statement_ast`/`emit_block_ast`, `gen_binary`, `gen_call`,
+  `gen_named_call` and `gen_indirect_call` functions are deleted — no
+  `Hir.to_ast` remains in the C backend. Generated C unchanged.
+- Codegen MIR emission: direct MIR arm for `TryFinally`
+  (`gen_try_finally_mir` mirrors the Ast functor over MIR statements;
+  `finalizer_scope` now carries `mir_statement list` everywhere, the Ast
+  `gen_try_finally` wrapper and `emit_processed_expression` terminal are
+  retired, and `gen_mir_expression` is exhaustive over MIR nodes with no
+  conversion fallback). Generated C unchanged.
+- Codegen MIR emission: direct MIR arms for `Match`, `Try`, `FString` and
+  `Closure` in `gen_mir_expression` (match/try cases reuse the extracted
+  `prepare_mir_cases` preparation and `MakeMirGuard` emission); the
+  conversion fallback now remains only for `TryFinally` subtrees.
+  Generated C unchanged.
+- Codegen MIR emission: direct MIR arms for `Call`, `CallIndirect` and
+  `Conditional` in `gen_mir_expression` (`gen_mir_call`/
+  `gen_mir_named_call`/`gen_mir_indirect_call` sharing
+  `emit_named_call_result` and `render_dictionary_from_key` with the Ast
+  emission paths); conversion fallback remains only for
+  Closure/Match/Try/FString subtrees. Generated C unchanged.
+- Codegen MIR emission (general paths): `gen_expression` now ends in
+  `gen_mir_expression` over MIR nodes (complex subtrees fall back through
+  conversion to the Ast terminal `emit_processed_expression` without
+  re-running the pipeline), and `emit_block_value` emits block scans
+  directly from MIR statements via `emit_mir_block_value`. Generated C is
+  unchanged except SSA temp names losing one redundant prefix pass in the
+  `matching`/`nested_modules` goldens.
+- Codegen MIR emission: `gen_match` case bodies go through the full MIR
+  block pipeline (optimize/rewrite/ssa/dce/erase) at preparation time and
+  are emitted by `emit_mir_statement`/`emit_mir_block_value` directly from
+  `Mir_types.mir_statement` (per-statement conversion fallback only for
+  SSA `Phi` joins), replacing the `to_ast_case` conversion; generated C
+  unchanged.
+- Codegen MIR emission: `gen_match` case guards now go through the full
+  MIR pipeline at preparation time and are emitted by `gen_mir_expression`
+  via the new `Cgen_match.MakeMirGuard` functor (`mir_guard_case`), instead
+  of being re-pipelined at emission from Ast guards; generated C unchanged.
+- Codegen MIR emission: `gen_match` scrutinees are now emitted by
+  `gen_mir_expression` directly from `Mir_types.mir_expression` nodes
+  (literal/variable/constructor/list/tuple/field/binary/unary/index/raise,
+  with conversion fallback only for complex subtrees) instead of
+  round-tripping through Hir and Ast; generated C is unchanged.
+- Codegen pipeline: `gen_expression` no longer runs the MIR pipeline twice
+  (the tail now emits via `emit_processed_expression`), and `gen_match`
+  emits its scrutinee from the already-processed typed Hir node instead of
+  round-tripping Hir -> Ast -> Hir through a second pipeline
+  (`GEN_MATCH_S` now takes `Hir.expression`). Generated C is unchanged.
+
+### Fixed
+
+- `std_string.lines` drops the trailing empty segment after a final newline
+  (and strips CR), matching splitlines semantics; previously returned a
+  trailing empty element. Exposed by making bare `assert` in stdlib tests
+  actually assert.
+- `case` spans in the parser now point at the `case` keyword (were captured
+  after the body, pointing at the following case).
+- Annotated empty list in a generic body (`let mut xs: list[T] = []`) no
+  longer falsely reports the type parameter as constrained in the body.
+- Generated `main(argv: list[str])` referenced the static `pia_xmalloc`;
+  the allocator helpers are now exported from the runtime header.
+
+- Repository hygiene: `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`,
+  `.editorconfig`, and a `license` field in `pia.opam`.
+- Regression test (`test_backend_cli`): the generated C for a minimal
+  program and `runtime/pia_runtime.c` must compile with
+  `-std=c99 -Wall -Wextra -Werror`.
+- `scripts/verify.sh` now also strict-compiles the runtime and every
+  example's generated C; CI gained `permissions`, PR concurrency
+  cancellation, and a strict-C step (and dropped the duplicate golden run).
+
+### Fixed (docs)
+
+- `README.md` and `docs/COMPILER.md` no longer describe the removed
+  `Reserved`/`Phase`/`Pipeline` modules as existing (see ADR 0001).
+- `.gitignore` now covers generated C/build-log artifacts
+  (`*.exe.c`, `*.build.log`) that `pia build` writes next to sources.
+
+## [0.1.0] - 2026-12-15
+
+Initial checked profile: lexer/parser/typechecker with modules closed by
+default (`#[expose]`), capabilities/effects/trust/data checks where
+declared, `.piai` contracts, C99 backend + runtime, stdlib in Pia source,
+CLI (`check`/`contract`/`build`/`run`/`test`/`fmt`/`doc`/`new`/`clean`/
+`explain`/`repl`/`watch`/`version`/`help`), golden tests, and the
+incremental restructure recorded in ADR 0001 / `docs/ROADMAP.md`.
+See `docs/PROFILE.md` for exactly what is verified today.

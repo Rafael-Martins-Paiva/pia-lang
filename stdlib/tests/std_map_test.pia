@@ -1,0 +1,18 @@
+from std_map import Map, empty, get, put, remove, contains_key, keys, values, from_pairs, size, is_empty
+
+def main() -> unit:
+    let ages: Map[str, int] = from_pairs([("ana", 31), ("bob", 25), ("ana", 32)])
+    assert get(ages, "ana") == Some(32)
+    assert get(ages, "bob") == Some(25)
+    assert get(ages, "eve") == None
+    assert contains_key(ages, "bob") == true
+    assert contains_key(ages, "eve") == false
+    assert keys(ages) == ["ana", "bob"]
+    assert values(ages) == [32, 25]
+    assert size(ages) == 2
+    assert values(put(ages, "eve", 40)) == [32, 25, 40]
+    assert values(put(ages, "bob", 26)) == [32, 26]
+    assert keys(remove(ages, "ana")) == ["bob"]
+    let nothing: Map[str, int] = empty()
+    assert is_empty(nothing) == true
+    assert is_empty(ages) == false

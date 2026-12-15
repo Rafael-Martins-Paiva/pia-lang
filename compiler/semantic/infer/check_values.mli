@@ -1,6 +1,7 @@
 type checked_value = {
   checked_value_info : Check_registry.value_info;
   checked_value_expression : Ast.expression;
+  checked_value_hir : Hir.expression;
 }
 
 val dummy_function : string -> Check_types.ty -> Check_registry.function_info

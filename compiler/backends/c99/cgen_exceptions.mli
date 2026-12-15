@@ -1,4 +1,7 @@
-type finalizer_scope = { frame : string; statements : Ast.statement list }
+type finalizer_scope = {
+  frame : string;
+  statements : Mir_types.mir_statement list;
+}
 
 module type S = sig
   val emit : string -> unit
@@ -19,12 +22,15 @@ end
 
 module Make : functor (P : S) -> sig
   val gen_try_finally :
-    Ast.statement list -> Ast.case list -> Ast.statement list -> string
+    Ast.statement list ->
+    Ast.case list ->
+    Mir_types.mir_statement list ->
+    string
 end
 
 module type FINALIZERS_S = sig
   val emitf : ('a, unit, string, unit) format4 -> 'a
-  val emit_block : Ast.statement list -> unit
+  val emit_block : Mir_types.mir_statement list -> unit
   val exn_frames : unit -> string list
   val finalizers : unit -> finalizer_scope list
   val set_finalizers : finalizer_scope list -> unit

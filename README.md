@@ -50,16 +50,17 @@ C backend         C99 emission + runtime, checked allocation, checked bounds, ch
                   enums, recursion, match, exceptions-as-raise, control flow,
                   module initializers, native `cc` compilation, `main` / `main(argv)`
 CLI               check / contract / build / run / test / fmt / doc / new / clean
-                  explain / repl / watch / version / help
+                  explain / repl / watch / lsp / version / help
 ```
 
-Built-in functions in this profile are core primitives only: `print`, `secure_log`, `len`, `clone`, `to_str`, `to_int`, `to_float`, `panic`, `assert`, `declassify`. String algorithms (`trim`, `lower`, `upper`, `starts_with`, `ends_with`, `replace`, `split`, `join`) are library functions in `std_string` — see [`docs/CORE.md`](docs/CORE.md) for the minimal-core boundary and [`docs/PACKAGES.md`](docs/PACKAGES.md) for the future `pion` package manager specification. First-class checked top-level functions + `fn` closures, shared lexical cells, nested/returned closures + indirect calls are supported. Option constructors `Some`, `None`; result constructors `Ok`, `Err`. Memory is reclaimed conservatively at process exit; checked code has no exposed raw pointers, unchecked indexing, or null dereference.
+Built-in functions in this profile are core primitives only: `len`, `clone`, `to_str`, `to_int`, `to_float`, `panic`, `assert`, `declassify`. `print` and `secure_log` are **library** functions in `std_io` — import them explicitly (`from std_io import print`), as with C's `stdio.h`; underneath, `std_io` wraps the internal `__print`/`__secure_log` primitives, which only that module may call. The checker still knows `std_io.print` as the public sink for `secret` data (see [`docs/CORE.md`](docs/CORE.md)). String algorithms (`trim`, `lower`, `upper`, `starts_with`, `ends_with`, `replace`, `split`, `join`) are library functions in `std_string` — see [`docs/CORE.md`](docs/CORE.md) for the minimal-core boundary and [`docs/PACKAGES.md`](docs/PACKAGES.md) for the future `pion` package manager specification. First-class checked top-level functions + `fn` closures, shared lexical cells, nested/returned closures + indirect calls are supported. Option constructors `Some`, `None`; result constructors `Ok`, `Err`. Memory is reclaimed during execution by a conservative mark-sweep GC over all runtime allocations (module-global roots registered by generated `main`, exception-frame chain, conservative C-stack scan; an `atexit` handler frees the rest so leak checkers pass); checked code has no exposed raw pointers, unchecked indexing, or null dereference.
 
 ## Shipped Pia libraries
 
 Features can be added without expanding compiler core. `stdlib/` contains checked **Pia source** modules:
 
 ```pia
+from std_io import print
 from std_list import map, range, sum
 from std_math import clamp
 from std_string import pad_left
@@ -73,7 +74,7 @@ def main() -> unit:
     print(pad_left("7", 3, "0"))
 ```
 
-Modules include `std_list`, `std_string`, `std_path`, `std_math`, `std_option`, `std_result`. See `stdlib/README.md` and `docs/CORE.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
+Modules include `std_io`, `std_list`, `std_string`, `std_path`, `std_math`, `std_option`, `std_result`, `std_set`, `std_map`, `std_fs`, `std_env`, `std_time`, `std_rng`. Gated runtime primitives behind the `std_*` wrappers give checked programs file read/write (`result[str,str]`), environment lookup, wall-clock seconds, bounded random ints, and stdin lines — each carrying inferred caps/effects (`fs`/`env`/`time`/`rng`/`stdio`) that module/function declarations can restrict. See `stdlib/README.md` and `docs/CORE.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
 
 **Checked typeclasses + traits:** `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked `where`; checked-kind runtime dictionary dispatch `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked user-defined `trait`, `trait Container[T]`, `impl`, `impl Container[int] for list[int]`, `Self`, methods + `where X: Container[int]`; partial checked associated types `type Item`, `Self::Item`, `X::Item`, `type Item = ...` in impls; generated-C + contract; runtime dictionary dispatch + inference for `X: Container[T]` type-param type args; first-class aliases + alias chains + shadowing + per-call dictionary inference. Full typeclass + `where` features remain reserved.
 
@@ -92,7 +93,7 @@ advanced `unsafe`, `migration`, `legacy` proof obligations beyond parsing/checks
 contract rendering beyond the generated `.piai` JSON shown above
 ```
 
-`#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[derive]`, `#[policy]`, and `#[confirm]` attributes are checked where supported; none is inert decoration. Unknown attributes, unknown caps/effects/policies, malformed trust clauses, and contradictory `pure` combinations are rejected. The `Reserved` OCaml module remains only infrastructure for scaffold extensions; it is not a Pia checking path.
+`#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[derive]`, `#[policy]`, and `#[confirm]` attributes are checked where supported; none is inert decoration. Unknown attributes, unknown caps/effects/policies, malformed trust clauses, and contradictory `pure` combinations are rejected.
 
 ## Build
 
@@ -108,6 +109,14 @@ dune exec bin/main.exe -- version
 ```
 
 `build` writes `<name>.exe`, `<name>.exe.c`, and temporary `<name>.exe.build.log` only on failure; generated C remains available for inspection. The output executable receives ordinary process arguments when `main(argv: list[str])` is used.
+
+Baseline gate for any change (build + full tests + contract reproducibility + strict C99):
+
+```bash
+./scripts/verify.sh
+```
+
+Generated C and `runtime/pia_runtime.c` must compile warning-free with `cc -std=c99 -Wall -Wextra -Werror -pedantic`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full checklist.
 
 ### Expor o comando `pia`
 
@@ -133,6 +142,7 @@ pia clean [directory]
 pia explain <diagnostic-code>
 pia repl
 pia watch [file.pia] [check|build|run|test] [--once]
+pia lsp
 pia version
 pia help
 ```
@@ -171,6 +181,8 @@ dune exec bin/main.exe -- run examples/aliases.pia
 ```python
 #[expose(main)]
 
+from std_io import print
+
 record Config:
     host: str
     port: int = 443
@@ -197,3 +209,7 @@ For implementation, see `compiler/frontend/lexer/lexer.ml`, `compiler/frontend/p
 ## Code comment policy
 
 Comments explain **why**, never **what**. Code should be readable without narration. Pia source comments begin with `#`. See `docs/PROFILE.md` for precisely what this checked profile verifies versus what remains reserved in `docs/`.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE). Security reports: [`SECURITY.md`](SECURITY.md). Changes: [`CHANGELOG.md`](CHANGELOG.md).

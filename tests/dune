@@ -31,7 +31,9 @@
 (test
  (name test_backend_cli)
  (modules test_backend_cli)
- (libraries pia harness))
+ (libraries pia harness)
+ (deps
+  (source_tree ../runtime)))
 
 (test
  (name test_golden)

@@ -1,4 +1,6 @@
 #[expose(main)]
 
+from std_io import print
+
 def main() -> unit:
     print("hello, pia")

@@ -1,4 +1,5 @@
 module Diagnostic = Diagnostic
+module Json = Json
 module Driver = Driver
 module Pia_format = Pia_format
 module Source_file = Source_file
@@ -26,3 +27,24 @@ val build_source :
   ?options:Driver.options ->
   unit ->
   (string, Diagnostic.t list) result
+
+val check_source_with_warnings :
+  source_name:string ->
+  contents:string ->
+  ?options:Driver.options ->
+  unit ->
+  (Diagnostic.t list, Diagnostic.t list) result
+
+val contract_source_with_warnings :
+  source_name:string ->
+  contents:string ->
+  ?options:Driver.options ->
+  unit ->
+  ((string * Diagnostic.t list), Diagnostic.t list) result
+
+val build_source_with_warnings :
+  source_name:string ->
+  contents:string ->
+  ?options:Driver.options ->
+  unit ->
+  ((string * Diagnostic.t list), Diagnostic.t list) result

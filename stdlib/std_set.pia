@@ -1,0 +1,72 @@
+#[expose(Set, empty, from_list, to_list, contains, insert, remove, union, intersect, difference, is_subset, size, is_empty)]
+
+type Set[T] = list[T]
+
+def empty[T]() -> Set[T]:
+    return []
+
+def from_list[T](items: list[T]) -> Set[T] where T: Eq:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            let rest_set = from_list(rest)
+            if first in rest_set:
+                return rest_set
+            return [first] + rest_set
+
+def to_list[T](value: Set[T]) -> list[T]:
+    return value
+
+def contains[T](value: Set[T], item: T) -> bool where T: Eq:
+    return item in value
+
+def insert[T](value: Set[T], item: T) -> Set[T] where T: Eq:
+    if item in value:
+        return value
+    return value + [item]
+
+def remove[T](value: Set[T], item: T) -> Set[T] where T: Eq:
+    match value:
+        case []:
+            return []
+        case [first, ...rest]:
+            if first == item:
+                return remove(rest, item)
+            return [first] + remove(rest, item)
+
+def union[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
+    let mut output = left
+    for item in right:
+        output = insert(output, item)
+    return output
+
+def intersect[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
+    match left:
+        case []:
+            return []
+        case [first, ...rest]:
+            if first in right:
+                return [first] + intersect(rest, right)
+            return intersect(rest, right)
+
+def difference[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
+    match left:
+        case []:
+            return []
+        case [first, ...rest]:
+            if first in right:
+                return difference(rest, right)
+            return [first] + difference(rest, right)
+
+def is_subset[T](left: Set[T], right: Set[T]) -> bool where T: Eq:
+    for item in left:
+        if not (item in right):
+            return false
+    return true
+
+def size[T](value: Set[T]) -> int:
+    return len(value)
+
+def is_empty[T](value: Set[T]) -> bool:
+    return len(value) == 0

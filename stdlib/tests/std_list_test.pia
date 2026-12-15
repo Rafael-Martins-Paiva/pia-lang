@@ -1,4 +1,4 @@
-from std_list import map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique
+from std_list import map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_descending, is_sorted
 
 def square(value: int) -> int:
     return value * value
@@ -25,3 +25,11 @@ def main() -> unit:
     assert zip([1, 2], ["a", "b"]) == [(1, "a"), (2, "b")]
     assert contains([1, 2, 3], 2) == true
     assert unique([1, 2, 1, 3, 2]) == [1, 3, 2]
+    assert sort([3, 1, 2, 1]) == [1, 1, 2, 3]
+    assert sort(["b", "a", "c"]) == ["a", "b", "c"]
+    assert sort_descending([3, 1, 2]) == [3, 2, 1]
+    assert is_sorted([1, 1, 2, 3]) == true
+    assert is_sorted([1, 3, 2]) == false
+    let no_numbers: list[int] = []
+    assert is_sorted(no_numbers) == true
+    assert sort(no_numbers) == []

@@ -1,4 +1,11 @@
 (install
  (package pia)
  (section share)
- (files pia_runtime.c pia_runtime.h))
+ (files
+  pia_runtime.c
+  pia_runtime_gc.c
+  pia_runtime_dict.c
+  pia_runtime_values.c
+  pia_runtime_strings.c
+  pia_runtime.h
+  pia_runtime_internal.h))

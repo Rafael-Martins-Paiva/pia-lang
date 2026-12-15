@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 enum Shape:
     Empty
     Point(x: int, y: int)

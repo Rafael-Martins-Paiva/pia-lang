@@ -208,12 +208,9 @@ let rec to_ast expression =
     | FString parts -> Ast.FString (List.map to_ast_fstring_part parts)
     | Index (collection, index) -> Ast.Index (to_ast collection, to_ast index)
   in
-  (* Register the Hir type on the fresh Ast node so a later Hir.lower of
-     this Ast (Cgen emission paths) recovers the propagated type instead
-     of losing it at the Ast round-trip. *)
-  (match expression.type_ with
-  | Some type_ -> Check_types.record_expression_type ast type_
-  | None -> ());
+  (* Ast carries no types; stripping Hir to Ast is lossy by design. Codegen
+     consumes Hir/MIR nodes directly and never re-lowers a stripped Ast to
+     recover types through the identity table. *)
   ast
 
 and to_ast_argument argument =

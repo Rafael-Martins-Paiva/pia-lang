@@ -1,0 +1,19 @@
+from std_set import Set, empty, from_list, to_list, contains, insert, remove, union, intersect, difference, is_subset, size, is_empty
+
+def main() -> unit:
+    let numbers: Set[int] = from_list([3, 1, 3, 2, 1])
+    assert to_list(numbers) == [3, 2, 1]
+    assert size(numbers) == 3
+    assert contains(numbers, 1) == true
+    assert contains(numbers, 9) == false
+    assert to_list(insert(numbers, 1)) == [3, 2, 1]
+    assert to_list(insert(numbers, 4)) == [3, 2, 1, 4]
+    assert to_list(remove(numbers, 3)) == [2, 1]
+    assert to_list(union(from_list([1, 2]), from_list([2, 3]))) == [1, 2, 3]
+    assert to_list(intersect(from_list([1, 2, 3]), from_list([2, 4]))) == [2]
+    assert to_list(difference(from_list([1, 2, 3]), from_list([2]))) == [1, 3]
+    assert is_subset(from_list([1, 2]), from_list([1, 2, 3])) == true
+    assert is_subset(from_list([1, 9]), from_list([1, 2, 3])) == false
+    let nothing: Set[int] = empty()
+    assert is_empty(nothing) == true
+    assert is_empty(numbers) == false

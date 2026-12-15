@@ -258,7 +258,20 @@ def capitalize(value: str) -> str:
 def lines(value: str) -> list[str]:
     if value == "":
         return []
-    return split(value, "\n")
+    let parts = split(value, "\n")
+    let mut count = len(parts)
+    if ends_with(value, "\n"):
+        count = count - 1
+    let mut output: list[str] = []
+    let mut index = 0
+    while index < count:
+        let part = parts[index]
+        if ends_with(part, "\r"):
+            output = output + [slice(part, 0, len(part) - 1)]
+        else:
+            output = output + [part]
+        index = index + 1
+    return output
 
 def words(value: str) -> list[str]:
     let mut output: list[str] = []

@@ -7,6 +7,7 @@ open Cli_check
 open Cli_scaffold
 open Cli_explain
 open Cli_repl
+open Cli_lsp
 open Cli_test
 open Cli_watch
 
@@ -34,9 +35,9 @@ let main argv =
           print_diagnostics diagnostics;
           1)
   | Ok (Check_json request) -> (
-      match run_check request with
-      | Ok () ->
-          print_diagnostics_json [];
+      match run_check_with_warnings request with
+      | Ok warnings ->
+          print_diagnostics_json warnings;
           0
       | Error diagnostics ->
           print_diagnostics_json diagnostics;
@@ -108,6 +109,7 @@ let main argv =
   | Ok Repl ->
       run_repl ();
       0
+  | Ok Lsp -> run_lsp ()
   | Ok (Watch (request, action, once)) -> (
       match run_watch request action once with
       | Ok () -> 0

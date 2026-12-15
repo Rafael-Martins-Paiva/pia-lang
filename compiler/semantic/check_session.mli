@@ -1,0 +1,21 @@
+type options = {
+  release : bool;
+  unseal : string list;
+  legacy_visibility : bool;
+  no_expose_all : bool;
+  emit_object : bool;
+}
+
+val default_options : options
+
+val current_span : Span.t option ref
+val unseal_modules : string list ref
+val warnings : Diagnostic.t list ref
+val fresh_tyvar_counter : int ref
+
+val begin_compilation : unseal:string list -> unit
+
+val fresh_temp : string -> string
+val with_fresh_counter : (unit -> 'a) -> 'a
+val with_ssa_counter : (unit -> 'a) -> 'a
+val ssa_fresh_name : string -> string

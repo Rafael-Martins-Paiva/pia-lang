@@ -1,5 +1,7 @@
 #[expose(main)]
 
+from std_io import print
+
 record Config:
     host: str
     port: int = 443

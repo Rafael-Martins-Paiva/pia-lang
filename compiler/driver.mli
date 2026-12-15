@@ -8,3 +8,18 @@ val contract :
 
 val build :
   Source_file.t -> options:options -> (string, Diagnostic.t list) result
+
+val check_with_warnings :
+  Source_file.t ->
+  options:options ->
+  (Diagnostic.t list, Diagnostic.t list) result
+
+val contract_with_warnings :
+  Source_file.t ->
+  options:options ->
+  ((string * Diagnostic.t list), Diagnostic.t list) result
+
+val build_with_warnings :
+  Source_file.t ->
+  options:options ->
+  ((string * Diagnostic.t list), Diagnostic.t list) result

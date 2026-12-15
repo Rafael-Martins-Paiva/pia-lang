@@ -1,0 +1,1296 @@
+module Diagnostic = Pia.Diagnostic
+module Source_file = Pia.Source_file
+module Span = Pia.Span
+
+open Harness
+
+let test_core_language () =
+  check_ok "records enums match guards fstrings and immutable lets"
+    {pia|
+#[expose(main)]
+
+from std_io import print
+
+record Config:
+    host: str
+    port: int = 443
+
+enum Color:
+    Red
+    Blue(int, str)
+    Green(name: str)
+
+def classify(color: Color) -> str:
+    match color:
+        case Red:
+            return "red"
+        case Blue(n, s) if n > 0:
+            return s
+        case Blue(_, _):
+            return "blue"
+        case Green("x"):
+            return "x"
+        case _:
+            return "other"
+
+def main() -> unit:
+    let cfg = Config(host="api.example.com")
+    print(f"host={cfg.host} port={cfg.port}")
+    print(classify(Blue(1, "ok")))
+|pia};
+  check_ok "control flow lists options results tuples bytes and shadowing"
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut total = 0
+    for item in [1, 2, 3]:
+        total = total + item
+    while total < 10:
+        total = total + 1
+    if total == 10:
+        print("ten")
+    elif total == 6:
+        print("six")
+    else:
+        print("other")
+    let total = total + 1
+    match Some(total):
+        case Some(value):
+            print(value)
+        case None:
+            print(0)
+    match Ok("ok"):
+        case Ok(message):
+            print(message)
+        case Err(error):
+            print(error)
+    let pair = (1, "x")
+    match pair:
+        case (number, text):
+            print(to_str(number) + text)
+        case _:
+            unit
+    let raw = b"\x01\x02"
+    print(len(raw) + total)
+|pia}
+
+let test_conditional_expression () =
+  check_ok "conditional expression"
+    "from std_io import print\n\ndef main() -> unit:\n\
+    \    let x = \"yes\" if 1 == 1 else \"no\"\n\
+    \    print(x)"
+
+let test_declassify_named_arguments () =
+  check_ok "declassify named reason and authority"
+    "from std_io import print\n\n#[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    print(declassify(API_KEY, reason=\"audit\", authority=\"owner\"))"
+
+let test_language_extensions () =
+  check_ok "recursive or-patterns guards exhaustiveness field assignment"
+    {pia|from std_io import print
+
+
+record User:
+    name: str
+    age: int
+
+enum Shape:
+    Empty
+    One(int)
+    Two(int, int)
+
+def classify(shape: Shape) -> int:
+    match shape:
+        case Empty | One(_):
+            return 0
+        case Two(1 | 2, _):
+            return 1
+        case Two(_, _):
+            return 2
+
+def main() -> unit:
+    let mut user = User(name="before", age=1)
+    user.name = "after"
+    user.age = user.age + 1
+    print(user)
+    print(classify(Two(1, 3)))
+    match 2:
+        case 1 | 2 | 3 if user.age == 2:
+            print("or")
+        case _:
+            print("no")
+|pia}
+
+let test_named_payload_matching () =
+  check_ok "named enum payload matching reorders fields"
+    {pia|from std_io import print
+
+
+enum Shape:
+    Named(value: int, label: str, extra: bool)
+    Other
+
+def inspect(shape: Shape) -> int:
+    match shape:
+        case Named(label="x", value=number, extra=_):
+            return number
+        case Named(extra=_, label=_, value=number):
+            return number + 1
+        case Other:
+            return 0
+
+def main() -> unit:
+    print(inspect(Named(value=2, label="x", extra=true)))
+|pia};
+  check_ok "named record exception matching reorders fields"
+    {pia|from std_io import print
+
+
+record Config:
+    host: str
+    port: int = 443
+
+exception PermissionError(message: str, code: int)
+exception Other
+
+def main() -> unit:
+    match Config(host="api", port=8080):
+        case Config(port=port, host=host):
+            print(host)
+            print(port)
+        case _:
+            unit
+    try:
+        raise PermissionError("denied", 3)
+    case PermissionError(code=code, message=message) if code > 0:
+        print(message)
+        print(code)
+    case Other:
+        unit
+    case _:
+        unit
+|pia};
+  expect_error "named matching rejects duplicate fields"
+    "E_MATCH_PATTERN_FIELD_DUPLICATE"
+    {pia|
+record R:
+    a: int
+    b: int
+def main() -> unit:
+    match R(1, 2):
+        case R(a=x, a=y, b=_):
+            unit
+        case _:
+            unit
+|pia};
+  expect_error "named matching rejects unknown fields" "E_MATCH_PATTERN_FIELD"
+    {pia|
+record R:
+    a: int
+def main() -> unit:
+    match R(1):
+        case R(b=x):
+            unit
+        case _:
+            unit
+|pia};
+  expect_error "named matching rejects type conflicts" "E_TYPE_MISMATCH"
+    {pia|
+record R:
+    a: int
+def main() -> unit:
+    match R(1):
+        case R(a="x"):
+            unit
+        case _:
+            unit
+|pia}
+
+let test_first_class_functions () =
+  check_ok "first-class function references calls shadowing"
+    {pia|from std_io import print
+
+
+def inc(x: int) -> int:
+    return x + 1
+
+def dec(x: int) -> int:
+    return x - 1
+
+def apply(f: int -> int, value: int) -> int:
+    return f(value)
+
+def main() -> unit:
+    let f = inc
+    let mut g = f
+    g = dec
+    print(apply(f, 1))
+    print(g(1))
+    let apply = 1
+    let _unused = apply
+|pia}
+
+let test_string_builtins () =
+  check_ok "pure string library"
+    {pia|from std_io import print
+
+
+from std_string import trim, lower, upper, starts_with, ends_with, replace, split, join
+
+def main() -> unit:
+    print(trim("  hello \n"))
+    print(lower("AbC") + upper("aBc"))
+    print(ends_with("hello", "lo"))
+    print(starts_with("hello", "he"))
+    print(replace("a,b,c", ",", "::"))
+    print(split("a,b,,c", ","))
+    print(join(["a", "b", "c"], " | "))
+    print(len(split("a\0b", "\0")))
+|pia};
+  let parsed =
+    Pia__Parser.parse_source ~file:"test.pia"
+      {pia|#[expose(main)]
+from std_io import print
+
+from std_string import trim
+
+def main() -> unit:
+    print(trim(" x "))
+|pia}
+  in
+  check "module attributes survive leading import"
+    (List.exists
+       (fun (attribute : Pia__Ast.attribute) -> attribute.name = "expose")
+       parsed.attributes)
+
+let test_type_aliases () =
+  check_ok "type aliases nested expansion shadowing"
+    {pia|from std_io import print
+
+
+type UserId = int
+type Pair = (int, str)
+type MaybeUser = option[UserId]
+
+def id(user: UserId) -> UserId:
+    return user
+
+def main() -> unit:
+    let UserId = 1
+    let pair: Pair = (UserId, "x")
+    let maybe: MaybeUser = Some(id(UserId))
+    print(pair)
+    print(maybe)
+|pia};
+  check_ok "user-defined generic type aliases"
+    {pia|from std_io import print
+
+
+type Pair[A, B] = (A, B)
+type Strings[T] = list[T]
+type Maybe[T] = option[T]
+type Boxed[T] = T
+
+def main() -> unit:
+    let pair: Pair[int, str] = (1, "x")
+    let strings: Strings[int] = [1, 2]
+    let value: Maybe[int] = Some(1)
+    let boxed: Boxed[int] = 1
+    print(pair)
+    print(strings)
+    print(value)
+    print(boxed)
+|pia};
+  expect_error "generic alias duplicate type parameter" "E_TYPE_PARAM"
+    "type Pair[T, T] = (T, T)";
+  expect_error "generic alias unknown type parameter" "E_TYPE_UNKNOWN"
+    "type Pair[T] = U";
+  expect_error "generic alias arity" "E_TYPE_ARITY"
+    "type Strings[T] = list[T]\n\n\
+     def main() -> unit:\n\
+    \    let x: Strings[int, str] = []\n\
+    \    unit";
+  expect_error "generic alias recursive rejected" "E_TYPE_ALIAS_CYCLE"
+    "type Loop[T] = Loop[T]";
+  expect_error "generic alias conflict" "E_TYPE_MISMATCH"
+    "type Strings[T] = list[T]\n\n\
+     def main() -> unit:\n\
+    \    let x: Strings[int] = [\"x\"]\n\
+    \    unit"
+
+let test_index_assignment () =
+  check_ok "mutable list element assignment"
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut items = [1, 2, 3]
+    let mut index = 0
+    items[index] = items[index] + 10
+    index = index + 1
+    items[index] = index + 10
+    print(items)
+|pia}
+
+let test_full_or_patterns () =
+  check_ok "or-patterns shared bindings types order guard"
+    {pia|from std_io import print
+
+
+enum Shape:
+    One(int)
+    Two(int)
+    Other
+
+def main() -> unit:
+    match One(1):
+        case One(value) | Two(value):
+            print(value)
+        case Other:
+            print(0)
+    match Two(2):
+        case One(value) | Two(value) if value == 2:
+            print("guard")
+        case _:
+            print("no")
+|pia};
+  check_ok "nested shared or patterns constructor list tuple named"
+    {pia|from std_io import print
+
+
+enum Box:
+    A(option[int])
+    Named(value: int, label: int)
+
+def main() -> unit:
+    match [A(Some(1))]:
+        case [A(Some(value) | Some(value))]:
+            print(value)
+        case _:
+            unit
+    match (1, 2):
+        case (value | value, _):
+            print(value)
+    match A(Some(1)):
+        case A(Some(value) | Some(value)) if value > 0:
+            print(value)
+        case _:
+            unit
+    match Named(1, 2):
+        case Named(value=value | value, label=_):
+            print(value)
+        case _:
+            unit
+|pia};
+  expect_error "nested or patterns reject mismatched bindings"
+    "E_MATCH_PATTERN_VARS"
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    match [1]:
+        case [left] | [right]:
+            print(left)
+        case _:
+            unit
+|pia}
+
+let test_recursive_exhaustiveness () =
+  check_ok "recursive constructor exhaustiveness"
+    {pia|
+enum Expr:
+    Lit(int)
+    Add(Expr, Expr)
+
+record Config:
+    value: int
+
+def render(value: option[option[int]]) -> unit:
+    match value:
+        case None: unit
+        case Some(None): unit
+        case Some(Some(_)):
+            unit
+
+def render_expr(value: Expr) -> unit:
+    match value:
+        case Lit(_): unit
+        case Add(Lit(_), _): unit
+        case Add(_, _):
+            unit
+
+def render_or(value: option[int]) -> unit:
+    match value:
+        case None: unit
+        case Some(0) | Some(1) | Some(_):
+            unit
+
+def main() -> unit:
+    unit
+|pia};
+  expect_error "recursive constructor non exhaustive" "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def main() -> unit:
+    let value = Some(Some(1))
+    match value:
+        case None: unit
+        case Some(Some(_)):
+            unit
+|pia};
+  expect_error "nested constructor non exhaustive" "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+enum Expr:
+    Lit(int)
+    Add(Expr, Expr)
+def main() -> unit:
+    match Lit(1):
+        case Lit(_): unit
+        case Add(Lit(_), _):
+            unit
+|pia};
+  check_ok "recursive list exhaustiveness"
+    {pia|
+def render(items: list[int]) -> unit:
+    match items:
+        case []: unit
+        case [value]: unit
+        case [first, second, ...rest]: unit
+
+def render_nested(items: list[(int, int)]) -> unit:
+    match items:
+        case []: unit
+        case [(left, right), ...rest]: unit
+        case _:
+            unit
+
+def main() -> unit:
+    unit
+|pia};
+  expect_error "recursive list non exhaustive missing singleton"
+    "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def render(items: list[int]) -> unit:
+    match items:
+        case []: unit
+        case [first, second, ...rest]: unit
+def main() -> unit:
+    unit
+|pia}
+
+let test_rest_patterns () =
+  check_ok "list rest patterns typecheck"
+    {pia|from std_io import print
+
+
+def render(items: list[int]) -> unit:
+    match items:
+        case [...all]:
+            print(all)
+        case [first, ...rest]:
+            print(first)
+            print(rest)
+        case _:
+            unit
+
+def render_two(items: list[int]) -> unit:
+    match items:
+        case [first, second, ...rest]:
+            print(first)
+            print(second)
+            print(rest)
+        case _:
+            print("other")
+
+def main() -> unit:
+    unit
+|pia};
+  expect_error "rest pattern rejects trailing items" "E_MATCH_PATTERN"
+    {pia|
+def main() -> unit:
+    match [1]:
+        case [...rest, last]:
+            unit
+        case _:
+            unit
+|pia};
+  expect_error "rest pattern rejects element type conflict" "E_TYPE_MISMATCH"
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    match [1]:
+        case [first, ...rest]:
+            print(rest + ["x"])
+        case _:
+            unit
+|pia};
+  let directory =
+    Filename.concat (Filename.get_temp_dir_name ()) "pia-rest-patterns"
+  in
+  if not (Sys.file_exists directory) then Sys.mkdir directory 0o700;
+  let source_path = Filename.concat directory "main.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def render(items: list[int]) -> unit:
+    match items:
+        case []:
+            print("empty")
+        case [first, ...rest]:
+            print(first)
+            print(rest)
+        case _:
+            unit
+
+def render_two(items: list[int]) -> unit:
+    match items:
+        case [first, second, ...rest]:
+            print(first)
+            print(second)
+            print(rest)
+        case [...all]:
+            print(all)
+        case _:
+            print("other")
+
+def main() -> unit:
+    render([])
+    render([1])
+    render([1, 2, 3])
+    render_two([])
+    render_two([1])
+    render_two([1, 2])
+    render_two([1, 2, 3, 4])
+    match [1, 2]:
+        case [1 | 2, ...rest]:
+            print(rest)
+        case _:
+            unit
+|pia}
+  in
+  match
+    Pia.build_source ~source_name:source_path ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "rest pattern generated C builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "rest pattern generated C builds" (Sys.file_exists artifact);
+      check "rest pattern generated C runs" (status = 0);
+      check_string "rest pattern generated C output"
+        (String.concat "\n"
+           [
+             "empty";
+             "1";
+             "[]";
+             "1";
+             "[2, 3]";
+             "[]";
+             "[1]";
+             "1";
+             "2";
+             "[]";
+             "1";
+             "2";
+             "[3, 4]";
+             "[2]";
+             "";
+           ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_generic_exceptions () =
+  check_ok
+    "user-defined generic exception construction matching payload inference"
+    {pia|from std_io import print
+
+
+exception Box[T](value: T, label: str)
+exception One[T](T)
+exception Either[T](left: T, right: T)
+
+def main() -> unit:
+    try:
+        raise Box(value=1, label="x")
+    case Box(value=value, label=label):
+        print(value + 1)
+        print(label)
+    try:
+        raise One("x")
+    case One(value):
+        print(value + "y")
+    try:
+        raise Either(1, 2)
+    case Either(left=left, right=right):
+        print(left + right)
+    try:
+        raise Box("x", "y")
+    case Box(value=value, label=_):
+        print(value + "z")
+|pia};
+  expect_error "generic exception duplicate type parameter" "E_TYPE_PARAM"
+    "exception Box[T, T](T)";
+  expect_error "generic exception unknown type parameter" "E_TYPE_UNKNOWN"
+    "exception Box[T](U)";
+  expect_error "generic exception payload conflict" "E_TYPE_MISMATCH"
+    "exception Box[T](T, T)\n\n\
+     def main()->unit:\n\
+    \    try:\n\
+    \        raise Box(1, \"x\")\n\
+    \    case _:\n\
+    \        unit";
+  expect_error "generic exception matching conflict" "E_TYPE_MISMATCH"
+    "exception Box[T](T)\n\n\
+     def main()->unit:\n\
+    \    try:\n\
+    \        raise Box(1)\n\
+    \    case Box(_):\n\
+    \        1\n\
+    \    case _:\n\
+    \        \"x\""
+
+let test_try_exceptions () =
+  check_ok "try case nested payload guards shared or patterns return"
+    {pia|from std_io import print
+
+
+exception PermissionError(str, int)
+exception Other
+
+def inside_try() -> int:
+    let mut changed = 1
+    let result = try:
+        changed = 2
+        raise PermissionError("denied", 3)
+    case PermissionError(message, code) if code > 0:
+        print(message)
+        changed + code
+    case _:
+        0
+    return result
+
+def main() -> unit:
+    let mut value = 1
+    let output = try:
+        value = 2
+        raise PermissionError("x", 4)
+    case PermissionError("x", 1) | PermissionError("x", 4):
+        value + 1
+    case PermissionError(_, _):
+        0
+    case Other:
+        0
+    case _:
+        print("unreached")
+        0
+    print(output)
+    print(inside_try())
+    let nested = try:
+        try:
+            raise Other
+        case PermissionError(_, _):
+            1
+        case _:
+            raise PermissionError("nested", 5)
+    case PermissionError(message, code):
+        print(message)
+        code
+    case Other:
+        0
+    case _:
+        0
+    print(nested)
+|pia}
+
+let test_errdefer () =
+  let directory = Filename.temp_file "pia-errdefer" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "errdefer.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+exception E
+exception F
+
+def test(which: int) -> unit:
+    errdefer:
+        print("cleanup")
+    print("start")
+    if which == 1:
+        raise E
+    if which == 2:
+        return
+    print("normal")
+
+def replacement() -> unit:
+    errdefer:
+        print("cleanup replace")
+        raise F
+    raise E
+
+def nested() -> unit:
+    errdefer:
+        print("outer")
+    errdefer:
+        print("inner")
+    raise E
+
+def main() -> unit:
+    test(0)
+    try:
+        test(1)
+    case E:
+        print("caught E")
+    test(2)
+    try:
+        replacement()
+    case F:
+        print("caught replacement F")
+    try:
+        nested()
+    case E:
+        print("caught E")
+|pia}
+  in
+  let source_channel = open_out_bin source_name in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr source_channel)
+    (fun () -> output_string source_channel source);
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "errdefer generated C builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let output_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote output_path
+         ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin output_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "errdefer generated C builds" true;
+      check "errdefer generated C runs" (status = 0);
+      check_string "errdefer normal raise return replacement nested order"
+        (String.concat "\n"
+           [
+             "start";
+             "normal";
+             "start";
+             "cleanup";
+             "caught E";
+             "start";
+             "cleanup replace";
+             "caught replacement F";
+             "inner";
+             "outer";
+             "caught E";
+             "";
+           ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_finally () =
+  check_ok "finally checked"
+    {pia|from std_io import print
+
+
+exception E
+def value() -> int:
+    try:
+        return 1
+    case E:
+        return 2
+    finally:
+        print("cleanup")
+def main() -> unit:
+    unit
+|pia};
+  let directory =
+    Filename.concat (Filename.get_temp_dir_name ()) "pia-finally-tests"
+  in
+  if not (Sys.file_exists directory) then Sys.mkdir directory 0o700;
+  let source_path = Filename.concat directory "main.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+exception E
+exception F
+
+def value() -> int:
+    try:
+        print("value body")
+        return 7
+    case E:
+        return 8
+    finally:
+        print("value cleanup")
+
+def called() -> unit:
+    try:
+        try:
+            return
+        case E:
+            unit
+        finally:
+            print("called inner cleanup")
+    case E:
+        unit
+    finally:
+        print("called outer cleanup")
+
+def main() -> unit:
+    try:
+        print("body")
+        raise E
+    case E:
+        print("case")
+    finally:
+        print("cleanup")
+    print(value())
+    called()
+    try:
+        try:
+            raise F
+        case E:
+            unit
+        finally:
+            print("inner finally")
+    case F:
+        print("outer caught")
+    finally:
+        print("outer finally")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name:source_path ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "finally generated C builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "finally generated C builds" (Sys.file_exists artifact);
+      check "finally generated C runs" (status = 0);
+      check_string "finally generated C output"
+        (String.concat "\n"
+           [
+             "body";
+             "case";
+             "cleanup";
+             "value body";
+             "value cleanup";
+             "7";
+             "called inner cleanup";
+             "called outer cleanup";
+             "inner finally";
+             "outer caught";
+             "outer finally";
+             "";
+           ])
+        output;
+      if status <> 0 then prerr_endline output
+
+let test_nested_field_assignment () =
+  check_ok "nested mutable record field assignment"
+    {pia|from std_io import print
+
+
+record Inner:
+    value: int
+record Middle:
+    inner: Inner
+    name: str
+record Outer:
+    middle: Middle
+
+def main() -> unit:
+    let mut value = Outer(middle=Middle(inner=Inner(value=1), name="a"))
+    value.middle.inner.value = 4
+    value.middle.name = "b"
+    print(value)
+|pia}
+
+let test_opaque () =
+  check_ok "generic opaque nominal type inside defining module"
+    {pia|
+#[expose(Box, make, use)]
+
+opaque Box[T]
+
+def make[T](value: T) -> Box[T]:
+    return Box()
+
+def use[T](value: Box[T]) -> unit:
+    unit
+
+def main() -> unit:
+    let value = make(1)
+    use(value)
+|pia};
+  (match
+     Pia.contract_source ~source_name:"test.pia"
+       ~contents:
+         "#[expose(Box, make)]\n\
+          opaque Box[T]\n\
+          def make[T](value: T) -> Box[T]:\n\
+         \    return Box()"
+       ~options:Pia.Driver.default_options ()
+   with
+  | Ok rendered ->
+      check "generic opaque contract type params"
+        (string_contains rendered "\"kind\":\"opaque\""
+        && string_contains rendered "\"type_params\":[\"T\"]"
+        && string_contains rendered "\"type_signature\":\"Box[T]\"")
+  | Error diagnostics ->
+      check "generic opaque contract type params" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  check_ok "opaque nominal type inside defining module"
+    {pia|
+#[expose(Token, make, use)]
+
+from std_io import print
+
+opaque Token
+
+def make() -> Token:
+    return Token()
+
+def use(value: Token) -> int:
+    return 1
+
+def main() -> unit:
+    print(use(make()))
+|pia};
+  match
+    Pia.contract_source ~source_name:"test.pia"
+      ~contents:
+        {pia|
+#[expose(Token, make)]
+opaque Token
+def make() -> Token:
+    return Token()
+|pia}
+      ~options:Pia.Driver.default_options ()
+  with
+  | Ok rendered ->
+      check "opaque contract"
+        (string_contains rendered "\"kind\":\"opaque\""
+        && string_contains rendered "\"constructors\":[]")
+  | Error diagnostics ->
+      check "opaque contract" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+
+
+let test_redundant_cases () =
+  expect_warning "case after wildcard is redundant" "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: int) -> int:
+    match x:
+        case _:
+            return 1
+        case 3:
+            return 3
+|pia};
+  expect_warning "constructor case subsumed by earlier constructor" "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: option[int]) -> int:
+    match x:
+        case Some(_):
+            return 1
+        case Some(2):
+            return 2
+        case None:
+            return 0
+|pia};
+  expect_warning "duplicate literal case" "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: int) -> int:
+    match x:
+        case 1:
+            return 1
+        case 1:
+            return 2
+        case _:
+            return 0
+|pia};
+  expect_no_warnings "guarded earlier case keeps later case reachable"
+    {pia|
+def f(x: bool) -> int:
+    match x:
+        case true if x:
+            return 1
+        case true:
+            return 2
+        case false:
+            return 0
+|pia};
+  expect_no_warnings "distinct constructors are not redundant"
+    {pia|
+def f(x: option[int]) -> int:
+    match x:
+        case Some(2):
+            return 2
+        case Some(_):
+            return 1
+        case None:
+            return 0
+|pia}
+
+
+
+let test_frontend_robustness () =
+  (* Token-soup fuzz smoke: the lexer/parser/checker must always return a
+     result (Ok or diagnostics), never raise an uncaught exception. *)
+  let pieces =
+    [|
+      "def "; "main"; "("; ")"; "->"; "int"; ":"; "return"; "1"; "+"; "\"x\"";
+      "match"; "case"; "_"; "if"; "else"; "let"; "mut"; "="; "["; "]"; "{";
+      "}"; "#[expose(main)]"; "\n"; "    "; "Some"; "None"; "|"; "fn";
+      "raise"; "try"; "assert"; "true"; "f\"{x}\""; "\\"; "@"; " ";
+    |]
+  in
+  let seed = ref 0x2545F491 in
+  let next_index bound =
+    seed := (!seed * 1103515245 + 12345) land 0x7FFFFFFF;
+    (!seed lsr 8) mod bound
+  in
+  let generated =
+    String.concat ""
+      (List.init 40 (fun _ -> pieces.(next_index (Array.length pieces))))
+  in
+  let survived =
+    List.init 300 (fun iteration ->
+      let input =
+        if iteration = 0 then generated
+        else
+          String.concat ""
+            (List.init (1 + next_index 24) (fun _ ->
+                 pieces.(next_index (Array.length pieces))))
+      in
+      try
+        (match
+           Pia.check_source ~source_name:"fuzz.pia" ~contents:input
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok () -> true
+        | Error _ -> true)
+      with _ -> false)
+  in
+  check "frontend survives token-soup inputs without raising"
+    (List.for_all (fun ok -> ok) survived)
+
+let test_multi_error_recovery () =
+  expect_errors "independent function errors reported together"
+    [ "E_TYPE_MISMATCH"; "E_TYPE_MISMATCH"; "E_TYPE_MISMATCH" ]
+    {pia|
+def a() -> int:
+    return "x"
+
+def b() -> int:
+    return true
+
+def c(value: int) -> int:
+    return value + "y"
+
+def main() -> unit:
+    unit
+|pia}
+
+
+let test_literal_synthetic_fill () =
+  check_ok "literal arguments keep types without identity-table reads"
+    {pia|
+def id[T](value: T) -> T:
+    return value
+
+def main() -> unit:
+    let a = id(1)
+    let b = id("s")
+    let c = id(true)
+    let d = id(1.5)
+    let xs = [1, 2, 3]
+    let ys = ["a", "b"]
+    unit
+|pia}
+
+
+let test_synthetic_callee_from_registry () =
+  check_ok "callee types derived from registry for plain and builtin calls"
+    {pia|
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    let direct = inc(41)
+    let via_local = inc
+    let indirect = via_local(1)
+    let n = len([1, 2, 3])
+    unit
+|pia}
+
+
+let test_qualified_registry_fill () =
+  check_ok "qualified registry variables derive types without table reads"
+    {pia|
+from std_math import clamp
+
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    let f = clamp
+    let clamped = f(99, 0, 10)
+    let ys = [clamped, inc(1)]
+    unit
+|pia};
+  check_ok "qualified generic function value keeps recorded instantiation"
+    {pia|
+from std_list import map
+
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    let g = map
+    let ys = g(inc, [1, 2])
+    unit
+|pia}
+
+
+let test_variable_types_from_env () =
+  check_ok "local variable types come from env, registry names from registry"
+    {pia|
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    let shout = fn(text: str): text + "!"
+    let local_inc = inc
+    let a: int = local_inc(41)
+    let b: str = shout("hi")
+    unit
+|pia};
+  check_ok "shadowed builtin name as local value keeps local type"
+    {pia|
+def main() -> unit:
+    let len = fn(text: str): text + "?"
+    let out: str = len("x")
+    unit
+|pia}
+
+
+let test_deterministic_types_synthetic_fill () =
+  check_ok "fstring and comparison types are deterministic in fill"
+    {pia|
+def main() -> unit:
+    let text = f"value={1 + 1}"
+    let flag = (1 < 2) and (3 == 3) or not false
+    let member = 2 in [1, 2, 3]
+    let xs = [text, "other"]
+    let n = len(xs)
+    unit
+|pia}
+
+
+let test_list_tuple_types_from_children () =
+  check_ok "list and tuple types derive from filled children"
+    {pia|
+def first_of(pair: (int, str)) -> int:
+    match pair:
+        case (n, _):
+            return n
+
+def main() -> unit:
+    let empty_ints: list[int] = []
+    let nested = [[1, 2], [3]]
+    let pair = first_of((41, "x"))
+    let mixed = [pair, len(nested)]
+    unit
+|pia}
+
+let test_bare_assert_statement () =
+  check_ok "bare assert statement in case body"
+    {pia|
+def f(x: option[int]) -> int:
+    match x:
+        case Some(value):
+            assert value > 0
+            return value
+        case None:
+            return 0
+|pia};
+  expect_error "bare assert requires bool condition" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    assert 1
+|pia}
+
+let () =
+  Harness.finish [
+    test_core_language;
+    test_conditional_expression;
+    test_declassify_named_arguments;
+    test_language_extensions;
+    test_named_payload_matching;
+    test_first_class_functions;
+    test_string_builtins;
+    test_type_aliases;
+    test_index_assignment;
+    test_full_or_patterns;
+    test_recursive_exhaustiveness;
+    test_rest_patterns;
+    test_nested_field_assignment;
+    test_opaque;
+    test_generic_exceptions;
+    test_try_exceptions;
+    test_errdefer;
+    test_finally;
+    test_redundant_cases;
+    test_bare_assert_statement;
+    test_multi_error_recovery;
+    test_frontend_robustness;
+    test_literal_synthetic_fill;
+    test_synthetic_callee_from_registry;
+    test_qualified_registry_fill;
+    test_variable_types_from_env;
+    test_deterministic_types_synthetic_fill;
+    test_list_tuple_types_from_children;
+  ]
