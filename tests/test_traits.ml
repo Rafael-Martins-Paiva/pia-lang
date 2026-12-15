@@ -1572,6 +1572,101 @@ def main() -> unit:
         "coherence: duplicate impl against contract rejected"
         "E_TRAIT_IMPL_DUPLICATE" main2_path))
 
+let test_trait_method_defaults () =
+  expect_error "required trait method without default must be implemented"
+    "E_TRAIT_METHOD_MISSING"
+    {pia|
+trait Greeter:
+    def greet(value: Self) -> str:
+        return "hello"
+    def name(value: Self) -> str
+
+impl Greeter for int:
+    def greet(value: int) -> str:
+        return "hi"
+|pia};
+  let directory = Filename.temp_file "pia-trait-defaults" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "defaults.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Greeter:
+    def greet(value: Self) -> str:
+        let renamed: Self = value
+        return "hello " + name(renamed)
+    def name(value: Self) -> str
+
+trait Describer[T]:
+    def describe(value: Self) -> str:
+        return to_str(value)
+    def label(value: Self) -> str
+
+impl Greeter for int:
+    def name(value: int) -> str:
+        return "int"
+
+impl Describer[int] for int:
+    def label(value: int) -> str:
+        return "the int"
+
+def main() -> unit:
+    print(greet(1))
+    print(name(1))
+    print(describe(42))
+    print(label(42))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "trait defaults build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "trait defaults output"
+        (String.concat "\n" [ "hello int"; "int"; "42"; "the int"; "" ])
+        output;
+      check "trait defaults run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(Greeter)]
+
+trait Greeter:
+    def greet(value: Self) -> str:
+        return "hello from default"
+    def name(value: Self) -> str
+
+impl Greeter for int:
+    def name(value: int) -> str:
+        return "int"
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "trait default contract renders body" false
+      | Ok rendered ->
+          check "trait default contract renders body"
+            (string_contains rendered "\"has_default_body\":true"
+            && string_contains rendered "hello from default"
+            && string_contains rendered "\"has_default_body\":false"))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1584,4 +1679,5 @@ let () =
     test_checked_associated_types_runtime_dictionaries;
     test_supertraits;
     test_trait_coherence;
+    test_trait_method_defaults;
   ]

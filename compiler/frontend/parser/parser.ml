@@ -857,8 +857,13 @@ let parse_trait_method state =
   let return_type =
     if match_op state "->" then Some (Types.parse_type state) else None
   in
-  expect_newline state;
-  { Ast.name; params; return_type; span = Some span }
+  let default_body =
+    if match_op state ":" then Some (parse_block state)
+    else (
+      expect_newline state;
+      None)
+  in
+  { Ast.name; params; return_type; default_body; span = Some span }
 
 let parse_trait_type_params = Types.parse_trait_type_params
 let _ = parse_trait_type_params

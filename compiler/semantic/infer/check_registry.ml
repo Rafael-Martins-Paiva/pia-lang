@@ -130,6 +130,7 @@ type trait_method_info = {
   trait_method_name : string;
   trait_method_params : (string * ty) list;
   trait_method_return : ty;
+  trait_method_default : Ast.statement list option;
 }
 
 type trait_info = {

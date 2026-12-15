@@ -281,6 +281,7 @@ let register_traits registry modules aliases =
                       (match trait_method.return_type with
                       | None -> Check_types.TUnit
                       | Some type_expr -> check_type type_expr);
+                    trait_method_default = trait_method.default_body;
                   })
                 trait.methods
             in
@@ -596,6 +597,143 @@ let find_trait_method (trait : Check_registry.trait_info) name =
     trait.trait_methods
 
 let checked_type_to_ast = Check_types.checked_type_to_ast
+(* Substitute trait-scope type names (Self, trait type parameters,
+   Self::Assoc projections) in type expressions, expressions and
+   statements: used to specialize a trait method default body for the
+   concrete impl that omits the method. *)
+let substitute_trait_type replacements type_expr =
+  let rec go = function
+    | Ast.Named name -> (
+        match List.assoc_opt name replacements with
+        | Some replacement -> replacement
+        | None -> Ast.Named name)
+    | Ast.TypeProjection (base, associated) -> (
+        let key = base ^ "::" ^ associated in
+        match List.assoc_opt key replacements with
+        | Some replacement -> replacement
+        | None -> Ast.TypeProjection (base, associated))
+    | Ast.Apply (name, args) ->
+        Ast.Apply (name, List.map go args)
+    | Ast.ListOf item -> Ast.ListOf (go item)
+    | Ast.OptionOf item -> Ast.OptionOf (go item)
+    | Ast.ResultOf (ok, error) -> Ast.ResultOf (go ok, go error)
+    | Ast.TupleOf items -> Ast.TupleOf (List.map go items)
+    | Ast.FunctionOf (params, return_type) ->
+        Ast.FunctionOf (List.map go params, go return_type)
+    | other -> other
+  in
+  go type_expr
+
+let substitute_trait_exprs replacements =
+  let rec go_expr = function
+    | Ast.Closure closure ->
+        Ast.Closure
+          {
+            closure with
+            Ast.closure_params =
+              List.map
+                (fun (name, type_expr, default) ->
+                  ( name,
+                    substitute_trait_type replacements type_expr,
+                    Option.map go_expr default ))
+                closure.closure_params;
+            Ast.closure_return =
+              Option.map
+                (substitute_trait_type replacements)
+                closure.closure_return;
+            Ast.closure_body = List.map go_stmt closure.closure_body;
+          }
+    | Ast.Call (callee, arguments) ->
+        Ast.Call (go_expr callee, List.map go_argument arguments)
+    | Ast.CallIndirect (callee, arguments) ->
+        Ast.CallIndirect (go_expr callee, List.map go_argument arguments)
+    | Ast.List items -> Ast.List (List.map go_expr items)
+    | Ast.Tuple items -> Ast.Tuple (List.map go_expr items)
+    | Ast.Binary (operator, left, right) ->
+        Ast.Binary (operator, go_expr left, go_expr right)
+    | Ast.Unary (operator, operand) -> Ast.Unary (operator, go_expr operand)
+    | Ast.Conditional (condition, then_value, else_value) ->
+        Ast.Conditional (go_expr condition, go_expr then_value, go_expr else_value)
+    | Ast.Field (record, field) -> Ast.Field (go_expr record, field)
+    | Ast.Index (collection, index) ->
+        Ast.Index (go_expr collection, go_expr index)
+    | Ast.Match (scrutinee, cases) ->
+        Ast.Match (go_expr scrutinee, List.map go_case cases)
+    | Ast.Try (body, cases) ->
+        Ast.Try (List.map go_stmt body, List.map go_case cases)
+    | Ast.TryFinally (body, cases, finalizer) ->
+        Ast.TryFinally
+          (List.map go_stmt body, List.map go_case cases, List.map go_stmt finalizer)
+    | Ast.Raise value -> Ast.Raise (go_expr value)
+    | Ast.FString parts ->
+        Ast.FString
+          (List.map
+             (function
+               | Ast.FLiteral _ as part -> part
+               | Ast.FExpression expression ->
+                   Ast.FExpression (go_expr expression))
+             parts)
+    | ( Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
+      | Ast.ConstructorValue _ ) as expression ->
+        expression
+  and go_argument (argument : Ast.argument) =
+    { argument with Ast.value = go_expr argument.value }
+  and go_case (case : Ast.case) =
+    {
+      case with
+      Ast.guard = Option.map go_expr case.guard;
+      Ast.body = List.map go_stmt case.body;
+    }
+  and go_stmt = function
+    | Ast.Expr expression -> Ast.Expr (go_expr expression)
+    | Ast.Let let_decl ->
+        Ast.Let
+          {
+            let_decl with
+            Ast.let_type =
+              Option.map
+                (substitute_trait_type replacements)
+                let_decl.let_type;
+            Ast.let_value = go_expr let_decl.let_value;
+          }
+    | Ast.Assign (name, value, span) -> Ast.Assign (name, go_expr value, span)
+    | Ast.FieldAssign (name, field, value, span) ->
+        Ast.FieldAssign (name, field, go_expr value, span)
+    | Ast.NestedFieldAssign (name, path, value, span) ->
+        Ast.NestedFieldAssign (name, path, go_expr value, span)
+    | Ast.IndexAssign (name, index, value, span) ->
+        Ast.IndexAssign (name, go_expr index, go_expr value, span)
+    | Ast.Return (value, span) ->
+        Ast.Return (Option.map go_expr value, span)
+    | Ast.If if_stmt ->
+        Ast.If
+          {
+            if_stmt with
+            Ast.condition = go_expr if_stmt.condition;
+            Ast.then_body = List.map go_stmt if_stmt.then_body;
+            Ast.elifs =
+              List.map
+                (fun (condition, body) ->
+                  (go_expr condition, List.map go_stmt body))
+                if_stmt.elifs;
+            Ast.else_body = Option.map (List.map go_stmt) if_stmt.else_body;
+          }
+    | Ast.While (condition, body, span) ->
+        Ast.While (go_expr condition, List.map go_stmt body, span)
+    | Ast.For (name, collection, body, span) ->
+        Ast.For (name, go_expr collection, List.map go_stmt body, span)
+    | Ast.With (capabilities, body, span) ->
+        Ast.With
+          ( List.map
+              (fun (name, type_expr) ->
+                (name, substitute_trait_type replacements type_expr))
+              capabilities,
+            List.map go_stmt body,
+            span )
+    | Ast.Errdefer body -> Ast.Errdefer (List.map go_stmt body)
+  in
+  (go_expr, go_stmt)
+
 let expand_trait_impls registry modules =
   let expand_module
       (module_name, module_path, module_source, (module_ : Ast.module_)) =
@@ -800,13 +938,52 @@ let expand_trait_impls registry modules =
                         impl.methods
                     with
                     | Some func -> func
-                    | None ->
-                        Check_error.fail ~code:"E_TRAIT_METHOD_MISSING"
-                          ~message:
-                            ("missing implementation for method `"
-                           ^ trait_method.trait_method_name ^ "` of trait `"
-                           ^ trait.trait_short_name ^ "`")
-                          ()
+                    | None -> (
+                        match trait_method.trait_method_default with
+                        | None ->
+                            Check_error.fail ~code:"E_TRAIT_METHOD_MISSING"
+                              ~message:
+                                ("missing implementation for method `"
+                               ^ trait_method.trait_method_name ^ "` of trait `"
+                               ^ trait.trait_short_name ^ "`")
+                              ()
+                        | Some default_body ->
+                            let replacements =
+                              ("Self", impl.target)
+                              :: List.combine trait.trait_type_params
+                                   impl.trait_type_args
+                              @ List.map
+                                  (fun (assoc_name, assoc_type) ->
+                                    ("Self::" ^ assoc_name, assoc_type))
+                                  impl.associated_types
+                            in
+                            let _, substitute_stmt =
+                              substitute_trait_exprs replacements
+                            in
+                            {
+                              Ast.name = trait_method.trait_method_name;
+                              type_params = [];
+                              type_param_constraints = [];
+                              type_param_constraint_args = [];
+                              params =
+                                List.map
+                                  (fun (param_name, param_type) ->
+                                    {
+                                      Ast.name = param_name;
+                                      type_expr =
+                                        checked_type_to_ast param_type;
+                                      default = None;
+                                      span = None;
+                                    })
+                                  trait_method.trait_method_params;
+                              return_type =
+                                Some
+                                  (checked_type_to_ast
+                                     trait_method.trait_method_return);
+                              attributes = [];
+                              body = List.map substitute_stmt default_body;
+                              span = None;
+                            })
                   in
                   if
                     implemented.type_params <> []

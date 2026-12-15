@@ -368,6 +368,165 @@ let default_of_json obj type_expr =
       | None -> default_for_type type_expr)
   | _ -> default_for_type type_expr
 
+
+let rec statement_of_json ~module_name value =
+  let sub_expr key = Option.bind (Json.get key value) expression_of_json in
+  let sub_block key =
+    match Json.get key value with
+    | Some (Json.Arr items) -> block_of_json ~module_name items
+    | _ -> None
+  in
+  match get_string_opt value "kind" with
+  | Some "expr" ->
+      Option.map (fun expression -> Ast.Expr expression) (sub_expr "value")
+  | Some "let" -> (
+      match (get_string_opt value "name", sub_expr "value") with
+      | Some name, Some let_value ->
+          let type_expr =
+            match Json.get "type" value with
+            | Some (Json.Str type_text) ->
+                Some (parse_type_string ~module_name type_text)
+            | _ -> None
+          in
+          Some
+            (Ast.Let
+               {
+                 Ast.let_name = name;
+                 let_type = type_expr;
+                 let_value;
+                 let_mutable =
+                   (match Json.get "mutable" value with
+                   | Some (Json.Bool flag) -> flag
+                   | _ -> false);
+                 let_recursive =
+                   (match Json.get "recursive" value with
+                   | Some (Json.Bool flag) -> flag
+                   | _ -> false);
+                 let_span = None;
+               })
+      | _ -> None)
+  | Some "assign" -> (
+      match (get_string_opt value "name", sub_expr "value") with
+      | Some name, Some value -> Some (Ast.Assign (name, value, None))
+      | _ -> None)
+  | Some "field_assign" -> (
+      match
+        ( get_string_opt value "name",
+          get_string_opt value "field",
+          sub_expr "value" )
+      with
+      | Some name, Some field, Some value ->
+          Some (Ast.FieldAssign (name, field, value, None))
+      | _ -> None)
+  | Some "nested_field_assign" -> (
+      match (get_string_opt value "name", sub_expr "value") with
+      | Some name, Some assigned ->
+          Some
+            (Ast.NestedFieldAssign (name, string_list value "path", assigned, None))
+      | _ -> None)
+  | Some "index_assign" -> (
+      match
+        ( get_string_opt value "name",
+          sub_expr "index",
+          sub_expr "value" )
+      with
+      | Some name, Some index, Some value ->
+          Some (Ast.IndexAssign (name, index, value, None))
+      | _ -> None)
+  | Some "return" -> (
+      match Json.get "value" value with
+      | Some ((Json.Obj _) as encoded) ->
+          Option.map
+            (fun expression -> Ast.Return (Some expression, None))
+            (expression_of_json encoded)
+      | _ -> Some (Ast.Return (None, None)))
+  | Some "if" -> (
+      let elifs =
+        match Json.get "elifs" value with
+        | Some (Json.Arr elif_items) ->
+            let decoded =
+              List.map
+                (fun elif ->
+                  match
+                    ( sub_expr_of elif "condition",
+                      sub_block_of ~module_name elif "then_body" )
+                  with
+                  | Some condition, Some body -> Some (condition, body)
+                  | _ -> None)
+                elif_items
+            in
+            if List.for_all Option.is_some decoded then
+              Some (List.map Option.get decoded)
+            else None
+        | _ -> None
+      in
+      match (sub_expr "condition", sub_block "then_body", elifs) with
+      | Some condition, Some then_body, Some elifs -> (
+          match Json.get "else_body" value with
+          | Some (Json.Arr _) ->
+              Option.map
+                (fun else_body ->
+                  Ast.If
+                    {
+                      Ast.condition;
+                      then_body;
+                      elifs;
+                      else_body = Some else_body;
+                      if_span = None;
+                    })
+                (sub_block "else_body")
+          | _ ->
+              Some
+                (Ast.If
+                   {
+                     Ast.condition;
+                     then_body;
+                     elifs;
+                     else_body = None;
+                     if_span = None;
+                   }))
+      | _ -> None)
+  | Some "while" -> (
+      match (sub_expr "condition", sub_block "body") with
+      | Some condition, Some body -> Some (Ast.While (condition, body, None))
+      | _ -> None)
+  | Some "for" -> (
+      match (get_string_opt value "name", sub_expr "collection", sub_block "body") with
+      | Some name, Some collection, Some body ->
+          Some (Ast.For (name, collection, body, None))
+      | _ -> None)
+  | Some "with" -> (
+      let capabilities =
+        match Json.get "capabilities" value with
+        | Some (Json.Arr caps) ->
+            List.filter_map
+              (fun cap ->
+                match (get_string_opt cap "name", get_string_opt cap "type") with
+                | Some name, Some type_text ->
+                    Some (name, parse_type_string ~module_name type_text)
+                | _ -> None)
+              caps
+        | _ -> []
+      in
+      Option.map (fun body -> Ast.With (capabilities, body, None)) (sub_block "body"))
+  | Some "errdefer" ->
+      Option.map (fun body -> Ast.Errdefer body) (sub_block "body")
+  | _ -> None
+
+and sub_expr_of value key =
+  Option.bind (Json.get key value) expression_of_json
+
+and sub_block_of ~module_name value key =
+  match Json.get key value with
+  | Some (Json.Arr items) -> block_of_json ~module_name items
+  | _ -> None
+
+and block_of_json ~module_name items =
+  let decoded = List.map (statement_of_json ~module_name) items in
+  if List.for_all Option.is_some decoded then
+    Some (List.map Option.get decoded)
+  else None
+
 (* ---- item synthesis --------------------------------------------------- *)
 
 let attribute ~name ~payload = { Ast.name; payload; span = None }
@@ -739,7 +898,13 @@ let trait_items_of_json ~module_name obj =
                       Option.value ~default:"unit"
                         (get_string_opt meth "return_type")
                     in
-                    Some (name, params, return_text))
+                    let default_body =
+                      match Json.get "default_body" meth with
+                      | Some (Json.Arr items) ->
+                          block_of_json ~module_name items
+                      | _ -> None
+                    in
+                    Some (name, params, return_text, default_body))
               methods
       in
       let trait_decl =
@@ -769,7 +934,7 @@ let trait_items_of_json ~module_name obj =
             associated_types = string_list obj "associated_types";
             methods =
               List.map
-                (fun (name, params, return_text) ->
+                (fun (name, params, return_text, default_body) ->
                   {
                     Ast.name;
                     params =
@@ -785,6 +950,7 @@ let trait_items_of_json ~module_name obj =
                         params;
                     return_type =
                       Some (parse_type_string ~module_name return_text);
+                    default_body;
                     span = None;
                   })
                 raw_methods;
@@ -848,11 +1014,11 @@ let trait_items_of_json ~module_name obj =
                             (fun method_name ->
                               match
                                 List.find_opt
-                                  (fun (name, _, _) -> name = method_name)
+                                  (fun (name, _, _, _) -> name = method_name)
                                   raw_methods
                               with
                               | None -> None
-                              | Some (_, params, return_text) ->
+                              | Some (_, params, return_text, _) ->
                                   Some
                                     {
                                       Ast.name = method_name;

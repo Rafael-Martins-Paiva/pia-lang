@@ -245,9 +245,12 @@ negativos) antes de ser declarado implementado:
    combinações e or-patterns aninhados.
 2. Traits completos: coerência exata global de impls (duplicata entre
    módulos e contra contratos, via resolução de traits por aliases de
-   import; sem regra de órfão),
-   GATs e defaults de associados, métodos genéricos, `where` em
-   `fn`/records — isolados em `Check_traits`.
+   import; sem regra de órfão), defaults de métodos de trait (corpo
+   default no trait, sintetizado no impl com substituição
+   Self/params/associados; contrato codifica o subconjunto
+   reconstruível de statements), GATs e defaults de associados,
+   métodos genéricos, `where` em `fn`/records — isolados em
+   `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
    tipos-sink (`SafeHtml`, `TrustedSqlString`, `ShellCommand`…)
    como tipos stdlib + fluxo IFC como lattice no IR; grants e

@@ -493,6 +493,154 @@ let type_json (checked_module : Checker.checked_module) type_info =
       );
     ]
 
+(* Default-body statements encode over the same reconstructible subset
+   as default expressions; anything outside it encodes the whole body
+   as null and the loader falls back to no default. *)
+let rec statement_json_opt statement =
+  let obj kind fields =
+    Some (json_object (("kind", json_string kind) :: fields))
+  in
+  let expr_field key expression =
+    Option.map (fun value -> (key, value)) (expression_json_opt expression)
+  in
+  match statement with
+  | Ast.Expr expression -> (
+      match expr_field "value" expression with
+      | Some field -> obj "expr" [ field ]
+      | None -> None)
+  | Ast.Let let_decl -> (
+      match expr_field "value" let_decl.let_value with
+      | None -> None
+      | Some value_field ->
+          obj "let"
+            [
+              ("name", json_string let_decl.let_name);
+              ( "type",
+                match let_decl.let_type with
+                | Some type_expr ->
+                    json_string (Check_types.render_type type_expr)
+                | None -> "null" );
+              value_field;
+              ("mutable", if let_decl.let_mutable then "true" else "false");
+              ( "recursive",
+                if let_decl.let_recursive then "true" else "false" );
+            ])
+  | Ast.Assign (name, value, _) -> (
+      match expr_field "value" value with
+      | Some value_field ->
+          obj "assign" [ ("name", json_string name); value_field ]
+      | None -> None)
+  | Ast.FieldAssign (name, field, value, _) -> (
+      match expr_field "value" value with
+      | Some value_field ->
+          obj "field_assign"
+            [
+              ("name", json_string name);
+              ("field", json_string field);
+              value_field;
+            ]
+      | None -> None)
+  | Ast.NestedFieldAssign (name, path, value, _) -> (
+      match expr_field "value" value with
+      | Some value_field ->
+          obj "nested_field_assign"
+            [
+              ("name", json_string name);
+              ("path", json_string_list path);
+              value_field;
+            ]
+      | None -> None)
+  | Ast.IndexAssign (name, index, value, _) -> (
+      match (expr_field "index" index, expr_field "value" value) with
+      | Some index_field, Some value_field ->
+          obj "index_assign"
+            [ ("name", json_string name); index_field; value_field ]
+      | _ -> None)
+  | Ast.Return (value, _) -> (
+      match value with
+      | None -> obj "return" [ ("value", "null") ]
+      | Some expression -> (
+          match expr_field "value" expression with
+          | Some value_field -> obj "return" [ value_field ]
+          | None -> None))
+  | Ast.If if_stmt -> (
+      let elifs =
+        List.map
+          (fun (condition, body) ->
+            match (expr_field "condition" condition, block_json_opt body) with
+            | Some condition_field, Some body_json ->
+                Some
+                  (json_object
+                     [ condition_field; ("then_body", body_json) ])
+            | _ -> None)
+          if_stmt.elifs
+      in
+      let else_json =
+        match if_stmt.else_body with
+        | None -> Some "null"
+        | Some body -> block_json_opt body
+      in
+      match
+        ( expr_field "condition" if_stmt.condition,
+          block_json_opt if_stmt.then_body,
+          else_json )
+      with
+      | Some condition_field, Some then_json, Some else_json
+        when List.for_all Option.is_some elifs ->
+          obj "if"
+            [
+              condition_field;
+              ("then_body", then_json);
+              ( "elifs",
+                json_list (fun value -> value)
+                  (List.map Option.get elifs) );
+              ("else_body", else_json);
+            ]
+      | _ -> None)
+  | Ast.While (condition, body, _) -> (
+      match (expr_field "condition" condition, block_json_opt body) with
+      | Some condition_field, Some body_json ->
+          obj "while" [ condition_field; ("body", body_json) ]
+      | _ -> None)
+  | Ast.For (name, collection, body, _) -> (
+      match (expr_field "collection" collection, block_json_opt body) with
+      | Some collection_field, Some body_json ->
+          obj "for"
+            [
+              ("name", json_string name);
+              collection_field;
+              ("body", body_json);
+            ]
+      | _ -> None)
+  | Ast.With (capabilities, body, _) -> (
+      match block_json_opt body with
+      | None -> None
+      | Some body_json ->
+          obj "with"
+            [
+              ( "capabilities",
+                json_list
+                  (fun (name, type_expr) ->
+                    json_object
+                      [
+                        ("name", json_string name);
+                        ( "type",
+                          json_string (Check_types.render_type type_expr) );
+                      ])
+                  capabilities );
+              ("body", body_json);
+            ])
+  | Ast.Errdefer body -> (
+      match block_json_opt body with
+      | None -> None
+      | Some body_json -> obj "errdefer" [ ("body", body_json) ])
+
+and block_json_opt statements =
+  let encoded = List.map statement_json_opt statements in
+  if List.for_all Option.is_some encoded then
+    Some (json_list (fun value -> value) (List.map Option.get encoded))
+  else None
+
 let trait_method_json checked_module (trait_method : Check_registry.trait_method_info) =
   let params =
     List.map
@@ -512,6 +660,16 @@ let trait_method_json checked_module (trait_method : Check_registry.trait_method
       ("params", json_list param_json params);
       ( "return_type",
         json_string (checked_type_name trait_method.trait_method_return) );
+      ( "has_default_body",
+        if Option.is_some trait_method.trait_method_default then "true"
+        else "false" );
+      ( "default_body",
+        match trait_method.trait_method_default with
+        | None -> "null"
+        | Some body -> (
+            match block_json_opt body with
+            | Some encoded -> encoded
+            | None -> "null") );
       ("origin", json_string checked_module.Checker.checked_module_path);
     ]
 

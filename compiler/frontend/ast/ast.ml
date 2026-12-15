@@ -177,6 +177,7 @@ type trait_method_decl = {
   name : ident;
   params : parameter list;
   return_type : type_expr option;
+  default_body : statement list option;
   span : Span.t option;
 }
 

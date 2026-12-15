@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Trait method defaults: trait methods may carry a default body
+  (`def m(value: Self) -> T:` + indented block). An impl omitting the
+  method synthesizes it from the default with `Self`, trait type
+  parameters and `Self::Assoc` type expressions substituted, checked
+  as the generated impl function in the impl's module context (so
+  defaults can use operations valid for the concrete Self type).
+  Contracts render `has_default_body`/`default_body` over the
+  reconstructible statement subset and the loader reconstructs them;
+  unencodable bodies fall back to required.
 - Trait coherence: trait names in `impl` blocks, `where` constraints
   and supertrait references now resolve through import aliases, so
   implementations of imported traits register under the defining
