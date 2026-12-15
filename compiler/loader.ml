@@ -324,7 +324,15 @@ and check_modules modules ~options =
         [ (module_name, module_path, module_source, syntax) ]
         (aliases source))
     sources;
+  List.iter
+    (fun (module_name, module_path, module_source, syntax) ->
+      let source = { module_name; module_path; module_source; syntax } in
+      Checker.resolve_supertraits registry
+        [ (module_name, module_path, module_source, syntax) ]
+        (aliases source))
+    sources;
   let sources_with_traits = Checker.expand_trait_impls registry sources in
+  Checker.validate_supertrait_impls registry;
   let expanded_modules =
     List.map
       (fun (name, path, source, syntax) ->

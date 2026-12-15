@@ -100,6 +100,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Supertraits: `trait Sub[T] extends Super[T]:` declarations (multiple
+  supertraits allowed) resolve in a second registration pass with
+  cycle detection (`E_TRAIT_SUPERTRAIT_CYCLE`), unknown-supertrait and
+  arity checks. Constraint propagation follows the supertrait graph
+  (`where X: Sub` satisfies `Super` requirements, including inferred
+  type arguments), dictionary requirements expand transitively over
+  supertraits (and dispatch generation now consumes expanded
+  requirements, not just declared constraints), and implementing a
+  subtrait requires matching supertrait implementations for the same
+  target (`E_TRAIT_IMPL_MISSING_SUPERTRAIT`). Contracts render
+  `supertraits:[{name,type_args}]` and the loader reconstructs them.
+  Checked kinds cannot be supertraits.
 - Full pattern exhaustiveness (Maranget usefulness over the pattern
   matrix): exhaustiveness is now "wildcard not useful" and redundant
   cases are proven against the union of earlier unguarded cases, so

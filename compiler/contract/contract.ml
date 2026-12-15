@@ -637,6 +637,16 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
              ^ String.concat ", " trait.trait_type_params
              ^ "]") );
       ("type_params", json_string_list trait.trait_type_params);
+      ( "supertraits",
+        json_list
+          (fun (super_key, super_args) ->
+            json_object
+              [
+                ("name", json_string super_key);
+                ( "type_args",
+                  json_string_list (List.map checked_type_name super_args) );
+              ])
+          trait.trait_supertraits );
       ("associated_types", json_string_list trait.trait_associated_types);
       ( "methods",
         json_list (trait_method_json checked_module) trait.trait_methods );

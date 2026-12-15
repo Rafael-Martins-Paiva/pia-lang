@@ -136,6 +136,7 @@ type trait_info = {
   trait_qualified_name : string;
   trait_short_name : string;
   trait_type_params : string list;
+  trait_supertraits : (string * ty list) list;
   trait_associated_types : string list;
   trait_methods : trait_method_info list;
 }

@@ -183,6 +183,7 @@ type trait_method_decl = {
 type trait_decl = {
   name : ident;
   type_params : ident list;
+  supertraits : type_expr list;
   attributes : attribute list;
   associated_types : ident list;
   methods : trait_method_decl list;

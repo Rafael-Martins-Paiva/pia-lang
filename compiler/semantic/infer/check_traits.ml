@@ -111,37 +111,99 @@ let checked_kind_dictionary_requirements (func : function_info) =
     func.func_type_constraints
 
 let user_trait_dictionary_requirements registry (func : function_info) =
-  List.concat_map
-    (fun (type_param, constraints) ->
-      List.concat_map
-        (fun constraint_name ->
-          if not (Hashtbl.mem registry.traits constraint_name) then []
-          else
-            let checked_args =
-              match
-                List.find_opt
-                  (fun (param, name, _) ->
-                    param = type_param && name = constraint_name)
-                  func.func_type_constraint_args
-              with
-              | Some (_, _, type_args) -> type_args
-              | None -> []
+  (* Transitive supertrait closure of one constraint: the constraint
+     itself plus every supertrait reachable through trait_supertraits,
+     with arguments substituted (trait params from the constraint's
+     checked args, Self from the constrained type parameter). *)
+  let expand_constraint type_param constraint_name checked_args =
+    let self_ty =
+      match
+        List.find_opt
+          (fun (var : tyvar) -> var.name = type_param)
+          func.func_scheme_vars
+      with
+      | Some var -> TVar var
+      | None -> TError
+    in
+    let rec visit visited trait_key trait_args accumulated =
+      let visit_key = (trait_key, rendered_type_args trait_args) in
+      if List.mem visit_key visited then accumulated
+      else
+        let accumulated = (trait_key, trait_args) :: accumulated in
+        match Hashtbl.find_opt registry.traits trait_key with
+        | None -> accumulated
+        | Some trait ->
+            let zip_trunc left right =
+              let rec loop acc = function
+                | x :: xs, y :: ys -> loop ((x, y) :: acc) (xs, ys)
+                | _ -> List.rev acc
+              in
+              loop [] (left, right)
             in
-            if not (List.exists trait_dictionary_type_has_vars checked_args)
-            then []
+            List.fold_left
+              (fun accumulated (super_key, super_tys) ->
+                let replacements =
+                  zip_trunc trait.trait_type_params trait_args
+                  @ [ ("Self", self_ty) ]
+                in
+                let super_args =
+                  List.map (substitute_type replacements) super_tys
+                in
+                visit (visit_key :: visited) super_key super_args accumulated)
+              accumulated trait.trait_supertraits
+    in
+    List.rev (visit [] constraint_name checked_args [])
+  in
+  let requirements =
+    List.concat_map
+      (fun (type_param, constraints) ->
+        List.concat_map
+          (fun constraint_name ->
+            if not (Hashtbl.mem registry.traits constraint_name) then []
             else
-              [
-                {
-                  dictionary_param_name =
-                    shared_dictionary_param type_param constraint_name;
-                  dictionary_type_param = type_param;
-                  dictionary_trait_name = constraint_name;
-                  dictionary_type_args = checked_args;
-                  dictionary_method_name = "";
-                };
-              ])
-        constraints)
-    func.func_type_constraints
+              let checked_args =
+                match
+                  List.find_opt
+                    (fun (param, name, _) ->
+                      param = type_param && name = constraint_name)
+                    func.func_type_constraint_args
+                with
+                | Some (_, _, type_args) -> type_args
+                | None -> []
+              in
+              List.filter_map
+                (fun (trait_name, trait_args) ->
+                  if
+                    not (List.exists trait_dictionary_type_has_vars trait_args)
+                  then None
+                  else
+                    Some
+                      {
+                        dictionary_param_name =
+                          shared_dictionary_param type_param trait_name;
+                        dictionary_type_param = type_param;
+                        dictionary_trait_name = trait_name;
+                        dictionary_type_args = trait_args;
+                        dictionary_method_name = "";
+                      })
+                (expand_constraint type_param constraint_name checked_args))
+          constraints)
+      func.func_type_constraints
+  in
+  (* Deduplicate identical requirements arising from overlapping
+     constraint declarations. *)
+  let seen = ref [] in
+  List.filter
+    (fun requirement ->
+      let key =
+        ( requirement.dictionary_param_name,
+          rendered_type_args requirement.dictionary_type_args )
+      in
+      if List.mem key !seen then false
+      else (
+        seen := key :: !seen;
+        true))
+    requirements
 
 let trait_dictionary_requirements registry func =
   user_trait_dictionary_requirements registry func
@@ -306,8 +368,46 @@ let infer_trait_type_args type_args impls =
   in
   find_matching impls
 
-let rec scheme_var_has_or_infers_type_constraint current_function var
-    constraint_name type_args =
+(* Does constraint [sub] with [sub_args] imply [target] with
+   [target_args] through the supertrait graph? [self_ty] is what
+   `Self` in supertrait arguments refers to (the constrained type
+   parameter's own type). *)
+let rec constraint_implies_supertrait registry visited subtrait_key
+    subtrait_args target_key target_args self_ty =
+  let visit_key = (subtrait_key, rendered_type_args subtrait_args) in
+  if List.mem visit_key visited then false
+  else if
+    subtrait_key = target_key
+    && (rendered_type_args subtrait_args = rendered_type_args target_args
+        || try_match_trait_impl_args target_args subtrait_args)
+  then true
+  else
+    match Hashtbl.find_opt registry.traits subtrait_key with
+    | None -> false
+    | Some trait ->
+        let zip_trunc left right =
+          let rec loop acc = function
+            | x :: xs, y :: ys -> loop ((x, y) :: acc) (xs, ys)
+            | _ -> List.rev acc
+          in
+          loop [] (left, right)
+        in
+        List.exists
+          (fun (super_key, super_tys) ->
+            let replacements =
+              zip_trunc trait.trait_type_params subtrait_args
+              @ [ ("Self", self_ty) ]
+            in
+            let super_args =
+              List.map (substitute_type replacements) super_tys
+            in
+            constraint_implies_supertrait registry
+              (visit_key :: visited) super_key super_args target_key
+              target_args self_ty)
+          trait.trait_supertraits
+
+let rec scheme_var_has_or_infers_type_constraint registry current_function
+    var constraint_name type_args =
   if
     scheme_var_has_type_constraint current_function var constraint_name
       type_args
@@ -317,9 +417,13 @@ let rec scheme_var_has_or_infers_type_constraint current_function var
       match remaining with
       | [] -> false
       | (type_param, name, checked_args) :: rest ->
-          if
-            type_param = var.name && name = constraint_name
-            && try_match_trait_impl_args type_args checked_args
+          if type_param = var.name && name = constraint_name
+             && try_match_trait_impl_args type_args checked_args
+          then true
+          else if
+            type_param = var.name
+            && constraint_implies_supertrait registry [] name checked_args
+                 constraint_name type_args (TVar var)
           then true
           else find_matching rest
     in
@@ -337,8 +441,8 @@ and check_type_satisfies_with_args registry current_function type_param_name
   let ok =
     match type_ with
     | TVar var ->
-        scheme_var_has_or_infers_type_constraint current_function var
-          constraint_name type_args
+        scheme_var_has_or_infers_type_constraint registry current_function
+          var constraint_name type_args
     | TError -> true
     | type_ -> (
         match constraint_name with

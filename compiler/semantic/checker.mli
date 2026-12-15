@@ -79,6 +79,14 @@ val register_traits :
   Check_types.aliases ->
   unit
 
+val resolve_supertraits :
+  Check_registry.registry ->
+  (string * 'a * 'b * Ast.module_) list ->
+  Check_types.aliases ->
+  unit
+
+val validate_supertrait_impls : Check_registry.registry -> unit
+
 val checked_impl_type :
   string -> Check_types.aliases -> Check_registry.registry -> Ast.type_expr -> Check_types.ty
 

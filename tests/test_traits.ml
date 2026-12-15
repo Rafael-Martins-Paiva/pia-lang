@@ -1244,6 +1244,166 @@ def main() -> unit:
         && string_contains generated_and_runtime "nested");
       if status <> 0 then prerr_endline output
 
+let test_supertraits () =
+  check_ok "supertrait impls with propagation check"
+    {pia|
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 42
+
+impl Named for int:
+    def name(value: int) -> str:
+        return "int"
+
+def get_size[T](value: T) -> int where T: Sized:
+    return size(value)
+
+def get_size_via_named[T](value: T) -> int where T: Named:
+    return size(value)
+|pia};
+  check_ok "parameterized supertrait propagation checks"
+    {pia|
+trait Source[T]:
+    def first(value: Self) -> T
+
+trait NamedSource[T] extends Source[T]:
+    def label(value: Self) -> str
+
+impl Source[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 7
+
+impl NamedSource[int] for list[int]:
+    def label(value: list[int]) -> str:
+        return "nums"
+
+def get_first_named[T, X](value: X) -> T where X: NamedSource[T]:
+    return first(value)
+|pia};
+  expect_error "subtrait impl without supertrait impl is rejected"
+    "E_TRAIT_IMPL_MISSING_SUPERTRAIT"
+    {pia|
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Named for int:
+    def name(value: int) -> str:
+        return "int"
+|pia};
+  expect_error "cyclic supertraits are rejected" "E_TRAIT_SUPERTRAIT_CYCLE"
+    {pia|
+trait A extends B:
+    def a(value: Self) -> int
+
+trait B extends A:
+    def b(value: Self) -> int
+|pia};
+  expect_error "unknown supertrait is rejected" "E_TRAIT_UNKNOWN"
+    {pia|
+trait Sub extends Missing:
+    def m(value: Self) -> int
+|pia};
+  let directory = Filename.temp_file "pia-supertraits" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "supertraits.pia" in
+  let source =
+    {pia|#[expose(Sized, Named, Source, NamedSource)]
+from std_io import print
+
+
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 42
+
+impl Named for int:
+    def name(value: int) -> str:
+        return "int"
+
+def get_size[T](value: T) -> int where T: Sized:
+    return size(value)
+
+def get_size_via_named[T](value: T) -> int where T: Named:
+    return size(value)
+
+trait Source[T]:
+    def first(value: Self) -> T
+
+trait NamedSource[T] extends Source[T]:
+    def label(value: Self) -> str
+
+impl Source[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return 7
+
+impl NamedSource[int] for list[int]:
+    def label(value: list[int]) -> str:
+        return "nums"
+
+def get_first_named[T, X](value: X) -> T where X: NamedSource[T]:
+    return first(value)
+
+def main() -> unit:
+    print(get_size(1))
+    print(get_size_via_named(1))
+    print(size(1))
+    print(name(1))
+    print(get_first_named([1, 2]))
+    print(label([3]))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "supertrait dispatch builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "supertrait dispatch builds" true;
+      check "supertrait dispatch runs" (status = 0);
+      check_string "supertrait dispatch output"
+        (String.concat "\n" [ "42"; "42"; "42"; "int"; "7"; "nums"; "" ])
+        output;
+      if status <> 0 then prerr_endline output;
+      (match
+         Pia.contract_source ~source_name ~contents:source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "supertrait contract renders supertraits" false
+      | Ok rendered ->
+          check "supertrait contract renders supertraits"
+            (string_contains rendered
+               "\"supertraits\":[{\"name\":\"supertraits::Sized\""
+             && string_contains rendered
+                  "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[\"T\"]}]"))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1254,4 +1414,5 @@ let () =
     test_checked_associated_types;
     test_checked_associated_types_c_backend;
     test_checked_associated_types_runtime_dictionaries;
+    test_supertraits;
   ]

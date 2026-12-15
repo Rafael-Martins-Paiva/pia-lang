@@ -866,6 +866,17 @@ let _ = parse_trait_type_params
 let parse_trait_item state attributes span =
   let name = expect_type_ident state "trait name" in
   let type_params = Types.parse_trait_type_params state in
+  let supertraits =
+    if match_keyword state "extends" then
+      let rec parse_list accumulated =
+        let supertrait = Types.parse_type state in
+        let accumulated = supertrait :: accumulated in
+        if match_op state "," then parse_list accumulated
+        else List.rev accumulated
+      in
+      parse_list []
+    else []
+  in
   expect_op state ":";
   expect_newline state;
   if not (match_indent state) then
@@ -887,6 +898,7 @@ let parse_trait_item state attributes span =
     {
       name;
       type_params;
+      supertraits;
       attributes;
       associated_types;
       methods;

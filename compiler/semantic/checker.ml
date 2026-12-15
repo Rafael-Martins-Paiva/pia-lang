@@ -289,6 +289,7 @@ let register_traits registry modules aliases =
                 Check_registry.trait_qualified_name = trait_key;
                 trait_short_name = trait.name;
                 trait_type_params;
+                trait_supertraits = [];
                 trait_associated_types = trait.associated_types;
                 trait_methods = methods;
               }
@@ -296,6 +297,237 @@ let register_traits registry modules aliases =
       module_.items
   in
   List.iter register_module_traits modules
+
+(* Second trait pass: resolve supertrait declarations (`trait Sub
+   extends Super[T]`) now that every trait shell is registered, and
+   reject supertrait cycles. Supertrait type arguments resolve in the
+   subtrait's own parameter environment (its type params, Self and its
+   associated projections); substitution later is name-based, matching
+   how trait method types were resolved in the first pass. *)
+let resolve_supertraits registry modules aliases =
+  List.iter
+    (fun (module_name, _, _, (module_ : Ast.module_)) ->
+      List.iter
+        (fun item ->
+          match item with
+          | Ast.Trait trait -> (
+              let trait_key =
+                Check_registry.qualified module_name trait.name
+              in
+              match
+                Hashtbl.find_opt registry.Check_registry.traits trait_key
+              with
+              | None -> ()
+              | Some info ->
+                  let associated_names =
+                    List.map (fun name -> "Self::" ^ name)
+                      trait.associated_types
+                  in
+                  let type_env =
+                    ("Self",
+                     Check_types.TVar
+                       (match Check_types.fresh_named_var "Self" with
+                        | Check_types.TVar var -> var
+                        | _ -> failwith "fresh var"))
+                    :: scheme_env trait.type_params
+                         (scheme_vars trait.type_params)
+                    @ scheme_env associated_names
+                        (scheme_vars associated_names)
+                  in
+                  let resolve_one supertrait_expr =
+                    let super_name, arg_exprs =
+                      match supertrait_expr with
+                      | Ast.Named name -> (name, [])
+                      | Ast.Apply (name, args) -> (name, args)
+                      | _ ->
+                          Check_error.fail ~code:"E_TRAIT_SUPERTRAIT"
+                            ~message:
+                              "supertrait must be a trait name with optional \
+                               type arguments"
+                            ()
+                    in
+                    let super_key =
+                      if Hashtbl.mem registry.Check_registry.traits super_name
+                      then super_name
+                      else
+                        let relative_name =
+                          Check_registry.qualified module_name super_name
+                        in
+                        if
+                          Hashtbl.mem registry.Check_registry.traits
+                            relative_name
+                        then relative_name
+                        else
+                          Check_error.fail ~code:"E_TRAIT_UNKNOWN"
+                            ~message:
+                              ("unknown supertrait `" ^ super_name ^ "`")
+                            ()
+                    in
+                    let super_trait =
+                      Hashtbl.find registry.Check_registry.traits super_key
+                    in
+                    if
+                      List.length arg_exprs
+                      <> List.length super_trait.trait_type_params
+                    then
+                      Check_error.fail ~code:"E_TYPE_ARITY"
+                        ~message:
+                          ("supertrait `" ^ super_trait.trait_short_name
+                          ^ "` expects "
+                          ^ string_of_int
+                              (List.length super_trait.trait_type_params)
+                          ^ " type argument(s), got "
+                          ^ string_of_int (List.length arg_exprs))
+                        ();
+                    List.iter
+                      (Check_resolve.check_type_known_with_params module_name
+                         aliases registry
+                         (("Self" :: trait.type_params) @ associated_names))
+                      arg_exprs;
+                    let arg_types =
+                      List.map
+                        (Check_resolve.type_of_with_params module_name aliases
+                           registry type_env)
+                        arg_exprs
+                    in
+                    (super_key, arg_types)
+                  in
+                  let supertraits =
+                    List.map resolve_one trait.supertraits
+                  in
+                  Hashtbl.replace registry.Check_registry.traits trait_key
+                    { info with trait_supertraits = supertraits })
+          | _ -> ())
+        module_.items)
+    modules;
+  (* Cycle detection over the trait graph (keys only). *)
+  let state : (string, int) Hashtbl.t = Hashtbl.create 16 in
+  (* 0 = unvisited (absent), 1 = visiting, 2 = done *)
+  let rec visit key =
+    match Hashtbl.find_opt state key with
+    | Some 2 -> ()
+    | Some 1 ->
+        Check_error.fail ~code:"E_TRAIT_SUPERTRAIT_CYCLE"
+          ~message:
+            ("cyclic supertrait hierarchy involving `"
+            ^ Check_pattern_util.constructor_short key ^ "`")
+          ()
+    | _ ->
+        Hashtbl.replace state key 1;
+        (match Hashtbl.find_opt registry.Check_registry.traits key with
+        | Some trait ->
+            List.iter (fun (super_key, _) -> visit super_key)
+              trait.trait_supertraits
+        | None -> ());
+        Hashtbl.replace state key 2
+  in
+  Hashtbl.iter (fun key _ -> visit key) registry.Check_registry.traits
+
+(* Every implementation of a subtrait must have a matching
+   implementation of each transitive supertrait for the same target:
+   supertrait arguments are substituted with the impl's trait type
+   arguments, Self with the target type key, and Self::Assoc with the
+   impl's associated types (rendered comparisons, as elsewhere). *)
+let validate_supertrait_impls registry =
+  let fake_ty name =
+    Check_types.TVar { Check_types.id = -1; name; link = None }
+  in
+  Hashtbl.iter
+    (fun trait_key impls ->
+      match Hashtbl.find_opt registry.Check_registry.traits trait_key with
+      | None -> ()
+      | Some trait ->
+          let groups =
+            List.fold_left
+              (fun accumulated impl ->
+                let key =
+                  ( impl.Check_registry.impl_type_key,
+                    Check_traits.rendered_type_args
+                      impl.Check_registry.impl_trait_type_args )
+                in
+                if List.mem_assoc key accumulated then accumulated
+                else (key, impl) :: accumulated)
+              [] impls
+          in
+          List.iter
+            (fun ((type_key, _rendered), impl) ->
+              let rec require visited super_key super_args =
+                if List.mem (super_key, super_args) visited then ()
+                else
+                  let super_trait =
+                    Hashtbl.find registry.Check_registry.traits super_key
+                  in
+                  let rendered_required =
+                    Check_traits.rendered_type_args super_args
+                  in
+                  let present =
+                    match
+                      Hashtbl.find_opt registry.Check_registry.trait_impls
+                        super_key
+                    with
+                    | None -> false
+                    | Some super_impls ->
+                        List.exists
+                          (fun candidate ->
+                            candidate.Check_registry.impl_type_key = type_key
+                            && Check_traits.rendered_type_args
+                                 candidate.Check_registry.impl_trait_type_args
+                               = rendered_required)
+                          super_impls
+                  in
+                  if not present then
+                    Check_error.fail ~code:"E_TRAIT_IMPL_MISSING_SUPERTRAIT"
+                      ~message:
+                        ("implementation of `"
+                        ^ trait.trait_short_name
+                        ^ "` for type `" ^ type_key
+                        ^ "` requires an implementation of supertrait `"
+                        ^ super_trait.trait_short_name
+                        ^ rendered_required ^ "` for the same type")
+                      ();
+                  List.iter
+                    (fun (next_super_key, next_super_tys) ->
+                      let replacements =
+                        List.combine trait.trait_type_params
+                          impl.Check_registry.impl_trait_type_args
+                        @ [ ("Self", fake_ty type_key) ]
+                        @ List.map
+                            (fun (name, assoc_type) ->
+                              ( "Self::" ^ name,
+                                fake_ty
+                                  (Check_traits.trait_type_key assoc_type) ))
+                            impl.Check_registry.impl_associated_types
+                      in
+                      let next_args =
+                        List.map
+                          (Check_types.substitute_type replacements)
+                          next_super_tys
+                      in
+                      require
+                        ((super_key, super_args) :: visited)
+                        next_super_key next_args)
+                    super_trait.trait_supertraits
+              in
+              List.iter
+                (fun (super_key, super_tys) ->
+                  let replacements =
+                    List.combine trait.trait_type_params
+                      impl.Check_registry.impl_trait_type_args
+                    @ [ ("Self", fake_ty type_key) ]
+                    @ List.map
+                        (fun (name, assoc_type) ->
+                          ( "Self::" ^ name,
+                            fake_ty (Check_traits.trait_type_key assoc_type) ))
+                        impl.Check_registry.impl_associated_types
+                  in
+                  let super_args =
+                    List.map
+                      (Check_types.substitute_type replacements) super_tys
+                  in
+                  require [] super_key super_args)
+                trait.trait_supertraits)
+            groups)
+    registry.Check_registry.trait_impls
 
 let checked_impl_type module_name aliases registry type_expr =
   Check_resolve.check_type_known module_name aliases registry type_expr;

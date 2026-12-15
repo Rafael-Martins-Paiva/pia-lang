@@ -212,7 +212,26 @@ let emit_trait_dispatch emitter registry =
                     @ accumulated)
                   registry.Check_registry.functions []
               in
-              ([] :: from_impls) @ from_functions
+              (* Expanded dictionary requirements (supertrait closure)
+                 are the actual dispatch consumers: a function
+                 constrained only by a subtrait still needs the
+                 supertrait's dispatch entries. *)
+              let from_requirements =
+                Hashtbl.fold
+                  (fun _ func accumulated ->
+                    List.filter_map
+                      (fun requirement ->
+                        if
+                          requirement.Check_registry.dictionary_trait_name
+                          = trait_key
+                        then Some requirement.dictionary_type_args
+                        else None)
+                      (Check_traits.trait_dictionary_requirements registry
+                         func)
+                    @ accumulated)
+                  registry.Check_registry.functions []
+              in
+              ([] :: from_impls) @ from_functions @ from_requirements
             in
             let rendered_requested =
               List.map Check_traits.rendered_type_args requested_type_args

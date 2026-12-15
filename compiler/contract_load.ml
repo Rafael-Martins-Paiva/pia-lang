@@ -747,6 +747,24 @@ let trait_items_of_json ~module_name obj =
           {
             Ast.name = trait_name;
             type_params;
+            supertraits =
+              (match get_list_opt obj "supertraits" with
+              | None -> []
+              | Some entries ->
+                  List.map
+                    (fun entry ->
+                      let name =
+                        Option.value ~default:""
+                          (get_string_opt entry "name")
+                      in
+                      let args = string_list entry "type_args" in
+                      let text =
+                        if args = [] then name
+                        else
+                          name ^ "[" ^ String.concat ", " args ^ "]"
+                      in
+                      parse_type_string ~module_name text)
+                    entries);
             attributes = [];
             associated_types = string_list obj "associated_types";
             methods =

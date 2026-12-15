@@ -47,6 +47,7 @@ let keywords =
     "rec";
     "type";
     "trait";
+    "extends";
     "impl";
     "where";
     "in";
