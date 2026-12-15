@@ -100,6 +100,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Backend-context step: central MIR expression and closure emission
+  (`gen_mir_expression`, `gen_mir_binary`, `gen_closure`,
+  `emit_converted_closure`) moved out of `cgen.ml` into the new service
+  functor `Cgen_expressions.Make`, with call emission, match/try/block
+  emission and literal rendering injected through the `S` module type
+  as direct delegates to the sibling functors; the
+  `gen_mir_expression` service cell now installs
+  `Expressions.gen_mir_expression`, and the Hir-to-MIR pipeline entry
+  `gen_expression` remains in `cgen.ml` as a thin wrapper. Behavior and
+  generated C unchanged (goldens untouched); `cgen.ml` shrinks from
+  752 to 506 lines, leaving only functor instantiations, checked-kind/
+  trait dispatch emitters, the driver instantiation and the build
+  driver glue.
 - Backend-context step: MIR match/try/block/statement emission
   (`prepare_mir_cases`, `gen_mir_match_cases`, `gen_match`,
   `gen_match_ast`, `gen_try_finally_mir`, finalizer helpers,
