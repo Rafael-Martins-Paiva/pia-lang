@@ -210,6 +210,14 @@ and check_call_regular (ctx : Check_context.t) vars
 and check_indirect_call_alias (ctx : Check_context.t)
     vars callee_expression arguments original_func =
   check_call_exposure ctx.module_name original_func.func_short_name original_func;
+  (match original_func.func_extern with
+  | Some _ when ctx.unsafe_depth = 0 ->
+      fail ~code:"E_UNSAFE"
+        ~message:
+          ("extern function `" ^ original_func.func_short_name
+         ^ "` can only be called inside `with unsafe: Unsafe:`")
+        ()
+  | _ -> ());
   let func, replacements =
     instantiate_function_with_replacements original_func
   in
@@ -1049,6 +1057,14 @@ and check_function_call (ctx : Check_context.t) vars
             vars callee name arguments)
   | Some original_func ->
       check_call_exposure ctx.module_name name original_func;
+      (match original_func.func_extern with
+      | Some _ when ctx.unsafe_depth = 0 ->
+          fail ~code:"E_UNSAFE"
+            ~message:
+              ("extern function `" ^ original_func.func_short_name
+              ^ "` can only be called inside `with unsafe: Unsafe:`")
+            ()
+      | _ -> ());
       (* `std_io.print` is the public output sink: secret arguments are
          rejected here, at the call site, since the wrapper body only
          sees its own type parameter. *)
@@ -1341,6 +1357,7 @@ and check_declassify (ctx : Check_context.t) vars
       func_trust = [];
       func_secret_return = false;
       func_exposed = true;
+      func_extern = None;
     }
   in
   let checked_arguments =

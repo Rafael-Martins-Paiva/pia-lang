@@ -405,6 +405,14 @@ Regras:
 
 ### `unsafe`
 
+> **Fatia implementada:** `extern def nome(params) -> ret` (símbolo C
+> igual ao nome ou `#[extern(simbolo)]`, ABI `PValue`, sem corpo e
+> sem type params) chamável apenas diretamente dentro de
+> `with unsafe: Unsafe:`; fora do bloco ou como valor first-class,
+> `E_UNSAFE`. Handles são tipos `opaque` (valores só via retorno
+> extern). Contratos carregam `extern` por função. Serialização de
+> valores obtidos via FFI e ponteiros expostos permanecem fora.
+
 ```python
 #[expose(...)]
 module foo_unsafe:

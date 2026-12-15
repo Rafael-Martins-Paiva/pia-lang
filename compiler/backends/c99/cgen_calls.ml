@@ -444,7 +444,15 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
           (String.concat ", " argument_names);
         result)
       else if find_in ctx.registry.Check_registry.functions key <> None then (
-        emitf ctx.emitter "PValue %s = %s(%s);" result (func_name key)
+        let target =
+          match find_in ctx.registry.Check_registry.functions key with
+          | Some info -> (
+              match info.Check_registry.func_extern with
+              | Some symbol -> symbol
+              | None -> func_name key)
+          | None -> func_name key
+        in
+        emitf ctx.emitter "PValue %s = %s(%s);" result target
           (String.concat ", " argument_names);
         result)
       else if List.mem "mono" (String.split_on_char '_' key) then (

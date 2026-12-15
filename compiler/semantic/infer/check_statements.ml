@@ -61,6 +61,15 @@ let rec check_variable (ctx : Check_context.t) vars name =
               match find_function ctx.module_name ctx.aliases ctx.registry name with
               | Some original_func ->
                   check_call_exposure ctx.module_name name original_func;
+                  (match original_func.func_extern with
+                  | Some _ ->
+                      fail ~code:"E_UNSAFE"
+                        ~message:
+                          ("extern function `" ^ name
+                         ^ "` can only be called directly inside \
+                            `with unsafe: Unsafe:`")
+                        ()
+                  | None -> ());
                   let func = S.instantiate_function original_func in
                   ( TFun
                       ( List.map (fun param -> param.param_type) func.func_params,
@@ -589,6 +598,14 @@ and check_statement (ctx : Check_context.t) vars
           | _ ->
               fail ~code:"E_CAP_WITH_TYPE" ~message:"invalid capability type" ())
         capabilities;
+      let ctx =
+        if
+          List.exists
+            (fun (name, _) -> name = "unsafe")
+            capabilities
+        then { ctx with unsafe_depth = ctx.unsafe_depth + 1 }
+        else ctx
+      in
       let _, checked_body =
         check_block ctx vars body
       in

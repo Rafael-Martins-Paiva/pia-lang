@@ -844,7 +844,11 @@ let item_of_json ~module_name obj =
                      (string_list obj "required_cap")
                    @ list_attribute "effect"
                        (string_list obj "effects")
-                   @ data_attributes;
+                   @ data_attributes
+                   @ (match get_string_opt obj "extern" with
+                     | Some symbol ->
+                         [ attribute ~name:"extern" ~payload:[ symbol ] ]
+                     | None -> []);
                  body = [];
                  span = None;
                })

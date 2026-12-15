@@ -419,6 +419,24 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 type_of type_expr
           in
           let qualified_name = Check_registry.qualified module_name func.name in
+          let func_extern =
+            match Check_attributes.attribute "extern" func.attributes with
+            | None -> None
+            | Some attribute -> (
+                match attribute.payload with
+                | [ symbol ] ->
+                    if func.type_params <> [] then
+                      Check_error.fail ~code:"E_FFI"
+                        ~message:
+                          "extern functions cannot have type parameters"
+                        ();
+                    Some symbol
+                | _ ->
+                    Check_error.fail ~code:"E_FFI"
+                      ~message:
+                        "#[extern(symbol)] expects exactly one C symbol"
+                      ())
+          in
           let info =
             {
               Check_registry.func_qualified_name = qualified_name;
@@ -431,13 +449,26 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               func_params = params;
               func_return = return_type;
               func_attributes = func.attributes;
-              func_caps = Check_attributes.caps_of func.attributes "cap";
-              func_effects = Check_attributes.effects_of func.attributes "effect";
+              func_caps =
+                (match
+                   ( func_extern,
+                     Check_attributes.caps_of func.attributes "cap" )
+                 with
+                | Some _, None -> Some [ "unsafe" ]
+                | _, caps -> caps);
+              func_effects =
+                (match
+                   ( func_extern,
+                     Check_attributes.effects_of func.attributes "effect" )
+                 with
+                | Some _, None -> Some [ "unsafe" ]
+                | _, effects -> effects);
               func_trust = Check_attributes.trust_of func.attributes "trust";
               func_secret_return = Check_attributes.secret_of func.attributes "data";
               func_exposed =
                 (not (String.starts_with ~prefix:"__trait_" func.name))
                 && (exposed_all || List.mem func.name exposed_names);
+              func_extern;
             }
           in
           Hashtbl.replace registry.Check_registry.functions qualified_name

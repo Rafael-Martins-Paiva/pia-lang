@@ -276,7 +276,7 @@ negativos) antes de ser declarado implementado:
    hash do `.piai`, raízes, revogação (ADR 0003, item 3).
 5. Async/spawn: só após IR tipado + GC + RFC do modelo
    (handlers vs concorrência estruturada) — ADR 0003.
-6. `unsafe`/FFI e serialização segura com fronteira explícita.
+6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); resta serialização segura com fronteira explícita.
 
 ## Tooling
 

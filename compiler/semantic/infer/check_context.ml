@@ -11,6 +11,7 @@ type t = {
   function_info : Check_registry.function_info;
   aliases : Check_types.aliases;
   registry : Check_registry.registry;
+  unsafe_depth : int;
 }
 
 (* Variable environment threaded separately by scope: name, (type,
@@ -18,7 +19,7 @@ type t = {
 type vars = (string * (Check_types.ty * bool * string option)) list
 
 let create module_name function_info aliases registry =
-  { module_name; function_info; aliases; registry }
+  { module_name; function_info; aliases; registry; unsafe_depth = 0 }
 
 let with_function_info context function_info =
   { context with function_info }

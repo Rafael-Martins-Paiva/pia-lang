@@ -335,9 +335,8 @@ let rendered_type_constraint type_info type_param constraint_name =
   in
   constraint_name ^ Check_traits.rendered_type_args type_args
 
-let function_json (checked_module : Checker.checked_module)
-    (checked_function : Checker.checked_function) inferred_requirements =
-  let info = checked_function.Checker.checked_function_info in
+let function_json_of_info (checked_module : Checker.checked_module)
+    (info : Check_registry.function_info) inferred_requirements =
   let inferred_requirements =
     inferred info.func_qualified_name inferred_requirements
   in
@@ -372,6 +371,10 @@ let function_json (checked_module : Checker.checked_module)
     [
       ("kind", json_string "function");
       ("name", json_string info.func_short_name);
+      ( "extern",
+        match info.Check_registry.func_extern with
+        | Some symbol -> json_string symbol
+        | None -> "null" );
       ("type_signature", json_string type_signature);
       ("type_params", json_string_list info.func_type_params);
       ( "type_param_constraints",
@@ -411,6 +414,12 @@ let function_json (checked_module : Checker.checked_module)
           ("sha256:" ^ Sha256.sha256_hex checked_module.checked_module_source)
       );
     ]
+
+let function_json (checked_module : Checker.checked_module)
+    (checked_function : Checker.checked_function) inferred_requirements =
+  function_json_of_info checked_module
+    checked_function.Checker.checked_function_info
+    inferred_requirements
 
 let type_json (checked_module : Checker.checked_module) type_info =
   let name = type_info.Check_patterns.type_short_name in
@@ -937,7 +946,30 @@ let generate ~registry ~checked_modules
     |> List.filter (fun checked_function ->
            checked_function.Checker.checked_function_info.func_exposed)
     |> List.map (fun checked_function ->
-           function_json checked_module checked_function inferred_requirements)
+           function_json_of_info checked_module
+             checked_function.Checker.checked_function_info
+             inferred_requirements)
+  in
+  let functions =
+    (* Extern declarations have no checked body; render them from
+       the registry so exposed externs cross contract boundaries. *)
+    let externs =
+      Hashtbl.fold
+        (fun _ info accumulated ->
+          if
+            info.Check_registry.func_module = module_name
+            && info.Check_registry.func_extern <> None
+            && info.Check_registry.func_exposed
+          then info :: accumulated
+          else accumulated)
+        registry.Check_registry.functions []
+      |> List.sort (fun left right ->
+             compare left.Check_registry.func_qualified_name
+               right.Check_registry.func_qualified_name)
+      |> List.map (fun info ->
+             function_json_of_info checked_module info inferred_requirements)
+    in
+    functions @ externs
   in
   let values =
     checked_module.checked_values

@@ -438,6 +438,7 @@ let validate_type_param_constraints registry modules =
                   func_trust = [];
                   func_secret_return = false;
                   func_exposed = false;
+                  func_extern = None;
                 }
               in
               let field_tys =
@@ -1956,6 +1957,10 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
         List.filter_map
           (fun item ->
             match item with
+            | Ast.Function func
+              when
+                Check_attributes.attribute "extern" func.attributes <> None ->
+                None
             | Ast.Function func -> (
                 try Some (check_function registry module_name func aliases)
                 with Check_error.Check_error error ->

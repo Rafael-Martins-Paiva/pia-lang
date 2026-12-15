@@ -553,6 +553,7 @@ let emit_function_ptr_wrappers emitter registry =
     Hashtbl.fold
       (fun _ func accumulated -> func :: accumulated)
       registry.Check_registry.functions []
+    |> List.filter (fun func -> func.Check_registry.func_extern = None)
     |> List.sort (fun left right ->
            compare left.Check_registry.func_qualified_name
              right.Check_registry.func_qualified_name)

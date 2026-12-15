@@ -266,6 +266,16 @@ let generate_with_map checked ~object_mode =
   emit emitter "#include \"pia_runtime.h\"";
   emit_constructor_definitions emitter registry ~skip_prefixes:contract_prefixes;
   emit_function_prototypes emitter registry;
+  (* Extern declarations: prototypes for C symbols linked externally
+     (Pia PValue ABI); no bodies are generated for them. *)
+  Hashtbl.iter
+    (fun _ info ->
+      match info.Check_registry.func_extern with
+      | None -> ()
+      | Some symbol ->
+          let count = List.length info.Check_registry.func_params in
+          emitf emitter "extern PValue %s(%s);" symbol (c_params count))
+    registry.Check_registry.functions;
   S.emit_checked_kind_dispatch emitter registry
     (Cgen_checked_kinds.checked_kind_dictionary_keys registry checked_modules);
   S.emit_trait_dispatch emitter registry;

@@ -95,7 +95,7 @@ let check_unknown_attributes ~item_attributes (attributes : Ast.attribute list)
     ]
   in
   let allowed_item =
-    [ "cap"; "effect"; "trust"; "data"; "confirm"; "derive" ]
+    [ "cap"; "effect"; "trust"; "data"; "confirm"; "derive"; "extern" ]
   in
   let allowed = if item_attributes then allowed_item else allowed_module in
   check_duplicate_attributes attributes;

@@ -732,7 +732,10 @@ and parse_statement state =
     Ast.For (name, iterable, body, Some span))
   else if match_keyword state "with" then (
     let rec bindings accumulated =
-      let name = expect_ident state "capability name" in
+      let name =
+        if match_keyword state "unsafe" then "unsafe"
+        else expect_ident state "capability name"
+      in
       expect_op state ":";
       let type_name = expect_type_ident state "capability type" in
       let accumulated = (name, Ast.Named type_name) :: accumulated in
@@ -1204,6 +1207,43 @@ let rec parse_item state attributes =
         attributes;
         associated_types;
         methods;
+        span = Some span;
+      })
+  else if match_keyword state "extern" then (
+    (* `extern def name(params) -> ret` declares a C function using
+       the Pia PValue ABI. The C symbol is the function name unless
+       a #[extern(symbol)] attribute overrides it. No body. *)
+    expect_keyword state "def";
+    let name = expect_ident state "extern function name" in
+    if check_op state "[" then
+      fail ~code:"E_FFI"
+        ~message:"extern functions cannot have type parameters"
+        (current_span state);
+    expect_op state "(";
+    let params = parse_params state in
+    let return_type =
+      if match_op state "->" then Some (Types.parse_type state) else None
+    in
+    let attributes =
+      if
+        List.exists
+          (fun (attribute : Ast.attribute) -> attribute.Ast.name = "extern")
+          attributes
+      then attributes
+      else
+        attributes
+        @ [ { Ast.name = "extern"; payload = [ name ]; span = None } ]
+    in
+    Ast.Function
+      {
+        name;
+        type_params = [];
+        type_param_constraints = [];
+        type_param_constraint_args = [];
+        params;
+        return_type;
+        attributes;
+        body = [];
         span = Some span;
       })
   else if match_keyword state "def" then (

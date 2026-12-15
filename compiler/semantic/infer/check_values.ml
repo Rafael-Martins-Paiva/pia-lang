@@ -23,6 +23,7 @@ let dummy_function module_name return_type =
     func_trust = [];
     func_secret_return = false;
     func_exposed = false;
+    func_extern = None;
   }
 
 let register_values registry module_name (module_ : Ast.module_) aliases =

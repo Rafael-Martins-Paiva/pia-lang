@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Minimal unsafe/FFI slice: `extern def name(params) -> ret`
+  declares a C function using the Pia `PValue` ABI (symbol is the
+  function name or `#[extern(symbol)]`; no body, no type params).
+  Extern calls are only allowed directly inside
+  `with unsafe: Unsafe:` blocks (`E_UNSAFE` otherwise, including
+  first-class references); extern caps/effects default to
+  `unsafe`. Opaque types serve as unforgeable handles whose values
+  come only from extern returns. Contracts carry a per-function
+  `extern` field and the loader reconstructs declarations, so the
+  boundary crosses `.piai`. Contract goldens regenerated.
 - Generic trait impls and specialization: `impl[T] Trait[args] for
   Target[T]:` binds impl type parameters explicitly (unbound names
   remain unknown-type errors; impl parameters are unconstrained).

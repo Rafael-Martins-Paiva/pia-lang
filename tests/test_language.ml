@@ -2020,6 +2020,103 @@ def main() -> unit:
       if status <> 0 then prerr_endline output;
       Sys.remove artifact
 
+let test_unsafe_ffi () =
+  check_ok "extern call inside unsafe block typechecks"
+    {pia|
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    with unsafe: Unsafe:
+        let _ = c_len([1, 2])
+|pia};
+  expect_error "extern call outside unsafe block is rejected" "E_UNSAFE"
+    {pia|
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    let _ = c_len([1])
+|pia};
+  expect_error "extern function as value is rejected" "E_UNSAFE"
+    {pia|
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    with unsafe: Unsafe:
+        let f = c_len
+|pia};
+  expect_error "generic extern declaration is rejected" "E_FFI"
+    {pia|
+extern def c_id[T](value: T) -> T
+|pia};
+  let directory = Filename.temp_file "pia-ffi" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "ffi.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+#[extern(pia_to_str)]
+extern def c_text(value: int) -> str
+
+opaque Handle
+
+#[extern(pia_clone)]
+extern def make_handle(raw: int) -> Handle
+
+def main() -> unit:
+    with unsafe: Unsafe:
+        print(c_len([10, 20, 30]))
+        print(c_text(42))
+        let h = make_handle(7)
+        print(h == make_handle(7))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "unsafe ffi builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "unsafe ffi output"
+        (String.concat "\n" [ "3"; "42"; "true"; "" ])
+        output;
+      check "unsafe ffi run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(c_len)]
+
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "extern renders in contract" false
+      | Ok rendered ->
+          check "extern renders in contract"
+            (string_contains rendered "\"extern\":\"pia_len_value\""))
+
 let () =
   Harness.finish [
     test_core_language;
@@ -2047,6 +2144,7 @@ let () =
     test_derived_types;
     test_native_collections;
     test_fn_mut_params;
+    test_unsafe_ffi;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

@@ -126,6 +126,7 @@ type function_info = {
   func_trust : trust_clause list;
   func_secret_return : bool;
   func_exposed : bool;
+  func_extern : string option;
 }
 
 type value_info = {

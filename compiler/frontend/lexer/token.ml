@@ -42,6 +42,7 @@ let keywords =
     "module";
     "pure";
     "unsafe";
+    "extern";
     "let";
     "mut";
     "rec";
