@@ -19,6 +19,12 @@ let synthetic_builtin_type name expected =
     | "assert" -> Some (TFun ([ TBool; TStr ], TUnit))
     | "spawn" -> Some (TFun ([ TFun ([], TUnit) ], TInt))
     | "block_on" -> Some (TFun ([ TInt ], TUnit))
+    | "spawn_value" ->
+        let element = fresh_var () in
+        Some (TFun ([ TFun ([], element) ], TNamed ("future", [ element ])))
+    | "await" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("future", [ element ]) ], element))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->
@@ -631,6 +637,8 @@ and fixup_deserialize_stmt registry (statement : Hir.statement) =
   | Hir.Borrow (name, body, span) ->
       Hir.Borrow
         (name, List.map (fixup_deserialize_stmt registry) body, span)
+  | Hir.SpawnScope (body, span) ->
+      Hir.SpawnScope (List.map (fixup_deserialize_stmt registry) body, span)
   | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
 
 let fixup_deserialize_statements registry statements =
@@ -1380,6 +1388,12 @@ and typed_statement registry aliases current_module type_env vars return_type
           return_type body
       in
       (TUnit, Hir.Borrow (name, body_hir, span), vars)
+  | Ast.SpawnScope (body, span) ->
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type body
+      in
+      (TUnit, Hir.SpawnScope (body_hir, span), vars)
   | Ast.Errdefer body ->
       let _, body_hir =
         typed_statements registry aliases current_module type_env vars

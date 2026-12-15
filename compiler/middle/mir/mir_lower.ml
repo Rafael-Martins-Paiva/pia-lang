@@ -137,6 +137,7 @@ and lower_mir_statement = function
   | With (capabilities, body, span) ->
       With (capabilities, lower_mir_block body, span)
   | Borrow (name, body, span) -> Borrow (name, lower_mir_block body, span)
+  | SpawnScope (body, span) -> SpawnScope (lower_mir_block body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (lower_mir_block body)
 

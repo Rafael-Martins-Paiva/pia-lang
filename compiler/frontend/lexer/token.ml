@@ -44,6 +44,7 @@ let keywords =
     "unsafe";
     "extern";
     "borrow";
+    "spawn_scope";
     "let";
     "mut";
     "rec";

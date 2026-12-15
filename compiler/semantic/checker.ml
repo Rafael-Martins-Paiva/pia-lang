@@ -1222,6 +1222,8 @@ let substitute_trait_exprs replacements =
             span )
     | Ast.Borrow (name, body, span) ->
         Ast.Borrow (name, List.map go_stmt body, span)
+    | Ast.SpawnScope (body, span) ->
+        Ast.SpawnScope (List.map go_stmt body, span)
     | Ast.Errdefer body -> Ast.Errdefer (List.map go_stmt body)
   in
   (go_expr, go_stmt)

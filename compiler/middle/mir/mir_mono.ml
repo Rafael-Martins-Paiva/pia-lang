@@ -26,6 +26,8 @@ let call_instantiation_key callee arguments =
             "deserialize";
             "spawn";
             "block_on";
+            "spawn_value";
+            "await";
             "pia_iter_items";
             "to_str";
             "to_int";
@@ -189,7 +191,9 @@ and monomorphization_keys_statement = function
       monomorphization_keys_expression collection
       @ monomorphization_keys_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, body, _) | Errdefer body -> monomorphization_keys_block body
+  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | Errdefer body ->
+      monomorphization_keys_block body
 
 and monomorphization_keys_block statements =
   List.concat_map monomorphization_keys_statement statements
@@ -360,7 +364,9 @@ and call_instantiations_statement = function
   | For (_, collection, body, _) ->
       call_instantiations_expression collection @ call_instantiations_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, body, _) | Errdefer body -> call_instantiations_block body
+  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | Errdefer body ->
+      call_instantiations_block body
 
 and call_instantiations_block statements =
   List.concat_map call_instantiations_statement statements
@@ -496,7 +502,9 @@ and value_instantiations_statement = function
       value_instantiations_expression true collection
       @ value_instantiations_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, body, _) | Errdefer body -> value_instantiations_block body
+  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | Errdefer body ->
+      value_instantiations_block body
 
 and value_instantiations_block statements =
   List.concat_map value_instantiations_statement statements
@@ -685,6 +693,8 @@ and rewrite_mir_statement callback = function
       With (capabilities, rewrite_mir_block callback body, span)
   | Borrow (name, body, span) ->
       Borrow (name, rewrite_mir_block callback body, span)
+  | SpawnScope (body, span) ->
+      SpawnScope (rewrite_mir_block callback body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_mir_block callback body)
 
@@ -854,6 +864,8 @@ and rewrite_value_statement callback = function
       With (capabilities, rewrite_value_block callback body, span)
   | Borrow (name, body, span) ->
       Borrow (name, rewrite_value_block callback body, span)
+  | SpawnScope (body, span) ->
+      SpawnScope (rewrite_value_block callback body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_value_block callback body)
 
@@ -1092,6 +1104,8 @@ and aliased_traverse_statement mode env = function
         env )
   | Borrow (name, body, span) ->
       ( Borrow (name, aliased_traverse_block mode env body, span), env )
+  | SpawnScope (body, span) ->
+      ( SpawnScope (aliased_traverse_block mode env body, span), env )
   | Phi phi -> (Phi phi, env)
   | Errdefer body ->
       (Errdefer (aliased_traverse_block mode env body), env)

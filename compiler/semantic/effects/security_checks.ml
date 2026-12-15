@@ -117,7 +117,7 @@ and scan_call requirements callee =
       | "__random_int" ->
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng"
-      | "spawn" | "block_on" ->
+      | "spawn" | "block_on" | "spawn_value" | "await" ->
           add_effect requirements "spawn" |> fun requirements ->
           add_cap requirements "spawn"
       | "panic" -> add_effect requirements "fail"
@@ -160,7 +160,8 @@ and scan_statement requirements statement =
   | Ast.For (_, iterable, body, _) ->
       let requirements = scan_expression requirements iterable in
       scan_block requirements body
-  | Ast.With (_, body, _) | Ast.Borrow (_, body, _) ->
+  | Ast.With (_, body, _) | Ast.Borrow (_, body, _)
+  | Ast.SpawnScope (body, _) ->
       scan_block requirements body
   | Ast.Errdefer body -> scan_block requirements body
 
@@ -291,7 +292,8 @@ let called_functions_in_block statements =
         | Ast.For (_, iterable, body, _) ->
             let accumulated = scan_expression accumulated iterable in
             scan_block accumulated body
-        | Ast.With (_, body, _) | Ast.Borrow (_, body, _) ->
+        | Ast.With (_, body, _) | Ast.Borrow (_, body, _)
+        | Ast.SpawnScope (body, _) ->
             scan_block accumulated body
         | Ast.Errdefer body -> scan_block accumulated body)
       accumulated statements
@@ -425,7 +427,8 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ] }
     | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
-    | "spawn" | "block_on" -> { caps = [ "spawn" ]; effects = [ "spawn" ] }
+    | "spawn" | "block_on" | "spawn_value" | "await" ->
+        { caps = [ "spawn" ]; effects = [ "spawn" ] }
     | "panic" | "assert" -> { caps = []; effects = [ "fail" ] }
     | _ -> empty
   in
@@ -511,6 +514,8 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "assert";
                 "spawn";
                 "block_on";
+                "spawn_value";
+                "await";
               ] ->
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects:[] ~called_name:name ~span:None ()
@@ -619,7 +624,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         check_block checked_module checked_function
           (merge_unique with_caps local)
           body
-    | Ast.Borrow (_, body, _) ->
+    | Ast.Borrow (_, body, _) | Ast.SpawnScope (body, _) ->
         check_block checked_module checked_function with_caps body
     | Ast.Errdefer body ->
         check_block checked_module checked_function with_caps body

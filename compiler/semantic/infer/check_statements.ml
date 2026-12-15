@@ -135,6 +135,14 @@ and check_builtin_value name =
   | "spawn" ->
       checked_closure [ TFun ([], TUnit) ] TInt (fun args -> call name args)
   | "block_on" -> checked_closure [ TInt ] TUnit (fun args -> call name args)
+  | "spawn_value" ->
+      let element_type = fresh_var () in
+      checked_closure [ TFun ([], element_type) ] (TNamed ("future", [ element_type ]))
+        (fun args -> call name args)
+  | "await" ->
+      let element_type = fresh_var () in
+      checked_closure [ TNamed ("future", [ element_type ]) ] element_type
+        (fun args -> call name args)
   | "declassify" ->
       let value_type = fresh_var () in
       checked_closure [ value_type ] value_type (fun args -> call name args)
@@ -143,7 +151,8 @@ and check_builtin_value name =
 
 and builtin_function = function
   | "__print" | "__secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
-  | "assert" | "declassify" | "spawn" | "block_on" ->
+  | "assert" | "declassify" | "spawn" | "block_on" | "spawn_value"
+  | "await" ->
       true
   | _ -> false
 
@@ -163,7 +172,9 @@ and check_match (ctx : Check_context.t) vars scrutinee
         in
         List.iter
           (fun (pattern_name, (pattern_type, _, _)) ->
-            Check_context.linear_bind ctx pattern_name pattern_type)
+            Check_context.linear_bind ctx pattern_name pattern_type;
+            if Check_context.is_future_type pattern_type then
+              Check_context.register_scope_future ctx pattern_name)
           pattern_vars;
         let case_vars = pattern_vars @ vars in
         let checked_guard =
@@ -272,6 +283,8 @@ and check_statement (ctx : Check_context.t) vars
           in
           let checked_decl = { let_decl with let_value = checked_value } in
           Check_context.linear_bind ctx let_decl.let_name declared_type;
+          if Check_context.is_future_type declared_type then
+            Check_context.register_scope_future ctx let_decl.let_name;
           let vars_for_rest =
             ( let_decl.let_name,
               (prune declared_type, let_decl.let_mutable, None) )
@@ -311,6 +324,8 @@ and check_statement (ctx : Check_context.t) vars
       in
       let checked_decl = { let_decl with let_value = checked_value } in
       Check_context.linear_bind ctx let_decl.let_name declared_type;
+      if Check_context.is_future_type declared_type then
+        Check_context.register_scope_future ctx let_decl.let_name;
       let vars_for_rest =
         ( let_decl.let_name,
           (prune declared_type, let_decl.let_mutable, source_function) )
@@ -335,6 +350,8 @@ and check_statement (ctx : Check_context.t) vars
               ?span ();
           unify target_type value_type;
           Check_context.linear_assign ctx name target_type;
+          if Check_context.is_future_type target_type then
+            Check_context.register_scope_future ctx name;
           (Ast.Assign (name, checked_value, span), TUnit, vars))
   | Ast.FieldAssign (name, field_name, value, span) -> (
       let value_type, checked_value =
@@ -484,6 +501,10 @@ and check_statement (ctx : Check_context.t) vars
                   "element assignment requires a mutable list, array, or map"
                 ?span ()))
   | Ast.Return (value, span) ->
+      if !(ctx.spawn_scopes) <> [] then
+        fail ~code:"E_ASYNC"
+          ~message:"return inside spawn_scope is not supported"
+          ?span ();
       let checked_value =
         match value with
         | None ->
@@ -637,6 +658,25 @@ and check_statement (ctx : Check_context.t) vars
             check_block ctx vars body
           in
           (Ast.Borrow (name, checked_body, span), TUnit, vars))
+  | Ast.SpawnScope (body, span) ->
+      let outer_scopes = !(ctx.spawn_scopes) in
+      ctx.spawn_scopes := [] :: outer_scopes;
+      let _, checked_body =
+        check_block ctx vars body
+      in
+      let unawaited =
+        match !(ctx.spawn_scopes) with [] -> [] | scope :: _ -> scope
+      in
+      ctx.spawn_scopes := outer_scopes;
+      (match unawaited with
+      | [] -> ()
+      | name :: _ ->
+          fail ~code:"E_ASYNC"
+            ~message:
+              ("future `" ^ name
+             ^ "` created inside spawn_scope was not awaited before scope exit")
+            ?span ());
+      (Ast.SpawnScope (checked_body, span), TUnit, vars)
   | Ast.Errdefer _ ->
       fail ~code:"E_TYPE_MISMATCH"
         ~message:"`errdefer` is only valid as a block statement" ()

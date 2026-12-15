@@ -133,6 +133,8 @@ and of_hir_statement = function
       With (capabilities, List.map of_hir_statement body, span)
   | Hir.Borrow (name, body, span) ->
       Borrow (name, List.map of_hir_statement body, span)
+  | Hir.SpawnScope (body, span) ->
+      SpawnScope (List.map of_hir_statement body, span)
   | Hir.Errdefer body -> Errdefer (List.map of_hir_statement body)
 
 let rec to_hir_mir_expression (expression : mir_expression) : Hir.expression =
@@ -271,6 +273,8 @@ and to_hir_mir_statement = function
       Hir.With (capabilities, List.map to_hir_mir_statement body, span)
   | Borrow (name, body, span) ->
       Hir.Borrow (name, List.map to_hir_mir_statement body, span)
+  | SpawnScope (body, span) ->
+      Hir.SpawnScope (List.map to_hir_mir_statement body, span)
   | Phi phi -> Hir.Expr { type_ = None; node = Hir.Variable phi.phi_target }
   | Errdefer body -> Hir.Errdefer (List.map to_hir_mir_statement body)
 

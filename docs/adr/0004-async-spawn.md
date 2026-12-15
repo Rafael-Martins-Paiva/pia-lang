@@ -46,8 +46,12 @@ Restava escolher o modelo. Alternativas consideradas:
 ## Consequências
 
 - Determinístico e testável; zero risco novo ao GC.
-- Futures com valores (`spawn` retornando `future[T]` + `await`),
-  escopos estruturados que juntam todas as filhas, canais na
-  stdlib e açúcar `async def` ficam para fatias seguintes.
+- Futures com valores e escopos estruturados implementados na
+  fatia seguinte: `spawn_value(thunk) -> future[T]`, `await(f)`
+  (idempotente, roda pendentes até o id) e `spawn_scope:` (join de
+  todas as filhas na saída; futuros criados no escopo exigem
+  `await` por nome antes da saída; `return` dentro do escopo é
+  rejeitado). Canais na stdlib, açúcar `async def` e resultados
+  retidos além do processo ficam para fatias seguintes.
 - Paralelismo real só depois de auditoria de thread-safety do GC
   (raízes por thread) e do cadeado de exceções.

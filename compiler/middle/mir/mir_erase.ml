@@ -119,6 +119,8 @@ and erase_statement_types = function
       With (capabilities, List.map erase_statement_types body, span)
   | Borrow (name, body, span) ->
       Borrow (name, List.map erase_statement_types body, span)
+  | SpawnScope (body, span) ->
+      SpawnScope (List.map erase_statement_types body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (List.map erase_statement_types body)
 

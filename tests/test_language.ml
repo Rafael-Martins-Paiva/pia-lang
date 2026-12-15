@@ -2542,6 +2542,42 @@ def main() -> unit:
 def f() -> unit:
     let _ = spawn(fn() -> unit: unit)
 |pia};
+  check_ok "spawn_value and await typecheck"
+    {pia|
+from std_io import print
+
+def main() -> unit:
+    let a = spawn_value(fn() -> int: 40 + 2)
+    print(await(a))
+    print(await(a))
+|pia};
+  check_ok "spawn_scope with awaited futures typechecks"
+    {pia|
+from std_io import print
+
+def main() -> unit:
+    spawn_scope:
+        let x = spawn_value(fn() -> int: 1)
+        spawn(fn() -> unit: print(0))
+        print(await(x))
+|pia};
+  expect_error "unawaited future in spawn_scope is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    spawn_scope:
+        let x = spawn_value(fn() -> int: 1)
+|pia};
+  expect_error "return inside spawn_scope is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    spawn_scope:
+        return ()
+|pia};
+  expect_error "await on non-future is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    let _ = await(3)
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2562,6 +2598,14 @@ def main() -> unit:
     print(total)
     print(first)
     print(second)
+    let answer = spawn_value(fn() -> int: 40 + 2)
+    print(await(answer))
+    spawn_scope:
+        let x = spawn_value(fn() -> int: 1)
+        spawn(fn() -> unit:
+            total = total + 5)
+        print(await(x))
+    print(total)
 |pia}
   in
   match
@@ -2584,7 +2628,7 @@ def main() -> unit:
           (fun () -> really_input_string channel (in_channel_length channel))
       in
       check_string "async spawn output"
-        (String.concat "\n" [ "0"; "11"; "0"; "1"; "" ])
+        (String.concat "\n" [ "0"; "11"; "0"; "1"; "42"; "1"; "16"; "" ])
         output;
       check "async spawn run" (status = 0);
       if status <> 0 then prerr_endline output;

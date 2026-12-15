@@ -1513,6 +1513,39 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let type_ = one "block_on" in
       unify type_ TInt;
       (TUnit, Ast.Call (Ast.Variable "block_on", [ List.hd checked_arguments ]))
+  | "spawn_value" ->
+      let type_ = one "spawn_value" in
+      let element_type =
+        match prune type_ with
+        | TFun ([], return_type) -> return_type
+        | TFunNamed ([], return_type) -> return_type
+        | TFunGeneric _ ->
+            fail ~code:"E_ASYNC"
+              ~message:"spawn_value does not accept generic thunks"
+              ()
+        | _ ->
+            fail ~code:"E_ASYNC"
+              ~message:"spawn_value expects a () -> T thunk"
+              ()
+      in
+      ( TNamed ("future", [ element_type ]),
+        Ast.Call (Ast.Variable "spawn_value", [ List.hd checked_arguments ]) )
+  | "await" ->
+      let type_ = one "await" in
+      let element_type =
+        match prune type_ with
+        | TNamed ("future", [ element ]) -> element
+        | _ ->
+            fail ~code:"E_ASYNC"
+              ~message:"await expects a future[T] value"
+              ()
+      in
+      (match (List.hd checked_arguments).value with
+      | Ast.Variable var_name ->
+          Check_context.mark_future_awaited ctx var_name
+      | _ -> ());
+      ( element_type,
+        Ast.Call (Ast.Variable "await", [ List.hd checked_arguments ]) )
   | "to_int" ->
       let type_ = one "to_int" in
       (match prune type_ with

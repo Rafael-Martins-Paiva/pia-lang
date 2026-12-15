@@ -147,7 +147,8 @@ let checked_kind_dictionary_keys registry checked_modules =
         scan_expression aliases collection;
         let inner_aliases = List.remove_assoc name aliases in
         scan_block inner_aliases body
-    | Ast.With (_, body, _) | Ast.Borrow (_, body, _) | Ast.Errdefer body ->
+    | Ast.With (_, body, _) | Ast.Borrow (_, body, _)
+    | Ast.SpawnScope (body, _) | Ast.Errdefer body ->
         scan_block aliases body
   and scan_block aliases statements =
     match statements with

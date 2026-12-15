@@ -322,6 +322,9 @@ and inline_named_statement bound named current_module = function
             inline_named_block bound named current_module body,
             span ),
         bound )
+  | SpawnScope (body, span) ->
+      ( SpawnScope (inline_named_block bound named current_module body, span),
+        bound )
   | Phi phi -> (Phi phi, bound)
   | Errdefer body ->
       (Errdefer (inline_named_block bound named current_module body), bound)

@@ -355,7 +355,7 @@ EffectFun(f), if explicit, restricts
 pure = ∅
 ```
 
-Checking ativo quando módulo/função `#[effect]`. `std_io.print`/`secure_log`/`read_line` (via primitivas): `stdio`; `std_fs`: `fs`; `std_env`: `env`; `std_time`: `time`; `std_rng`: `rng`; `panic`/`assert`: `fail`. Transitive inference. Runtime cooperativo existe para spawn (ADR 0004): builtins `spawn(thunk) -> int`/`block_on(id)` executam em FIFO na thread principal; não há runtime de handlers de efeito nem preempção.
+Checking ativo quando módulo/função `#[effect]`. `std_io.print`/`secure_log`/`read_line` (via primitivas): `stdio`; `std_fs`: `fs`; `std_env`: `env`; `std_time`: `time`; `std_rng`: `rng`; `panic`/`assert`: `fail`. Transitive inference. Runtime cooperativo existe para spawn (ADR 0004): `spawn(thunk) -> int`, `spawn_value(thunk) -> future[T]`, `await(future) -> T` (idempotente) e `block_on(id)` executam em FIFO na thread principal; `spawn_scope:` junta todas as filhas na saída (futuros do escopo exigem `await` por nome; `return` dentro do escopo rejeitado). Tabela de tarefas com resultados retidos por processo (limite da fatia: 1024 tarefas). Não há runtime de handlers de efeito nem preempção.
 
 ### Trust
 

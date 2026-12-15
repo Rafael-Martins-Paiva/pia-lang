@@ -21,42 +21,91 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
 }
 
 /* Cooperative structured spawn (ADR 0004): tasks are queued by
-   pia_spawn and run on this thread, in FIFO order, by pia_block_on.
-   The table is process-global and single-threaded by design. */
+   pia_spawn/pia_spawn_value and run on this thread, in FIFO order,
+   by pia_block_on, pia_await, and spawn-scope exit. The table is
+   process-global, single-threaded by design, and registered as a
+   GC root so queued thunks and completed results stay reachable.
+   Futures with values and structured scopes extend the original
+   unit slice; task results are retained for the process lifetime. */
 typedef struct {
     PValue thunk;
+    PValue result;
     int done;
 } PiaTask;
 
-static PiaTask *pia_tasks = NULL;
-static size_t pia_task_count = 0;
-static size_t pia_task_capacity = 0;
+#define PIA_MAX_TASKS 1024
+#define PIA_MAX_SCOPES 64
 
-PValue pia_spawn(PValue thunk) {
-    if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
-    if (pia_task_count == pia_task_capacity) {
-        size_t capacity = pia_task_capacity == 0 ? 8 : pia_task_capacity * 2;
-        pia_tasks = (PiaTask *)pia_xrealloc(pia_tasks, pia_checked_size_mul(sizeof(PiaTask), capacity));
-        pia_task_capacity = capacity;
+static PiaTask pia_tasks[PIA_MAX_TASKS];
+static size_t pia_task_count = 0;
+static int pia_tasks_rooted = 0;
+static size_t pia_scope_marks[PIA_MAX_SCOPES];
+static int pia_scope_depth = 0;
+
+static void pia_run_task(size_t index) {
+    pia_tasks[index].done = 1;
+    pia_tasks[index].result = pia_indirect_call(pia_tasks[index].thunk, NULL);
+}
+
+static void pia_run_through(size_t target) {
+    for (size_t index = 0; index <= target && index < pia_task_count; index++) {
+        if (!pia_tasks[index].done) pia_run_task(index);
     }
+}
+
+static PValue pia_enqueue(PValue thunk) {
+    if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
+    if (!pia_tasks_rooted) {
+        pia_gc_register_root(pia_tasks, sizeof(pia_tasks));
+        pia_tasks_rooted = 1;
+    }
+    if (pia_task_count >= PIA_MAX_TASKS) pia_fail("task capacity exceeded");
     size_t id = pia_task_count++;
     pia_tasks[id].thunk = thunk;
+    pia_tasks[id].result = pia_unit();
     pia_tasks[id].done = 0;
     return pia_int((long long)id);
 }
 
-PValue pia_block_on(PValue task_id) {
-    if (task_id.tag != P_INT) pia_fail("block_on requires an int task id");
+PValue pia_spawn(PValue thunk) {
+    return pia_enqueue(thunk);
+}
+
+PValue pia_spawn_value(PValue thunk) {
+    return pia_enqueue(thunk);
+}
+
+static size_t pia_task_id_checked(PValue task_id, const char *operation) {
+    if (task_id.tag != P_INT) pia_fail2(operation, "requires an int task id");
     if (task_id.int_value < 0 || (unsigned long long)task_id.int_value >= (unsigned long long)pia_task_count)
         pia_fail("unknown task id");
-    size_t target = (size_t)task_id.int_value;
+    return (size_t)task_id.int_value;
+}
+
+PValue pia_block_on(PValue task_id) {
+    size_t target = pia_task_id_checked(task_id, "block_on");
     if (pia_tasks[target].done) pia_fail("task already completed");
-    for (size_t index = 0; index <= target; index++) {
-        if (pia_tasks[index].done) continue;
-        pia_tasks[index].done = 1;
-        pia_indirect_call(pia_tasks[index].thunk, NULL);
-    }
+    pia_run_through(target);
     return pia_unit();
+}
+
+PValue pia_await(PValue future_id) {
+    size_t target = pia_task_id_checked(future_id, "await");
+    pia_run_through(target);
+    return pia_tasks[target].result;
+}
+
+void pia_scope_enter(void) {
+    if (pia_scope_depth >= PIA_MAX_SCOPES) pia_fail("spawn scope nesting too deep");
+    pia_scope_marks[pia_scope_depth++] = pia_task_count;
+}
+
+void pia_scope_exit(void) {
+    if (pia_scope_depth <= 0) pia_fail("spawn scope exit without enter");
+    size_t start = pia_scope_marks[--pia_scope_depth];
+    for (size_t index = start; index < pia_task_count; index++) {
+        if (!pia_tasks[index].done) pia_run_task(index);
+    }
 }
 
 PValue pia_unit(void) { return pia_make(P_UNIT); }

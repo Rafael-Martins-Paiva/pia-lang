@@ -101,7 +101,8 @@ and collect_closure_captures_statement = function
       collect_closure_captures_expression collection
       @ collect_closure_captures_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, body, _) | Errdefer body ->
+  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | Errdefer body ->
       collect_closure_captures_block body
 
 and collect_closure_captures_block statements =
@@ -283,7 +284,7 @@ and scoped_assign_targets_statement bound = function
       | None -> []
       | Some body -> scoped_assign_targets_block bound body)
   | While (_, body, _) | With (_, body, _) | Borrow (_, body, _)
-  | Errdefer body ->
+  | SpawnScope (body, _) | Errdefer body ->
       scoped_assign_targets_block bound body
   | For (name, collection, body, _) ->
       scoped_assign_targets_expression bound collection
@@ -1063,6 +1064,9 @@ and ssa_rename_statement_list ctx = function
   | Borrow (name, body, span) ->
       let shared = { ctx with ssa_versioning = false } in
       ([ Borrow (name, ssa_rename_block_only shared body, span) ], ctx)
+  | SpawnScope (body, span) ->
+      let shared = { ctx with ssa_versioning = false } in
+      ([ SpawnScope (ssa_rename_block_only shared body, span) ], ctx)
   | Phi phi ->
       ( [
           Phi

@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Futures and structured spawn scopes: `spawn_value(thunk) ->
+  future[T]` and `await(future) -> T` (idempotent; runs pending
+  tasks FIFO through the future id and returns the stored
+  result), plus `spawn_scope:` blocks that join all child tasks
+  at exit. Futures let-bound or assigned inside a scope must be
+  awaited by name before scope exit, and `return` inside a scope
+  is rejected (`E_ASYNC`). Task results are retained for the
+  process lifetime (1024-task slice limit); the task table is a
+  registered GC root.
 - Cooperative structured spawn (ADR 0004): `spawn(thunk) -> int`
   enqueues a `() -> unit` closure and `block_on(id)` runs pending
   tasks FIFO through that id on the main thread (unknown/completed

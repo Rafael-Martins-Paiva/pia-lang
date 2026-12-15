@@ -21,6 +21,9 @@ type t = {
   linear_uses : (string, int) Hashtbl.t;
   linear_bound : (string, unit) Hashtbl.t;
   pending_serializable : Check_types.ty list ref;
+  (* Stack of spawn scopes: future variable names created in each
+     scope that have not been awaited yet. *)
+  spawn_scopes : string list list ref;
 }
 
 (* Variable environment threaded separately by scope: name, (type,
@@ -39,6 +42,7 @@ let create module_name function_info aliases registry =
     linear_uses = Hashtbl.create 8;
     linear_bound = Hashtbl.create 8;
     pending_serializable = ref [];
+    spawn_scopes = ref [];
   }
 
 let with_function_info context function_info =
@@ -100,6 +104,22 @@ let linear_assign ctx name type_ =
     Hashtbl.replace ctx.linear_uses name 0;
     Hashtbl.replace ctx.linear_bound name ()
   end
+
+let is_future_type type_ =
+  match Check_types.prune type_ with
+  | Check_types.TNamed ("future", _) -> true
+  | _ -> false
+
+let register_scope_future ctx name =
+  match !(ctx.spawn_scopes) with
+  | [] -> ()
+  | scope :: rest -> ctx.spawn_scopes := (name :: scope) :: rest
+
+let mark_future_awaited ctx name =
+  ctx.spawn_scopes :=
+    List.map
+      (fun scope -> List.filter (fun candidate -> candidate <> name) scope)
+      !(ctx.spawn_scopes)
 
 let check_linear_drops ctx =
   Hashtbl.iter

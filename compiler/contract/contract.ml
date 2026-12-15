@@ -684,7 +684,7 @@ let rec statement_json_opt statement =
                   capabilities );
               ("body", body_json);
             ])
-  | Ast.Borrow _ -> None
+  | Ast.Borrow _ | Ast.SpawnScope _ -> None
   | Ast.Errdefer body -> (
       match block_json_opt body with
       | None -> None

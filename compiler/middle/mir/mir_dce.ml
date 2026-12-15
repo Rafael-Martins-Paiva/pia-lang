@@ -142,6 +142,8 @@ and eliminate_dead_code_statement = function
       With (capabilities, eliminate_dead_code_block body, span)
   | Borrow (name, body, span) ->
       Borrow (name, eliminate_dead_code_block body, span)
+  | SpawnScope (body, span) ->
+      SpawnScope (eliminate_dead_code_block body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (eliminate_dead_code_block body)
 
