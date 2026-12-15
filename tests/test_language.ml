@@ -1344,6 +1344,50 @@ def main() -> unit:
     unit
 |pia}
 
+let test_call_match_try_closure_types_from_children () =
+  check_ok
+    "call match try raise and closure types derive without table fallback"
+    {pia|
+exception Boom
+
+def id[T](value: T) -> T:
+    return value
+
+def apply_twice[T](value: T, f: T -> T) -> T:
+    return f(f(value))
+
+def probe(value: int) -> int:
+    let inc = fn(amount: int):
+        amount + 1
+    return try:
+        match value:
+            case 0:
+                inc(1)
+            case _:
+                raise Boom
+    case Boom:
+        inc(2)
+    finally:
+        id("cleanup")
+
+def main() -> unit:
+    let nested = id(id(41))
+    let doubled = apply_twice(nested, fn(x: int) -> int:
+        return x + x)
+    let picked = match [doubled]:
+        case [only]:
+            only
+        case []:
+            0
+        case [first, second, ...rest]:
+            first + second + len(rest)
+    let attempted = try:
+        picked + len("abc")
+    case Boom:
+        0
+    unit
+|pia}
+
 let test_bare_assert_statement () =
   check_ok "bare assert statement in case body"
     {pia|
@@ -1395,4 +1439,5 @@ let () =
     test_generic_indirect_callee_fill;
     test_composite_types_from_children;
     test_field_constructor_types_from_children;
+    test_call_match_try_closure_types_from_children;
   ]

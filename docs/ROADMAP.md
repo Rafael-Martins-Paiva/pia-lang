@@ -125,7 +125,23 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    filho com substituição dos parâmetros genéricos) e
    construtores `Constructor`/`ConstructorValue` (via
    `synthetic_constructor_type`) já derivam seus tipos sem
-   consultar a tabela).
+   consultar a tabela). Os construtos restantes também derivam sem
+   consultar a tabela: `Call`/`CallIndirect` via instanciação estrutural
+   do callee (locals, genéricos registrados com variáveis de esquema
+   frescas, builtins, construtores e callees closure preenchidos antes
+   de finalizar o resultado) unificada com os tipos dos argumentos
+   preenchidos ligando só variáveis frescas (nunca variáveis nomeadas de
+   esquema); `Closure` via anotações resolvidas no ambiente de type
+   params do enclosing (threaded `type_env` pelo fill) e valor do corpo;
+   `Match`/`Try`/`TryFinally` via tipos-valor dos cases/blocos fluindo
+   por uma variável resultado compartilhada (último `Expr` do bloco
+   preenchido com o tipo-valor esperado); `Raise` registra o tipo
+   esperado. O fill agora threads variáveis por statements (`Let`,
+   loop vars, pattern vars via `Patterns.check_pattern`), espelhando o
+   escopo do checker. Resta aposentar a tabela no `Hir.lower` genérico
+   (os dois call sites de produção, `checked_function_body_hir` e
+   `checked_value_hir`, passam a baixar com tipos derivados estruturais
+   em vez de ler registros).
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

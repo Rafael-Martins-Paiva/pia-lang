@@ -85,6 +85,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table step: the synthetic-fill pass no longer reads the
+  expression-type table at all. `Call`/`CallIndirect` results derive from
+  a structurally instantiated callee type (locals, scheme-instantiated
+  registered generics, builtins, constructors, closure callees filled
+  before finalizing) unified with filled argument types linking only
+  fresh variables; `Closure` types derive from declared annotations
+  resolved in the enclosing type-parameter environment (now threaded
+  through the fill) and from the filled body value; `Match`/`Try`/
+  `TryFinally` results derive from filled case/block value types flowing
+  through a shared result variable (the last `Expr` statement of a block
+  is filled with the block's expected value type); `Raise` records the
+  expected type. Variables are threaded through fill statements
+  (`Let` bindings, loop variables, case pattern variables via
+  `Patterns.check_pattern`), mirroring checker scoping. Generated C
+  unchanged.
 - Identity-table step: `Field` expressions now resolve their field type
   from the filled record type (substituting generic record parameters) and
   `Constructor`/`ConstructorValue` nodes derive their constructor type via

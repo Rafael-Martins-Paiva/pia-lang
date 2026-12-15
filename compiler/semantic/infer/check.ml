@@ -11,8 +11,8 @@ let rec check_expression current_module current_function aliases registry vars
   in
   Check_types.record_expression_type checked_expression type_;
   ignore
-    (fill_synthetic_types registry aliases current_module vars type_
-       checked_expression);
+    (fill_synthetic_types registry aliases current_module
+       (func_type_param_env current_function) vars type_ checked_expression);
   (type_, checked_expression)
 
 and check_expression_raw current_module current_function aliases registry vars
