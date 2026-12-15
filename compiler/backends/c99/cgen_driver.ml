@@ -14,7 +14,10 @@ module type S = sig
   val gen_expression : Cgen_context.t -> Hir.expression -> string
 
   val emit_checked_kind_dispatch :
-    Cgen_emitter.emitter -> (string * string) list -> unit
+    Cgen_emitter.emitter ->
+    Check_registry.registry ->
+    (string * string) list ->
+    unit
 
   val emit_trait_dispatch :
     Cgen_emitter.emitter -> Check_registry.registry -> unit
@@ -263,7 +266,7 @@ let generate_with_map checked ~object_mode =
   emit emitter "#include \"pia_runtime.h\"";
   emit_constructor_definitions emitter registry ~skip_prefixes:contract_prefixes;
   emit_function_prototypes emitter registry;
-  S.emit_checked_kind_dispatch emitter
+  S.emit_checked_kind_dispatch emitter registry
     (Cgen_checked_kinds.checked_kind_dictionary_keys registry checked_modules);
   S.emit_trait_dispatch emitter registry;
   S.emit_function_ptr_wrappers emitter registry;

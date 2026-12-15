@@ -1648,6 +1648,119 @@ def main() -> unit:
       if status <> 0 then prerr_endline output;
       Sys.remove artifact
 
+let test_derived_types () =
+  expect_error "derive(show) on secret type is rejected" "E_DERIVE_SECRET"
+    {pia|
+#[data(secret)]
+#[derive(show)]
+record KeyData:
+    raw: str
+|pia};
+  expect_error "derive(eq) with function field is rejected" "E_DERIVE"
+    {pia|
+#[derive(eq)]
+record Wrapper:
+    callback: int -> int
+|pia};
+  expect_error "derive(show) on opaque type is rejected" "E_DERIVE"
+    {pia|
+#[derive(show)]
+opaque Token
+|pia};
+  let directory = Filename.temp_file "pia-derived" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "derived.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+#[derive(show, eq)]
+record Point:
+    x: int
+    y: int
+
+#[derive(show)]
+record Labelled:
+    name: str
+    point: Point
+
+#[derive(show)]
+enum Shape:
+    Dot
+    Circle(radius: int)
+    Pair(a: int, b: str)
+
+def render[T: Show](value: T) -> str:
+    return to_str(value)
+
+def same[T: Eq](left: T, right: T) -> bool:
+    return left == right
+
+def main() -> unit:
+    print(render(Point(x=1, y=2)))
+    print(render(Labelled(name="origin", point=Point(x=0, y=0))))
+    print(render(Circle(radius=3)))
+    print(render(Dot))
+    print(render(Pair(a=1, b="s")))
+    print(same(Point(x=1, y=2), Point(x=1, y=2)))
+    print(same(Point(x=1, y=2), Point(x=1, y=3)))
+    print(to_str(Point(x=5, y=6)))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "derived types build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "derived types output"
+        (String.concat "\n"
+           [
+             "Point(x=1, y=2)";
+             "Labelled(name=origin, point=Point(x=0, y=0))";
+             "Circle(3)";
+             "Dot";
+             "Pair(1, s)";
+             "true";
+             "false";
+             "Point(x=5, y=6)";
+             "";
+           ])
+        output;
+      check "derived types run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(Point)]
+
+#[derive(show, eq)]
+record Point:
+    x: int
+    y: int
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "derive contract renders derive payload" false
+      | Ok rendered ->
+          check "derive contract renders derive payload"
+            (string_contains rendered "\"derive\":[\"show\",\"eq\"]"))
+
 let () =
   Harness.finish [
     test_core_language;
@@ -1672,6 +1785,7 @@ let () =
     test_full_pattern_exhaustiveness;
     test_generic_closures;
     test_list_comprehensions;
+    test_derived_types;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

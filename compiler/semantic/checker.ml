@@ -56,6 +56,95 @@ let check_known_with_params registry current_module aliases type_params
 let type_of_with_params registry current_module aliases type_env type_expr =
   Check_resolve.type_of_with_params current_module aliases registry type_env type_expr
 
+(* Derive semantics beyond payload validation: derive(show) must not
+   leak secret-typed data, and derive(eq) requires Eq-able field types
+   (no functions, no exn). Checked where field types are resolved. *)
+let validate_type_derive registry type_name attributes field_tys =
+  let derive_payload =
+    match Check_attributes.attribute "derive" attributes with
+    | Some attribute -> attribute.payload
+    | None -> []
+  in
+  let rec contains_rejecting_for_eq ty =
+    match Check_types.prune ty with
+    | Check_types.TFun _ | Check_types.TFunNamed _ | Check_types.TFunGeneric _
+      ->
+        true
+    | Check_types.TNamed ("exn", _) -> true
+    | Check_types.TNamed (_, args) ->
+        List.exists contains_rejecting_for_eq args
+    | Check_types.TList item | Check_types.TOption item ->
+        contains_rejecting_for_eq item
+    | Check_types.TTuple items -> List.exists contains_rejecting_for_eq items
+    | Check_types.TResult (ok, error) ->
+        contains_rejecting_for_eq ok || contains_rejecting_for_eq error
+    | _ -> false
+  in
+  let rec contains_secret_type ty =
+    match Check_types.prune ty with
+    | Check_types.TNamed (name, args) ->
+        let secret =
+          match Hashtbl.find_opt registry.Check_registry.types name with
+          | Some info -> (
+              match Check_attributes.attribute "data" info.type_attributes with
+              | Some attribute -> List.mem "secret" attribute.payload
+              | None -> false)
+          | None -> false
+        in
+        secret || List.exists contains_secret_type args
+    | Check_types.TList item | Check_types.TOption item ->
+        contains_secret_type item
+    | Check_types.TTuple items -> List.exists contains_secret_type items
+    | Check_types.TResult (ok, error) ->
+        contains_secret_type ok || contains_secret_type error
+    | Check_types.TFun (params, return_type) ->
+        List.exists contains_secret_type params
+        || contains_secret_type return_type
+    | Check_types.TFunNamed (params, return_type) ->
+        List.exists
+          (fun (_, type_, _) -> contains_secret_type type_)
+          params
+        || contains_secret_type return_type
+    | Check_types.TFunGeneric generic ->
+        List.exists
+          (fun (_, type_, _) -> contains_secret_type type_)
+          generic.generic_named_params
+        || contains_secret_type generic.generic_return
+    | _ -> false
+  in
+  if List.mem "show" derive_payload then begin
+    let secret =
+      match Check_attributes.attribute "data" attributes with
+      | Some attribute -> List.mem "secret" attribute.payload
+      | None -> false
+    in
+    if secret then
+      Check_error.fail ~code:"E_DERIVE_SECRET"
+        ~message:
+          ("derive(show) on secret type `" ^ type_name
+         ^ "` would leak secret data")
+        ();
+    List.iter
+      (fun field_ty ->
+        if contains_secret_type field_ty then
+          Check_error.fail ~code:"E_DERIVE_SECRET"
+            ~message:
+              ("derive(show) on type `" ^ type_name
+             ^ "` would leak a secret field type")
+            ())
+      field_tys
+  end;
+  if List.mem "eq" derive_payload then
+    List.iter
+      (fun field_ty ->
+        if contains_rejecting_for_eq field_ty then
+          Check_error.fail ~code:"E_DERIVE"
+            ~message:
+              ("derive(eq) on type `" ^ type_name
+             ^ "` requires Eq field types (no functions or exn)")
+            ())
+      field_tys
+
 let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
   List.iter
     (fun item ->
@@ -83,6 +172,8 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
           check_duplicate_names ~code:"E_TYPE_CONSTRUCTOR_FIELD_DUPLICATE"
             ~kind:"field"
             (List.map (fun field -> field.Check_patterns.field_name) fields);
+          validate_type_derive registry record.name record.attributes
+            (List.map (fun field -> field.Check_patterns.field_type) fields);
           let type_info = Hashtbl.find registry.Check_registry.types qualified_name in
           Hashtbl.replace registry.Check_registry.types qualified_name
             { type_info with kind = Check_patterns.RecordType fields }
@@ -122,6 +213,10 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
           in
           check_duplicate_names ~code:"E_EXPOSE_DUPLICATE" ~kind:"constructor"
             (List.map (fun case -> case.Check_patterns.enum_case_name) cases);
+          validate_type_derive registry enum.name enum.attributes
+            (List.concat_map
+               (fun case -> case.Check_patterns.enum_payload)
+               cases);
           match type_info.kind with
           | _ ->
               Hashtbl.replace registry.Check_registry.types qualified_name

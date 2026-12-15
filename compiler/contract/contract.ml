@@ -488,6 +488,14 @@ let type_json (checked_module : Checker.checked_module) type_info =
           (if type_info.type_params = [] then name
            else name ^ "[" ^ String.concat ", " type_info.type_params ^ "]") );
       ("type_params", json_string_list type_info.type_params);
+      ( "derive",
+        json_string_list
+          (match
+             Check_attributes.attribute "derive"
+               type_info.Check_patterns.type_attributes
+           with
+           | Some attribute -> attribute.payload
+           | None -> []) );
       ("fields", json_list (fun value -> value) fields);
       ("constructors", json_list (fun value -> value) constructors);
       ("origin", json_string checked_module.checked_module_path);

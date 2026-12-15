@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Derive codegen: `#[derive(show)]` on records/enums now emits
+  per-type `pia_show_<type>` render functions used by the concrete
+  `Show` dispatch entries (nested derived fields recurse; output
+  format matches the runtime renderer). `derive(show)` on
+  `#[data(secret)]` types, types with secret-typed fields, or opaque
+  types is rejected (`E_DERIVE_SECRET`/`E_DERIVE`); `derive(eq)`
+  rejects function/`exn` field types. Contracts render the `derive`
+  payload per type and the loader reconstructs it. Contract goldens
+  regenerated for the new field.
 - List comprehensions: `[expr for item in xs if cond]` (single
   variable, optional filter) desugar in the parser to an
   immediately-invoked closure accumulating into a synthetic mutable

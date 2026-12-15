@@ -74,6 +74,14 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
       | Ast.Opaque opaque ->
           let qualified_name = Check_registry.qualified module_name opaque.name in
           Check_attributes.check_duplicate_attributes opaque.attributes;
+          (match Check_attributes.attribute "derive" opaque.attributes with
+          | Some attribute when List.mem "show" attribute.payload ->
+              Check_error.fail ~code:"E_DERIVE"
+                ~message:
+                  ("opaque type `" ^ opaque.name
+                  ^ "` cannot derive show (it would expose its                      representation)")
+                ()
+          | _ -> ());
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             opaque.type_params;
           Hashtbl.replace registry.Check_registry.types qualified_name

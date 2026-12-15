@@ -633,7 +633,11 @@ let item_of_json ~module_name obj =
                {
                  Ast.name;
                  type_params = string_list obj "type_params";
-                 attributes = [];
+                 attributes =
+                   (match string_list obj "derive" with
+                   | [] -> []
+                   | payload ->
+                       [ attribute ~name:"derive" ~payload ]);
                  fields;
                  span = None;
                })
@@ -693,7 +697,11 @@ let item_of_json ~module_name obj =
                {
                  Ast.name;
                  type_params = string_list obj "type_params";
-                 attributes = [];
+                 attributes =
+                   (match string_list obj "derive" with
+                   | [] -> []
+                   | payload ->
+                       [ attribute ~name:"derive" ~payload ]);
                  cases;
                  span = None;
                })

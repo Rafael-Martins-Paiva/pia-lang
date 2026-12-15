@@ -60,7 +60,7 @@ Função/item:
 #[effect(...)]
 #[trust(...)]
 #[data(secret|public|trusted|untrusted|tenant)]
-#[derive(eq|show)]     verificado; não emite implementações adicionais
+#[derive(eq|show)]     verificado + codegen: derive(show) emite pia_show_<tipo> por tipo (records/enums, aninhamento por dispatch) usado pelas entradas concretas de Show; derive(show) em tipo #[data(secret)] ou com campo de tipo secret é rejeitado (E_DERIVE_SECRET), em opaque também (E_DERIVE); derive(eq) rejeita campos função/exn (E_DERIVE) e usa o dispatch Eq estrutural existente
 #[confirm(...)]
 ```
 

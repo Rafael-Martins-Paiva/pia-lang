@@ -112,7 +112,7 @@ let emit_concrete_dispatch emitter name arity body =
   emitf emitter "return %s;" body;
   emit emitter "}"
 
-let emit_checked_dispatch emitter name arity body keys =
+let emit_checked_dispatch emitter name arity body_of_key keys =
   let rendered_dispatch_name = mangle name in
   let args = List.init arity (fun index -> Printf.sprintf "a%d" index) in
   let dispatch_args = args @ [ "pia_dict_key" ] in
@@ -126,7 +126,7 @@ let emit_checked_dispatch emitter name arity body keys =
   List.iter
     (fun key ->
       let concrete_name = checked_kind_concrete_dispatch_name name key in
-      emit_concrete_dispatch emitter concrete_name arity body)
+      emit_concrete_dispatch emitter concrete_name arity (body_of_key key))
     keys;
   emitf emitter "PValue %s(%s);" rendered_dispatch_name rendered_dispatch_params;
   emitf emitter "PIA_WEAK PValue %s(%s) {" rendered_dispatch_name
@@ -156,11 +156,117 @@ let checked_kind_keys_for keys kind =
     (fun (keyed_kind, key) -> if keyed_kind = kind then Some key else None)
     keys
 
-let emit_checked_kind_dispatch emitter keys =
+let derive_payload_of type_info =
+  match Check_attributes.attribute "derive" type_info.Check_patterns.type_attributes with
+  | Some attribute -> attribute.payload
+  | None -> []
+
+let type_derives_show registry key =
+  let base =
+    match String.index_opt key '[' with
+    | Some index -> String.sub key 0 index
+    | None -> key
+  in
+  match Hashtbl.find_opt registry.Check_registry.types base with
+  | Some type_info -> List.mem "show" (derive_payload_of type_info)
+  | None -> false
+
+let derived_show_name qualified_name = "pia_show_" ^ mangle qualified_name
+
+(* Per-type render functions for #[derive(show)] records and enums.
+   Field/payload rendering recurses into derived functions for
+   derived field types and falls back to pia_to_str otherwise, so
+   the output format matches the runtime renderer exactly. *)
+let emit_derived_show_functions emitter registry =
+  let derived_types =
+    Hashtbl.fold
+      (fun qualified_name type_info accumulated ->
+        if
+          List.mem "show" (derive_payload_of type_info)
+          && not
+               (List.exists
+                  (fun (attribute : Ast.attribute) ->
+                    attribute.Ast.name = "opaque")
+                  type_info.Check_patterns.type_attributes)
+          && (match type_info.Check_patterns.kind with
+              | Check_patterns.RecordType _ | Check_patterns.EnumType _ ->
+                  true)
+        then (qualified_name, type_info) :: accumulated
+        else accumulated)
+      registry.Check_registry.types []
+    |> List.sort (fun (left, _) (right, _) -> compare left right)
+  in
+  let render_field_expr field_type value_expr =
+    match Check_types.prune field_type with
+    | Check_types.TNamed (name, _) when type_derives_show registry name ->
+        derived_show_name name ^ "(" ^ value_expr ^ ")"
+    | _ -> "pia_to_str(" ^ value_expr ^ ")"
+  in
+  List.iter
+    (fun (qualified_name, _) ->
+      emitf emitter "PValue %s(PValue a0);" (derived_show_name qualified_name))
+    derived_types;
+  List.iter
+    (fun (qualified_name, type_info) ->
+      let fn_name = derived_show_name qualified_name in
+      emitf emitter "PIA_WEAK PValue %s(PValue a0) {" fn_name;
+      let result = temp emitter "show_result" in
+      let short_name = type_info.Check_patterns.type_short_name in
+      (match type_info.Check_patterns.kind with
+      | Check_patterns.RecordType fields ->
+          emitf emitter "PValue %s = pia_str(%s);" result
+            (c_string (short_name ^ "("));
+          List.iteri
+            (fun index field ->
+              if index > 0 then
+                emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
+                  (c_string ", ");
+              emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
+                (c_string (field.Check_patterns.field_name ^ "="));
+              emitf emitter "%s = pia_add(%s, %s);" result result
+                (render_field_expr field.Check_patterns.field_type
+                   ("pia_field(a0, " ^ c_string field.Check_patterns.field_name
+                   ^ ")")))
+            fields;
+          emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
+            (c_string ")");
+          emitf emitter "return %s;" result
+      | Check_patterns.EnumType cases ->
+          List.iter
+            (fun case ->
+              emitf emitter "if (strcmp(a0.name, %s) == 0) {"
+                (c_string case.Check_patterns.enum_case_name);
+              if case.Check_patterns.enum_payload = [] then
+                emitf emitter "return pia_str(%s);"
+                  (c_string case.Check_patterns.enum_case_name)
+              else begin
+                emitf emitter "PValue %s = pia_str(%s);" result
+                  (c_string (case.Check_patterns.enum_case_name ^ "("));
+                List.iteri
+                  (fun index payload_type ->
+                    if index > 0 then
+                      emitf emitter "%s = pia_add(%s, pia_str(%s));" result
+                        result (c_string ", ");
+                    emitf emitter "%s = pia_add(%s, %s);" result result
+                      (render_field_expr payload_type
+                         ("a0.items[" ^ string_of_int index ^ "]")))
+                  case.Check_patterns.enum_payload;
+                emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
+                  (c_string ")");
+                emitf emitter "return %s;" result
+              end;
+              emit emitter "}")
+            cases;
+          emitf emitter "return pia_to_str(a0);");
+      emit emitter "}")
+    derived_types
+
+let emit_checked_kind_dispatch emitter registry keys =
+  emit_derived_show_functions emitter registry;
   let keys_for kind = checked_kind_keys_for keys kind in
   let emit kind method_name arity body =
     let name = checked_kind_dispatch_name kind method_name in
-    emit_checked_dispatch emitter name arity body (keys_for kind)
+    emit_checked_dispatch emitter name arity (fun _ -> body) (keys_for kind)
   in
   let ordered method_name operator =
     emit "Ordered" method_name 2
@@ -177,7 +283,18 @@ let emit_checked_kind_dispatch emitter keys =
   emit "Num" "multiply" 2 "pia_arith(a0, a1, 3)";
   emit "Num" "divide" 2 "pia_arith(a0, a1, 5)";
   emit "Num" "negate" 1 "pia_neg(a0)";
-  emit "Show" "to_str" 1 "pia_to_str(a0)";
+  emit_checked_dispatch emitter
+    (checked_kind_dispatch_name "Show" "to_str")
+    1
+    (fun key ->
+      if type_derives_show registry key then
+        derived_show_name
+          (match String.index_opt key '[' with
+          | Some index -> String.sub key 0 index
+          | None -> key)
+        ^ "(a0)"
+      else "pia_to_str(a0)")
+    (keys_for "Show");
   emit "Clone" "clone" 1 "pia_clone(a0)"
 
 let emit_trait_dispatch emitter registry =
@@ -450,8 +567,8 @@ module Driver = Cgen_driver.Make (struct
   let gen_expression ctx expression =
     gen_expression ctx expression
 
-  let emit_checked_kind_dispatch emitter keys =
-    emit_checked_kind_dispatch emitter keys
+  let emit_checked_kind_dispatch emitter registry keys =
+    emit_checked_kind_dispatch emitter registry keys
 
   let emit_trait_dispatch emitter registry =
     emit_trait_dispatch emitter registry
