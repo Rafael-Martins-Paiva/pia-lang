@@ -956,10 +956,9 @@ let validate_supertrait_impls registry =
                     | Some super_impls ->
                         List.exists
                           (fun candidate ->
-                            candidate.Check_registry.impl_type_key = type_key
-                            && Check_traits.rendered_type_args
-                                 candidate.Check_registry.impl_trait_type_args
-                               = rendered_required)
+                            Check_traits.impl_covers candidate
+                              impl.Check_registry.impl_target_type
+                              rendered_required)
                           super_impls
                   in
                   if not present then
@@ -1243,9 +1242,6 @@ let expand_trait_impls registry modules =
             Hashtbl.replace aliases.Check_types.type_names alias target_name
         | _ -> ())
       module_.items;
-    let check_type type_expr =
-      checked_impl_type module_name aliases registry type_expr
-    in
     let generated_items =
       List.filter_map
         (fun item ->
@@ -1285,18 +1281,37 @@ let expand_trait_impls registry modules =
                   ~message:("unknown trait `" ^ impl.trait_name ^ "`")
                   ();
               let trait = Hashtbl.find registry.Check_registry.traits trait_key in
+              (* Generic impls declare their type parameters with an
+                 explicit binder (`impl[T] Render[T] for Box[T]:`);
+                 unbound names in the target/trait arguments are
+                 unknown-type errors. *)
+              let impl_type_params = impl.type_params in
+              check_duplicate_names ~code:"E_TYPE_PARAM"
+                ~kind:"impl type parameter" impl_type_params;
+              let impl_vars = scheme_vars impl_type_params in
+              let impl_env = scheme_env impl_type_params impl_vars in
               let method_type_params =
-                [ "Self" ] @ trait.trait_type_params
+                impl_type_params
+                @ [ "Self" ]
+                @ trait.trait_type_params
                 @ List.map
                     (fun name -> "Self::" ^ name)
                     trait.trait_associated_types
               in
-              Check_resolve.check_type_known module_name aliases registry impl.target;
+              Check_resolve.check_type_known_with_params module_name aliases
+                registry impl_type_params impl.target;
               let target_type =
-                Check_resolve.type_of module_name aliases registry impl.target
+                Check_resolve.type_of_with_params module_name aliases registry
+                  impl_env impl.target
               in
               let checked_trait_type_args =
-                List.map check_type impl.trait_type_args
+                List.map
+                  (fun type_expr ->
+                    Check_resolve.check_type_known_with_params module_name
+                      aliases registry impl_type_params type_expr;
+                    Check_resolve.type_of_with_params module_name aliases
+                      registry impl_env type_expr)
+                  impl.trait_type_args
               in
               let expected_type_args = List.length trait.trait_type_params in
               let actual_type_args = List.length checked_trait_type_args in
@@ -1319,19 +1334,46 @@ let expand_trait_impls registry modules =
                        types"
                     ()
               | _ -> ());
-              if Check_resolve.type_contains_vars target_type then
-                Check_error.fail ~code:"E_TRAIT_IMPL_TARGET"
-                  ~message:
-                    "trait implementation target cannot contain type parameters"
-                  ();
-              if List.exists Check_resolve.type_contains_vars checked_trait_type_args
-              then
-                Check_error.fail ~code:"E_TRAIT_IMPL_TARGET"
-                  ~message:"trait type arguments cannot contain type parameters"
-                  ();
+              (match Check_types.prune target_type with
+              | Check_types.TVar _ ->
+                  Check_error.fail ~code:"E_TRAIT_IMPL_TARGET"
+                    ~message:
+                      "trait implementation target cannot be a bare type \
+                       parameter"
+                    ()
+              | _ -> ());
               let type_key = Check_traits.trait_type_key target_type in
               let rendered_trait_type_args =
                 Check_traits.rendered_type_args checked_trait_type_args
+              in
+              (* Duplicate detection canonicalizes bound parameter
+                 names (alpha-equivalence): `Box[T]` and `Box[U]`
+                 generic impls of the same trait are duplicates,
+                 while a concrete `Box[int]` impl coexists with
+                 them as a specialization. *)
+              let canonical_rendered params tys =
+                let replacements =
+                  List.mapi
+                    (fun index name ->
+                      ( name,
+                        Check_types.TVar
+                          {
+                            Check_types.id = -1;
+                            name = "#" ^ string_of_int index;
+                            link = None;
+                          } ))
+                    params
+                in
+                Check_traits.rendered_type_args
+                  (List.map
+                     (Check_types.substitute_type replacements)
+                     tys)
+              in
+              let canonical_target =
+                canonical_rendered impl_type_params [ target_type ]
+              in
+              let canonical_args =
+                canonical_rendered impl_type_params checked_trait_type_args
               in
               let current_impls =
                 match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
@@ -1341,10 +1383,13 @@ let expand_trait_impls registry modules =
               if
                 List.exists
                   (fun existing ->
-                    existing.Check_registry.impl_type_key = type_key
-                    && Check_traits.rendered_type_args
+                    canonical_rendered existing.Check_registry.impl_type_params
+                      [ existing.Check_registry.impl_target_type ]
+                    = canonical_target
+                    && canonical_rendered
+                         existing.Check_registry.impl_type_params
                          existing.Check_registry.impl_trait_type_args
-                       = rendered_trait_type_args)
+                       = canonical_args)
                   current_impls
               then
                 Check_error.fail ~code:"E_TRAIT_IMPL_DUPLICATE"
@@ -1416,7 +1461,9 @@ let expand_trait_impls registry modules =
                         ();
                     let checked =
                       checked_associated_type module_name aliases registry
-                        (("Self" :: trait.trait_type_params) @ assoc_params)
+                        (impl_type_params
+                        @ ("Self" :: trait.trait_type_params)
+                        @ assoc_params)
                         type_expr
                     in
                     ( name,
@@ -1739,7 +1786,9 @@ let expand_trait_impls registry modules =
                     {
                       implemented with
                       name = generated_short_name;
-                      type_params = trait_method.trait_method_type_params;
+                      type_params =
+                        impl_type_params
+                        @ trait_method.trait_method_type_params;
                       type_param_constraints =
                         trait_method.trait_method_type_constraints;
                       type_param_constraint_args =
@@ -1765,6 +1814,8 @@ let expand_trait_impls registry modules =
                     {
                       Check_registry.impl_trait_name = trait_key;
                       impl_type_key = type_key;
+                      impl_type_params;
+                      impl_target_type = target_type;
                       impl_trait_type_args = checked_trait_type_args;
                       impl_associated_types = checked_associated_types;
                       impl_method_name = trait_method.trait_method_name;

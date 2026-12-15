@@ -142,6 +142,10 @@ let rec gen_mir_named_call (ctx : Cgen_context.t) name
                             List.exists
                               Check_traits.trait_dictionary_type_has_vars
                               type_args
+                            || Check_traits.impl_group_competes ctx.registry
+                                 trait_key
+                                 trait_method.trait_method_name
+                                 (Check_traits.rendered_type_args type_args)
                           then 1
                           else 0
                         in
@@ -252,6 +256,16 @@ and gen_mir_indirect_call (ctx : Cgen_context.t) (callee : Mir_types.mir_express
   result
 
 and render_dictionary_from_key (ctx : Cgen_context.t) key =
+        (* Keys may carry a "|<impl_type_key>" suffix selecting one
+           impl among competing implementations sharing a dispatch
+           name (specialization). *)
+        let key, key_suffix =
+          match String.rindex_opt key '|' with
+          | Some index ->
+              ( String.sub key 0 index,
+                Some (String.sub key (index + 1) (String.length key - index - 1)) )
+          | None -> (key, None)
+        in
         let result = temp ctx.emitter "dictionary" in
         emitf ctx.emitter "PValue %s = pia_dictionary_from_dispatch_name(%s);"
           result (c_string key);
@@ -271,7 +285,11 @@ and render_dictionary_from_key (ctx : Cgen_context.t) key =
                 in
                 List.find_opt
                   (fun impl ->
-                    List.exists
+                    (match key_suffix with
+                    | None -> true
+                    | Some suffix ->
+                        impl.Check_registry.impl_type_key = suffix)
+                    && List.exists
                       (fun method_name ->
                         Check_traits.trait_dispatch_name
                           ~type_args:impl.Check_registry.impl_trait_type_args trait_key

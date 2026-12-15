@@ -386,8 +386,23 @@ let emit_trait_dispatch emitter registry =
                          = rendered_args)
                     method_impls
                 in
+                let impls =
+                  List.sort
+                    (fun left right ->
+                      compare
+                        (Check_traits.impl_specificity_score left)
+                        (Check_traits.impl_specificity_score right))
+                    impls
+                in
+                let competing =
+                  impls
+                  |> List.map (fun impl -> impl.Check_registry.impl_type_key)
+                  |> List.sort_uniq String.compare
+                  |> List.length > 1
+                in
                 let dictionary_enabled =
                   List.exists Check_traits.trait_dictionary_type_has_vars type_args
+                  || competing
                 in
                 let dictionary_impls =
                   if dictionary_enabled then
@@ -507,12 +522,26 @@ let emit_trait_dispatch emitter registry =
         let call =
           func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
         in
+        (* Competing impls can share a dispatch target name; the
+           dictionary key (the selected impl's target key, set at
+           dictionary construction) disambiguates them. *)
         emitf emitter
-          "if (pia_dictionary_has_target(pia_dict_key, %s)) return %s;"
+          "if (pia_dictionary_has_target(pia_dict_key, %s) \
+           && pia_dictionary_key_is(pia_dict_key, %s)) return %s;"
           (c_string concrete_dispatch_name)
+          (c_string impl.Check_registry.impl_type_key)
           call
       in
-      List.iter emit_impl_call impls;
+      (* Competing impls in one dispatch group are selected by the
+         dictionary, not by runtime guards (which cannot tell e.g.
+         Box[int] from Box[str] apart after erasure). *)
+      let competing =
+        impls
+        |> List.map (fun impl -> impl.Check_registry.impl_type_key)
+        |> List.sort_uniq String.compare
+        |> List.length > 1
+      in
+      if not competing then List.iter emit_impl_call impls;
       List.iter emit_dictionary_impl_call dictionary_impls;
       emitf emitter "pia_fail(%s);" (c_string "no checked trait implementation");
       emit emitter "return pia_unit();";

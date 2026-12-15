@@ -1281,6 +1281,7 @@ let trait_items_of_json ~module_name obj =
                         Some
                           (Ast.TraitImpl
                              {
+                               type_params = string_list impl "type_params";
                                Ast.trait_name;
                                trait_type_args =
                                  List.map

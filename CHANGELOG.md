@@ -100,6 +100,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Generic trait impls and specialization: `impl[T] Trait[args] for
+  Target[T]:` binds impl type parameters explicitly (unbound names
+  remain unknown-type errors; impl parameters are unconstrained).
+  Overlapping generic/concrete impls coexist; dispatch selects the
+  most specific matching impl (fewest distinct bound params, then
+  occurrences, then most concrete structure) for direct calls,
+  constraint satisfaction, associated types, and dictionary
+  construction (competing dispatch groups carry a dictionary keyed
+  by the selected impl target). Equally specific matches fail with
+  `E_TRAIT_IMPL_AMBIGUOUS`; alpha-equivalent generic impls are
+  duplicates (`E_TRAIT_IMPL_DUPLICATE`); supertrait requirements for
+  generic impls use pattern coverage. Contracts render impl
+  `type_params` and reconstruct generic impls across `.piai`.
 - Mutable closure parameters: `fn(mut n: T)` declares assignable
   parameters (optional defaults allowed), including in recursive
   `let rec` and generic `fn[T]` closures; captured mutable params

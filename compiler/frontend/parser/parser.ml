@@ -1145,6 +1145,9 @@ let rec parse_item state attributes =
   else if match_keyword state "trait" then
     parse_trait_item state attributes span
   else if match_keyword state "impl" then (
+    let impl_type_params =
+      if check_op state "[" then Types.parse_type_params state else []
+    in
     let trait_name = expect_type_ident state "trait name" in
     let trait_type_args = Types.parse_type_args state in
     expect_keyword state "for";
@@ -1194,6 +1197,7 @@ let rec parse_item state attributes =
     let associated_types, methods = members [] [] in
     Ast.TraitImpl
       {
+        type_params = impl_type_params;
         trait_name;
         trait_type_args;
         target;

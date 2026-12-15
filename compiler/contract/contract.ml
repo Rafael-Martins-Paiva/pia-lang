@@ -768,6 +768,8 @@ let impl_groups_json registry trait_key =
         json_object
           [
             ("target", json_string type_key);
+            ( "type_params",
+              json_string_list first.Check_registry.impl_type_params );
             ( "trait_type_args",
               json_string_list
                 (List.map checked_type_name first.Check_registry.impl_trait_type_args) );

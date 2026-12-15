@@ -2087,6 +2087,180 @@ def main() -> unit:
       run_program "generic associated contract output" main_path main_source
         "[k, k]\n"))
 
+let test_trait_specialization () =
+  check_ok "generic impl plus specialized impl typecheck"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T] Render for Box[T]:
+    def render(value: Self) -> str:
+        return "generic"
+
+impl Render for Box[int]:
+    def render(value: Self) -> str:
+        return "int"
+|pia};
+  check_ok "generic supertrait impl covers specialized subtrait impl"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl[T] Sized for Box[T]:
+    def size(value: Self) -> int:
+        return 1
+
+impl Named for Box[int]:
+    def name(value: Self) -> str:
+        return "box"
+|pia};
+  expect_error "equally specific overlapping impls are ambiguous"
+    "E_TRAIT_IMPL_AMBIGUOUS"
+    {pia|
+record Pair[A, B]:
+    first: A
+    second: B
+
+trait Pick:
+    def pick(value: Self) -> str
+
+impl[T] Pick for Pair[T, int]:
+    def pick(value: Self) -> str:
+        return "left"
+
+impl[U] Pick for Pair[int, U]:
+    def pick(value: Self) -> str:
+        return "right"
+
+def main() -> unit:
+    let _ = pick(Pair(first=1, second=2))
+|pia};
+  expect_error "alpha-equivalent generic impls are duplicates"
+    "E_TRAIT_IMPL_DUPLICATE"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render[T]:
+    def render(value: Self) -> str
+
+impl[T] Render[T] for Box[T]:
+    def render(value: Self) -> str:
+        return "a"
+
+impl[U] Render[U] for Box[U]:
+    def render(value: Self) -> str:
+        return "b"
+|pia};
+  expect_error "concrete supertrait impl does not cover generic subtrait impl"
+    "E_TRAIT_IMPL_MISSING_SUPERTRAIT"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Sized for Box[int]:
+    def size(value: Self) -> int:
+        return 1
+
+impl[T] Named for Box[T]:
+    def name(value: Self) -> str:
+        return "box"
+|pia};
+  let directory = Filename.temp_file "pia-specialization" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "specialization.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T] Render for Box[T]:
+    def render(value: Self) -> str:
+        return "generic-box"
+
+impl Render for Box[int]:
+    def render(value: Self) -> str:
+        return "int-box"
+
+trait RenderOf[T]:
+    def render_of(value: Self) -> str
+
+impl[T] RenderOf[T] for Box[T]:
+    def render_of(value: Self) -> str:
+        return "generic-of"
+
+impl RenderOf[int] for Box[int]:
+    def render_of(value: Self) -> str:
+        return "int-of"
+
+def show_it[T: Render](value: T) -> str:
+    return render(value)
+
+def main() -> unit:
+    print(render(Box(value=1)))
+    print(render(Box(value="s")))
+    print(show_it(Box(value=2)))
+    print(show_it(Box(value="x")))
+    print(render_of(Box(value=3)))
+    print(render_of(Box(value="y")))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "trait specialization builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "trait specialization output"
+        (String.concat "\n"
+           [
+             "int-box";
+             "generic-box";
+             "int-box";
+             "generic-box";
+             "int-of";
+             "generic-of";
+             "";
+           ])
+        output;
+      check "trait specialization run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -2103,4 +2277,5 @@ let () =
     test_associated_type_defaults;
     test_generic_trait_methods;
     test_generic_associated_types;
+    test_trait_specialization;
   ]

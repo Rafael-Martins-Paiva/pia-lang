@@ -213,6 +213,7 @@ type trait_decl = {
 }
 
 type trait_impl_decl = {
+  type_params : ident list;
   trait_name : ident;
   trait_type_args : type_expr list;
   target : type_expr;

@@ -773,35 +773,36 @@ and scheme_var_type_constraint_args (ctx : Check_context.t) (var : tyvar)
 and fresh_trait_type_args (trait : trait_info) =
   List.map (fun _ -> fresh_var ()) trait.trait_type_params
 
+(* Returns (pattern trait args, instantiated trait args, selected
+   impl match): pattern args name the dispatch function, instantiated
+   args drive signature substitution and constraint checks. *)
 and trait_type_args_for_type (ctx : Check_context.t) (trait : trait_info)
     trait_method_name type_ =
   match prune type_ with
   | TVar var -> (
-      match
-        scheme_var_type_constraint_args ctx var
-          trait.trait_qualified_name
-      with
-      | [] -> fresh_trait_type_args trait
-      | type_args -> type_args)
-  | type_ -> (
-      let type_key = trait_type_key type_ in
-      let impls =
+      let type_args =
         match
-          Hashtbl.find_opt ctx.registry.trait_impls trait.trait_qualified_name
+          scheme_var_type_constraint_args ctx var
+            trait.trait_qualified_name
         with
-        | Some impls -> impls
-        | None -> []
+        | [] -> fresh_trait_type_args trait
+        | type_args -> type_args
       in
-      let matching =
-        List.find_opt
-          (fun impl ->
-            impl.impl_type_key = type_key
-            && impl.impl_method_name = trait_method_name)
-          impls
-      in
-      match matching with
-      | Some impl -> impl.impl_trait_type_args
-      | None -> fresh_trait_type_args trait)
+      (type_args, type_args, None))
+  | type_ -> (
+      match
+        Check_traits.select_impl_match ctx.registry
+          trait.trait_qualified_name type_
+          ~method_name:(Some trait_method_name)
+          ~expected_rendered:None
+      with
+      | Some matched ->
+          ( matched.impl_match_pattern_args,
+            matched.impl_match_trait_args,
+            Some matched )
+      | None ->
+          let type_args = fresh_trait_type_args trait in
+          (type_args, type_args, None))
 
 and associated_type_replacements (ctx : Check_context.t) (trait : trait_info)
     trait_method_name first_type type_args =
@@ -821,31 +822,19 @@ and associated_type_replacements (ctx : Check_context.t) (trait : trait_info)
             | Some scheme_var -> TVar scheme_var
             | None -> fresh_named_var projection)
         | concrete_type -> (
-            let type_key = trait_type_key concrete_type in
             let rendered_args = rendered_type_args type_args in
-            let impls =
-              match
-                Hashtbl.find_opt ctx.registry.trait_impls trait.trait_qualified_name
-              with
-              | Some impls -> impls
-              | None -> []
-            in
-            let matching =
-              List.find_opt
-                (fun impl ->
-                  impl.impl_type_key = type_key
-                  && rendered_type_args impl.impl_trait_type_args
-                     = rendered_args
-                  && impl.impl_method_name = trait_method_name)
-                impls
-            in
-            match matching with
-            | Some impl -> (
+            match
+              Check_traits.select_impl_match ctx.registry
+                trait.trait_qualified_name concrete_type
+                ~method_name:(Some trait_method_name)
+                ~expected_rendered:(Some rendered_args)
+            with
+            | Some matched -> (
                 match
                   List.find_opt
                     (fun (name, assoc_params, _) ->
                       name = associated_type && assoc_params = [])
-                    impl.impl_associated_types
+                    matched.impl_match_assoc_types
                 with
                 | Some (_, _, type_) -> type_
                 | None -> fresh_var ())
@@ -898,7 +887,7 @@ and check_trait_method_call (ctx : Check_context.t)
           in
           let first_type, checked_first = List.hd checked_expressions in
           let checked_rest = List.tl checked_expressions in
-          let trait_type_args =
+          let pattern_trait_args, trait_type_args, selected_match =
             trait_type_args_for_type ctx trait
               trait_method.trait_method_name first_type
           in
@@ -916,28 +905,13 @@ and check_trait_method_call (ctx : Check_context.t)
           in
           unify first_required_type first_type;
           let assoc_map =
-            let type_key = trait_type_key first_type in
-            let rendered_args = rendered_type_args trait_type_args in
-            match
-              Hashtbl.find_opt ctx.registry.trait_impls
-                trait.trait_qualified_name
-            with
+            match selected_match with
             | None -> []
-            | Some impls ->
-                (match
-                   List.find_opt
-                     (fun impl ->
-                       impl.impl_type_key = type_key
-                       && rendered_type_args impl.impl_trait_type_args
-                          = rendered_args)
-                     impls
-                 with
-                | None -> []
-                | Some impl ->
-                    List.map
-                      (fun (name, assoc_params, assoc_ty) ->
-                        (name, (assoc_params, assoc_ty)))
-                      impl.impl_associated_types)
+            | Some matched ->
+                List.map
+                  (fun (name, assoc_params, assoc_ty) ->
+                    (name, (assoc_params, assoc_ty)))
+                  matched.impl_match_assoc_types
           in
           let self_base =
             match prune first_type with
@@ -1017,21 +991,37 @@ and check_trait_method_call (ctx : Check_context.t)
               (substitute_type replacements trait_method.trait_method_return)
           in
           let dispatch_name =
-            trait_dispatch_name ~type_args:trait_type_args
+            trait_dispatch_name ~type_args:pattern_trait_args
               trait.trait_qualified_name trait_method.trait_method_name
           in
           let dictionary_arguments =
-            if List.exists trait_dictionary_type_has_vars trait_type_args then
-              let receiver_type_param =
-                match prune first_type with
-                | TVar var -> var.name
-                | _ -> type_param_name
-              in
-              let shared_name =
-                shared_dictionary_param receiver_type_param
-                  trait.trait_qualified_name
-              in
-              [ dictionary_argument (Ast.Variable shared_name) ]
+            if
+              List.exists trait_dictionary_type_has_vars pattern_trait_args
+              || Check_traits.impl_group_competes ctx.registry
+                   trait.trait_qualified_name
+                   trait_method.trait_method_name
+                   (rendered_type_args pattern_trait_args)
+            then
+              (match prune first_type with
+              | TVar var ->
+                  let shared_name =
+                    shared_dictionary_param var.name
+                      trait.trait_qualified_name
+                  in
+                  [ dictionary_argument (Ast.Variable shared_name) ]
+              | _ ->
+                  (* Concrete receiver dispatched through a generic
+                     impl pattern: build the dictionary for the
+                     selected impl instead of forwarding one. *)
+                  let key =
+                    match selected_match with
+                    | Some matched ->
+                        dispatch_name
+                        ^ "|" ^ matched.impl_match_impl.impl_type_key
+                    | None -> dispatch_name
+                  in
+                  [ dictionary_argument
+                      (Ast.Literal (Ast.StringLiteral key)) ])
             else []
           in
           Some
