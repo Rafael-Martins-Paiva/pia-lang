@@ -61,6 +61,8 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
               type_short_name = record.name;
               type_attributes = record.attributes;
               type_params = record.type_params;
+              type_param_constraints = record.type_param_constraints;
+              type_param_constraint_args = [];
               kind = Check_patterns.RecordType [];
             };
           Hashtbl.replace registry.Check_registry.constructors qualified_name
@@ -79,7 +81,7 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
               Check_error.fail ~code:"E_DERIVE"
                 ~message:
                   ("opaque type `" ^ opaque.name
-                  ^ "` cannot derive show (it would expose its                      representation)")
+                  ^ "` cannot derive show (it would expose its representation)")
                 ()
           | _ -> ());
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
@@ -93,6 +95,8 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
                 opaque.attributes
                 @ [ { Ast.name = "opaque"; payload = []; span = None } ];
               type_params = opaque.type_params;
+              type_param_constraints = opaque.type_param_constraints;
+              type_param_constraint_args = [];
               kind = Check_patterns.RecordType [];
             };
           Hashtbl.replace registry.Check_registry.constructors qualified_name
@@ -114,6 +118,8 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
               type_short_name = enum.name;
               type_attributes = enum.attributes;
               type_params = enum.type_params;
+              type_param_constraints = enum.type_param_constraints;
+              type_param_constraint_args = [];
               kind = Check_patterns.EnumType [];
             };
           List.iter
@@ -413,7 +419,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 type_of type_expr
           in
           let qualified_name = Check_registry.qualified module_name func.name in
-          Hashtbl.replace registry.Check_registry.functions qualified_name
+          let info =
             {
               Check_registry.func_qualified_name = qualified_name;
               func_short_name = func.name;
@@ -433,6 +439,26 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 (not (String.starts_with ~prefix:"__trait_" func.name))
                 && (exposed_all || List.mem func.name exposed_names);
             }
+          in
+          Hashtbl.replace registry.Check_registry.functions qualified_name
+            info;
+          (* Signature propagation: instantiations of constrained
+             record/enum types in parameters, return and constraint
+             arguments must satisfy those types' constraints, through
+             this function's own constraints for type parameters. *)
+          List.iter
+            (fun (param : Check_registry.param_info) ->
+              Check_traits.check_named_type_constraints registry info
+                param.param_type)
+            params;
+          Check_traits.check_named_type_constraints registry info
+            return_type;
+          List.iter
+            (fun (_, _, tys) ->
+              List.iter
+                (Check_traits.check_named_type_constraints registry info)
+                tys)
+            checked_type_constraint_args
       | _ -> ())
     module_.items
 

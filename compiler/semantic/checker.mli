@@ -78,6 +78,11 @@ val canonical_type_constraint :
   string ->
   string
 
+val validate_type_param_constraints :
+  Check_registry.registry ->
+  (string * Ast.module_ * Check_types.aliases) list ->
+  unit
+
 val register_traits :
   Check_registry.registry ->
   (string * 'a * 'b * Ast.module_) list ->

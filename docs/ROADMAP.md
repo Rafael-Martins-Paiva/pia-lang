@@ -263,7 +263,10 @@ negativos) antes de ser declarado implementado:
    `Self::Item[U]`/`X::Item[U]` como aplicações nomeadas expandidas
    via associados do impl), `where`/constraints em closures `fn[T]`
    (tipo `TFunGeneric`, instanciação por chamada com dicionários;
-   partial de closure constrained rejeitado), `where` em records —
+   partial de closure constrained rejeitado), `where`/bracket em
+   records/enums (`record Box[T] where T: Show:` — validação pós-traits,
+   enforcement em construtores diretos, campos/payloads da definição e
+   assinaturas genéricas; contrato renderiza/reconstrói por tipo) —
    isolados em `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
    tipos-sink (`SafeHtml`, `TrustedSqlString`, `ShellCommand`…)

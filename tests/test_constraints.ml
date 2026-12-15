@@ -808,6 +808,165 @@ def f[T: Ordered + Nope](v: T) -> T:
     return v
 |pia}
 
+let test_type_param_constraints_on_types () =
+  check_ok "record where Show satisfied at construction"
+    {pia|
+record Box[T] where T: Show:
+    value: T
+
+def main() -> unit:
+    let b = Box(value=3)
+    let c = Box(value="s")
+|pia};
+  check_ok "enum bracket chained constraints satisfied at construction"
+    {pia|
+enum Maybe[T: Show + Eq]:
+    Just(v: T)
+    Nothing
+
+def main() -> unit:
+    let a = Just(v=7)
+    let b: Maybe[int] = Nothing
+|pia};
+  expect_error "record where trait violated at construction"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+trait Sized:
+    def size(value: Self) -> int
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 1
+
+record SBox[T] where T: Sized:
+    value: T
+
+def main() -> unit:
+    let _ = SBox(value=true)
+|pia};
+  expect_error "constructor propagation requires caller constraint"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where T: Show:
+    value: T
+
+def bad[T](value: T) -> Box[T]:
+    return Box(value=value)
+|pia};
+  expect_error "signature propagation requires constraint"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where T: Show:
+    value: T
+
+def f[T](box: Box[T]) -> int:
+    return 1
+|pia};
+  expect_error "nested field propagation requires constraint"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where T: Show:
+    value: T
+
+record Outer[T]:
+    inner: Box[T]
+|pia};
+  expect_error "unknown constraint on record is rejected"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where T: Nope:
+    value: T
+|pia};
+  expect_error "constraint on unknown record parameter is rejected"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where U: Show:
+    value: T
+|pia};
+  expect_error "duplicate constraint on record is rejected"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T] where T: Show + Show:
+    value: T
+|pia};
+  let directory = Filename.temp_file "pia-where-types" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "where_types.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+record Box[T] where T: Show:
+    value: T
+
+enum Maybe[T: Show + Eq]:
+    Just(v: T)
+    Nothing
+
+def wrap[T: Show](value: T) -> Box[T]:
+    return Box(value=value)
+
+def unwrap[T: Show](box: Box[T]) -> T:
+    return box.value
+
+def show_maybe[T: Show + Eq](maybe: Maybe[T]) -> str:
+    match maybe:
+        case Just(v):
+            return to_str(v)
+        case Nothing:
+            return "none"
+
+def main() -> unit:
+    print(wrap(42).value)
+    print(unwrap(Box(value="hi")))
+    print(to_str(Box(value=3)))
+    print(show_maybe(Just(v=7)))
+    let empty: Maybe[int] = Nothing
+    print(show_maybe(empty))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "type where constraints build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "type where constraints output"
+        (String.concat "\n" [ "42"; "hi"; "Box(value=3)"; "7"; "none"; "" ])
+        output;
+      check "type where constraints run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(Box)]
+
+record Box[T] where T: Show:
+    value: T
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "type where contract renders constraints" false
+      | Ok rendered ->
+          check "type where contract renders constraints"
+            (string_contains rendered
+               "\"type_param_constraints\":[{\"name\":\"T\",\"constraints\":[\"Show\"]}]"))
+
 let () =
   Harness.finish [
     test_num_constraint;
@@ -818,4 +977,5 @@ let () =
     test_eq_constraint;
     test_ordered_constraint;
     test_constraint_chaining;
+    test_type_param_constraints_on_types;
   ]

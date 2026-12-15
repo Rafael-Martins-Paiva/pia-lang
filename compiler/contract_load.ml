@@ -586,6 +586,17 @@ let parse_constraints ~module_name obj =
         entries;
       (List.rev !simple, List.rev !with_args)
 
+(* `parse_constraints` yields one simple entry per constraint; merge
+   them back into one list per type parameter, preserving order. *)
+let merge_simple_constraints simple =
+  List.fold_left
+    (fun accumulated (param, names) ->
+      match List.assoc_opt param accumulated with
+      | Some existing ->
+          List.remove_assoc param accumulated @ [ (param, existing @ names) ]
+      | None -> accumulated @ [ (param, names) ])
+    [] simple
+
 let field_of_json ~module_name ~with_default obj =
   match (get_string_opt obj "name", get_string_opt obj "type") with
   | Some name, Some type_text ->
@@ -628,11 +639,17 @@ let item_of_json ~module_name obj =
                   fields
             | None -> []
           in
+          let simple_constraints, constraint_args =
+            parse_constraints ~module_name obj
+          in
           Some
             (Ast.Record
                {
                  Ast.name;
                  type_params = string_list obj "type_params";
+                 type_param_constraints =
+                   merge_simple_constraints simple_constraints;
+                 type_param_constraint_args = constraint_args;
                  attributes =
                    (match string_list obj "derive" with
                    | [] -> []
@@ -692,11 +709,17 @@ let item_of_json ~module_name obj =
                   constructors
             | None -> []
           in
+          let simple_constraints, constraint_args =
+            parse_constraints ~module_name obj
+          in
           Some
             (Ast.Enum
                {
                  Ast.name;
                  type_params = string_list obj "type_params";
+                 type_param_constraints =
+                   merge_simple_constraints simple_constraints;
+                 type_param_constraint_args = constraint_args;
                  attributes =
                    (match string_list obj "derive" with
                    | [] -> []
@@ -750,6 +773,8 @@ let item_of_json ~module_name obj =
                {
                  Ast.name;
                  type_params = string_list obj "type_params";
+                 type_param_constraints = [];
+                 type_param_constraint_args = [];
                  attributes = [];
                  fields = [];
                  span = None;

@@ -250,6 +250,8 @@ and check_enum_constructor (ctx : Check_context.t) vars
         (List.map (substitute_type substitution) case.enum_payload)
         arguments
   in
+  Check_traits.check_named_type_constraints ctx.registry ctx.function_info
+    (TNamed (ctor.ctor_type, type_args));
   ( TNamed (ctor.ctor_type, type_args),
     Ast.Call (Ast.Constructor ctor.ctor_qualified_name, checked_args) )
 
@@ -323,6 +325,8 @@ and check_record (ctx : Check_context.t) vars ctor
     check_mixed_record ctx vars
       fields arguments
   in
+  Check_traits.check_named_type_constraints ctx.registry ctx.function_info
+    (TNamed (ctor.ctor_type, type_args));
   ( TNamed (ctor.ctor_type, type_args),
     Ast.Call (Ast.Constructor ctor.ctor_qualified_name, checked_args) )
 

@@ -20,6 +20,8 @@ type type_info = {
   type_short_name : string;
   type_attributes : Ast.attribute list;
   type_params : string list;
+  type_param_constraints : (string * string list) list;
+  type_param_constraint_args : (string * string * Check_types.ty list) list;
   kind : type_kind;
 }
 

@@ -1084,7 +1084,16 @@ let rec parse_item state attributes =
   if match_keyword state "opaque" then
     let name = expect_type_ident state "opaque type name" in
     let type_params = Types.parse_type_params state in
-    Ast.Opaque { name; type_params; attributes; fields = []; span = Some span }
+    Ast.Opaque
+      {
+        name;
+        type_params;
+        type_param_constraints = [];
+        type_param_constraint_args = [];
+        attributes;
+        fields = [];
+        span = Some span;
+      }
   else if match_keyword state "trait" then
     parse_trait_item state attributes span
   else if match_keyword state "impl" then (
@@ -1198,9 +1207,38 @@ let rec parse_item state attributes =
       })
   else if match_keyword state "record" then (
     let name = expect_type_ident state "record name" in
-    let type_params = Types.parse_type_params state in
+    let type_params_with_constraints =
+      Types.parse_type_params_with_constraints state
+    in
+    let type_params = List.map fst type_params_with_constraints in
+    let nonempty_constraints =
+      List.filter
+        (fun (_, constraints) -> constraints <> [])
+        type_params_with_constraints
+    in
+    let type_param_constraints =
+      List.map
+        (fun (name, constraints) ->
+          ( name,
+            List.map (fun (constraint_name, _) -> constraint_name) constraints
+          ))
+        nonempty_constraints
+    in
+    let type_param_constraint_args =
+      List.concat_map
+        (fun (name, constraints) ->
+          List.map
+            (fun (constraint_name, type_args) ->
+              (name, constraint_name, type_args))
+            constraints)
+        nonempty_constraints
+    in
     let compact_params =
       if match_op state "(" then parse_params state else []
+    in
+    let type_param_constraints, type_param_constraint_args =
+      Types.parse_where_constraints state type_param_constraints
+        type_param_constraint_args
     in
     expect_op state ":";
     let fields =
@@ -1236,10 +1274,48 @@ let rec parse_item state attributes =
         in
         record_fields [])
     in
-    Ast.Record { name; type_params; attributes; fields; span = Some span })
+    Ast.Record
+      {
+        name;
+        type_params;
+        type_param_constraints;
+        type_param_constraint_args;
+        attributes;
+        fields;
+        span = Some span;
+      })
   else if match_keyword state "enum" then (
     let name = expect_type_ident state "enum name" in
-    let type_params = Types.parse_type_params state in
+    let type_params_with_constraints =
+      Types.parse_type_params_with_constraints state
+    in
+    let type_params = List.map fst type_params_with_constraints in
+    let nonempty_constraints =
+      List.filter
+        (fun (_, constraints) -> constraints <> [])
+        type_params_with_constraints
+    in
+    let type_param_constraints =
+      List.map
+        (fun (name, constraints) ->
+          ( name,
+            List.map (fun (constraint_name, _) -> constraint_name) constraints
+          ))
+        nonempty_constraints
+    in
+    let type_param_constraint_args =
+      List.concat_map
+        (fun (name, constraints) ->
+          List.map
+            (fun (constraint_name, type_args) ->
+              (name, constraint_name, type_args))
+            constraints)
+        nonempty_constraints
+    in
+    let type_param_constraints, type_param_constraint_args =
+      Types.parse_where_constraints state type_param_constraints
+        type_param_constraint_args
+    in
     expect_op state ":";
     expect_newline state;
     if not (match_indent state) then
@@ -1281,7 +1357,15 @@ let rec parse_item state attributes =
           ({ Ast.name; payload; payload_names; span = Some span } :: accumulated)
     in
     Ast.Enum
-      { name; type_params; attributes; cases = cases []; span = Some span })
+      {
+        name;
+        type_params;
+        type_param_constraints;
+        type_param_constraint_args;
+        attributes;
+        cases = cases [];
+        span = Some span;
+      })
   else if match_keyword state "exception" then
     let name = expect_type_ident state "exception name" in
     let type_params = Types.parse_type_params state in

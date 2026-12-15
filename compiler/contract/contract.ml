@@ -322,6 +322,18 @@ let rendered_constraint info type_param constraint_name =
   in
   constraint_name ^ Check_traits.rendered_type_args type_args
 
+let rendered_type_constraint type_info type_param constraint_name =
+  let type_args =
+    match
+      List.find_opt
+        (fun (param, name, _) -> param = type_param && name = constraint_name)
+        type_info.Check_patterns.type_param_constraint_args
+    with
+    | Some (_, _, type_args) -> type_args
+    | None -> []
+  in
+  constraint_name ^ Check_traits.rendered_type_args type_args
+
 let function_json (checked_module : Checker.checked_module)
     (checked_function : Checker.checked_function) inferred_requirements =
   let info = checked_function.Checker.checked_function_info in
@@ -488,6 +500,19 @@ let type_json (checked_module : Checker.checked_module) type_info =
           (if type_info.type_params = [] then name
            else name ^ "[" ^ String.concat ", " type_info.type_params ^ "]") );
       ("type_params", json_string_list type_info.type_params);
+      ( "type_param_constraints",
+        json_list
+          (fun (name, constraints) ->
+            json_object
+              [
+                ("name", json_string name);
+                ( "constraints",
+                  json_string_list
+                    (List.map
+                       (rendered_type_constraint type_info name)
+                       constraints) );
+              ])
+          type_info.Check_patterns.type_param_constraints );
       ( "derive",
         json_string_list
           (match

@@ -580,6 +580,84 @@ let check_type_constraints registry current_function callee type_args =
         constraints)
     callee.func_type_constraints
 
+(* Check every named-type instantiation occurring in [type_] against
+   the `where`/bracket constraints declared on that type's parameters
+   (records/enums). Constraint arguments are substituted with the
+   instantiation's type arguments; an argument that is still a type
+   variable of [current_function] propagates through its own declared
+   constraints, mirroring generic call checking. *)
+let check_named_type_constraints registry current_function type_ =
+  let check_shallow name args =
+    match Hashtbl.find_opt registry.types name with
+    | None -> ()
+    | Some info ->
+        let replacements = List.combine info.type_params args in
+        List.iter
+          (fun (type_param_name, constraints) ->
+            let type_arg =
+              match List.assoc_opt type_param_name replacements with
+              | Some type_ -> type_
+              | None -> TError
+            in
+            List.iter
+              (fun constraint_name ->
+                let checked_args =
+                  match
+                    List.find_opt
+                      (fun (param, name, _) ->
+                        param = type_param_name && name = constraint_name)
+                      info.type_param_constraint_args
+                  with
+                  | Some (_, _, stored_args) -> stored_args
+                  | None -> []
+                in
+                let checked_args =
+                  List.map
+                    (fun stored -> substitute_type replacements stored)
+                    checked_args
+                in
+                (* A still-unbound fresh inference variable (name
+                   "_") is not yet determined: constructor type
+                   arguments are commonly fixed by the surrounding
+                   unification (expected argument/annotation type)
+                   after the constructor expression is checked, e.g.
+                   a payload-free enum case like `Nothing`. Named
+                   scheme variables still propagate-check below. *)
+                (match prune type_arg with
+                | TVar var when var.name = "_" -> ()
+                | _ ->
+                    check_type_satisfies_with_args registry
+                      current_function type_param_name constraint_name
+                      checked_args type_arg))
+              constraints)
+          info.type_param_constraints
+  in
+  let rec visit type_ =
+    match prune type_ with
+    | TNamed (name, args) ->
+        check_shallow name args;
+        List.iter visit args
+    | TList item | TOption item -> visit item
+    | TTuple items -> List.iter visit items
+    | TResult (ok, error) ->
+        visit ok;
+        visit error
+    | TFun (params, return_) ->
+        List.iter visit params;
+        visit return_
+    | TFunNamed (params, return_) ->
+        List.iter (fun (_, type_, _) -> visit type_) params;
+        visit return_
+    | TFunGeneric generic ->
+        List.iter (fun (_, type_, _) -> visit type_) generic.generic_named_params;
+        List.iter
+          (fun (_, _, tys) -> List.iter visit tys)
+          generic.generic_constraint_args;
+        visit generic.generic_return
+    | _ -> ()
+  in
+  visit type_
+
 
 (* Expand generic associated projections (`Self::Item[args]`, stored as
    `TNamed ("Self::Item", args)`) through an associated-type map:

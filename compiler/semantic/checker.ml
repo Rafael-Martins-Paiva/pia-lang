@@ -270,6 +270,192 @@ let check_item_attributes = Check_registration.check_item_attributes
 let known_type_constraints = Check_registration.known_type_constraints
 let canonical_type_constraint = Check_registration.canonical_type_constraint
 
+(* Resolve and validate `where`/bracket constraints declared on record
+   and enum type parameters. Runs after trait registration (so user
+   traits and import aliases are known): canonicalizes constraint
+   names, checks parameters/duplicates/kinds and argument arity,
+   resolves constraint arguments, and stores the result on the type
+   info for constructor/signature enforcement. A second phase then
+   propagates: field/payload types instantiating a constrained type
+   must themselves satisfy its constraints (concretely, or through
+   the enclosing type's own constraints for type parameters). *)
+let validate_type_param_constraints registry modules =
+  let resolve module_name aliases type_params raw_constraints raw_args =
+    let merged =
+      List.fold_left
+        (fun accumulated (param, names) ->
+          let names =
+            List.map
+              (canonical_type_constraint registry module_name aliases)
+              names
+          in
+          match List.assoc_opt param accumulated with
+          | Some existing ->
+              List.remove_assoc param accumulated
+              @ [ (param, existing @ names) ]
+          | None -> accumulated @ [ (param, names) ])
+        [] raw_constraints
+    in
+    List.iter
+      (fun (type_param, constraints) ->
+        if not (List.mem type_param type_params) then
+          Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+            ~message:
+              ("constraint on unknown type parameter `" ^ type_param ^ "`")
+            ();
+        check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
+          ~kind:"type constraint" constraints;
+        List.iter
+          (fun constraint_name ->
+            if
+              not
+                (List.mem constraint_name known_type_constraints
+                || Hashtbl.mem registry.Check_registry.traits constraint_name)
+            then
+              Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                ~message:
+                  ("unknown type constraint `" ^ constraint_name
+                  ^ "`; known: "
+                  ^ String.concat ", "
+                      (known_type_constraints
+                      @ List.map
+                          (fun (_, trait) ->
+                            trait.Check_registry.trait_short_name)
+                          (Hashtbl.fold
+                             (fun key trait accumulated ->
+                                (key, trait) :: accumulated)
+                             registry.Check_registry.traits [])))
+                ())
+          constraints)
+      merged;
+    let vars = scheme_vars type_params in
+    let type_env = scheme_env type_params vars in
+    let resolved_args =
+      List.map
+        (fun (type_param, constraint_name, type_args) ->
+          if not (List.mem type_param type_params) then
+            Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+              ~message:
+                ("constraint on unknown type parameter `" ^ type_param ^ "`")
+              ();
+          let constraint_name =
+            canonical_type_constraint registry module_name aliases
+              constraint_name
+          in
+          let checked_args =
+            List.map
+              (fun type_expr ->
+                check_known_with_params registry module_name aliases
+                  type_params type_expr;
+                type_of_with_params registry module_name aliases type_env
+                  type_expr)
+              type_args
+          in
+          let expected_type_args =
+            if List.mem constraint_name known_type_constraints then 0
+            else
+              match
+                Hashtbl.find_opt registry.Check_registry.traits
+                  constraint_name
+              with
+              | Some trait -> List.length trait.trait_type_params
+              | None -> 0
+          in
+          let actual_type_args = List.length checked_args in
+          if expected_type_args <> actual_type_args then
+            Check_error.fail ~code:"E_TYPE_ARITY"
+              ~message:
+                ("constraint `" ^ constraint_name ^ "` expects "
+                ^ string_of_int expected_type_args
+                ^ " type argument(s), got "
+                ^ string_of_int actual_type_args)
+              ();
+          (type_param, constraint_name, checked_args))
+        raw_args
+    in
+    (merged, resolved_args)
+  in
+  let visit (module_name, (module_ : Ast.module_), aliases) action =
+    List.iter
+      (fun item ->
+        match item with
+        | Ast.Record record ->
+            action module_name aliases record.type_params
+              record.type_param_constraints
+              record.type_param_constraint_args
+              (Check_registry.qualified module_name record.name)
+        | Ast.Enum enum ->
+            action module_name aliases enum.type_params
+              enum.type_param_constraints enum.type_param_constraint_args
+              (Check_registry.qualified module_name enum.name)
+        | _ -> ())
+      module_.items
+  in
+  List.iter
+    (fun entry ->
+      visit entry
+        (fun module_name aliases type_params raw_constraints raw_args
+             qualified_name ->
+          let merged, resolved_args =
+            resolve module_name aliases type_params raw_constraints raw_args
+          in
+          match
+            Hashtbl.find_opt registry.Check_registry.types qualified_name
+          with
+          | Some info ->
+              Hashtbl.replace registry.Check_registry.types qualified_name
+                {
+                  info with
+                  Check_patterns.type_param_constraints = merged;
+                  type_param_constraint_args = resolved_args;
+                }
+          | None -> ()))
+    modules;
+  List.iter
+    (fun (module_name, module_, aliases) ->
+      visit (module_name, module_, aliases)
+        (fun _ _ _ _ _ qualified_name ->
+          match
+            Hashtbl.find_opt registry.Check_registry.types qualified_name
+          with
+          | None -> ()
+          | Some info ->
+              let current =
+                {
+                  Check_registry.func_qualified_name = "";
+                  func_short_name = "";
+                  func_module = module_name;
+                  func_type_params = info.type_params;
+                  func_type_constraints = info.type_param_constraints;
+                  func_type_constraint_args =
+                    info.type_param_constraint_args;
+                  func_scheme_vars = [];
+                  func_params = [];
+                  func_return = Check_types.TError;
+                  func_attributes = [];
+                  func_caps = None;
+                  func_effects = None;
+                  func_trust = [];
+                  func_secret_return = false;
+                  func_exposed = false;
+                }
+              in
+              let field_tys =
+                match info.kind with
+                | Check_patterns.RecordType fields ->
+                    List.map
+                      (fun field -> field.Check_patterns.field_type)
+                      fields
+                | Check_patterns.EnumType cases ->
+                    List.concat_map
+                      (fun case -> case.Check_patterns.enum_payload)
+                      cases
+              in
+              List.iter
+                (Check_traits.check_named_type_constraints registry current)
+                field_tys))
+    modules
+
 let register_traits registry modules aliases =
   let register_module_traits (module_name, _, _, (module_ : Ast.module_)) =
     List.iter

@@ -100,6 +100,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Constraints on record/enum type parameters: `record Box[T] where
+  T: Show:` and `enum Maybe[T: Show + Eq]:` (bracket and `where`
+  forms, comma-separated clauses, `+` chaining, constraint arguments
+  with arity checking, user traits via import aliases). Validated in
+  a post-trait-registration pass (`E_TYPE_CONSTRAINT`/`E_TYPE_ARITY`)
+  and enforced at direct constructor calls (concrete arguments and
+  propagation through generic callers; still-undetermined fresh
+  arguments defer to surrounding unification, e.g. annotation-fixed
+  payload-free cases), for field/payload instantiations at the type
+  definition, and in generic function signatures. Contracts render
+  per-type `type_param_constraints`; the loader reconstructs them so
+  enforcement crosses `.piai` boundaries. Opaque/alias/exception
+  types remain unconstrained; goldens regenerated for the new
+  contract field.
 - Derive codegen: `#[derive(show)]` on records/enums now emits
   per-type `pia_show_<type>` render functions used by the concrete
   `Show` dispatch entries (nested derived fields recurse; output

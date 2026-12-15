@@ -500,6 +500,13 @@ and check_modules modules ~options =
         })
       sources_with_traits
   in
+  Checker.validate_type_param_constraints registry
+    (List.map
+       (fun source ->
+         ( Check_registry.module_key source.module_name,
+           source.syntax,
+           aliases source ))
+       expanded_modules);
   List.iter
     (fun source ->
       let exposed_all, exposed_names =

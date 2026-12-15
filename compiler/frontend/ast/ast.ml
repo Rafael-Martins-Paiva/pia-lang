@@ -157,6 +157,8 @@ type function_decl = {
 type record_decl = {
   name : ident;
   type_params : ident list;
+  type_param_constraints : (ident * ident list) list;
+  type_param_constraint_args : (ident * ident * type_expr list) list;
   attributes : attribute list;
   fields : field list;
   span : Span.t option;
@@ -172,6 +174,8 @@ type enum_case = {
 type enum_decl = {
   name : ident;
   type_params : ident list;
+  type_param_constraints : (ident * ident list) list;
+  type_param_constraint_args : (ident * ident * type_expr list) list;
   attributes : attribute list;
   cases : enum_case list;
   span : Span.t option;
