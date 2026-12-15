@@ -1883,6 +1883,132 @@ impl Converter for int:
             (string_contains rendered
                "\"name\":\"convert\",\"type_params\":[\"U\"]"))
 
+let test_generic_associated_types () =
+  expect_error "bogus Self projection is rejected" "E_TYPE_UNKNOWN"
+    {pia|
+trait Container[T]:
+    type Item[U]
+    def get[U](value: Self, key: U) -> Self::Bogus[U]
+|pia};
+  let directory = Filename.temp_file "pia-gats" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let run_program label source_name source expected =
+    match
+      Pia.build_source ~source_name ~contents:source
+        ~options:Pia.Driver.default_options ()
+    with
+    | Error diagnostics ->
+        check label false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+    | Ok artifact ->
+        let log_path = artifact ^ ".test.log" in
+        let status =
+          Sys.command
+            (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+            ^ " 2>&1")
+        in
+        let output = read_text log_path in
+        check_string label expected output;
+        check (label ^ " runs") (status = 0);
+        Sys.remove artifact
+  in
+  let source_name = Filename.concat directory "gats.pia" in
+  run_program "generic associated types output" source_name
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    type Item[U]
+    def get[U](value: Self, key: U) -> Self::Item[U]
+
+impl Container[int] for list[int]:
+    type Item[U] = list[U]
+    def get[U](value: list[int], key: U) -> list[U]:
+        return [key, key]
+
+trait Wrap[T]:
+    type Boxed[U] = list[U]
+    def wrap[U](value: Self, key: U) -> Self::Boxed[U]
+
+impl Wrap[int] for list[int]:
+    def wrap[U](value: list[int], key: U) -> list[U]:
+        return [key]
+
+def wrap_all[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
+    return get(input, key)
+
+def main() -> unit:
+    print(wrap_all([1, 2], "k"))
+    print(get([9], "z"))
+    print(wrap([1], 42))
+|pia}
+    "[k, k]\n[z, z]\n[42]\n";
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(Container, get_first)]
+
+trait Container[T]:
+    type Item[U]
+    def get[U](value: Self, key: U) -> Self::Item[U]
+
+impl Container[int] for list[int]:
+    type Item[U] = list[U]
+    def get[U](value: list[int], key: U) -> list[U]:
+        return [key, key]
+
+def get_first[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
+    return get(input, key)
+|pia}
+  in
+  write_text dep_path dep_source;
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  (match
+     Pia.build_source ~source_name:dep_path ~contents:dep_source
+       ~options:object_options ()
+   with
+  | Error diagnostics ->
+      check "generic associated contract object builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok _artifact -> (
+      write_text (Filename.concat directory "dep.piai")
+        (match
+           Pia.contract_source ~source_name:dep_path ~contents:dep_source
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok rendered -> rendered
+        | Error _ -> "");
+      Sys.remove dep_path;
+      let main_path = Filename.concat directory "main.pia" in
+      let main_source =
+        {pia|
+#[expose(main)]
+from std_io import print
+from dep import get_first
+
+def main() -> unit:
+    print(get_first([1, 2], "k"))
+|pia}
+      in
+      write_text main_path main_source;
+      run_program "generic associated contract output" main_path main_source
+        "[k, k]\n"))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1898,4 +2024,5 @@ let () =
     test_trait_method_defaults;
     test_associated_type_defaults;
     test_generic_trait_methods;
+    test_generic_associated_types;
   ]

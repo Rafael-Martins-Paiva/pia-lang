@@ -49,8 +49,23 @@ module Make (P : S) = struct
       else
         let name = expect_type_ident state "type" in
         if match_op state "::" then
-          Ast.TypeProjection
-            (name, expect_type_ident state "associated type name")
+          let associated = expect_type_ident state "associated type name" in
+          let projection_args =
+            if match_op state "[" then
+              if match_op state "]" then []
+              else
+                let rec args accumulated =
+                  let arg = parse_type state in
+                  let accumulated = arg :: accumulated in
+                  if match_op state "," then args accumulated
+                  else (
+                    expect_op state "]";
+                    List.rev accumulated)
+                in
+                args []
+            else []
+          in
+          Ast.TypeProjection (name, associated, projection_args)
         else
           let rec qualified_name name =
             if match_op state "." then

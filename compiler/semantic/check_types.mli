@@ -40,5 +40,6 @@ val render_integer_literal : string -> string
 val float_of_literal : string -> float
 val literal_type : Ast.literal -> ty * Ast.expression
 val render_type : Ast.type_expr -> string
+val type_expr_projections : Ast.type_expr -> (string * string) list
 val checked_type_name : ty -> string
 val checked_type_to_ast : ty -> Ast.type_expr

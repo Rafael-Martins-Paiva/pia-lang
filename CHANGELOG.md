@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Generic associated types (GATs): traits may declare `type Item[U]`,
+  impls provide `type Item[U] = list[U]` (parameter names must match
+  the trait's), and projections `Self::Item[U]`/`X::Item[U]` resolve
+  as named applications expanded through the impl's associated types
+  at impl validation and trait-method calls; GAT defaults substitute
+  per-associated-type parameter environments. Contracts render assoc
+  `params` for traits and impls and the loader reconstructs them
+  (GAT-aware rendered substitution). Also fixed: rendered projections
+  in contract signatures parse as type projections with arguments.
 - Generic trait methods: trait methods may declare type parameters
   (`def convert[U](value: Self, src: U) -> U`); impls must match them
   by name, calls infer fresh per-call type variables (no cross-call

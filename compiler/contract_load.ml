@@ -164,7 +164,10 @@ let rec parse_rendered_type ~module_name parser =
             (* `X::Item` / `Self::Item` projections render with `::`;
                two capitalized segments cannot be a module-qualified
                named type (those carry the lowercase module prefix). *)
-            Ast.TypeProjection (param, associated)
+            Ast.TypeProjection (param, associated, [])
+        | [ param; associated ], Some arguments
+          when is_capitalized param && is_capitalized associated ->
+            Ast.TypeProjection (param, associated, arguments)
         | [ "unit" ], None -> Ast.Unit
         | [ "bool" ], None -> Ast.Bool
         | [ "int" ], None -> Ast.Int
@@ -841,45 +844,101 @@ let item_of_json ~module_name obj =
    the target type, trait type parameters become the impl's type
    arguments, and `Self::Assoc` becomes the associated type. *)
 let substitute_rendered replacements text =
+  (* [replacements] entries are (key, gat_params, rendered_value): a
+     generic associated projection `Key[args]` in the input is replaced
+     by the associated type with its parameters substituted by the
+     bracket arguments; plain entries have no parameters. *)
   let is_ident_start c =
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
   in
-  let is_ident_char c =
-    is_ident_start c || (c >= '0' && c <= '9')
+  let is_ident_char c = is_ident_start c || (c >= '0' && c <= '9') in
+  let split_top_level str =
+    let parts = ref [] in
+    let current = Buffer.create 16 in
+    let depth = ref 0 in
+    String.iter
+      (fun char ->
+        match char with
+        | '[' | '(' ->
+            incr depth;
+            Buffer.add_char current char
+        | ']' | ')' ->
+            decr depth;
+            Buffer.add_char current char
+        | ',' when !depth = 0 ->
+            parts := Buffer.contents current :: !parts;
+            Buffer.clear current
+        | char -> Buffer.add_char current char)
+      str;
+    parts := Buffer.contents current :: !parts;
+    List.map String.trim (List.rev !parts)
   in
-  let buffer = Buffer.create (String.length text + 16) in
-  let length = String.length text in
-  let index = ref 0 in
-  let read_ident () =
-    let start = !index in
-    while !index < length && is_ident_char text.[!index] do
-      incr index
+  let read_bracket_args text index =
+    let length = String.length text in
+    if !index < length && text.[!index] = '[' then (
+      incr index;
+      let start = !index in
+      let depth = ref 1 in
+      while !index < length && !depth > 0 do
+        (match text.[!index] with
+        | '[' -> incr depth
+        | ']' -> decr depth
+        | _ -> ());
+        if !depth > 0 then incr index
+      done;
+      let inside = String.sub text start (!index - start) in
+      if !index < length then incr index;
+      if String.trim inside = "" then [] else split_top_level inside)
+    else []
+  in
+  let rec substitute replacements text =
+    let buffer = Buffer.create (String.length text + 16) in
+    let length = String.length text in
+    let index = ref 0 in
+    let read_ident () =
+      let start = !index in
+      while !index < length && is_ident_char text.[!index] do
+        incr index
+      done;
+      String.sub text start (!index - start)
+    in
+    while !index < length do
+      let char = text.[!index] in
+      if is_ident_start char then (
+        let first = read_ident () in
+        let combined =
+          if
+            !index + 2 < length
+            && text.[!index] = ':'
+            && text.[!index + 1] = ':'
+            && is_ident_start text.[!index + 2]
+          then (
+            index := !index + 2;
+            first ^ "::" ^ read_ident ())
+          else first
+        in
+        match
+          List.find_opt (fun (key, _, _) -> key = combined) replacements
+        with
+        | Some (_, [], replacement) ->
+            Buffer.add_string buffer replacement
+        | Some (_, params, replacement) -> (
+            let args = read_bracket_args text index in
+            if List.length args = List.length params then
+              Buffer.add_string buffer
+                (substitute
+                   (List.map2 (fun p a -> (p, [], a)) params args
+                   @ replacements)
+                   replacement)
+            else Buffer.add_string buffer combined)
+        | None -> Buffer.add_string buffer combined)
+      else (
+        Buffer.add_char buffer char;
+        incr index)
     done;
-    String.sub text start (!index - start)
+    Buffer.contents buffer
   in
-  while !index < length do
-    let char = text.[!index] in
-    if is_ident_start char then (
-      let first = read_ident () in
-      let combined =
-        if
-          !index + 2 < length
-          && text.[!index] = ':'
-          && text.[!index + 1] = ':'
-          && is_ident_start text.[!index + 2]
-        then (
-          index := !index + 2;
-          first ^ "::" ^ read_ident ())
-        else first
-      in
-      match List.assoc_opt combined replacements with
-      | Some replacement -> Buffer.add_string buffer replacement
-      | None -> Buffer.add_string buffer combined)
-    else (
-      Buffer.add_char buffer char;
-      incr index)
-  done;
-  Buffer.contents buffer
+  substitute replacements text
 
 let trait_items_of_json ~module_name obj =
   match get_string_opt obj "name" with
@@ -959,19 +1018,32 @@ let trait_items_of_json ~module_name obj =
                   List.filter_map
                     (fun entry ->
                       match Json.as_string entry with
-                      | Some name -> Some (name, None)
+                      | Some name ->
+                          Some
+                            {
+                              Ast.name;
+                              type_params = [];
+                              default = None;
+                            }
                       | None -> (
                           match get_string_opt entry "name" with
                           | None -> None
                           | Some name -> (
-                              match Json.get "default" entry with
-                              | Some (Json.Str type_text) ->
-                                  Some
-                                    ( name,
-                                      Some
-                                        (parse_type_string ~module_name
-                                           type_text) )
-                              | _ -> Some (name, None))))
+                              let default =
+                                match Json.get "default" entry with
+                                | Some (Json.Str type_text) ->
+                                    Some
+                                      (parse_type_string ~module_name
+                                         type_text)
+                                | _ -> None
+                              in
+                              Some
+                                {
+                                  Ast.name;
+                                  type_params =
+                                    string_list entry "params";
+                                  default;
+                                })))
                     entries);
             methods =
               List.map
@@ -998,13 +1070,6 @@ let trait_items_of_json ~module_name obj =
                 raw_methods;
             span = None;
           }
-      in
-      let zip_trunc left right =
-        let rec loop acc = function
-          | x :: xs, y :: ys -> loop ((x, y) :: acc) (xs, ys)
-          | _ -> List.rev acc
-        in
-        loop [] (left, right)
       in
       let impl_items =
         match get_list_opt obj "implementations" with
@@ -1035,16 +1100,21 @@ let trait_items_of_json ~module_name obj =
                                       get_string_opt entry "type" )
                                   with
                                   | Some name, Some type_text ->
-                                      Some (name, type_text)
+                                      Some
+                                        ( name,
+                                          string_list entry "params",
+                                          type_text )
                                   | _ -> None)
                                 entries
                         in
                         let replacements =
-                          ("Self", target_text)
-                          :: zip_trunc type_params trait_arg_texts
+                          ("Self", [], target_text)
+                          :: List.map2
+                               (fun param arg -> (param, [], arg))
+                               type_params trait_arg_texts
                           @ List.map
-                              (fun (name, type_text) ->
-                                ("Self::" ^ name, type_text))
+                              (fun (name, assoc_params, type_text) ->
+                                ("Self::" ^ name, assoc_params, type_text))
                               associated
                         in
                         let substitute text =
@@ -1099,8 +1169,8 @@ let trait_items_of_json ~module_name obj =
                                attributes = [];
                                associated_types =
                                  List.map
-                                   (fun (name, type_text) ->
-                                     (name, substitute type_text))
+                                   (fun (name, assoc_params, type_text) ->
+                                     (name, assoc_params, substitute type_text))
                                    associated;
                                methods;
                                span = None;

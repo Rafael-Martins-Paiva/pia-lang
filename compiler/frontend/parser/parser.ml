@@ -906,6 +906,21 @@ let parse_trait_item state attributes span =
       (List.rev associated_types, List.rev accumulated)
     else if match_keyword state "type" then (
       let associated_name = expect_type_ident state "associated type name" in
+      let assoc_params_with_constraints =
+        Types.parse_type_params_with_constraints state
+      in
+      if
+        List.exists
+          (fun (_, constraints) -> constraints <> [])
+          assoc_params_with_constraints
+      then
+        fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
+          ~message:
+            "associated type parameters cannot have constraints"
+          (current_span state);
+      let associated_params =
+        List.map fst assoc_params_with_constraints
+      in
       let associated_default =
         if match_op state "=" then (
           let default_type = Types.parse_type state in
@@ -915,7 +930,12 @@ let parse_trait_item state attributes span =
           expect_newline state;
           None)
       in
-      members ((associated_name, associated_default) :: associated_types)
+      members
+        ( ({ Ast.name = associated_name;
+             type_params = associated_params;
+             default = associated_default }
+           : Ast.associated_type_decl)
+          :: associated_types )
         accumulated)
     else members associated_types (parse_trait_method state :: accumulated)
   in
@@ -957,10 +977,24 @@ let rec parse_item state attributes =
         (List.rev associated_types, List.rev accumulated)
       else if match_keyword state "type" then (
         let name = expect_type_ident state "associated type name" in
+        let assoc_params_with_constraints =
+          Types.parse_type_params_with_constraints state
+        in
+        if
+          List.exists
+            (fun (_, constraints) -> constraints <> [])
+            assoc_params_with_constraints
+        then
+          fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
+            ~message:
+              "associated type parameters cannot have constraints"
+            (current_span state);
+        let assoc_params = List.map fst assoc_params_with_constraints in
         expect_op state "=";
         let type_expr = Types.parse_type state in
         expect_newline state;
-        members ((name, type_expr) :: associated_types) accumulated)
+        members ((name, assoc_params, type_expr) :: associated_types)
+          accumulated)
       else
         let item = parse_item state [] in
         match item with

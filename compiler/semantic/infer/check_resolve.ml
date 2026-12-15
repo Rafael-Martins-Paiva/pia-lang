@@ -136,7 +136,7 @@ and type_of_expanding current_module aliases registry expanding type_params
   | Ast.Float -> TFloat
   | Ast.Str -> TStr
   | Ast.Bytes -> TBytes
-  | Ast.TypeProjection (base, associated_type) -> (
+  | Ast.TypeProjection (base, associated_type, []) -> (
       let projection_key = base ^ "::" ^ associated_type in
       match List.assoc_opt projection_key type_params with
       | Some type_ -> type_
@@ -144,6 +144,17 @@ and type_of_expanding current_module aliases registry expanding type_params
           fail ~code:"E_TYPE_UNKNOWN"
             ~message:("unknown type projection `" ^ projection_key ^ "`")
             ())
+  | Ast.TypeProjection (base, associated_type, arguments) ->
+      (* Generic associated projections with arguments are represented
+         directly as named applications `Base::Assoc[args]`; substitution
+         sites expand them through the impl's associated type. *)
+      let argument_types =
+        List.map
+          (type_of_expanding current_module aliases registry expanding
+             type_params)
+          arguments
+      in
+      TNamed (base ^ "::" ^ associated_type, argument_types)
   | Ast.Named name -> (
       match List.assoc_opt name type_params with
       | Some type_ -> type_
@@ -240,9 +251,20 @@ let rec check_type_known current_module aliases registry type_expr =
 and check_type_known_with_params current_module aliases registry type_params
     type_expr =
   let rec check = function
-    | Ast.TypeProjection (base, associated_type) ->
+    | Ast.TypeProjection (base, associated_type, arguments) ->
         let projection_key = base ^ "::" ^ associated_type in
-        if List.mem projection_key type_params then ()
+        List.iter check arguments;
+        if arguments = [] then
+          if List.mem projection_key type_params then ()
+          else
+            fail ~code:"E_TYPE_UNKNOWN"
+              ~message:("unknown type projection `" ^ projection_key ^ "`")
+              ()
+        else if
+          List.mem base type_params
+          || known_named_type registry
+               (resolve_type_name current_module aliases registry base)
+        then ()
         else
           fail ~code:"E_TYPE_UNKNOWN"
             ~message:("unknown type projection `" ^ projection_key ^ "`")

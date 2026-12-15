@@ -710,10 +710,11 @@ let impl_groups_json registry trait_key =
                 (List.map checked_type_name first.Check_registry.impl_trait_type_args) );
             ( "associated_types",
               json_list
-                (fun (name, type_) ->
+                (fun (name, assoc_params, type_) ->
                   json_object
                     [
                       ("name", json_string name);
+                      ("params", json_string_list assoc_params);
                       ("type", json_string (checked_type_name type_));
                     ])
                 first.Check_registry.impl_associated_types );
@@ -813,6 +814,14 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
             json_object
               [
                 ("name", json_string name);
+                ( "params",
+                  json_string_list
+                    (match
+                       List.assoc_opt name
+                         trait.Check_registry.trait_associated_type_params
+                     with
+                     | Some params -> params
+                     | None -> []) );
                 ( "default",
                   match
                     List.assoc_opt name

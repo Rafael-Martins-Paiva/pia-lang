@@ -715,9 +715,12 @@ and associated_type_replacements (ctx : Check_context.t) (trait : trait_info)
             match matching with
             | Some impl -> (
                 match
-                  List.assoc_opt associated_type impl.impl_associated_types
+                  List.find_opt
+                    (fun (name, assoc_params, _) ->
+                      name = associated_type && assoc_params = [])
+                    impl.impl_associated_types
                 with
-                | Some type_ -> type_
+                | Some (_, _, type_) -> type_
                 | None -> fresh_var ())
             | None -> fresh_var ())
       in
@@ -785,9 +788,42 @@ and check_trait_method_call (ctx : Check_context.t)
             substitute_type replacements first_param_type
           in
           unify first_required_type first_type;
+          let assoc_map =
+            let type_key = trait_type_key first_type in
+            let rendered_args = rendered_type_args trait_type_args in
+            match
+              Hashtbl.find_opt ctx.registry.trait_impls
+                trait.trait_qualified_name
+            with
+            | None -> []
+            | Some impls ->
+                (match
+                   List.find_opt
+                     (fun impl ->
+                       impl.impl_type_key = type_key
+                       && rendered_type_args impl.impl_trait_type_args
+                          = rendered_args)
+                     impls
+                 with
+                | None -> []
+                | Some impl ->
+                    List.map
+                      (fun (name, assoc_params, assoc_ty) ->
+                        (name, (assoc_params, assoc_ty)))
+                      impl.impl_associated_types)
+          in
+          let self_base =
+            match prune first_type with
+            | TVar var -> Some var.name
+            | _ -> None
+          in
+          let expand ty =
+            expand_named_projections self_base assoc_map ty
+          in
           let remaining_param_types =
             List.map
-              (fun (_, type_) -> substitute_type replacements type_)
+              (fun (_, type_) ->
+                expand (substitute_type replacements type_))
               remaining_params
           in
           let rec check_rest remaining_params remaining_values checked_values =
@@ -815,7 +851,8 @@ and check_trait_method_call (ctx : Check_context.t)
             type_param_name trait.trait_qualified_name trait_type_args
             first_type;
           let result_type =
-            substitute_type replacements trait_method.trait_method_return
+            expand
+              (substitute_type replacements trait_method.trait_method_return)
           in
           let dispatch_name =
             trait_dispatch_name ~type_args:trait_type_args

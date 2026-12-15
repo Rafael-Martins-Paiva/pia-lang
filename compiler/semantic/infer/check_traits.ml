@@ -543,3 +543,44 @@ let check_type_constraints registry current_function callee type_args =
         constraints)
     callee.func_type_constraints
 
+
+(* Expand generic associated projections (`Self::Item[args]`, stored as
+   `TNamed ("Self::Item", args)`) through an associated-type map:
+   assoc_name -> (gat_params, impl associated type). When no impl
+   entry applies and [self_base] is given, the base is renamed to the
+   abstract receiver's parameter name (`X::Item[args]`); otherwise the
+   projection is left as is. *)
+let expand_named_projections self_base assoc_map type_ =
+  let rec go ty =
+    match prune ty with
+    | TNamed (key, args) -> (
+        let args = List.map go args in
+        match String.split_on_char ':' key with
+        | [ base; ""; associated ] when base = "Self" -> (
+            match List.assoc_opt associated assoc_map with
+            | Some (params, assoc_ty)
+              when List.length params = List.length args ->
+                go
+                  (substitute_type (List.combine params args) assoc_ty)
+            | _ -> (
+                match self_base with
+                | Some renamed_base ->
+                    TNamed (renamed_base ^ "::" ^ associated, args)
+                | None -> TNamed (key, args)))
+        | _ -> TNamed (key, args))
+    | TList item -> TList (go item)
+    | TOption item -> TOption (go item)
+    | TResult (ok, error) -> TResult (go ok, go error)
+    | TTuple items -> TTuple (List.map go items)
+    | TFun (params, return_type) ->
+        TFun (List.map go params, go return_type)
+    | TFunNamed (params, return_type) ->
+        TFunNamed
+          ( List.map
+              (fun (name, param_type, default) ->
+                (name, go param_type, default))
+              params,
+            go return_type )
+    | other -> other
+  in
+  go type_

@@ -211,7 +211,7 @@ and render_dictionary_from_key (ctx : Cgen_context.t) key =
                   (c_string target))
               methods;
             List.iter
-              (fun (name, type_) ->
+              (fun (name, _assoc_params, type_) ->
                 let rendered_type = Check_traits.trait_type_key type_ in
                 emitf ctx.emitter "pia_dictionary_add_associated_type(%s, %s, %s);"
                   result (c_string name) (c_string rendered_type);

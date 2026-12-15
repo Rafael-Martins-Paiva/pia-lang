@@ -248,7 +248,12 @@ let rec render_type type_expr =
   | Ast.Str -> "str"
   | Ast.Bytes -> "bytes"
   | Ast.Named name -> name
-  | Ast.TypeProjection (base, associated_type) -> base ^ "::" ^ associated_type
+  | Ast.TypeProjection (base, associated_type, []) ->
+      base ^ "::" ^ associated_type
+  | Ast.TypeProjection (base, associated_type, arguments) ->
+      base ^ "::" ^ associated_type ^ "["
+      ^ String.concat ", " (List.map render_type arguments)
+      ^ "]" 
   | Ast.Apply (name, args) ->
       name ^ "[" ^ String.concat ", " (List.map render_type args) ^ "]"
   | Ast.ListOf item -> "list[" ^ render_type item ^ "]"
@@ -261,6 +266,23 @@ let rec render_type type_expr =
       "("
       ^ String.concat ", " (List.map render_type params)
       ^ ") -> " ^ render_type return
+(* All (base, associated) projections occurring in a type expression,
+   including generic projections with arguments. *)
+let rec type_expr_projections type_expr =
+  match type_expr with
+  | Ast.TypeProjection (base, associated_type, arguments) ->
+      (base, associated_type)
+      :: List.concat_map type_expr_projections arguments
+  | Ast.Apply (_, arguments) | Ast.TupleOf arguments ->
+      List.concat_map type_expr_projections arguments
+  | Ast.FunctionOf (params, return_type) ->
+      List.concat_map type_expr_projections params
+      @ type_expr_projections return_type
+  | Ast.ListOf item | Ast.OptionOf item -> type_expr_projections item
+  | Ast.ResultOf (ok, error) ->
+      type_expr_projections ok @ type_expr_projections error
+  | _ -> []
+
 let rec checked_type_name type_ =
   match prune type_ with
   | TUnit -> "unit"
@@ -309,9 +331,21 @@ let rec checked_type_to_ast type_ =
   | TOption item -> Ast.OptionOf (checked_type_to_ast item)
   | TResult (ok, error) ->
       Ast.ResultOf (checked_type_to_ast ok, checked_type_to_ast error)
-  | TNamed (name, args) ->
-      if args = [] then Ast.Named name
-      else Ast.Apply (name, List.map checked_type_to_ast args)
+  | TNamed (name, args) -> (
+      match String.split_on_char ':' name with
+      | [ base; ""; associated ]
+        when base <> ""
+             && base.[0] >= 'A'
+             && base.[0] <= 'Z'
+             && associated <> ""
+             && associated.[0] >= 'A'
+             && associated.[0] <= 'Z'
+             && not (String.contains associated '[') ->
+          Ast.TypeProjection
+            (base, associated, List.map checked_type_to_ast args)
+      | _ ->
+          if args = [] then Ast.Named name
+          else Ast.Apply (name, List.map checked_type_to_ast args))
   | TFun (params, return) ->
       Ast.FunctionOf
         (List.map checked_type_to_ast params, checked_type_to_ast return)

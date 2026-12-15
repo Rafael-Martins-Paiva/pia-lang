@@ -9,7 +9,7 @@ type type_expr =
   | Str
   | Bytes
   | Named of ident
-  | TypeProjection of ident * ident
+  | TypeProjection of ident * ident * type_expr list
   | Apply of ident * type_expr list
   | ListOf of type_expr
   | OptionOf of type_expr
@@ -182,12 +182,18 @@ type trait_method_decl = {
   span : Span.t option;
 }
 
+type associated_type_decl = {
+  name : ident;
+  type_params : ident list;
+  default : type_expr option;
+}
+
 type trait_decl = {
   name : ident;
   type_params : ident list;
   supertraits : type_expr list;
   attributes : attribute list;
-  associated_types : (ident * type_expr option) list;
+  associated_types : associated_type_decl list;
   methods : trait_method_decl list;
   span : Span.t option;
 }
@@ -197,7 +203,7 @@ type trait_impl_decl = {
   trait_type_args : type_expr list;
   target : type_expr;
   attributes : attribute list;
-  associated_types : (ident * type_expr) list;
+  associated_types : (ident * ident list * type_expr) list;
   methods : function_decl list;
   span : Span.t option;
 }

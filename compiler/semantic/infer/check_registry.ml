@@ -140,6 +140,7 @@ type trait_info = {
   trait_type_params : string list;
   trait_supertraits : (string * ty list) list;
   trait_associated_types : string list;
+  trait_associated_type_params : (string * string list) list;
   trait_associated_defaults : (string * ty) list;
   trait_methods : trait_method_info list;
 }
@@ -156,7 +157,7 @@ type trait_impl_info = {
   impl_trait_name : string;
   impl_type_key : string;
   impl_trait_type_args : ty list;
-  impl_associated_types : (string * ty) list;
+  impl_associated_types : (string * string list * ty) list;
   impl_method_name : string;
   impl_func_name : string;
   impl_runtime_tag : string;

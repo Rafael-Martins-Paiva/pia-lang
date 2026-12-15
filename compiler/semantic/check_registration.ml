@@ -332,6 +332,60 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 (type_param, constraint_name, checked_args))
               func.type_param_constraint_args
           in
+          let assoc_names_for_trait trait_key =
+            let rec visit visited key accumulated =
+              if List.mem key visited then accumulated
+              else
+                match
+                  Hashtbl.find_opt registry.Check_registry.traits key
+                with
+                | None -> accumulated
+                | Some trait_info ->
+                    List.fold_left
+                      (fun accumulated (super_key, _) ->
+                        visit (key :: visited) super_key accumulated)
+                      (accumulated @ trait_info.trait_associated_types)
+                      trait_info.trait_supertraits
+            in
+            visit [] trait_key []
+          in
+          List.iter
+            (fun type_expr ->
+              List.iter
+                (fun (base, associated) ->
+                  if List.mem base func.type_params then
+                    let trait_keys =
+                      List.filter_map
+                        (fun (param, name, _) ->
+                          if param = base then Some name else None)
+                        checked_type_constraint_args
+                      @ (match List.assoc_opt base type_param_constraints with
+                         | Some names -> names
+                         | None -> [])
+                    in
+                    if
+                      not
+                        (List.exists
+                           (fun trait_key ->
+                             List.mem associated
+                               (assoc_names_for_trait trait_key))
+                           trait_keys)
+                    then
+                      Check_error.fail ~code:"E_TYPE_UNKNOWN"
+                        ~message:
+                          ("unknown type projection `" ^ base ^ "::"
+                          ^ associated ^ "`")
+                        ())
+                (Check_types.type_expr_projections type_expr))
+            (List.map
+               (fun (param : Ast.parameter) -> param.type_expr)
+               func.params
+            @ (match func.return_type with
+               | Some type_expr -> [ type_expr ]
+               | None -> [])
+            @ List.concat_map
+                (fun (_, _, arg_exprs) -> arg_exprs)
+                func.type_param_constraint_args);
           let params =
             List.map
               (fun (param : Ast.parameter) ->
