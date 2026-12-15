@@ -2117,6 +2117,177 @@ extern def c_len(values: list[int]) -> int
           check "extern renders in contract"
             (string_contains rendered "\"extern\":\"pia_len_value\""))
 
+let test_linear_types () =
+  check_ok "linear value moved exactly once typechecks"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let n = take(t)
+|pia};
+  check_ok "linear value borrowed by clone and equality typechecks"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    print(clone(t).raw)
+    print(t == Token(raw=1))
+    print(t.raw)
+|pia};
+  check_ok "linear reassignment revives obligations"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let mut t = Token(raw=1)
+    print(t.raw)
+    t = Token(raw=2)
+    print(t.raw)
+|pia};
+  expect_error "linear value used twice is rejected" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    print(t.raw + t.raw)
+|pia};
+  expect_error "unused linear value is rejected" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    print(0)
+|pia};
+  expect_error "linear value shadowed before use is rejected" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let t = Token(raw=2)
+    print(t.raw)
+|pia};
+  expect_error "unused linear parameter is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f(token: Token) -> int:
+    return 0
+|pia};
+  expect_error "linear value used in loop is rejected" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    while t.raw > 0:
+        print(t.raw)
+|pia};
+  expect_error "linear attribute on function is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+def f() -> unit:
+    unit
+|pia};
+  let directory = Filename.temp_file "pia-linear" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "linear.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+#[linear]
+record Token:
+    raw: int
+
+#[linear]
+enum Session:
+    Open(id: int)
+    Closed
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    print(take(t))
+    let u = Token(raw=2)
+    print(clone(u).raw)
+    let v = u
+    print(v.raw)
+    let w = Token(raw=3)
+    print(w == Token(raw=3))
+    print(w.raw)
+    let s = Open(id=5)
+    match s:
+        case Open(id):
+            print(id)
+        case Closed:
+            print(0)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "linear types build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "linear types output"
+        (String.concat "\n" [ "1"; "2"; "2"; "true"; "3"; "5"; "" ])
+        output;
+      check "linear types run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_core_language;
@@ -2145,6 +2316,7 @@ let () =
     test_native_collections;
     test_fn_mut_params;
     test_unsafe_ffi;
+    test_linear_types;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

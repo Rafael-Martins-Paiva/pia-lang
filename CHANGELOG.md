@@ -100,6 +100,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Minimal ownership slice (`#[linear]`): records/enums/opaque types
+  marked `#[linear]` have their variables (parameters, `let`s,
+  pattern bindings) tracked by name in the checker: exactly one
+  move per binding (`E_LINEAR` on second use, shadowing before
+  use, unused values at function end including parameters, and
+  uses inside loops; `let mut` reassignment revives the
+  obligation). Observational borrows (`clone`, `len`, `to_str`,
+  `print`, `==`/`!=` on direct variables) do not count as moves.
+  Lexical by-name counting only (no flow analysis, no borrow
+  regions, closures captures count textually); linearity applies
+  to variables typed directly with the linear type. Contracts
+  carry `linear` per type; goldens regenerated.
 - Minimal unsafe/FFI slice: `extern def name(params) -> ret`
   declares a C function using the Pia `PValue` ABI (symbol is the
   function name or `#[extern(symbol)]`; no body, no type params).

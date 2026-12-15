@@ -523,6 +523,13 @@ let type_json (checked_module : Checker.checked_module) type_info =
                        constraints) );
               ])
           type_info.Check_patterns.type_param_constraints );
+      ( "linear",
+        if
+          List.exists
+            (fun (attribute : Ast.attribute) -> attribute.Ast.name = "linear")
+            type_info.Check_patterns.type_attributes
+        then "true"
+        else "false" );
       ( "derive",
         json_string_list
           (match

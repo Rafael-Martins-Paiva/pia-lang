@@ -213,6 +213,9 @@ and check_recursive_closure (ctx : Check_context.t)
           generic_return = return_type;
         }
   in
+  List.iter
+    (fun (name, (type_, _)) -> Check_context.linear_bind ctx name type_)
+    checked_params;
   let checked_vars =
     List.map
       (fun (name, (type_, mutable_)) -> (name, (type_, mutable_, None)))
@@ -381,6 +384,9 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       func_return = return_type;
     }
   in
+  List.iter
+    (fun (name, (type_, _)) -> Check_context.linear_bind ctx name type_)
+    checked_params;
   let checked_vars =
     List.map
       (fun (name, (type_, mutable_)) -> (name, (type_, mutable_, None)))

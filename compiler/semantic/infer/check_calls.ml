@@ -1165,6 +1165,17 @@ and check_function_call (ctx : Check_context.t) vars
           check_arguments ctx vars
             func arguments
         in
+        if original_func.func_qualified_name = "std_io::print" then
+          List.iter
+            (fun (argument : Ast.argument) ->
+              match argument.value with
+              | Ast.Variable var_name -> (
+                  match List.assoc_opt var_name vars with
+                  | Some (type_, _, _) ->
+                      Check_context.linear_release ctx var_name type_
+                  | None -> ())
+              | _ -> ())
+            checked_arguments;
         check_type_constraints ctx.registry ctx.function_info original_func type_args;
         let dictionary_arguments =
           trait_dictionary_arguments ctx.function_info ctx.registry original_func
@@ -1378,6 +1389,17 @@ and check_builtin_call_regular (ctx : Check_context.t)
     check_arity name 1 arguments;
     List.hd checked_types
   in
+  (* Observational builtins borrow linear values instead of moving
+     them: undo the use recorded for a direct variable argument. *)
+  let release_borrowed index =
+    match List.nth_opt checked_arguments index with
+    | Some ({ value = Ast.Variable var_name; _ } : Ast.argument) -> (
+        match List.assoc_opt var_name vars with
+        | Some (type_, _, _) ->
+            Check_context.linear_release ctx var_name type_
+        | None -> ())
+    | _ -> ()
+  in
   (* The stdio primitives are library implementation details (the `write`
      under the `stdio`): only the `std_io` module may call them directly. *)
   let assert_primitive_module ~allowed name public_name =
@@ -1416,6 +1438,7 @@ and check_builtin_call_regular (ctx : Check_context.t)
         Ast.Call (Ast.Variable "__secure_log", [ List.hd checked_arguments ]) )
   | "len" ->
       let type_ = one "len" in
+      release_borrowed 0;
       (match prune type_ with
       | TList _ | TStr | TBytes | TTuple _ | TVar _ -> ()
       | TNamed ("map", _) | TNamed ("set", _) | TNamed ("array", _) -> ()
@@ -1425,6 +1448,7 @@ and check_builtin_call_regular (ctx : Check_context.t)
       (TInt, Ast.Call (Ast.Variable "len", [ List.hd checked_arguments ]))
   | "clone" -> (
       let type_ = one "clone" in
+      release_borrowed 0;
       let type_param_name =
         match prune type_ with TVar var -> var.name | _ -> "clone"
       in
@@ -1442,6 +1466,7 @@ and check_builtin_call_regular (ctx : Check_context.t)
             Ast.Call (Ast.Variable "clone", [ List.hd checked_arguments ]) ))
   | "to_str" -> (
       let type_ = one "to_str" in
+      release_borrowed 0;
       (match prune type_ with
       | TVar var ->
           if

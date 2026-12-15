@@ -654,7 +654,10 @@ let item_of_json ~module_name obj =
                    (match string_list obj "derive" with
                    | [] -> []
                    | payload ->
-                       [ attribute ~name:"derive" ~payload ]);
+                       [ attribute ~name:"derive" ~payload ])
+                   @ (if get_bool_opt obj "linear" = Some true then
+                        [ attribute ~name:"linear" ~payload:[] ]
+                      else []);
                  fields;
                  span = None;
                })
@@ -724,7 +727,10 @@ let item_of_json ~module_name obj =
                    (match string_list obj "derive" with
                    | [] -> []
                    | payload ->
-                       [ attribute ~name:"derive" ~payload ]);
+                       [ attribute ~name:"derive" ~payload ])
+                   @ (if get_bool_opt obj "linear" = Some true then
+                        [ attribute ~name:"linear" ~payload:[] ]
+                      else []);
                  cases;
                  span = None;
                })
@@ -775,7 +781,10 @@ let item_of_json ~module_name obj =
                  type_params = string_list obj "type_params";
                  type_param_constraints = [];
                  type_param_constraint_args = [];
-                 attributes = [];
+                 attributes =
+                   (if get_bool_opt obj "linear" = Some true then
+                      [ attribute ~name:"linear" ~payload:[] ]
+                    else []);
                  fields = [];
                  span = None;
                })

@@ -71,11 +71,16 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
       (fun param -> (param.Check_registry.param_name, (param.param_type, false, None)))
       checked_params
   in
+  let ctx = Check_context.create module_name func_info aliases registry in
+  List.iter
+    (fun (param : Check_registry.param_info) ->
+      Check_context.linear_bind ctx param.Check_registry.param_name
+        param.param_type)
+    checked_params;
   let body_type, checked_body =
-    Check.check_block
-      (Check_context.create module_name func_info aliases registry)
-      initial_vars func.body
+    Check.check_block ctx initial_vars func.body
   in
+  Check_context.check_linear_drops ctx;
   if func.return_type = None && not (has_return func.body) then
     Check_types.unify func_info.func_return body_type;
   let checked_func_info =

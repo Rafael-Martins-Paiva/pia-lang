@@ -118,6 +118,15 @@ let check_binary (ctx : Check_context.t) vars operator
   | Ast.Equal | Ast.NotEqual -> (
       reject_scheme_var "equality" left_type;
       unify left_type right_type;
+      (* Equality borrows linear operands instead of moving them. *)
+      let release_operand expression type_ =
+        match expression with
+        | Ast.Variable var_name ->
+            Check_context.linear_release ctx var_name type_
+        | _ -> ()
+      in
+      release_operand checked_left left_type;
+      release_operand checked_right right_type;
       let method_name =
         match operator with Ast.Equal -> "equal" | _ -> "not_equal"
       in

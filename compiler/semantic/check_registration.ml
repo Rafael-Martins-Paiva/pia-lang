@@ -247,6 +247,10 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
       match item with
       | Ast.Function func ->
           check_item_attributes func.attributes;
+          if Check_attributes.attribute "linear" func.attributes <> None then
+            Check_error.fail ~code:"E_LINEAR"
+              ~message:"#[linear] is only valid on record, enum, and opaque types"
+              ();
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"parameter"
             (List.map (fun (param : Ast.parameter) -> param.name) func.params);
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"

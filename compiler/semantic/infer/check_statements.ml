@@ -47,7 +47,9 @@ module Make (S : S) = struct
 
 let rec check_variable (ctx : Check_context.t) vars name =
   match List.assoc_opt name vars with
-  | Some (type_, _, _) -> (type_, Ast.Variable name)
+  | Some (type_, _, _) ->
+      Check_context.linear_use ctx name type_;
+      (type_, Ast.Variable name)
   | None -> (
       match find_constructor ctx.module_name ctx.aliases ctx.registry name with
       | Some ctor ->
@@ -156,6 +158,10 @@ and check_match (ctx : Check_context.t) vars scrutinee
           Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry scrutinee_type
             case.pattern
         in
+        List.iter
+          (fun (pattern_name, (pattern_type, _, _)) ->
+            Check_context.linear_bind ctx pattern_name pattern_type)
+          pattern_vars;
         let case_vars = pattern_vars @ vars in
         let checked_guard =
           match case.guard with
@@ -262,6 +268,7 @@ and check_statement (ctx : Check_context.t) vars
                 type_
           in
           let checked_decl = { let_decl with let_value = checked_value } in
+          Check_context.linear_bind ctx let_decl.let_name declared_type;
           let vars_for_rest =
             ( let_decl.let_name,
               (prune declared_type, let_decl.let_mutable, None) )
@@ -300,6 +307,7 @@ and check_statement (ctx : Check_context.t) vars
             | _ -> type_)
       in
       let checked_decl = { let_decl with let_value = checked_value } in
+      Check_context.linear_bind ctx let_decl.let_name declared_type;
       let vars_for_rest =
         ( let_decl.let_name,
           (prune declared_type, let_decl.let_mutable, source_function) )
@@ -323,6 +331,7 @@ and check_statement (ctx : Check_context.t) vars
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
               ?span ();
           unify target_type value_type;
+          Check_context.linear_assign ctx name target_type;
           (Ast.Assign (name, checked_value, span), TUnit, vars))
   | Ast.FieldAssign (name, field_name, value, span) -> (
       let value_type, checked_value =
@@ -532,13 +541,14 @@ and check_statement (ctx : Check_context.t) vars
         TUnit,
         vars )
   | Ast.While (condition, body, span) ->
+      let loop_ctx = { ctx with in_loop = true } in
       let condition_type, checked_condition =
-        S.check_expression ctx vars
+        S.check_expression loop_ctx vars
           condition
       in
       unify TBool condition_type;
       let _, checked_body =
-        check_block ctx vars body
+        check_block loop_ctx vars body
       in
       (Ast.While (checked_condition, checked_body, span), TUnit, vars)
   | Ast.For (name, iterable, body, span) ->
@@ -560,7 +570,7 @@ and check_statement (ctx : Check_context.t) vars
       in
       let inner_vars = (name, (element_type, false, None)) :: vars in
       let _, checked_body =
-        check_block ctx inner_vars
+        check_block { ctx with in_loop = true } inner_vars
           body
       in
       (Ast.For (name, checked_iterable, checked_body, span), TUnit, vars)
