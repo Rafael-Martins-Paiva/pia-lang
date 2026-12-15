@@ -7,10 +7,15 @@ let rec inline_expression_size (expression : mir_expression) =
   +
   match expression.node with
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> 0
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       List.fold_left
         (fun total item -> total + inline_expression_size item)
         0 items
+  | MapLiteral entries ->
+      List.fold_left
+        (fun total (k, v) ->
+          total + inline_expression_size k + inline_expression_size v)
+        0 entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       inline_expression_size callee
       + List.fold_left
@@ -128,7 +133,7 @@ let rec inline_subst_expression subs expression =
       | None -> Some expression)
   | Literal _ | Constructor _ | ConstructorValue _ -> Some expression
   | Closure _ -> None
-  | List items | Tuple items -> (
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items -> (
       match inline_subst_list subs items with
       | None -> None
       | Some items ->
@@ -138,8 +143,24 @@ let rec inline_subst_expression subs expression =
               node =
                 (match expression.node with
                 | List _ -> List items
+                | SetLiteral _ -> SetLiteral items
+                | ArrayLiteral _ -> ArrayLiteral items
                 | _ -> Tuple items);
             })
+  | MapLiteral entries -> (
+      let rec subst_entries accumulated = function
+        | [] -> Some (List.rev accumulated)
+        | (k, v) :: rest -> (
+            match
+              (inline_subst_expression subs k, inline_subst_expression subs v)
+            with
+            | Some k, Some v -> subst_entries ((k, v) :: accumulated) rest
+            | _ -> None)
+      in
+      match subst_entries [] entries with
+      | None -> None
+      | Some entries ->
+          Some { expression with node = MapLiteral entries })
   | Call (callee, arguments) | CallIndirect (callee, arguments) -> (
       match
         ( inline_subst_expression subs callee,
@@ -511,6 +532,17 @@ and optimize_node_with_env env inline_env = function
       node
   | List items ->
       List (List.map (optimize_expression_with_env env inline_env) items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             ( optimize_expression_with_env env inline_env k,
+               optimize_expression_with_env env inline_env v ))
+           entries)
+  | SetLiteral items ->
+      SetLiteral (List.map (optimize_expression_with_env env inline_env) items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map (optimize_expression_with_env env inline_env) items)
   | Tuple items ->
       Tuple (List.map (optimize_expression_with_env env inline_env) items)
   | Call (callee, arguments) -> (

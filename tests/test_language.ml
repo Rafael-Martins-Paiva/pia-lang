@@ -1761,6 +1761,169 @@ record Point:
           check "derive contract renders derive payload"
             (string_contains rendered "\"derive\":[\"show\",\"eq\"]"))
 
+let test_native_collections () =
+  check_ok "native collection literals typecheck"
+    {pia|
+def main() -> unit:
+    let m = {"a": 1, "b": 2}
+    let s = set["x", "y"]
+    let a = array[1, 2, 3]
+    let empty_map: map[str, int] = {}
+    let empty_set: set[int] = set[]
+    let empty_array: array[int] = array[]
+|pia};
+  check_ok "native collection typed parameters typecheck"
+    {pia|
+def total(m: map[str, int]) -> int:
+    let mut sum = 0
+    for k in m:
+        sum = sum + m[k]
+    return sum
+
+def bump(values: array[int], tags: set[str]) -> int:
+    return len(values) + len(tags)
+|pia};
+  expect_error "set is not indexable" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let s = set[1, 2]
+    let _ = s[0]
+|pia};
+  expect_error "map index key type is checked" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let m = {"a": 1}
+    let _ = m[1]
+|pia};
+  expect_error "heterogeneous array literal is rejected" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let a = array[1, "x"]
+|pia};
+  expect_error "function map key rejected" "E_TYPE_CONSTRAINT"
+    {pia|
+def main() -> unit:
+    let m = {fn(x: int) -> int: x: 1}
+|pia};
+  expect_error "set plus list is rejected" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let s = set["a"]
+    let _ = s + [1]
+|pia};
+  let directory = Filename.temp_file "pia-native-collections" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "collections.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut scores = {"ana": 10, "bob": 7}
+    print(scores)
+    print(scores["ana"])
+    print("bob" in scores)
+    print("cy" in scores)
+    scores["bob"] = 9
+    print(scores)
+    print(len(scores))
+    let merged = scores + {"ana": 11, "cy": 5}
+    print(merged)
+    print(scores == {"bob": 9, "ana": 10})
+    let tags = set["red", "blue", "red"]
+    print(tags)
+    print(len(tags))
+    print("red" in tags)
+    print(tags + set["green"])
+    print(tags == set["blue", "red"])
+    let mut coords = array[1, 2, 3]
+    print(coords)
+    coords[1] = 20
+    print(coords + array[4])
+    print(coords == array[1, 20, 3])
+    for key in merged:
+        print(key)
+    for tag in tags:
+        print(tag)
+    let doubled = [scores[k] * 2 for k in scores]
+    print(doubled)
+    let empty_map: map[str, int] = {}
+    let empty_set: set[int] = set[]
+    let empty_array: array[int] = array[]
+    print(len(empty_map) + len(empty_set) + len(empty_array))
+    print(empty_map)
+    print(empty_set)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "native collections build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "native collections output"
+        (String.concat "\n"
+           [
+             "{ana: 10, bob: 7}";
+             "10";
+             "true";
+             "false";
+             "{ana: 10, bob: 9}";
+             "2";
+             "{ana: 11, bob: 9, cy: 5}";
+             "true";
+             "{red, blue}";
+             "2";
+             "true";
+             "{red, blue, green}";
+             "true";
+             "[1, 2, 3]";
+             "[1, 20, 3, 4]";
+             "true";
+             "ana";
+             "bob";
+             "cy";
+             "red";
+             "blue";
+             "[20, 18]";
+             "0";
+             "{}";
+             "{}";
+             "";
+           ])
+        output;
+      check "native collections run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(total)]
+
+def total(m: map[str, int]) -> int:
+    return len(m)
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "native map type renders in contract" false
+      | Ok rendered ->
+          check "native map type renders in contract"
+            (string_contains rendered "map[str, int]"))
+
 let () =
   Harness.finish [
     test_core_language;
@@ -1786,6 +1949,7 @@ let () =
     test_generic_closures;
     test_list_comprehensions;
     test_derived_types;
+    test_native_collections;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

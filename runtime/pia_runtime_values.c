@@ -58,6 +58,72 @@ PValue pia_list_rest(PValue value, size_t start) {
     return pia_list(remaining, value.items + start);
 }
 
+static int pia_named_is(PValue value, const char *name) {
+    return value.tag == P_LIST && value.name != NULL && strcmp(value.name, name) == 0;
+}
+
+static PValue pia_named_list(const char *name, size_t count, PValue *items) {
+    PValue result = pia_list(count, items);
+    result.name = pia_copy(name);
+    return result;
+}
+
+PValue pia_array_new(size_t count, PValue *items) {
+    return pia_named_list("array", count, items);
+}
+
+PValue pia_set_new(size_t count, PValue *items) {
+    PValue *kept = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count == 0 ? 1 : count));
+    size_t kept_count = 0;
+    for (size_t index = 0; index < count; index++) {
+        int seen = 0;
+        for (size_t kept_index = 0; kept_index < kept_count; kept_index++)
+            if (pia_equal(items[index], kept[kept_index])) { seen = 1; break; }
+        if (!seen) kept[kept_count++] = items[index];
+    }
+    return pia_named_list("set", kept_count, kept);
+}
+
+static int pia_map_find_in(PValue *pairs, size_t count, PValue key) {
+    for (size_t index = 0; index < count; index++)
+        if (pia_equal(pairs[index].items[0], key)) return (int)index;
+    return -1;
+}
+
+PValue pia_map_new(size_t pair_count, PValue *items) {
+    PValue *pairs = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), pair_count == 0 ? 1 : pair_count));
+    size_t kept_count = 0;
+    for (size_t index = 0; index < pair_count; index++) {
+        PValue pair_values[2];
+        pair_values[0] = items[2 * index];
+        pair_values[1] = items[2 * index + 1];
+        int found = pia_map_find_in(pairs, kept_count, pair_values[0]);
+        if (found >= 0) pairs[found] = pia_tuple(2, pair_values);
+        else pairs[kept_count++] = pia_tuple(2, pair_values);
+    }
+    return pia_named_list("map", kept_count, pairs);
+}
+
+int pia_map_contains(PValue collection, PValue key) {
+    if (!pia_named_is(collection, "map")) pia_fail("map operation requires map");
+    return pia_map_find_in(collection.items, collection.item_count, key) >= 0;
+}
+
+PValue pia_map_get(PValue collection, PValue key) {
+    if (!pia_named_is(collection, "map")) pia_fail("map indexing requires map");
+    int found = pia_map_find_in(collection.items, collection.item_count, key);
+    if (found < 0) pia_fail("map key not found");
+    return collection.items[found].items[1];
+}
+
+PValue pia_iter_items(PValue collection) {
+    if (collection.tag != P_LIST) pia_fail("`for` requires list iterable");
+    if (!pia_named_is(collection, "map")) return collection;
+    PValue *keys = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), collection.item_count == 0 ? 1 : collection.item_count));
+    for (size_t index = 0; index < collection.item_count; index++) keys[index] = collection.items[index].items[0];
+    return pia_list(collection.item_count, keys);
+}
+
 PValue pia_tuple(size_t count, PValue *items) {
     PValue result = pia_list(count, items);
     result.tag = P_TUPLE;
@@ -108,6 +174,7 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo) {
         case P_LIST:
         case P_TUPLE: {
             PValue result = pia_make(value.tag);
+            if (value.name != NULL) result.name = pia_copy(value.name);
             result.item_count = value.item_count;
             if (value.item_count == 0) return result;
             for (size_t index = 0; index < memo->count; index++) {
@@ -283,6 +350,39 @@ PValue pia_add(PValue left, PValue right) {
         return result;
     }
     if (left.tag == P_LIST && right.tag == P_LIST) {
+        if (left.name != NULL || right.name != NULL) {
+            if (left.name == NULL || right.name == NULL || strcmp(left.name, right.name) != 0)
+                pia_fail("invalid operands for +");
+            if (pia_named_is(left, "map")) {
+                size_t total = pia_checked_size_add(left.item_count, right.item_count);
+                PValue *flat = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), total == 0 ? 2 : total * 2));
+                size_t position = 0;
+                for (size_t index = 0; index < left.item_count; index++) {
+                    flat[position++] = left.items[index].items[0];
+                    flat[position++] = left.items[index].items[1];
+                }
+                for (size_t index = 0; index < right.item_count; index++) {
+                    flat[position++] = right.items[index].items[0];
+                    flat[position++] = right.items[index].items[1];
+                }
+                return pia_map_new(total, flat);
+            }
+            if (pia_named_is(left, "set")) {
+                size_t total = pia_checked_size_add(left.item_count, right.item_count);
+                PValue *flat = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), total == 0 ? 1 : total));
+                if (left.item_count) memcpy(flat, left.items, sizeof(PValue) * left.item_count);
+                if (right.item_count) memcpy(flat + left.item_count, right.items, sizeof(PValue) * right.item_count);
+                return pia_set_new(total, flat);
+            }
+            if (pia_named_is(left, "array")) {
+                size_t count = pia_checked_size_add(left.item_count, right.item_count);
+                PValue *items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count == 0 ? 1 : count));
+                if (left.item_count) memcpy(items, left.items, sizeof(PValue) * left.item_count);
+                if (right.item_count) memcpy(items + left.item_count, right.items, sizeof(PValue) * right.item_count);
+                return pia_named_list("array", count, items);
+            }
+            pia_fail("invalid operands for +");
+        }
         size_t count = pia_checked_size_add(left.item_count, right.item_count);
         PValue *items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
         if (left.item_count) memcpy(items, left.items, sizeof(PValue) * left.item_count);
@@ -339,6 +439,25 @@ int pia_equal(PValue left, PValue right) {
         case P_EXCEPTION:
             if (left.item_count != right.item_count) return 0;
             if ((left.tag == P_ENUM || left.tag == P_EXCEPTION) && strcmp(left.name, right.name) != 0) return 0;
+            if (left.tag == P_LIST && (left.name != NULL || right.name != NULL)) {
+                if (left.name == NULL || right.name == NULL || strcmp(left.name, right.name) != 0) return 0;
+                if (pia_named_is(left, "set")) {
+                    for (size_t index = 0; index < left.item_count; index++) {
+                        int found = 0;
+                        for (size_t other = 0; other < right.item_count; other++)
+                            if (pia_equal(left.items[index], right.items[other])) { found = 1; break; }
+                        if (!found) return 0;
+                    }
+                    return 1;
+                }
+                if (pia_named_is(left, "map")) {
+                    for (size_t index = 0; index < left.item_count; index++) {
+                        int found = pia_map_find_in(right.items, right.item_count, left.items[index].items[0]);
+                        if (found < 0 || !pia_equal(left.items[index].items[1], right.items[found].items[1])) return 0;
+                    }
+                    return 1;
+                }
+            }
             for (size_t index = 0; index < left.item_count; index++) if (!pia_equal(left.items[index], right.items[index])) return 0;
             return 1;
         case P_RECORD:
@@ -390,6 +509,13 @@ void pia_field_set(PValue value, const char *field_name, PValue replacement) {
 }
 
 void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
+    if (pia_named_is(collection, "map")) {
+        int found = pia_map_find_in(collection.items, collection.item_count, index_value);
+        if (found < 0) pia_fail("map key not found");
+        collection.items[found].items[1] = replacement;
+        return;
+    }
+    if (pia_named_is(collection, "set")) pia_fail("set does not support index assignment");
     if (index_value.tag != P_INT) pia_fail("index must be int");
     if (index_value.int_value < 0) pia_fail("index out of bounds");
     if (collection.tag != P_LIST) pia_fail("element assignment requires list");
@@ -399,6 +525,7 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
 }
 
 PValue pia_index(PValue collection, PValue index_value) {
+    if (pia_named_is(collection, "map")) return pia_map_get(collection, index_value);
     if (index_value.tag != P_INT) pia_fail("index must be int");
     if (index_value.int_value < 0) pia_fail("index out of bounds");
     unsigned long long checked_index = (unsigned long long)index_value.int_value;

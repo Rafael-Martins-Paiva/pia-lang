@@ -163,9 +163,13 @@ let check_binary (ctx : Check_context.t) vars operator
           match prune left_type with
           | TInt | TFloat | TStr | TBytes | TList _ | TVar _ ->
               output operator checked_left checked_right (prune left_type)
+          | TNamed ("map", _) | TNamed ("set", _) | TNamed ("array", _) ->
+              output operator checked_left checked_right (prune left_type)
           | _ ->
               fail ~code:"E_TYPE_MISMATCH"
-                ~message:"`+` requires int, float, str, bytes, or list" ()))
+                ~message:
+                  "`+` requires int, float, str, bytes, list, array, set, \
+                   or map" ()))
   | Ast.Subtract | Ast.Multiply | Ast.Divide -> (
       reject_scheme_var "arithmetic" left_type;
       unify left_type right_type;
@@ -199,6 +203,12 @@ let check_binary (ctx : Check_context.t) vars operator
       | TList element ->
           unify left_type element;
           output operator checked_left checked_right TBool
+      | TNamed ("set", [ element ]) | TNamed ("array", [ element ]) ->
+          unify left_type element;
+          output operator checked_left checked_right TBool
+      | TNamed ("map", [ key; _ ]) ->
+          unify left_type key;
+          output operator checked_left checked_right TBool
       | TStr ->
           unify left_type TStr;
           output operator checked_left checked_right TBool
@@ -206,7 +216,8 @@ let check_binary (ctx : Check_context.t) vars operator
           unify right_type (TList left_type);
           output operator checked_left checked_right TBool
       | _ ->
-          fail ~code:"E_TYPE_MISMATCH" ~message:"`in` requires list or str" ())
+          fail ~code:"E_TYPE_MISMATCH"
+            ~message:"`in` requires list, str, array, set, or map" ())
 
 let check_unary (ctx : Check_context.t) vars operator
     operand =
@@ -258,17 +269,29 @@ let check_index (ctx : Check_context.t) vars collection
   let index_type, checked_index =
     S.check_expression ctx vars index
   in
-  unify TInt index_type;
   match prune collection_type with
-  | TList element -> (element, Ast.Index (checked_collection, checked_index))
-  | TStr -> (TStr, Ast.Index (checked_collection, checked_index))
-  | TBytes -> (TInt, Ast.Index (checked_collection, checked_index))
+  | TList element ->
+      unify TInt index_type;
+      (element, Ast.Index (checked_collection, checked_index))
+  | TNamed ("array", [ element ]) ->
+      unify TInt index_type;
+      (element, Ast.Index (checked_collection, checked_index))
+  | TNamed ("map", [ key; value ]) ->
+      unify key index_type;
+      (value, Ast.Index (checked_collection, checked_index))
+  | TStr ->
+      unify TInt index_type;
+      (TStr, Ast.Index (checked_collection, checked_index))
+  | TBytes ->
+      unify TInt index_type;
+      (TInt, Ast.Index (checked_collection, checked_index))
   | TVar _ ->
+      unify TInt index_type;
       let element = fresh_var () in
       unify collection_type (TList element);
       (element, Ast.Index (checked_collection, checked_index))
   | _ ->
-      fail ~code:"E_TYPE_MISMATCH" ~message:"indexing requires list/str/bytes"
-        ()
+      fail ~code:"E_TYPE_MISMATCH"
+        ~message:"indexing requires list, str, bytes, array, or map" ()
 
 end

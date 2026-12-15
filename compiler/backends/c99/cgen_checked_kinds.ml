@@ -37,8 +37,15 @@ let checked_kind_dictionary_keys registry checked_modules =
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
         ()
-    | Ast.List items | Ast.Tuple items ->
+    | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+    | Ast.ArrayLiteral items ->
         List.iter (scan_expression aliases) items
+    | Ast.MapLiteral entries ->
+        List.iter
+          (fun (k, v) ->
+            scan_expression aliases k;
+            scan_expression aliases v)
+          entries
     | Ast.Call (callee, arguments) -> (
         scan_expression aliases callee;
         List.iter

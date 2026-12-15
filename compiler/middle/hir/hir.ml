@@ -6,6 +6,9 @@ and expression_node =
   | Constructor of Ast.ident
   | ConstructorValue of Ast.ident
   | List of expression list
+  | MapLiteral of (expression * expression) list
+  | SetLiteral of expression list
+  | ArrayLiteral of expression list
   | Tuple of expression list
   | Call of expression * argument list
   | CallIndirect of expression * argument list
@@ -80,6 +83,10 @@ let rec lower expression =
     | Ast.Constructor name -> Constructor name
     | Ast.ConstructorValue name -> ConstructorValue name
     | Ast.List items -> List (List.map lower items)
+    | Ast.MapLiteral entries ->
+        MapLiteral (List.map (fun (k, v) -> (lower k, lower v)) entries)
+    | Ast.SetLiteral items -> SetLiteral (List.map lower items)
+    | Ast.ArrayLiteral items -> ArrayLiteral (List.map lower items)
     | Ast.Tuple items -> Tuple (List.map lower items)
     | Ast.Call (callee, arguments) ->
         Call (lower callee, List.map lower_argument arguments)
@@ -194,6 +201,10 @@ let rec to_ast expression =
     | Constructor name -> Ast.Constructor name
     | ConstructorValue name -> Ast.ConstructorValue name
     | List items -> Ast.List (List.map to_ast items)
+    | MapLiteral entries ->
+        Ast.MapLiteral (List.map (fun (k, v) -> (to_ast k, to_ast v)) entries)
+    | SetLiteral items -> Ast.SetLiteral (List.map to_ast items)
+    | ArrayLiteral items -> Ast.ArrayLiteral (List.map to_ast items)
     | Tuple items -> Ast.Tuple (List.map to_ast items)
     | Call (callee, arguments) ->
         Ast.Call (to_ast callee, List.map to_ast_argument arguments)

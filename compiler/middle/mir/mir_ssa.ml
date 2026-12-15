@@ -9,8 +9,14 @@ let rec collect_closure_captures_expression (expression : mir_expression) =
   | Closure closure ->
       closure.closure_captures @ collect_closure_captures_closure closure
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> []
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       List.concat_map collect_closure_captures_expression items
+  | MapLiteral entries ->
+      List.concat_map
+        (fun (k, v) ->
+          collect_closure_captures_expression k
+          @ collect_closure_captures_expression v)
+        entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       collect_closure_captures_expression callee
       @ List.concat_map
@@ -358,6 +364,20 @@ and ssa_rename_node_env ctx = function
   | List items ->
       let prelude, phis, items, ctx = ssa_thread_expressions ctx items in
       (prelude, phis, List items, ctx)
+  | MapLiteral entries ->
+      let flattened = List.concat_map (fun (k, v) -> [ k; v ]) entries in
+      let prelude, phis, flattened, ctx = ssa_thread_expressions ctx flattened in
+      let rec regroup = function
+        | k :: v :: rest -> (k, v) :: regroup rest
+        | _ -> []
+      in
+      (prelude, phis, MapLiteral (regroup flattened), ctx)
+  | SetLiteral items ->
+      let prelude, phis, items, ctx = ssa_thread_expressions ctx items in
+      (prelude, phis, SetLiteral items, ctx)
+  | ArrayLiteral items ->
+      let prelude, phis, items, ctx = ssa_thread_expressions ctx items in
+      (prelude, phis, ArrayLiteral items, ctx)
   | Tuple items ->
       let prelude, phis, items, ctx = ssa_thread_expressions ctx items in
       (prelude, phis, Tuple items, ctx)

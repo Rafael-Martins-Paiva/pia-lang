@@ -301,7 +301,30 @@ and parse_primary state =
       Ast.FString (parse_fstring_parts parts)
   | Token.Ident name ->
       ignore (advance state);
-      Ast.Variable name
+      (* `array[...]` / `set[...]` literals: the identifiers are
+         reserved in expression position when followed by `[`
+         (variables named array/set cannot be indexed). *)
+      if (name = "array" || name = "set") && check_op state "[" then (
+        ignore (advance state);
+        skip_newlines state;
+        let items =
+          if match_op state "]" then []
+          else
+            let rec loop accumulated =
+              skip_newlines state;
+              let item = parse_expression state in
+              let accumulated = item :: accumulated in
+              skip_newlines state;
+              if match_op state "," then loop accumulated
+              else (
+                expect_op state "]";
+                List.rev accumulated)
+            in
+            loop []
+        in
+        if name = "array" then Ast.ArrayLiteral items
+        else Ast.SetLiteral items)
+      else Ast.Variable name
   | Token.Keyword "true" ->
       ignore (advance state);
       Ast.Literal (Ast.BoolLiteral true)
@@ -346,6 +369,24 @@ and parse_primary state =
   | Token.Op "[" ->
       ignore (advance state);
       parse_list_literal state
+  | Token.Op "{" ->
+      ignore (advance state);
+      skip_newlines state;
+      if match_op state "}" then Ast.MapLiteral []
+      else
+        let rec entries accumulated =
+          skip_newlines state;
+          let key = parse_expression state in
+          expect_op state ":";
+          let value = parse_expression state in
+          let accumulated = (key, value) :: accumulated in
+          skip_newlines state;
+          if match_op state "," then entries accumulated
+          else (
+            expect_op state "}";
+            List.rev accumulated)
+        in
+        Ast.MapLiteral (entries [])
   | _ ->
       fail ~code:"E_PARSE_EXPECTED_EXPRESSION"
         ~message:("expected expression, found " ^ Token.kind_name token.kind)

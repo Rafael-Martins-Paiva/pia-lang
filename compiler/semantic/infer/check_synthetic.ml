@@ -356,7 +356,8 @@ let rec typed_expression registry aliases current_module type_env vars
     | Some derived_type -> derived_type
     | None -> (
     match expression with
-    | Ast.List _ | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
+    | Ast.List _ | Ast.MapLiteral _ | Ast.SetLiteral _ | Ast.ArrayLiteral _
+    | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
     | Ast.Conditional _ | Ast.Index _ | Ast.Field _ | Ast.Call _
     | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
     | Ast.Try _ | Ast.TryFinally _ ->
@@ -405,6 +406,97 @@ let rec typed_expression registry aliases current_module type_env vars
               (match child_types with [] -> fresh_var () | first :: _ -> first)
       in
       (list_type, hir list_type (Hir.List (List.map snd child_pairs)))
+  | Ast.ArrayLiteral items ->
+      let element_expected =
+        match prune expected with
+        | TNamed ("array", [ element ]) -> element
+        | _ -> fresh_var ()
+      in
+      let child_pairs = List.map (fill_child element_expected) items in
+      let child_types = List.map fst child_pairs in
+      let array_type =
+        match prune expected with
+        | TNamed ("array", [ element ]) ->
+            TNamed
+              ( "array",
+                [
+                  (match child_types with
+                  | [] -> element
+                  | first :: _ -> resolve_expected element first);
+                ] )
+        | _ ->
+            TNamed
+              ( "array",
+                [
+                  (match child_types with
+                  | [] -> fresh_var ()
+                  | first :: _ -> first);
+                ] )
+      in
+      (array_type, hir array_type (Hir.ArrayLiteral (List.map snd child_pairs)))
+  | Ast.SetLiteral items ->
+      let element_expected =
+        match prune expected with
+        | TNamed ("set", [ element ]) -> element
+        | _ -> fresh_var ()
+      in
+      let child_pairs = List.map (fill_child element_expected) items in
+      let child_types = List.map fst child_pairs in
+      let set_type =
+        match prune expected with
+        | TNamed ("set", [ element ]) ->
+            TNamed
+              ( "set",
+                [
+                  (match child_types with
+                  | [] -> element
+                  | first :: _ -> resolve_expected element first);
+                ] )
+        | _ ->
+            TNamed
+              ( "set",
+                [
+                  (match child_types with
+                  | [] -> fresh_var ()
+                  | first :: _ -> first);
+                ] )
+      in
+      (set_type, hir set_type (Hir.SetLiteral (List.map snd child_pairs)))
+  | Ast.MapLiteral entries ->
+      let key_expected, value_expected =
+        match prune expected with
+        | TNamed ("map", [ key; value ]) -> (key, value)
+        | _ -> (fresh_var (), fresh_var ())
+      in
+      let child_pairs =
+        List.map
+          (fun (key, value) ->
+            (fill_child key_expected key, fill_child value_expected value))
+          entries
+      in
+      let resolve_component expected components =
+        match prune expected with
+        | TVar _ -> (
+            match components with
+            | [] -> expected
+            | first :: _ -> resolve_expected expected first)
+        | _ -> expected
+      in
+      let key_type =
+        resolve_component key_expected (List.map (fun ((kt, _), _) -> kt) child_pairs)
+      in
+      let value_type =
+        resolve_component value_expected
+          (List.map (fun (_, (vt, _)) -> vt) child_pairs)
+      in
+      let map_type = TNamed ("map", [ key_type; value_type ]) in
+      ( map_type,
+        hir map_type
+          (Hir.MapLiteral
+             (List.map
+                (fun ((_, checked_key), (_, checked_value)) ->
+                  (checked_key, checked_value))
+                child_pairs)) )
   | Ast.Tuple items ->
       let expected_items =
         match prune expected with TTuple elements -> elements | _ -> []

@@ -15,6 +15,15 @@ and eliminate_node = function
   | (Literal _ | Variable _ | Constructor _ | ConstructorValue _) as node ->
       node
   | List items -> List (List.map eliminate_dead_code_expression items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             (eliminate_dead_code_expression k, eliminate_dead_code_expression v))
+           entries)
+  | SetLiteral items -> SetLiteral (List.map eliminate_dead_code_expression items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map eliminate_dead_code_expression items)
   | Tuple items -> Tuple (List.map eliminate_dead_code_expression items)
   | Call (callee, arguments) ->
       Call

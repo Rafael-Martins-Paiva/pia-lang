@@ -100,6 +100,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Native `map`/`set`/`array` collection types: `map[K, V]`, `set[T]`,
+  `array[T]` as built-in named types with literals (`{"k": v}`/`{}`,
+  `set[a, b]`/`set[]`, `array[1, 2]`/`array[]`), insertion-ordered
+  dedup (map last-wins, set first-wins), and basic operations —
+  `len`, indexing (array by int, map by key with runtime failure on
+  missing keys; sets are not indexable), index assignment on
+  `let mut` (map replaces existing keys only), `in` (key presence for
+  maps), `for` iteration (keys for maps), `+` (array concat, set
+  union, map merge right-wins), order-insensitive `==` for set/map,
+  and rendering (`{k: v}`, `{a, b}`, `[1, 2]`). Map/set keys and
+  elements must satisfy `Eq`. Runtime representation is a named
+  `P_LIST` with (key, value) tuple pairs for maps. Patterns and
+  contract defaults do not cover the new literals yet.
 - Constraints on record/enum type parameters: `record Box[T] where
   T: Show:` and `enum Maybe[T: Show + Eq]:` (bracket and `where`
   forms, comma-separated clauses, `+` chaining, constraint arguments

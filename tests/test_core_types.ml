@@ -414,6 +414,9 @@ let test_synthetic_type_coverage () =
       | Hir.Constructor name -> "Constructor:" ^ name
       | Hir.ConstructorValue _ -> "ConstructorValue"
       | Hir.List _ -> "List"
+      | Hir.MapLiteral _ -> "MapLiteral"
+      | Hir.SetLiteral _ -> "SetLiteral"
+      | Hir.ArrayLiteral _ -> "ArrayLiteral"
       | Hir.Tuple _ -> "Tuple"
       | Hir.Call _ -> "Call"
       | Hir.CallIndirect _ -> "CallIndirect"
@@ -435,10 +438,17 @@ let test_synthetic_type_coverage () =
       | Hir.Literal _ | Hir.Variable _ | Hir.Constructor _
       | Hir.ConstructorValue _ ->
           []
-      | Hir.List items | Hir.Tuple items ->
+      | Hir.List items | Hir.Tuple items | Hir.SetLiteral items
+      | Hir.ArrayLiteral items ->
           List.fold_left
             (fun total item -> total @ count_missing_expression item)
             [] items
+      | Hir.MapLiteral entries ->
+          List.fold_left
+            (fun total (k, v) ->
+              total @ count_missing_expression k
+              @ count_missing_expression v)
+            [] entries
       | Hir.Call (callee, arguments) | Hir.CallIndirect (callee, arguments) ->
           count_missing_expression callee
           @ List.fold_left

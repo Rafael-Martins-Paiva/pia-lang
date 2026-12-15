@@ -76,8 +76,15 @@ let rec scan_expression registry checked_module checked_function expression =
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
     ->
       ()
-  | Ast.List items | Ast.Tuple items ->
+  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.ArrayLiteral items ->
       List.iter (scan_expression registry checked_module checked_function) items
+  | Ast.MapLiteral entries ->
+      List.iter
+        (fun (k, v) ->
+          scan_expression registry checked_module checked_function k;
+          scan_expression registry checked_module checked_function v)
+        entries
   | Ast.Call (callee, arguments) ->
       check_call registry checked_module checked_function callee;
       List.iter

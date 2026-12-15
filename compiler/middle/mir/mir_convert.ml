@@ -18,6 +18,14 @@ and of_hir_node = function
   | Hir.Constructor name -> Constructor name
   | Hir.ConstructorValue name -> ConstructorValue name
   | Hir.List items -> List (List.map of_hir_expression items)
+  | Hir.MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) -> (of_hir_expression k, of_hir_expression v))
+           entries)
+  | Hir.SetLiteral items -> SetLiteral (List.map of_hir_expression items)
+  | Hir.ArrayLiteral items ->
+      ArrayLiteral (List.map of_hir_expression items)
   | Hir.Tuple items -> Tuple (List.map of_hir_expression items)
   | Hir.Call (callee, arguments) ->
       Call (of_hir_expression callee, List.map of_hir_argument arguments)
@@ -133,6 +141,15 @@ and to_hir_mir_node = function
   | Constructor name -> Hir.Constructor name
   | ConstructorValue name -> Hir.ConstructorValue name
   | List items -> Hir.List (List.map to_hir_mir_expression items)
+  | MapLiteral entries ->
+      Hir.MapLiteral
+        (List.map
+           (fun (k, v) ->
+             (to_hir_mir_expression k, to_hir_mir_expression v))
+           entries)
+  | SetLiteral items -> Hir.SetLiteral (List.map to_hir_mir_expression items)
+  | ArrayLiteral items ->
+      Hir.ArrayLiteral (List.map to_hir_mir_expression items)
   | Tuple items -> Hir.Tuple (List.map to_hir_mir_expression items)
   | Call (callee, arguments) ->
       Hir.Call

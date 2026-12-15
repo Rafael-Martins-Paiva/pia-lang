@@ -1133,6 +1133,11 @@ let substitute_trait_exprs replacements =
     | Ast.CallIndirect (callee, arguments) ->
         Ast.CallIndirect (go_expr callee, List.map go_argument arguments)
     | Ast.List items -> Ast.List (List.map go_expr items)
+    | Ast.MapLiteral entries ->
+        Ast.MapLiteral
+          (List.map (fun (k, v) -> (go_expr k, go_expr v)) entries)
+    | Ast.SetLiteral items -> Ast.SetLiteral (List.map go_expr items)
+    | Ast.ArrayLiteral items -> Ast.ArrayLiteral (List.map go_expr items)
     | Ast.Tuple items -> Ast.Tuple (List.map go_expr items)
     | Ast.Binary (operator, left, right) ->
         Ast.Binary (operator, go_expr left, go_expr right)

@@ -28,6 +28,14 @@ let rec lower_mir_expression (expression : mir_expression) =
         | Literal _ | Variable _ | Constructor _ | ConstructorValue _ ->
             expression.node
         | List items -> List (List.map lower_mir_expression items)
+        | MapLiteral entries ->
+            MapLiteral
+              (List.map
+                 (fun (k, v) -> (lower_mir_expression k, lower_mir_expression v))
+                 entries)
+        | SetLiteral items -> SetLiteral (List.map lower_mir_expression items)
+        | ArrayLiteral items ->
+            ArrayLiteral (List.map lower_mir_expression items)
         | Tuple items -> Tuple (List.map lower_mir_expression items)
         | Call (callee, arguments) ->
             Call
@@ -186,8 +194,11 @@ and desugar_mir_for name collection body span =
         mir_binary Ast.Add (mir_var index_name) (mir_int_literal "1"),
         span )
   in
+  let iterated =
+    mir_call (mir_var "pia_iter_items") [ { name = None; value = collection } ]
+  in
   [
-    temp_let list_name collection false;
+    temp_let list_name iterated false;
     temp_let index_name (mir_int_literal "0") true;
     While (condition, [ item ] @ body @ [ increment ], span);
   ]
@@ -245,6 +256,22 @@ and hoist_expression (expression : mir_expression) =
   | List items ->
       let prefix, items = hoist_many items in
       (prefix, { expression with node = List items })
+  | MapLiteral entries ->
+      let flattened =
+        List.concat_map (fun (k, v) -> [ k; v ]) entries
+      in
+      let prefix, flattened = hoist_many flattened in
+      let rec regroup = function
+        | k :: v :: rest -> (k, v) :: regroup rest
+        | _ -> []
+      in
+      (prefix, { expression with node = MapLiteral (regroup flattened) })
+  | SetLiteral items ->
+      let prefix, items = hoist_many items in
+      (prefix, { expression with node = SetLiteral items })
+  | ArrayLiteral items ->
+      let prefix, items = hoist_many items in
+      (prefix, { expression with node = ArrayLiteral items })
   | Tuple items ->
       let prefix, items = hoist_many items in
       (prefix, { expression with node = Tuple items })

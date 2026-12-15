@@ -418,7 +418,6 @@ and check_statement (ctx : Check_context.t) vars
         S.check_expression ctx vars
           index
       in
-      unify TInt index_type;
       let value_type, checked_value =
         S.check_expression ctx vars
           value
@@ -436,7 +435,20 @@ and check_statement (ctx : Check_context.t) vars
               ?span ();
           match prune collection_type with
           | TList element_type ->
+              unify TInt index_type;
               unify element_type value_type;
+              ( Ast.IndexAssign (name, checked_index, checked_value, span),
+                TUnit,
+                vars )
+          | TNamed ("array", [ element_type ]) ->
+              unify TInt index_type;
+              unify element_type value_type;
+              ( Ast.IndexAssign (name, checked_index, checked_value, span),
+                TUnit,
+                vars )
+          | TNamed ("map", [ key_type; value_element_type ]) ->
+              unify key_type index_type;
+              unify value_element_type value_type;
               ( Ast.IndexAssign (name, checked_index, checked_value, span),
                 TUnit,
                 vars )
@@ -446,7 +458,9 @@ and check_statement (ctx : Check_context.t) vars
                 vars )
           | _ ->
               fail ~code:"E_TYPE_MISMATCH"
-                ~message:"element assignment requires a mutable list" ?span ()))
+                ~message:
+                  "element assignment requires a mutable list, array, or map"
+                ?span ()))
   | Ast.Return (value, span) ->
       let checked_value =
         match value with
@@ -525,9 +539,13 @@ and check_statement (ctx : Check_context.t) vars
       let element_type =
         match prune iterable_type with
         | TList element -> element
+        | TNamed ("array", [ element ]) | TNamed ("set", [ element ]) ->
+            element
+        | TNamed ("map", [ key; _ ]) -> key
         | TVar _ -> fresh_var ()
         | _ ->
-            fail ~code:"E_TYPE_MISMATCH" ~message:"`for` requires list iterable"
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:"`for` requires list, array, set, or map iterable"
               ()
       in
       let inner_vars = (name, (element_type, false, None)) :: vars in

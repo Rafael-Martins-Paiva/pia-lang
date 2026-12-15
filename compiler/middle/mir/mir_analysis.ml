@@ -17,7 +17,13 @@ let rec free_expression bound (expression : mir_expression) =
   match expression.node with
   | Literal _ | Constructor _ | ConstructorValue _ -> []
   | Variable name -> uses name
-  | List items | Tuple items -> List.concat_map (free_expression bound) items
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
+      List.concat_map (free_expression bound) items
+  | MapLiteral entries ->
+      List.concat_map
+        (fun (k, v) ->
+          free_expression bound k @ free_expression bound v)
+        entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       free_expression bound callee
       @ List.concat_map
@@ -215,6 +221,16 @@ let rec expression_order expression =
     ->
       own
   | Hir.List items ->
+      own @ concat_map (fun item -> List_item :: expression_order item) items
+  | Hir.MapLiteral entries ->
+      own
+      @ concat_map
+          (fun (k, v) ->
+            List_item :: expression_order k @ (List_item :: expression_order v))
+          entries
+  | Hir.SetLiteral items ->
+      own @ concat_map (fun item -> List_item :: expression_order item) items
+  | Hir.ArrayLiteral items ->
       own @ concat_map (fun item -> List_item :: expression_order item) items
   | Hir.Tuple items ->
       own @ concat_map (fun item -> Tuple_item :: expression_order item) items

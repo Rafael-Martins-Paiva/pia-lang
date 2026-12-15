@@ -229,7 +229,14 @@ let () =
     (match for_block with
     | [ Pia__Mir_types.Let list_decl; Pia__Mir_types.Let index_decl; Pia__Mir_types.While (condition, body, _) ]
       -> (
-        list_decl.Pia__Mir_types.let_value.Pia__Mir_types.node = Pia__Mir_types.Variable "items"
+        (match list_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
+        | Pia__Mir_types.Call
+            ( { Pia__Mir_types.node = Pia__Mir_types.Variable "pia_iter_items";
+                _ },
+              [ argument ] ) ->
+            argument.Pia__Mir_types.value.Pia__Mir_types.node
+            = Pia__Mir_types.Variable "items"
+        | _ -> false)
         && index_decl.Pia__Mir_types.let_mutable
         && index_decl.Pia__Mir_types.let_value.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "0")
         && (match condition.Pia__Mir_types.node with

@@ -227,6 +227,7 @@ Optional `finally:` after zero or more `case` handlers, with `try ... case ... f
 ```text
 unit bool int float str bytes
 list[T] option[T] result[T,E]
+map[K,V] set[T] array[T]        coleções nativas: literais `{"k": v}`/`{}` (map), `set[a, b]`/`set[]`, `array[1, 2]`/`array[]` (`array`/`set` reservados nessa posição); chaves/elementos de set exigem Eq (função/exn rejeitados); duplicatas: map último-vence na posição da primeira, set mantém primeira ocorrência; operações: `len`, indexação (`array` por int, `map` por chave — chave ausente falha em runtime; `set` não indexável), atribuição por índice em `let mut` (array por int; map só substitui chave existente), `in` (map = chave presente), `for` (map itera chaves), `+` (array concatena, set une, map funde com direita vencendo), `==`/`!=` (set/map sem ordem), `to_str` (`{k: v}`, `{a, b}`, `[1, 2]`; vazios map/set ambos `{}`), clone preserva o tipo; padrões de match sobre coleções nativas não suportados (só `list`); defaults em contrato não codificam os novos literais (fallback `null`); runtime: representação `P_LIST` nomeada ("map"/"set"/"array"), pares de map como tuplas `(K,V)`; `std_map`/`std_set` de biblioteca seguem como aliases sobre `list`
 tuple: (T, U, ...)
 named records/enums; `record Name[T]`, `enum Name[T]`; per-call inference + construction + matching + fields
 Module.Named

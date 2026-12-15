@@ -12,7 +12,11 @@ let named_type_arity registry name =
   | None -> (
       match find_in registry.type_aliases name with
       | Some (_, type_params, _) -> List.length type_params
-      | None -> 0)
+      | None -> (
+          match name with
+          | "map" -> 2
+          | "set" | "array" -> 1
+          | _ -> 0))
 
 let rec find_type_in_ancestors current_module registry name =
   let key = current_module ^ "::" ^ name in
@@ -199,6 +203,15 @@ and type_of_expanding current_module aliases registry expanding type_params
       | "list" ->
           check_arity 1;
           TList (List.hd args)
+      | "map" ->
+          check_arity 2;
+          TNamed ("map", args)
+      | "set" ->
+          check_arity 1;
+          TNamed ("set", args)
+      | "array" ->
+          check_arity 1;
+          TNamed ("array", args)
       | "option" ->
           check_arity 1;
           TOption (List.hd args)
@@ -309,6 +322,8 @@ and check_type_known_with_params current_module aliases registry type_params
         if name = "list" then check_arity 1
         else if name = "option" then check_arity 1
         else if name = "result" then check_arity 2
+        else if name = "map" then check_arity 2
+        else if name = "set" || name = "array" then check_arity 1
         else
           let resolved =
             resolve_type_name current_module aliases registry name

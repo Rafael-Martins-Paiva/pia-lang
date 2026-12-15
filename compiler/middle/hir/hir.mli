@@ -6,6 +6,9 @@ and expression_node =
   | Constructor of Ast.ident
   | ConstructorValue of Ast.ident
   | List of expression list
+  | MapLiteral of (expression * expression) list
+  | SetLiteral of expression list
+  | ArrayLiteral of expression list
   | Tuple of expression list
   | Call of expression * argument list
   | CallIndirect of expression * argument list

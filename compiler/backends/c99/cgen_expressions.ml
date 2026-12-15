@@ -105,6 +105,46 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
            (String.concat ", " item_names);
          emitf ctx.emitter "PValue %s = pia_list(%d, %s);" result count array);
       result
+  | Mir_types.ArrayLiteral items ->
+      let item_names = List.map (gen_mir_expression ctx) items in
+      let result = temp ctx.emitter "array" in
+      let count = List.length item_names in
+      (if count = 0 then
+         emitf ctx.emitter "PValue %s = pia_array_new(0, NULL);" result
+       else
+         let array = temp ctx.emitter "items" in
+         emitf ctx.emitter "PValue %s[%d] = { %s };" array count
+           (String.concat ", " item_names);
+         emitf ctx.emitter "PValue %s = pia_array_new(%d, %s);" result count
+           array);
+      result
+  | Mir_types.SetLiteral items ->
+      let item_names = List.map (gen_mir_expression ctx) items in
+      let result = temp ctx.emitter "set" in
+      let count = List.length item_names in
+      (if count = 0 then emitf ctx.emitter "PValue %s = pia_set_new(0, NULL);" result
+       else
+         let array = temp ctx.emitter "items" in
+         emitf ctx.emitter "PValue %s[%d] = { %s };" array count
+           (String.concat ", " item_names);
+         emitf ctx.emitter "PValue %s = pia_set_new(%d, %s);" result count array);
+      result
+  | Mir_types.MapLiteral entries ->
+      let flat_names =
+        List.concat_map
+          (fun (key, value) ->
+            [ gen_mir_expression ctx key; gen_mir_expression ctx value ])
+          entries
+      in
+      let result = temp ctx.emitter "map" in
+      let count = List.length entries in
+      (if count = 0 then emitf ctx.emitter "PValue %s = pia_map_new(0, NULL);" result
+       else
+         let array = temp ctx.emitter "items" in
+         emitf ctx.emitter "PValue %s[%d] = { %s };" array (count * 2)
+           (String.concat ", " flat_names);
+         emitf ctx.emitter "PValue %s = pia_map_new(%d, %s);" result count array);
+      result
   | Mir_types.Tuple items ->
       let item_names = List.map (gen_mir_expression ctx) items in
       let result = temp ctx.emitter "tuple" in

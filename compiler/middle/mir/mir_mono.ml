@@ -22,6 +22,7 @@ let call_instantiation_key callee arguments =
             "__now";
             "__random_int";
             "len";
+            "pia_iter_items";
             "to_str";
             "to_int";
             "to_float";
@@ -94,8 +95,12 @@ let rec monomorphization_keys_expression (expression : mir_expression) =
   @
   match expression.node with
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> []
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       List.concat_map monomorphization_keys_expression items
+  | MapLiteral entries ->
+      List.concat_map
+        (fun (k, v) -> monomorphization_keys_expression k @ monomorphization_keys_expression v)
+        entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       monomorphization_keys_expression callee
       @ List.concat_map
@@ -263,8 +268,12 @@ let rec call_instantiations_expression (expression : mir_expression) =
   @
   match expression.node with
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> []
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       List.concat_map call_instantiations_expression items
+  | MapLiteral entries ->
+      List.concat_map
+        (fun (k, v) -> call_instantiations_expression k @ call_instantiations_expression v)
+        entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       call_instantiations_expression callee
       @ List.concat_map
@@ -386,8 +395,12 @@ let rec value_instantiations_expression as_value (expression : mir_expression) =
   @
   match expression.node with
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> []
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       List.concat_map (value_instantiations_expression true) items
+  | MapLiteral entries ->
+      List.concat_map
+        (fun (k, v) -> (value_instantiations_expression true) k @ (value_instantiations_expression true) v)
+        entries
   | Call (callee, arguments) ->
       value_instantiations_expression false callee
       @ List.concat_map
@@ -512,6 +525,17 @@ and rewrite_mir_node callback = function
   | (Literal _ | Variable _ | Constructor _ | ConstructorValue _) as node ->
       node
   | List items -> List (List.map (rewrite_mir_expression callback) items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             ( rewrite_mir_expression callback k,
+               rewrite_mir_expression callback v ))
+           entries)
+  | SetLiteral items ->
+      SetLiteral (List.map (rewrite_mir_expression callback) items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map (rewrite_mir_expression callback) items)
   | Tuple items -> Tuple (List.map (rewrite_mir_expression callback) items)
   | Call (callee, arguments) -> (
       let rewritten_arguments =
@@ -685,6 +709,17 @@ and rewrite_value_node callback = function
   | (Literal _ | Variable _ | Constructor _ | ConstructorValue _) as node ->
       node
   | List items -> List (List.map (rewrite_value_expression callback) items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             ( rewrite_value_expression callback k,
+               rewrite_value_expression callback v ))
+           entries)
+  | SetLiteral items ->
+      SetLiteral (List.map (rewrite_value_expression callback) items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map (rewrite_value_expression callback) items)
   | Tuple items -> Tuple (List.map (rewrite_value_expression callback) items)
   | Call (callee, arguments) ->
       let callee =
@@ -853,6 +888,17 @@ and aliased_traverse_node mode env = function
   | List items ->
       List
         (List.map (aliased_traverse_expression mode env) items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             ( aliased_traverse_expression mode env k,
+               aliased_traverse_expression mode env v ))
+           entries)
+  | SetLiteral items ->
+      SetLiteral (List.map (aliased_traverse_expression mode env) items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map (aliased_traverse_expression mode env) items)
   | Tuple items ->
       Tuple
         (List.map (aliased_traverse_expression mode env) items)

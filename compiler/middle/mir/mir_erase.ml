@@ -7,6 +7,15 @@ and erase_node = function
   | (Literal _ | Variable _ | Constructor _ | ConstructorValue _) as node ->
       node
   | List items -> List (List.map erase_expression_types items)
+  | MapLiteral entries ->
+      MapLiteral
+        (List.map
+           (fun (k, v) ->
+             (erase_expression_types k, erase_expression_types v))
+           entries)
+  | SetLiteral items -> SetLiteral (List.map erase_expression_types items)
+  | ArrayLiteral items ->
+      ArrayLiteral (List.map erase_expression_types items)
   | Tuple items -> Tuple (List.map erase_expression_types items)
   | Call (callee, arguments) ->
       Call

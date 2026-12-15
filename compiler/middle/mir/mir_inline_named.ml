@@ -98,14 +98,29 @@ let rec inline_named_expression_rec bound named current_module expression =
                   named current_module closure.closure_body;
             };
       }
-  | List items | Tuple items ->
+  | List items | Tuple items | SetLiteral items | ArrayLiteral items ->
       let items =
         List.map (inline_named_expression_rec bound named current_module) items
       in
       {
         expression with
         node =
-          (match expression.node with List _ -> List items | _ -> Tuple items);
+          (match expression.node with
+          | List _ -> List items
+          | SetLiteral _ -> SetLiteral items
+          | ArrayLiteral _ -> ArrayLiteral items
+          | _ -> Tuple items);
+      }
+  | MapLiteral entries ->
+      {
+        expression with
+        node =
+          MapLiteral
+            (List.map
+               (fun (k, v) ->
+                 ( inline_named_expression_rec bound named current_module k,
+                   inline_named_expression_rec bound named current_module v ))
+               entries);
       }
   | Field (record, field) ->
       {

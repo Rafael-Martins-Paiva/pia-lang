@@ -83,6 +83,15 @@ PValue pia_str(const char *data);
 PValue pia_bytes_len(const char *data, size_t len);
 PValue pia_list(size_t count, PValue *items);
 PValue pia_list_rest(PValue value, size_t start);
+/* Native collections share the P_LIST representation with `name`
+   set to "array", "set", or "map" (map items are (key, value) pair
+   tuples); plain lists have name NULL. */
+PValue pia_array_new(size_t count, PValue *items);
+PValue pia_set_new(size_t count, PValue *items);
+PValue pia_map_new(size_t pair_count, PValue *items);
+PValue pia_map_get(PValue collection, PValue key);
+int pia_map_contains(PValue collection, PValue key);
+PValue pia_iter_items(PValue collection);
 PValue pia_tuple(size_t count, PValue *items);
 PValue pia_record_new(const char *name, size_t count, const char **field_names, PValue *items);
 PValue pia_enum_new(const char *name, size_t count, PValue *items);

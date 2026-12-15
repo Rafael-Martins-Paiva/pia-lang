@@ -98,6 +98,19 @@ end)
 
 let check_block = Statements.check_block
 
+(* Map keys and set elements must satisfy `Eq` (no functions or exn).
+   A still-undetermined fresh variable defers to surrounding
+   unification, mirroring named-type constraint checking. *)
+let require_eq_able (ctx : Check_context.t) what type_ =
+  match prune type_ with
+  | TVar var when var.name = "_" -> ()
+  | TVar var ->
+      check_type_satisfies_with_args ctx.registry ctx.function_info
+        var.name "Eq" [] type_
+  | _ ->
+      check_type_satisfies_with_args ctx.registry ctx.function_info what
+        "Eq" [] type_
+
 let rec check_expression (ctx : Check_context.t) vars
     expression =
   let type_, checked_expression =
@@ -138,6 +151,54 @@ and check_expression_raw (ctx : Check_context.t) vars
           items
       in
       (TList (prune element_type), Ast.List checked_items)
+  | Ast.ArrayLiteral items ->
+      let element_type = fresh_var () in
+      let checked_items =
+        List.map
+          (fun item ->
+            let item_type, checked_item =
+              check_expression ctx vars item
+            in
+            unify element_type item_type;
+            checked_item)
+          items
+      in
+      ( TNamed ("array", [ prune element_type ]),
+        Ast.ArrayLiteral checked_items )
+  | Ast.SetLiteral items ->
+      let element_type = fresh_var () in
+      let checked_items =
+        List.map
+          (fun item ->
+            let item_type, checked_item =
+              check_expression ctx vars item
+            in
+            unify element_type item_type;
+            checked_item)
+          items
+      in
+      require_eq_able ctx "T" element_type;
+      (TNamed ("set", [ prune element_type ]), Ast.SetLiteral checked_items)
+  | Ast.MapLiteral entries ->
+      let key_type = fresh_var () in
+      let value_type = fresh_var () in
+      let checked_entries =
+        List.map
+          (fun (key, value) ->
+            let key_actual, checked_key =
+              check_expression ctx vars key
+            in
+            unify key_type key_actual;
+            let value_actual, checked_value =
+              check_expression ctx vars value
+            in
+            unify value_type value_actual;
+            (checked_key, checked_value))
+          entries
+      in
+      require_eq_able ctx "K" key_type;
+      ( TNamed ("map", [ prune key_type; prune value_type ]),
+        Ast.MapLiteral checked_entries )
   | Ast.Tuple items ->
       let checked =
         List.map

@@ -289,7 +289,8 @@ let rec expression_json_opt expression =
           ]
       else None)
   | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
-  | Ast.Try _ | Ast.TryFinally _ ->
+  | Ast.Try _ | Ast.TryFinally _ | Ast.MapLiteral _ | Ast.SetLiteral _
+  | Ast.ArrayLiteral _ ->
       None
 
 let default_json default =

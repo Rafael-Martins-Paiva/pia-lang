@@ -48,6 +48,23 @@ static void pia_render(PiaBuf *buffer, PValue value) {
         case P_STR:
         case P_BYTES: pia_buf_add_len(buffer, value.data, value.len); return;
         case P_LIST:
+            if (value.name != NULL && strcmp(value.name, "map") == 0) {
+                pia_buf_char(buffer, '{');
+                for (size_t index = 0; index < value.item_count; index++) {
+                    if (index) pia_buf_add(buffer, ", ");
+                    pia_render(buffer, value.items[index].items[0]);
+                    pia_buf_add(buffer, ": ");
+                    pia_render(buffer, value.items[index].items[1]);
+                }
+                pia_buf_char(buffer, '}');
+                return;
+            }
+            if (value.name != NULL && strcmp(value.name, "set") == 0) {
+                pia_buf_char(buffer, '{');
+                for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
+                pia_buf_char(buffer, '}');
+                return;
+            }
             pia_buf_char(buffer, '[');
             for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
             pia_buf_char(buffer, ']');
@@ -217,6 +234,8 @@ PValue pia_starts_with(PValue value, PValue prefix) {
 }
 
 PValue pia_in(PValue needle, PValue haystack) {
+    if (haystack.tag == P_LIST && haystack.name != NULL && strcmp(haystack.name, "map") == 0)
+        return pia_bool(pia_map_contains(haystack, needle));
     if (haystack.tag == P_LIST) {
         for (size_t index = 0; index < haystack.item_count; index++) if (pia_equal(needle, haystack.items[index])) return pia_bool(1);
         return pia_bool(0);

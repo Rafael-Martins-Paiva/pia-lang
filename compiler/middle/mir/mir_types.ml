@@ -9,6 +9,9 @@ and mir_expression_node =
   | Constructor of Ast.ident
   | ConstructorValue of Ast.ident
   | List of mir_expression list
+  | MapLiteral of (mir_expression * mir_expression) list
+  | SetLiteral of mir_expression list
+  | ArrayLiteral of mir_expression list
   | Tuple of mir_expression list
   | Call of mir_expression * mir_argument list
   | CallIndirect of mir_expression * mir_argument list

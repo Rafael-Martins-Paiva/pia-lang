@@ -1406,8 +1406,10 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let type_ = one "len" in
       (match prune type_ with
       | TList _ | TStr | TBytes | TTuple _ | TVar _ -> ()
+      | TNamed ("map", _) | TNamed ("set", _) | TNamed ("array", _) -> ()
       | _ ->
-          fail ~code:"E_TYPE_MISMATCH" ~message:"len requires list/str/bytes" ());
+          fail ~code:"E_TYPE_MISMATCH"
+            ~message:"len requires list/str/bytes/array/set/map" ());
       (TInt, Ast.Call (Ast.Variable "len", [ List.hd checked_arguments ]))
   | "clone" -> (
       let type_ = one "clone" in

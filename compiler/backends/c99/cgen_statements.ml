@@ -343,14 +343,15 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       let list_name = S.gen_mir_expression ctx iterable in
       let index_name = temp ctx.emitter "index" in
       let count_name = temp ctx.emitter "count" in
-      emitf ctx.emitter "if (%s.tag != P_LIST) pia_fail(\"`for` requires list iterable\");"
+      let iterated_name = temp ctx.emitter "iterated" in
+      emitf ctx.emitter "PValue %s = pia_iter_items(%s);" iterated_name
         list_name;
-      emitf ctx.emitter "size_t %s = %s.item_count;" count_name list_name;
+      emitf ctx.emitter "size_t %s = %s.item_count;" count_name iterated_name;
       emitf ctx.emitter "for (size_t %s = 0; %s < %s; %s++) {" index_name index_name
         count_name index_name;
       let cell = local_name name in
       emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-      emitf ctx.emitter "*%s = %s.items[%s];" cell list_name index_name;
+      emitf ctx.emitter "*%s = %s.items[%s];" cell iterated_name index_name;
       emit_mir_block_ast ctx body;
       emit ctx.emitter "}"
   | Mir_types.With (_, body, _) ->

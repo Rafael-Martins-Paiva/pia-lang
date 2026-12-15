@@ -17,8 +17,14 @@ let rec scan_expression requirements expression =
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
     ->
       requirements
-  | Ast.List items | Ast.Tuple items ->
+  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.ArrayLiteral items ->
       List.fold_left scan_expression requirements items
+  | Ast.MapLiteral entries ->
+      List.fold_left
+        (fun requirements (k, v) ->
+          scan_expression (scan_expression requirements k) v)
+        requirements entries
   | Ast.Call (callee, arguments) ->
       let requirements = scan_call requirements callee in
       List.fold_left
@@ -160,8 +166,14 @@ let called_functions_in_block statements =
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
         accumulated
-    | Ast.List items | Ast.Tuple items ->
+    | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+    | Ast.ArrayLiteral items ->
         List.fold_left scan_expression accumulated items
+    | Ast.MapLiteral entries ->
+        List.fold_left
+          (fun accumulated (k, v) ->
+            scan_expression (scan_expression accumulated k) v)
+          accumulated entries
     | Ast.Call (Ast.Variable name, arguments) ->
         let accumulated =
           if String.contains name ':' then name :: accumulated else accumulated
@@ -467,7 +479,11 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
         ()
-    | Ast.List items | Ast.Tuple items -> List.iter recurse items
+    | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+    | Ast.ArrayLiteral items ->
+        List.iter recurse items
+    | Ast.MapLiteral entries ->
+        List.iter (fun (k, v) -> recurse k; recurse v) entries
     | Ast.Call (callee, arguments) ->
         (match callee with
         | Ast.Variable name when String.contains name ':' ->
