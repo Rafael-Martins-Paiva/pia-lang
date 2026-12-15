@@ -13,6 +13,10 @@ type t = {
   registry : Check_registry.registry;
 }
 
+(* Variable environment threaded separately by scope: name, (type,
+   mutable, source-function qualified name for alias tracking). *)
+type vars = (string * (Check_types.ty * bool * string option)) list
+
 let create module_name function_info aliases registry =
   { module_name; function_info; aliases; registry }
 

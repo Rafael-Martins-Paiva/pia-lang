@@ -65,9 +65,14 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    (módulo, função enclosing, aliases, registry) é threaded por todo
    o grupo recursivo com `vars` separado por escopo, e sub-contextos
    de closure via `with_function_info` — comportamento e goldens
-   inalterados. Resta dividir o grupo em módulos-functor sobre esse
-   contexto (serviços), começando pelos clusters de operadores e de
-   chamadas.
+   inalterados. O cluster de operadores (`check_binary`/`check_unary`/
+   `check_index`/`check_field`) já foi extraído para o functor de
+   serviços `Check_operators.Make` (serviços `check_expression` e
+   `checked_kind_dispatch` injetados via células instaladas pelo host,
+   como `Check_patterns.Make`); `check.ml` caiu de 2949 para 2727
+   linhas sem mudança de comportamento. Resta dividir os demais
+   clusters (chamadas, closures, construtores, statements) e o
+   cluster `gen_*` do backend.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.

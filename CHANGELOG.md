@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: the operators cluster (`check_binary`,
+  `check_unary`, `check_index`, `check_field`) moved out of `check.ml`
+  into the new service functor `Check_operators.Make` (modelled on
+  `Check_patterns.Make`): the recursive expression checker and
+  checked-kind dispatch are injected through the `S` module type and
+  installed via service cells in `check.ml`, breaking the mutual
+  recursion without duplicating context plumbing. `Check_context`
+  gains the `vars` environment type used by the service signature.
+  Behavior and generated C unchanged (goldens untouched); `check.ml`
+  shrinks from 2949 to 2727 lines.
 - Inference-context step: a single `Check_context.t` record (module,
   enclosing function, aliases, registry) is now threaded through the
   whole checker core (`check_expression_raw` and its mutually recursive
