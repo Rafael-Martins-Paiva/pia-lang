@@ -1535,6 +1535,94 @@ def main() -> unit:
             "int:41\n42\n7\n" output;
           Sys.remove artifact)))
 
+let test_piai_generic_linking () =
+  let directory = Filename.temp_file "pia-piai-gen" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(identity, use_int)]
+
+def identity[T](value: T) -> T:
+    return value
+
+def use_int() -> int:
+    return identity(1)
+|pia}
+  in
+  write_text dep_path dep_source;
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  (match
+     Pia.build_source ~source_name:dep_path ~contents:dep_source
+       ~options:object_options ()
+   with
+  | Error diagnostics ->
+      check "piai generic linking: object build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok _artifact -> (
+      write_text (Filename.concat directory "dep.piai")
+        (match
+           Pia.contract_source ~source_name:dep_path ~contents:dep_source
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok rendered -> rendered
+        | Error _ -> "");
+      Sys.remove dep_path;
+      let main_path = Filename.concat directory "main.pia" in
+      let main_source =
+        {pia|
+#[expose(main)]
+from std_io import print
+from dep import identity
+
+def apply[T](value: T) -> T:
+    return identity(value)
+
+def main() -> unit:
+    print(identity("hello"))
+    print(identity([1, 2]))
+    print(identity((1, "a")))
+    print(apply("nested"))
+    let f = identity
+    print(f(42))
+|pia}
+      in
+      write_text main_path main_source;
+      (match
+         Pia.build_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error diagnostics ->
+          check "piai generic linking: new instantiations link" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact ->
+          let log_path = artifact ^ ".test.log" in
+          let status =
+            Sys.command
+              (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+              ^ " 2>&1")
+          in
+          let output =
+            let channel = open_in_bin log_path in
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () ->
+                really_input_string channel (in_channel_length channel))
+          in
+          check "piai generic linking: new instantiations link" (status = 0);
+          check_string "piai generic linking: linked program output"
+            "hello\n[1, 2]\n(1, a)\nnested\n42\n" output;
+          Sys.remove artifact)))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -1556,4 +1644,5 @@ let () =
     test_piai_consumable;
     test_piai_linking;
     test_piai_v2_linking;
+    test_piai_generic_linking;
   ]

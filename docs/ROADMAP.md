@@ -227,8 +227,9 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    módulos-contrato (construtores declarados por protótipo no
    importador, definidos no `.o`; infra compartilhada como
    símbolos fracos `PIA_WEAK`).
-   Resta instanciações genéricas de contrato linkáveis para
-   instanciações novas no importador e integração com lockfile.
+   Instanciações novas de genéricos não-restritos de contrato linkam
+   via thunks fracos no importador delegando à original com type
+   erasure do `.o`. Resta integração com lockfile.
 
 ## Completude da linguagem (ordem de dependência)
 

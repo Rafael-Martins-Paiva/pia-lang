@@ -201,6 +201,51 @@ let emit_c_main emitter checked_modules =
 let is_contract_module (checked_module : Checker.checked_module) =
   String.ends_with ~suffix:".piai" checked_module.Checker.checked_module_path
 
+(* Clones for instantiations of unconstrained generic functions owned
+   by contract-only modules cannot be emitted from bodies (absent in
+   the importer), so the importer emits weak thunks delegating to the
+   type-erased original defined in the linked object — the same
+   erased-original path indirect calls already use. If the object
+   already defines a real clone for the same instantiation, both
+   definitions are weak and either is correct. *)
+let emit_contract_clone_thunks emitter registry ~contract_prefixes =
+  let functions =
+    Hashtbl.fold
+      (fun _ func accumulated -> func :: accumulated)
+      registry.Check_registry.functions []
+    |> List.sort (fun left right ->
+           compare left.Check_registry.func_qualified_name
+             right.Check_registry.func_qualified_name)
+  in
+  List.iter
+    (fun func ->
+      if
+        List.exists
+          (fun prefix ->
+            String.starts_with ~prefix func.Check_registry.func_qualified_name)
+          contract_prefixes
+        && func.Check_registry.func_type_params <> []
+        && func.Check_registry.func_type_constraints = []
+        && func.Check_registry.func_type_constraint_args = []
+      then
+        let dictionary_count =
+          List.length (Check_traits.trait_dictionary_requirements registry func)
+        in
+        let count = List.length func.func_params + dictionary_count in
+        List.iter
+          (fun suffix ->
+            let clone_name =
+              func.Check_registry.func_qualified_name ^ "__mono_" ^ suffix
+            in
+            emitf emitter "PIA_WEAK PValue %s(%s) {" (func_name clone_name)
+              (c_params count);
+            emitf emitter "return %s(%s);"
+              (func_name func.Check_registry.func_qualified_name)
+              (c_args count);
+            emit emitter "}")
+          (clone_suffixes_for emitter func.Check_registry.func_qualified_name))
+    functions
+
 let generate checked ~object_mode =
   let registry = checked.Checker.registry in
   let checked_modules = checked.modules in
@@ -241,6 +286,8 @@ let generate checked ~object_mode =
           (emit_function emitter registry current_module)
           checked_module.checked_functions)
     checked_modules;
+  emit_contract_clone_thunks emitter registry
+    ~contract_prefixes:contract_prefixes;
   List.iter
     (fun checked_module ->
       if not (is_contract_module checked_module) then

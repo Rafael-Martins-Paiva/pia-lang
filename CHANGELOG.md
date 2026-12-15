@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Separate-compilation step: new instantiations of unconstrained
+  generic functions from `.piai` contract modules now link. The
+  importer emits weak thunk definitions for those clones delegating
+  to the type-erased original defined in the linked object (the same
+  erased-original path indirect calls already use), instead of an
+  undefined-reference link error; constrained generics are unaffected
+  (dictionary dispatch, no clones). `pia build dep.pia --object` +
+  contract-only importer calling `identity("x")` when the dependency
+  only instantiated `identity(1)` now builds and runs (new
+  `test_piai_generic_linking`).
 - Typed-pipeline step: the compiler driver is now three typed stages
   (`check_stage`, `contract_stage`/`root_module_stage`,
   `compile_stage`) returning `stage_result` and composed with
