@@ -31,6 +31,8 @@ let call_instantiation_key callee arguments =
             "channel";
             "send";
             "recv";
+            "recv_blocking";
+            "close";
             "pia_iter_items";
             "to_str";
             "to_int";

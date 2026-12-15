@@ -415,6 +415,14 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_channel_recv(%s);" result
         (String.concat ", " argument_names);
       result
+  | "recv_blocking" ->
+      emitf ctx.emitter "PValue %s = pia_channel_recv_blocking(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "close" ->
+      emitf ctx.emitter "PValue %s = pia_channel_close(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "await" ->
       emitf ctx.emitter "PValue %s = pia_await(%s);" result
         (String.concat ", " argument_names);

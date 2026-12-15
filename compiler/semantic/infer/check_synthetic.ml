@@ -33,6 +33,11 @@ let synthetic_builtin_type name expected =
     | "recv" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("channel", [ element ]) ], TOption element))
+    | "recv_blocking" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("channel", [ element ]) ], TOption element))
+    | "close" ->
+        Some (TFun ([ TNamed ("channel", [ fresh_var () ]) ], TUnit))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->

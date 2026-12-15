@@ -1546,6 +1546,16 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ (TNamed ("channel", [ element_type ]));
       ( TOption element_type,
         Ast.Call (Ast.Variable "recv", [ List.hd checked_arguments ]) )
+  | "recv_blocking" ->
+      let type_ = one "recv_blocking" in
+      let element_type = fresh_var () in
+      unify type_ (TNamed ("channel", [ element_type ]));
+      ( TOption element_type,
+        Ast.Call (Ast.Variable "recv_blocking", [ List.hd checked_arguments ]) )
+  | "close" ->
+      let type_ = one "close" in
+      unify type_ (TNamed ("channel", [ fresh_var () ]));
+      (TUnit, Ast.Call (Ast.Variable "close", [ List.hd checked_arguments ]))
   | "await" ->
       let type_ = one "await" in
       let element_type =

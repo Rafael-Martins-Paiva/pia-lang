@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Scheduler-integrated blocking receive: `recv_blocking(ch) ->
+  option[T]` waits on the channel condvar in parallel mode and
+  drains pending tasks in cooperative mode (deadlock with no
+  pending tasks is a fatal runtime error), and `close(ch)` wakes
+  all receivers (`None` once closed and drained; sending on a
+  closed channel fails). `block_on` is now idempotent like
+  `await` for cross-mode consistency.
 - `async def` sugar: `async def name(params) -> ret:` desugars
   to a wrapper returning `future[ret]` that spawns a thunk
   calling the private body function (defaults stay on the

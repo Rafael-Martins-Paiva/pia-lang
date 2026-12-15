@@ -2827,6 +2827,18 @@ impl R for int:
 async def f() -> int:
     return 1
 |pia};
+  check_ok "recv_blocking and close typecheck"
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    close(ch)
+    let _ = recv_blocking(ch)
+|pia};
+  expect_error "recv_blocking on non-channel is rejected" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let _ = recv_blocking(3)
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -3086,6 +3098,101 @@ def main() -> unit:
       in
       run_with "" "parallel";
       run_with "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
+  let blk_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let ch: channel[int] = channel()
+    let produce = fn() -> unit:
+        send(ch, 10)
+        send(ch, 20)
+        send(ch, 12)
+        close(ch)
+    let producer = spawn(produce)
+    let mut sum = 0
+    let mut received = true
+    while received:
+        match recv_blocking(ch):
+            case Some(v):
+                sum = sum + v
+            case None:
+                received = false
+    print(sum)
+    block_on(producer)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:blk_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "blocking recv builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_blk env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("blocking recv output (" ^ name ^ ")")
+          (String.concat "\n" [ "42"; "" ]) output;
+        check ("blocking recv run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_blk "" "parallel";
+      run_blk "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
+  let closed_source =
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    close(ch)
+    send(ch, 1)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:closed_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "send on closed channel builds then fails" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let status =
+        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+      in
+      check "send on closed channel fails at runtime" (status <> 0);
+      Sys.remove artifact;
+  let dead_source =
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    let _ = recv_blocking(ch)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:dead_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "cooperative deadlock builds then fails" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let status =
+        Sys.command
+          ("PIA_COOPERATIVE=1 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
+      in
+      check "cooperative recv deadlock fails at runtime" (status <> 0);
       Sys.remove artifact
 
 let () =

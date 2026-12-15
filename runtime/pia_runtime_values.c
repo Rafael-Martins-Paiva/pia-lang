@@ -141,14 +141,14 @@ static size_t pia_task_id_checked(PValue task_id, const char *operation) {
 }
 
 PValue pia_block_on(PValue task_id) {
+    /* Idempotent like await: joining an already-completed task
+       (e.g. drained inline by a cooperative recv_blocking) is a
+       no-op success, so programs behave the same in both modes. */
     size_t target = pia_task_id_checked(task_id, "block_on");
     PiaTask *task = &pia_tasks[target];
     if (task->started) {
-        if (task->joined) pia_fail("task already completed");
         pia_join_task(target);
-    } else if (task->done) {
-        pia_fail("task already completed");
-    } else {
+    } else if (!task->done) {
         pia_run_through(target);
     }
     return pia_unit();
@@ -170,15 +170,20 @@ void pia_scope_enter(void) {
     pia_scope_marks[pia_scope_depth++] = pia_task_count;
 }
 
-/* Cooperative channels (ADR 0004 slices): unbounded FIFO queues in
-   a fixed GC-rooted table; handles are int ids in PValue. send is
-   non-blocking by construction; recv on an empty channel yields
-   None (the producer runs only via block_on/await/scope exit). */
+/* Channels (ADR 0004 slices): unbounded FIFO queues in a fixed
+   GC-rooted table; handles are int ids in PValue. send is
+   non-blocking; recv on an empty channel yields None. Blocking
+   recv waits on the channel condvar in parallel mode, and in
+   cooperative mode runs pending tasks until an item arrives (or
+   fails on deadlock when no task can ever send). close wakes all
+   waiters; recv_blocking on a closed drained channel yields None. */
 typedef struct {
     PValue *items;
     size_t head;
     size_t count;
     size_t capacity;
+    pthread_cond_t has_item;
+    int closed;
 } PiaChannel;
 
 #define PIA_MAX_CHANNELS 256
@@ -206,6 +211,8 @@ PValue pia_channel_new(void) {
     pia_channels[id].head = 0;
     pia_channels[id].count = 0;
     pia_channels[id].capacity = 0;
+    pia_channels[id].closed = 0;
+    pthread_cond_init(&pia_channels[id].has_item, NULL);
     return pia_int((long long)id);
 }
 
@@ -213,6 +220,7 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "send");
     PiaChannel *channel = &pia_channels[id];
+    if (channel->closed) pia_fail("send on closed channel");
     if (channel->count == channel->capacity) {
         if (channel->head > 0) {
             size_t live = channel->count - channel->head;
@@ -227,6 +235,7 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
         }
     }
     channel->items[channel->count++] = value;
+    pthread_cond_signal(&channel->has_item);
     pthread_mutex_unlock(&pia_channel_lock);
     return pia_unit();
 }
@@ -246,6 +255,54 @@ PValue pia_channel_recv(PValue channel_id) {
     }
     pthread_mutex_unlock(&pia_channel_lock);
     return pia_enum_new("Some", 1, &value);
+}
+
+PValue pia_channel_recv_blocking(PValue channel_id) {
+    size_t id = pia_channel_id_checked(channel_id, "recv_blocking");
+    PiaChannel *channel = &pia_channels[id];
+    pthread_mutex_lock(&pia_channel_lock);
+    for (;;) {
+        if (channel->head < channel->count) {
+            PValue value = channel->items[channel->head++];
+            if (channel->head == channel->count) {
+                channel->head = 0;
+                channel->count = 0;
+            }
+            pthread_mutex_unlock(&pia_channel_lock);
+            return pia_enum_new("Some", 1, &value);
+        }
+        if (channel->closed) {
+            pthread_mutex_unlock(&pia_channel_lock);
+            return pia_enum_new("None", 0, NULL);
+        }
+        if (pia_cooperative()) {
+            size_t next = pia_task_count;
+            for (size_t index = 0; index < pia_task_count; index++) {
+                if (!pia_tasks[index].started && !pia_tasks[index].done) {
+                    next = index;
+                    break;
+                }
+            }
+            if (next >= pia_task_count) {
+                pthread_mutex_unlock(&pia_channel_lock);
+                pia_fail("deadlock: recv_blocking on empty channel with no pending tasks");
+            }
+            pthread_mutex_unlock(&pia_channel_lock);
+            pia_run_task_inline(next);
+            pthread_mutex_lock(&pia_channel_lock);
+        } else {
+            pthread_cond_wait(&channel->has_item, &pia_channel_lock);
+        }
+    }
+}
+
+PValue pia_channel_close(PValue channel_id) {
+    pthread_mutex_lock(&pia_channel_lock);
+    size_t id = pia_channel_id_checked(channel_id, "close");
+    pia_channels[id].closed = 1;
+    pthread_cond_broadcast(&pia_channels[id].has_item);
+    pthread_mutex_unlock(&pia_channel_lock);
+    return pia_unit();
 }
 
 void pia_scope_exit(void) {

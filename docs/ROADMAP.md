@@ -281,8 +281,9 @@ negativos) antes de ser declarado implementado:
    `async def`; paralelismo real implementado após auditoria do
    GC (mutex + coleta suprimida com workers ativos + exn
    thread-local), com fallback cooperativo via
-   `PIA_COOPERATIVE=1`. Resta recv bloqueante integrado ao
-   scheduler.
+   `PIA_COOPERATIVE=1`; recv bloqueante integrado ao scheduler
+   (`recv_blocking`/`close`, condvar no paralelo e drenagem no
+   cooperativo com erro de deadlock).
 6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); serialização segura mínima implementada (`serialize`/`deserialize[T]` com schema, rejeitando secret/linear/opaque/funções).
 7. Ownership: fatia `#[linear]` + regiões `borrow x:` + tracking flow-sensitive por binding (frames de escopo, joins de `if`/`match`/condicional/`and`-`or`, drop-check por bloco) implementadas; borrow nomeado e `&mut`-style (`borrow mut x as nome:`) implementados; restam regiões com lifetimes tipados.
 

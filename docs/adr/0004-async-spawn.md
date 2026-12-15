@@ -56,8 +56,13 @@ Restava escolher o modelo. Alternativas consideradas:
   ilimitada) e `recv(ch) -> option[T]` (`None` se vazio; o
   produtor só roda via await/block_on/saída de escopo). Açúcar
   `async def` implementado na fatia seguinte (desugar para
-  wrapper `future[T]` + `spawn_value` sobre corpo privado);
-  blocking recv fica para fatia seguinte.
+  wrapper `future[T]` + `spawn_value` sobre corpo privado).
+  Recv bloqueante integrado ao scheduler na fatia seguinte:
+  `recv_blocking(ch) -> option[T]` espera em condvar no modo
+  paralelo e drena tarefas pendentes no cooperativo (deadlock
+  sem tarefas pendentes é erro fatal); `close(ch)` acorda todos
+  os receptores e `send` em canal fechado falha. `block_on`
+  tornou-se idempotente como `await` para paridade entre modos.
 - Paralelismo real só depois de auditoria de thread-safety do GC
   (raízes por thread) e do cadeado de exceções.
 
