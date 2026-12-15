@@ -35,6 +35,9 @@ and mir_case = {
 }
 
 and mir_closure_decl = {
+  closure_type_params : Ast.ident list;
+  closure_type_constraints : (Ast.ident * Ast.ident list) list;
+  closure_type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
   closure_params : (Ast.ident * Ast.type_expr * mir_expression option) list;
   closure_return : Ast.type_expr option;
   closure_body : mir_statement list;
@@ -91,6 +94,9 @@ type converted_closure = {
   params : converted_param list;
   body : mir_block;
   environment : Ast.ident list;
+  type_params : Ast.ident list;
+  type_constraints : (Ast.ident * Ast.ident list) list;
+  type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
 }
 
 type event =

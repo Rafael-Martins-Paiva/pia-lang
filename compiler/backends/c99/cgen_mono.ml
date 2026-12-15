@@ -37,6 +37,10 @@ let rec mono_type_suffix type_ =
              params)
       ^ "__ret__"
       ^ mono_type_suffix return_type
+  | Check_types.TFunGeneric generic ->
+      mono_type_suffix
+        (Check_types.TFunNamed
+           (generic.generic_named_params, generic.generic_return))
 
 let mono_suffix type_args =
   String.concat "_" (List.map mono_type_suffix type_args)
@@ -102,6 +106,14 @@ let rec contains_type_var type_ =
         (fun (_, param_type, _) -> contains_type_var param_type)
         params
       || contains_type_var return_type
+  | Check_types.TFunGeneric generic ->
+      List.exists
+        (fun (_, param_type, _) -> contains_type_var param_type)
+        generic.generic_named_params
+      || List.exists
+           (fun (_, _, tys) -> List.exists contains_type_var tys)
+           generic.generic_constraint_args
+      || contains_type_var generic.generic_return
   | Check_types.TUnit | Check_types.TBool | Check_types.TInt | Check_types.TFloat | Check_types.TStr
   | Check_types.TBytes | Check_types.TError ->
       false

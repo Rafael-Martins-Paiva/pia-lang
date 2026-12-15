@@ -385,6 +385,34 @@ and parse_list_literal state =
   if match_op state "]" then Ast.List [] else Ast.List (loop [])
 
 and parse_closure state =
+  let type_params_with_constraints =
+    Types.parse_type_params_with_constraints state
+  in
+  let closure_type_params =
+    List.map fst type_params_with_constraints
+  in
+  let nonempty_constraints =
+    List.filter
+      (fun (_, constraints) -> constraints <> [])
+      type_params_with_constraints
+  in
+  let closure_type_param_constraints =
+    List.map
+      (fun (name, constraints) ->
+        ( name,
+          List.map (fun (constraint_name, _) -> constraint_name) constraints
+        ))
+      nonempty_constraints
+  in
+  let closure_type_param_constraint_args =
+    List.concat_map
+      (fun (name, constraints) ->
+        List.map
+          (fun (constraint_name, type_args) ->
+            (name, constraint_name, type_args))
+          constraints)
+      nonempty_constraints
+  in
   expect_op state "(";
   let rec params accumulated =
     if match_op state ")" then List.rev accumulated
@@ -410,10 +438,17 @@ and parse_closure state =
   let return_type =
     if match_op state "->" then Some (Types.parse_type state) else None
   in
+  let closure_type_param_constraints, closure_type_param_constraint_args =
+    Types.parse_where_constraints state closure_type_param_constraints
+      closure_type_param_constraint_args
+  in
   expect_op state ":";
   let body = parse_block state in
   Ast.Closure
     {
+      closure_type_params;
+      closure_type_param_constraints;
+      closure_type_param_constraint_args;
       closure_params = params;
       closure_return = return_type;
       closure_body = body;

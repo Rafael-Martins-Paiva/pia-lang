@@ -47,7 +47,7 @@ let checked_kind_dictionary_keys registry checked_modules =
           arguments;
         match callee with
         | Ast.Variable name -> collect_checked_kind_call aliases name arguments
-        | _ -> ())
+        | _ -> collect_literal_dictionary_args arguments)
     | Ast.CallIndirect (callee, arguments) -> (
         scan_expression aliases callee;
         List.iter
@@ -56,7 +56,7 @@ let checked_kind_dictionary_keys registry checked_modules =
           arguments;
         match callee with
         | Ast.Variable name -> collect_checked_kind_call aliases name arguments
-        | _ -> ())
+        | _ -> collect_literal_dictionary_args arguments)
     | Ast.Closure closure ->
         let param_names =
           List.map (fun (name, _, _) -> name) closure.closure_params
@@ -234,7 +234,23 @@ let checked_kind_dictionary_keys registry checked_modules =
       | None -> name
     in
     match find_in registry.Check_registry.functions source with
-    | None -> ()
+    | None ->
+        (* Indirect calls (generic closures, trait dispatch callees
+           handled above) carry dictionary arguments named
+           __pia_dictionary; a string-literal key there is a concrete
+           kind key for whichever kind the callee's constraint uses.
+           Register it for every checked kind (extra entries are
+           harmless dead dispatch bodies). *)
+        List.iter
+          (fun (argument : Ast.argument) ->
+            if argument.Ast.name = Some "__pia_dictionary" then
+              match argument.value with
+              | Ast.Literal (Ast.StringLiteral key) ->
+                  List.iter
+                    (fun kind -> add_key kind key)
+                    Check_traits.known_type_constraints
+              | _ -> ())
+          arguments
     | Some func ->
         let checked_requirements =
           Check_traits.checked_kind_dictionary_requirements func
@@ -254,6 +270,17 @@ let checked_kind_dictionary_keys registry checked_modules =
                 add_key requirement.Check_registry.dictionary_trait_name key
             | _ -> ())
           checked_requirements checked_args
+  and collect_literal_dictionary_args arguments =
+    List.iter
+      (fun (argument : Ast.argument) ->
+        if argument.Ast.name = Some "__pia_dictionary" then
+          match argument.value with
+          | Ast.Literal (Ast.StringLiteral key) ->
+              List.iter
+                (fun kind -> add_key kind key)
+                Check_traits.known_type_constraints
+          | _ -> ())
+      arguments
   in
   List.iter
     (fun checked_module ->

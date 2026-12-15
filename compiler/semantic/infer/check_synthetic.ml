@@ -119,6 +119,21 @@ let clone_scheme_type replacements type_ =
               (fun (name, type_, default) -> (name, clone type_, default))
               params,
             clone return )
+    | TFunGeneric generic ->
+        TFunGeneric
+          {
+            generic with
+            generic_constraint_args =
+              List.map
+                (fun (param, name, tys) ->
+                  (param, name, List.map clone tys))
+                generic.generic_constraint_args;
+            generic_named_params =
+              List.map
+                (fun (name, type_, default) -> (name, clone type_, default))
+                generic.generic_named_params;
+            generic_return = clone generic.generic_return;
+          }
   in
   clone type_
 
@@ -545,13 +560,51 @@ let rec typed_expression registry aliases current_module type_env vars
         else return_expected
       in
       safe_unify return_expected derived_return;
+      let closure_env =
+        Check_registration.scheme_env closure.closure_type_params
+          (Check_registration.scheme_vars closure.closure_type_params)
+        @ type_env
+      in
+      let hir_constraints =
+        List.map
+          (fun (param, constraints) ->
+            ( param,
+              List.map
+                (Check_registration.canonical_type_constraint registry
+                   current_module aliases)
+                constraints ))
+          closure.closure_type_param_constraints
+      in
+      let hir_constraint_args =
+        List.map
+          (fun (param, cname, arg_exprs) ->
+            ( param,
+              Check_registration.canonical_type_constraint registry
+                current_module aliases cname,
+              List.map
+                (resolve_declared_type current_module aliases registry
+                   closure_env)
+                arg_exprs ))
+          closure.closure_type_param_constraint_args
+      in
+      let named_param_types =
+        List.map2
+          (fun (name, _, default) param_type ->
+            (name, param_type, default))
+          closure.closure_params param_types
+      in
       let result_type =
-        TFunNamed
-          ( List.map2
-              (fun (name, _, default) param_type ->
-                (name, param_type, default))
-              closure.closure_params param_types,
-            prune derived_return )
+        if closure.closure_type_params = [] then
+          TFunNamed (named_param_types, prune derived_return)
+        else
+          TFunGeneric
+            {
+              generic_params = closure.closure_type_params;
+              generic_constraints = hir_constraints;
+              generic_constraint_args = hir_constraint_args;
+              generic_named_params = named_param_types;
+              generic_return = prune derived_return;
+            }
       in
       let hir_params =
         List.map2
@@ -563,6 +616,9 @@ let rec typed_expression registry aliases current_module type_env vars
         hir result_type
           (Hir.Closure
              {
+               Hir.closure_type_params = closure.closure_type_params;
+               Hir.closure_type_constraints = hir_constraints;
+               Hir.closure_type_constraint_args = hir_constraint_args;
                Hir.closure_params = hir_params;
                closure_return = closure.closure_return;
                closure_body = body_hir;

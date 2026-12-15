@@ -36,6 +36,9 @@ let rec trait_type_key type_ =
           params
       in
       "(" ^ String.concat ", " rendered_params ^ ") -> " ^ trait_type_key return
+  | TFunGeneric generic ->
+      trait_type_key
+        (TFunNamed (generic.generic_named_params, generic.generic_return))
   | TVar var -> var.name
   | TError -> "error"
 
@@ -79,6 +82,15 @@ let rec trait_dictionary_type_has_vars type_ =
         (fun (_, type_, _) -> trait_dictionary_type_has_vars type_)
         params
       || trait_dictionary_type_has_vars return
+  | TFunGeneric generic ->
+      List.exists
+        (fun (_, type_, _) -> trait_dictionary_type_has_vars type_)
+        generic.generic_named_params
+      || List.exists
+           (fun (_, _, tys) ->
+             List.exists trait_dictionary_type_has_vars tys)
+           generic.generic_constraint_args
+      || trait_dictionary_type_has_vars generic.generic_return
   | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> false
 
 let trait_dictionary_param_name dispatch_name = "__pia_dict_" ^ dispatch_name
@@ -272,6 +284,19 @@ let rec trait_dictionary_type_has_scheme_vars current_function type_ =
           trait_dictionary_type_has_scheme_vars current_function type_)
         params
       || trait_dictionary_type_has_scheme_vars current_function return
+  | TFunGeneric generic ->
+      List.exists
+        (fun (_, type_, _) ->
+          trait_dictionary_type_has_scheme_vars current_function type_)
+        generic.generic_named_params
+      || List.exists
+           (fun (_, _, tys) ->
+             List.exists
+               (trait_dictionary_type_has_scheme_vars current_function)
+               tys)
+           generic.generic_constraint_args
+      || trait_dictionary_type_has_scheme_vars current_function
+           generic.generic_return
   | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> false
 
 let checked_kind_dictionary_arguments current_function func type_args =
@@ -336,6 +361,18 @@ let rec trait_inference_vars type_ accumulated =
            (fun accumulated (_, type_, _) ->
              trait_inference_vars type_ accumulated)
            accumulated params)
+  | TFunGeneric generic ->
+      trait_inference_vars generic.generic_return
+        (List.fold_left
+           (fun accumulated (_, _, tys) ->
+             List.fold_left
+               (fun accumulated ty -> trait_inference_vars ty accumulated)
+               accumulated tys)
+           (List.fold_left
+              (fun accumulated (_, type_, _) ->
+                trait_inference_vars type_ accumulated)
+              accumulated generic.generic_named_params)
+           generic.generic_constraint_args)
   | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> accumulated
 
 let try_match_trait_impl_args type_args impl_args =

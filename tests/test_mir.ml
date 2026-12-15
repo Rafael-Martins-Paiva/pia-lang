@@ -25,6 +25,9 @@ let match_case : Ast.case =
 
 let closure : Ast.closure_decl =
   {
+  Ast.closure_type_params = [];
+  Ast.closure_type_param_constraints = [];
+  Ast.closure_type_param_constraint_args = [];
     closure_params = [ ("x", Ast.Int, Some (Ast.Literal (Ast.IntLiteral "1"))) ];
     closure_return = Some Ast.Int;
     closure_body = [ Ast.Return (Some (Ast.Variable "x"), None) ];
@@ -412,6 +415,9 @@ let () =
     | _ -> false);
   let capture_closure : Ast.closure_decl =
     {
+      Ast.closure_type_params = [];
+      Ast.closure_type_param_constraints = [];
+      Ast.closure_type_param_constraint_args = [];
       closure_params =
         [
           ( "x",
@@ -457,6 +463,9 @@ let () =
     | _ -> false);
   let nested_capture_closure : Ast.closure_decl =
     {
+      Ast.closure_type_params = [];
+      Ast.closure_type_param_constraints = [];
+      Ast.closure_type_param_constraint_args = [];
       closure_params = [ ("x", Ast.Int, None) ];
       closure_return = Some Ast.Int;
       closure_body =
@@ -477,6 +486,9 @@ let () =
               let_value =
                 Ast.Closure
                   {
+                    Ast.closure_type_params = [];
+                    Ast.closure_type_param_constraints = [];
+                    Ast.closure_type_param_constraint_args = [];
                     closure_params = [ ("y", Ast.Int, None) ];
                     closure_return = Some Ast.Int;
                     closure_body =
@@ -531,6 +543,9 @@ let () =
     | _ -> false);
   let generic_capture_closure : Ast.closure_decl =
     {
+      Ast.closure_type_params = [];
+      Ast.closure_type_param_constraints = [];
+      Ast.closure_type_param_constraint_args = [];
       closure_params =
         [
           ("value", Ast.Named "T", Some (Ast.Variable "seed"));
@@ -739,6 +754,9 @@ let () =
   in
   let typed_closure : Hir.closure_decl =
     {
+      closure_type_params = [];
+      closure_type_constraints = [];
+      closure_type_constraint_args = [];
       closure_params =
         [ ("x", Ast.Int, None); ("f", Ast.Unit, Some typed_identity) ];
       closure_return = Some Ast.Int;
@@ -1020,6 +1038,9 @@ let () =
              (Ast.Expr
                 (Ast.Closure
                    {
+                     Ast.closure_type_params = [];
+                     Ast.closure_type_param_constraints = [];
+                     Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
                      closure_return = Some Ast.Int;
                      closure_body =
@@ -1067,6 +1088,9 @@ let () =
   let small_closure params captures body : Ast.expression =
     Ast.Closure
       {
+        Ast.closure_type_params = [];
+        Ast.closure_type_param_constraints = [];
+        Ast.closure_type_param_constraint_args = [];
         closure_params = List.map (fun name -> (name, Ast.Int, None)) params;
         closure_return = Some Ast.Int;
         closure_body = body;
@@ -1397,6 +1421,9 @@ let () =
              (Ast.Expr
                 (Ast.Closure
                    {
+                     Ast.closure_type_params = [];
+                     Ast.closure_type_param_constraints = [];
+                     Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
                      closure_return = None;
                      closure_body =
@@ -1490,6 +1517,9 @@ let () =
              (Ast.Expr
                 (Ast.Closure
                    {
+                     Ast.closure_type_params = [];
+                     Ast.closure_type_param_constraints = [];
+                     Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
                      closure_return = None;
                      closure_body =
@@ -1782,6 +1812,9 @@ let () =
              (Ast.Expr
                 (Ast.Closure
                    {
+                     Ast.closure_type_params = [];
+                     Ast.closure_type_param_constraints = [];
+                     Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
                      closure_return = None;
                      closure_body =
@@ -2650,6 +2683,9 @@ let () =
            Ast.Expr
              (Ast.Closure
                 {
+                  Ast.closure_type_params = [];
+                  Ast.closure_type_param_constraints = [];
+                  Ast.closure_type_param_constraint_args = [];
                   closure_params =
                     [
                       ( "p",

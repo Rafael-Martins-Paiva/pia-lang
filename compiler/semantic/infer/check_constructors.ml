@@ -35,6 +35,9 @@ let rec check_constructor_value (ctx : Check_context.t) name =
     let params = List.map (fun name -> (name, Ast.Unit, None)) names in
     Ast.Closure
       {
+        closure_type_params = [];
+        closure_type_param_constraints = [];
+        closure_type_param_constraint_args = [];
         closure_params = params;
         closure_return = None;
         closure_body = [ Ast.Expr (call args) ];

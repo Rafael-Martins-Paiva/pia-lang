@@ -1,5 +1,13 @@
 type tyvar = { id : int; name : string; mutable link : ty option }
 
+and generic_fun = {
+  generic_params : string list;
+  generic_constraints : (string * string list) list;
+  generic_constraint_args : (string * string * ty list) list;
+  generic_named_params : (string * ty * Ast.expression option) list;
+  generic_return : ty;
+}
+
 and ty =
   | TUnit
   | TBool
@@ -14,6 +22,7 @@ and ty =
   | TNamed of string * ty list
   | TFun of ty list * ty
   | TFunNamed of (string * ty * Ast.expression option) list * ty
+  | TFunGeneric of generic_fun
   | TVar of tyvar
   | TError
 
@@ -28,6 +37,7 @@ val substitute_type : (string * ty) list -> ty -> ty
 val replacements : 'a list -> 'b list -> ('a * 'b) list
 val instantiate : string list -> ty list -> ty -> ty
 val fresh_type_args : 'a list -> ty list
+val freshen_generic_type : generic_fun -> generic_fun
 
 type aliases = {
   names : (string, string) Hashtbl.t;

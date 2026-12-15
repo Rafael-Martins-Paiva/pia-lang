@@ -39,6 +39,10 @@ type pattern =
 and fstring_part = FLiteral of string | FExpression of expression
 
 and closure_decl = {
+  closure_type_params : ident list;
+  closure_type_param_constraints : (ident * ident list) list;
+  closure_type_param_constraint_args :
+    (ident * ident * type_expr list) list;
   closure_params : (ident * type_expr * expression option) list;
   closure_return : type_expr option;
   closure_body : statement list;

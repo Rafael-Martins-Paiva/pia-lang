@@ -1,5 +1,13 @@
 type tyvar = { id : int; name : string; mutable link : ty option }
 
+and generic_fun = {
+  generic_params : string list;
+  generic_constraints : (string * string list) list;
+  generic_constraint_args : (string * string * ty list) list;
+  generic_named_params : (string * ty * Ast.expression option) list;
+  generic_return : ty;
+}
+
 and ty =
   | TUnit
   | TBool
@@ -14,6 +22,7 @@ and ty =
   | TNamed of string * ty list
   | TFun of ty list * ty
   | TFunNamed of (string * ty * Ast.expression option) list * ty
+  | TFunGeneric of generic_fun
   | TVar of tyvar
   | TError
 
@@ -49,7 +58,61 @@ let rec occurs var = function
   | TFunNamed (params, return) ->
       List.exists (fun (_, type_, _) -> occurs var type_) params
       || occurs var return
+  | TFunGeneric generic ->
+      List.exists
+        (fun (_, type_, _) -> occurs var type_)
+        generic.generic_named_params
+      || List.exists
+           (fun (_, _, tys) -> List.exists (occurs var) tys)
+           generic.generic_constraint_args
+      || occurs var generic.generic_return
   | _ -> false
+
+(* Instantiate a generic function type: type-parameter variables (by
+   name) become fresh variables; constraints carry over with
+   substituted argument types. *)
+let rec freshen_generic_type generic =
+  let fresh_map : (string * ty) list ref = ref [] in
+  let fresh_for name =
+    match List.assoc_opt name !fresh_map with
+    | Some ty -> ty
+    | None ->
+        let ty = fresh_var () in
+        fresh_map := (name, ty) :: !fresh_map;
+        ty
+  in
+  let rec freshen type_ =
+    match prune type_ with
+    | TVar var -> fresh_for var.name
+    | TList item -> TList (freshen item)
+    | TTuple items -> TTuple (List.map freshen items)
+    | TOption item -> TOption (freshen item)
+    | TResult (ok, error) -> TResult (freshen ok, freshen error)
+    | TNamed (name, args) -> TNamed (name, List.map freshen args)
+    | TFun (params, return_) -> TFun (List.map freshen params, freshen return_)
+    | TFunNamed (params, return_) ->
+        TFunNamed
+          ( List.map
+              (fun (name, type_, default) -> (name, freshen type_, default))
+              params,
+            freshen return_ )
+    | TFunGeneric nested ->
+        let nested = freshen_generic_type nested in
+        TFunNamed (nested.generic_named_params, nested.generic_return)
+    | other -> other
+  in
+  {
+    generic with
+    generic_constraint_args =
+      List.map
+        (fun (param, name, tys) -> (param, name, List.map freshen tys))
+        generic.generic_constraint_args;
+    generic_named_params =
+      List.map
+        (fun (name, type_, default) -> (name, freshen type_, default))
+        generic.generic_named_params;
+    generic_return = freshen generic.generic_return;
+  }
 
 let rec unify left right =
   let left = prune left in
@@ -108,6 +171,51 @@ let rec unify left right =
       else (
         List.iter2 unify params1_types params2;
         unify return1 return2)
+  | TFunGeneric generic1, TFunGeneric generic2 ->
+      let generic2 = freshen_generic_type generic2 in
+      let render_constraints constraints args =
+        List.sort String.compare
+          (List.concat_map
+             (fun (param, names) ->
+               List.map
+                 (fun cname ->
+                   let tys =
+                     match
+                       List.find_opt
+                         (fun (p, n, _) -> p = param && n = cname)
+                         args
+                     with
+                     | Some (_, _, tys) -> tys
+                     | None -> []
+                   in
+                   param ^ ":" ^ cname ^ "[" 
+                   ^ String.concat "," (List.map type_name tys) ^ "]")
+                 names)
+             constraints)
+      in
+      if
+        generic1.generic_params <> generic2.generic_params
+        || render_constraints generic1.generic_constraints
+             generic1.generic_constraint_args
+           <> render_constraints generic2.generic_constraints
+                generic2.generic_constraint_args
+        || List.length generic1.generic_named_params
+           <> List.length generic2.generic_named_params
+      then type_mismatch left right
+      else (
+        List.iter2
+          (fun (_, type1, _) (_, type2, _) -> unify type1 type2)
+          generic1.generic_named_params generic2.generic_named_params;
+        unify generic1.generic_return generic2.generic_return)
+  | TFunGeneric generic, (TFun _ | TFunNamed _) ->
+      let generic = freshen_generic_type generic in
+      unify
+        (TFunNamed (generic.generic_named_params, generic.generic_return))
+        right
+  | (TFun _ | TFunNamed _), TFunGeneric generic ->
+      let generic = freshen_generic_type generic in
+      unify left
+        (TFunNamed (generic.generic_named_params, generic.generic_return))
   | _ -> type_mismatch left right
 
 and type_mismatch left right =
@@ -150,6 +258,9 @@ and type_name type_ =
           params
       in
       "(" ^ String.concat ", " rendered_params ^ ") -> " ^ type_name return
+  | TFunGeneric generic ->
+      type_name
+        (TFunNamed (generic.generic_named_params, generic.generic_return))
   | TVar var -> if var.name = "_" then "unknown" else var.name
   | TError -> "error"
 
@@ -179,6 +290,24 @@ let rec substitute_type replacements type_ =
               (name, substitute_type replacements type_, default))
             params,
           substitute_type replacements return )
+  | TFunGeneric generic ->
+      TFunGeneric
+        {
+          generic with
+          generic_constraint_args =
+            List.map
+              (fun (param, name, tys) ->
+                ( param,
+                  name,
+                  List.map (substitute_type replacements) tys ))
+              generic.generic_constraint_args;
+          generic_named_params =
+            List.map
+              (fun (name, type_, default) ->
+                (name, substitute_type replacements type_, default))
+              generic.generic_named_params;
+          generic_return = substitute_type replacements generic.generic_return;
+        }
 
 let replacements params args =
   if List.length params = List.length args then
@@ -316,6 +445,9 @@ let rec checked_type_name type_ =
       "("
       ^ String.concat ", " rendered_params
       ^ ") -> " ^ checked_type_name return
+  | TFunGeneric generic ->
+      checked_type_name
+        (TFunNamed (generic.generic_named_params, generic.generic_return))
   | TVar var -> if var.name = "_" then "unknown" else var.name
   | TError -> "error"
 let rec checked_type_to_ast type_ =
@@ -353,5 +485,11 @@ let rec checked_type_to_ast type_ =
       Ast.FunctionOf
         ( List.map (fun (_, type_, _) -> checked_type_to_ast type_) params,
           checked_type_to_ast return )
+  | TFunGeneric generic ->
+      Ast.FunctionOf
+        ( List.map
+            (fun (_, type_, _) -> checked_type_to_ast type_)
+            generic.generic_named_params,
+          checked_type_to_ast generic.generic_return )
   | TVar var -> Ast.Named var.name
   | TError -> Ast.Unit

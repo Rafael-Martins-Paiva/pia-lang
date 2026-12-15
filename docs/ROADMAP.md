@@ -254,7 +254,9 @@ negativos) antes de ser declarado implementado:
    com dispatch por instanciação via função erased; params casam por
    nome; constraints em type params de método), GATs (`type Item[U]`, projeções
    `Self::Item[U]`/`X::Item[U]` como aplicações nomeadas expandidas
-   via associados do impl), `where` em `fn`/records —
+   via associados do impl), `where`/constraints em closures `fn[T]`
+   (tipo `TFunGeneric`, instanciação por chamada com dicionários;
+   partial de closure constrained rejeitado), `where` em records —
    isolados em `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
    tipos-sink (`SafeHtml`, `TrustedSqlString`, `ShellCommand`…)

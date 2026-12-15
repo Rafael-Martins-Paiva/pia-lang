@@ -118,6 +118,14 @@ let type_contains_vars type_ =
     | TFun (params, return) -> List.exists scan params || scan return
     | TFunNamed (params, return) ->
         List.exists (fun (_, type_, _) -> scan type_) params || scan return
+    | TFunGeneric generic ->
+        List.exists
+          (fun (_, type_, _) -> scan type_)
+          generic.generic_named_params
+        || List.exists
+             (fun (_, _, tys) -> List.exists scan tys)
+             generic.generic_constraint_args
+        || scan generic.generic_return
   in
   scan type_
 

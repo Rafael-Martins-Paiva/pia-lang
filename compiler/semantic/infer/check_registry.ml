@@ -4,6 +4,14 @@ type tyvar = Check_types.tyvar = {
   mutable link : ty option;
 }
 
+and generic_fun = Check_types.generic_fun = {
+  generic_params : string list;
+  generic_constraints : (string * string list) list;
+  generic_constraint_args : (string * string * ty list) list;
+  generic_named_params : (string * ty * Ast.expression option) list;
+  generic_return : ty;
+}
+
 and ty = Check_types.ty =
   | TUnit
   | TBool
@@ -18,6 +26,7 @@ and ty = Check_types.ty =
   | TNamed of string * ty list
   | TFun of ty list * ty
   | TFunNamed of (string * ty * Ast.expression option) list * ty
+  | TFunGeneric of generic_fun
   | TVar of tyvar
   | TError
 

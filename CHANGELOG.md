@@ -100,6 +100,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Generic closures: `fn[T](...)` and `fn[T: Show](...)` (bracket and
+  `where` forms) with a dedicated `TFunGeneric` type. Closure bodies
+  check in their own scheme (type parameters, canonicalized
+  constraints, enclosing parameters still visible); calls freshen
+  per call, check constraints against inferred types, and append
+  dictionary arguments (converted closures gain dictionary parameters
+  after their declared ones). Partial application of constrained
+  generic closures is rejected (`E_TYPE_ARITY`); unconstrained
+  partials instantiate the remainder monomorphically. Checked-kind
+  dictionary keys are also collected from indirect calls to generic
+  closures.
 - Constraints on generic trait method type parameters: trait methods
   may declare `[U: Ordered]` (bracket and `where` forms); impl
   constraints must match the trait method's after substitution.

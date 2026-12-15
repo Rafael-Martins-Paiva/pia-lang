@@ -64,6 +64,9 @@ and of_hir_case (case : Hir.case) : mir_case =
 
 and of_hir_closure_decl (closure : Hir.closure_decl) : mir_closure_decl =
   {
+    closure_type_params = closure.Hir.closure_type_params;
+    closure_type_constraints = closure.Hir.closure_type_constraints;
+    closure_type_constraint_args = closure.Hir.closure_type_constraint_args;
     closure_params =
       List.map
         (fun (name, type_, default) ->
@@ -181,6 +184,9 @@ and to_hir_mir_case (case : mir_case) : Hir.case =
 
 and to_hir_mir_closure_decl (closure : mir_closure_decl) : Hir.closure_decl =
   {
+    Hir.closure_type_params = closure.closure_type_params;
+    Hir.closure_type_constraints = closure.closure_type_constraints;
+    Hir.closure_type_constraint_args = closure.closure_type_constraint_args;
     Hir.closure_params =
       List.map
         (fun (name, type_, default) ->

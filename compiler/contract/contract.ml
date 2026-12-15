@@ -63,6 +63,10 @@ let rec checked_type_name type_ =
       "("
       ^ String.concat ", " rendered_params
       ^ ") -> " ^ checked_type_name return
+  | Check_types.TFunGeneric generic ->
+      checked_type_name
+        (Check_types.TFunNamed
+           (generic.generic_named_params, generic.generic_return))
   | Check_types.TVar var -> if var.name = "_" then "unknown" else var.name
   | Check_types.TError -> "error"
 

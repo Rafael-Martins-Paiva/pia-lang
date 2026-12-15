@@ -25,6 +25,44 @@ module Make (S : S) = struct
   open Check_resolve
   open Check_types
 
+  (* Local copies of the registration scheme helpers: referencing
+     Check_registration here would cycle (Check instantiates this
+     functor and Check_registration references Check). *)
+  let scheme_vars type_params =
+    List.map
+      (fun name ->
+        match fresh_named_var name with
+        | TVar var -> var
+        | _ -> assert false)
+      type_params
+  let scheme_env type_params vars =
+    List.map2 (fun name var -> (name, TVar var)) type_params vars
+  let canonical_constraint_name registry module_name aliases constraint_name =
+    if
+      List.mem constraint_name Check_traits.known_type_constraints
+      || Hashtbl.mem registry.Check_registry.traits constraint_name
+    then constraint_name
+    else
+      let from_alias table =
+        match Hashtbl.find_opt table constraint_name with
+        | Some target
+          when Hashtbl.mem registry.Check_registry.traits target ->
+            Some target
+        | _ -> None
+      in
+      match from_alias aliases.Check_types.names with
+      | Some target -> target
+      | None -> (
+          match from_alias aliases.Check_types.type_names with
+          | Some target -> target
+          | None ->
+              let relative_name =
+                Check_registry.qualified module_name constraint_name
+              in
+              if Hashtbl.mem registry.Check_registry.traits relative_name then
+                relative_name
+              else constraint_name)
+
 let rec check_closure_defaults (ctx : Check_context.t) vars
     checked_params raw_params =
   let rec scan checked raw seen_default =
@@ -61,12 +99,69 @@ and check_recursive_closure (ctx : Check_context.t)
         reject_duplicates (param_name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
-  let type_param_env = func_type_param_env ctx.function_info in
+  let generic_vars = scheme_vars closure.closure_type_params in
+  let closure_env =
+    scheme_env closure.closure_type_params generic_vars
+  in
+  let known_names =
+    func_type_param_names ctx.function_info @ closure.closure_type_params
+  in
+  if
+    List.sort_uniq String.compare closure.closure_type_params
+    <> List.sort String.compare closure.closure_type_params
+  then
+    fail ~code:"E_TYPE_PARAM"
+      ~message:"duplicate closure type parameter"
+      ();
+  let canonical_constraints =
+    List.map
+      (fun (param, constraints) ->
+        if not (List.mem param closure.closure_type_params) then
+          fail ~code:"E_TYPE_CONSTRAINT"
+            ~message:
+              ("constraint on unknown type parameter `" ^ param ^ "`")
+            ();
+        ( param,
+          List.map
+            (fun cname ->
+              let cname =
+                canonical_constraint_name ctx.registry ctx.module_name ctx.aliases cname
+              in
+              if
+                not
+                  (List.mem cname Check_traits.known_type_constraints
+                  || Hashtbl.mem ctx.registry.traits cname)
+              then
+                fail ~code:"E_TYPE_CONSTRAINT"
+                  ~message:
+                    ("unknown type constraint `" ^ cname ^ "`")
+                  ();
+              cname)
+            constraints ))
+      closure.closure_type_param_constraints
+  in
+  let constraint_args =
+    List.map
+      (fun (param, cname, arg_exprs) ->
+        ( param,
+          canonical_constraint_name ctx.registry ctx.module_name ctx.aliases cname,
+          List.map
+            (fun arg_expr ->
+              check_type_known_with_params ctx.module_name ctx.aliases
+                ctx.registry known_names arg_expr;
+              type_of_with_params ctx.module_name ctx.aliases ctx.registry
+                (closure_env @ func_type_param_env ctx.function_info)
+                arg_expr)
+            arg_exprs ))
+      closure.closure_type_param_constraint_args
+  in
+  let type_param_env =
+    closure_env @ func_type_param_env ctx.function_info in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->
         check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
-          (func_type_param_names ctx.function_info)
+          known_names
           type_expr;
         ( name,
           ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
@@ -81,7 +176,7 @@ and check_recursive_closure (ctx : Check_context.t)
     | None -> fresh_var ()
     | Some type_expr ->
         check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
-          (func_type_param_names ctx.function_info)
+          known_names
           type_expr;
         type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
           type_expr
@@ -91,7 +186,19 @@ and check_recursive_closure (ctx : Check_context.t)
       (fun (name, (type_, _)) (_, _, default) -> (name, type_, default))
       checked_params closure.closure_params
   in
-  let recursive_type = TFunNamed (named_param_types, return_type) in
+  let recursive_type =
+    if closure.closure_type_params = [] then
+      TFunNamed (named_param_types, return_type)
+    else
+      TFunGeneric
+        {
+          generic_params = closure.closure_type_params;
+          generic_constraints = canonical_constraints;
+          generic_constraint_args = constraint_args;
+          generic_named_params = named_param_types;
+          generic_return = return_type;
+        }
+  in
   let checked_vars =
     List.map
       (fun (name, (type_, _)) -> (name, (type_, false, None)))
@@ -106,6 +213,12 @@ and check_recursive_closure (ctx : Check_context.t)
       func_qualified_name = "<closure>";
       func_short_name = "<closure>";
       func_params = [];
+      func_type_params = closure.closure_type_params;
+      func_scheme_vars = generic_vars @ ctx.function_info.func_scheme_vars;
+      func_type_constraints =
+        canonical_constraints @ ctx.function_info.func_type_constraints;
+      func_type_constraint_args =
+        constraint_args @ ctx.function_info.func_type_constraint_args;
       func_return = return_type;
     }
   in
@@ -143,12 +256,69 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
         reject_duplicates (name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
-  let type_param_env = func_type_param_env ctx.function_info in
+  let generic_vars = scheme_vars closure.closure_type_params in
+  let closure_env =
+    scheme_env closure.closure_type_params generic_vars
+  in
+  let known_names =
+    func_type_param_names ctx.function_info @ closure.closure_type_params
+  in
+  if
+    List.sort_uniq String.compare closure.closure_type_params
+    <> List.sort String.compare closure.closure_type_params
+  then
+    fail ~code:"E_TYPE_PARAM"
+      ~message:"duplicate closure type parameter"
+      ();
+  let canonical_constraints =
+    List.map
+      (fun (param, constraints) ->
+        if not (List.mem param closure.closure_type_params) then
+          fail ~code:"E_TYPE_CONSTRAINT"
+            ~message:
+              ("constraint on unknown type parameter `" ^ param ^ "`")
+            ();
+        ( param,
+          List.map
+            (fun cname ->
+              let cname =
+                canonical_constraint_name ctx.registry ctx.module_name ctx.aliases cname
+              in
+              if
+                not
+                  (List.mem cname Check_traits.known_type_constraints
+                  || Hashtbl.mem ctx.registry.traits cname)
+              then
+                fail ~code:"E_TYPE_CONSTRAINT"
+                  ~message:
+                    ("unknown type constraint `" ^ cname ^ "`")
+                  ();
+              cname)
+            constraints ))
+      closure.closure_type_param_constraints
+  in
+  let constraint_args =
+    List.map
+      (fun (param, cname, arg_exprs) ->
+        ( param,
+          canonical_constraint_name ctx.registry ctx.module_name ctx.aliases cname,
+          List.map
+            (fun arg_expr ->
+              check_type_known_with_params ctx.module_name ctx.aliases
+                ctx.registry known_names arg_expr;
+              type_of_with_params ctx.module_name ctx.aliases ctx.registry
+                (closure_env @ func_type_param_env ctx.function_info)
+                arg_expr)
+            arg_exprs ))
+      closure.closure_type_param_constraint_args
+  in
+  let type_param_env =
+    closure_env @ func_type_param_env ctx.function_info in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->
         check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
-          (func_type_param_names ctx.function_info)
+          known_names
           type_expr;
         ( name,
           ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
@@ -163,7 +333,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
     | None -> fresh_var ()
     | Some type_expr ->
         check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
-          (func_type_param_names ctx.function_info)
+          known_names
           type_expr;
         type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
           type_expr
@@ -174,6 +344,12 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       func_qualified_name = "<closure>";
       func_short_name = "<closure>";
       func_params = [];
+      func_type_params = closure.closure_type_params;
+      func_scheme_vars = generic_vars @ ctx.function_info.func_scheme_vars;
+      func_type_constraints =
+        canonical_constraints @ ctx.function_info.func_type_constraints;
+      func_type_constraint_args =
+        constraint_args @ ctx.function_info.func_type_constraint_args;
       func_return = return_type;
     }
   in
@@ -208,6 +384,17 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       closure_return = closure.closure_return;
     }
   in
-  (TFunNamed (named_param_types, checked_return), Ast.Closure checked_closure)
+  ( (if closure.closure_type_params = [] then
+       TFunNamed (named_param_types, checked_return)
+     else
+       TFunGeneric
+         {
+           generic_params = closure.closure_type_params;
+           generic_constraints = canonical_constraints;
+           generic_constraint_args = constraint_args;
+           generic_named_params = named_param_types;
+           generic_return = checked_return;
+         }),
+    Ast.Closure checked_closure )
 
 end

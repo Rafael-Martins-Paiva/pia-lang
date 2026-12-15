@@ -253,6 +253,9 @@ and check_indirect_call (ctx : Check_context.t) vars
       arguments
   in
   match prune callee_type with
+  | TFunGeneric generic ->
+      instantiate_generic_closure_call ctx vars callee_expression arguments
+        generic
   | TFunNamed (params, return) ->
       let supplied_count = List.length arguments in
       let param_count = List.length params in
@@ -412,6 +415,9 @@ and check_named_indirect_call (ctx : Check_context.t)
     let captures = List.map fst vars in
     let no_arg_closure =
       {
+        Ast.closure_type_params = [];
+        Ast.closure_type_param_constraints = [];
+        Ast.closure_type_param_constraint_args = [];
         Ast.closure_params = [];
         closure_return = None;
         closure_body = saved_lets @ [ Ast.Expr output_expression ];
@@ -463,6 +469,9 @@ and check_named_indirect_call (ctx : Check_context.t)
       let call = Ast.CallIndirect (callee_expression, call_args) in
       let returned_closure =
         {
+          Ast.closure_type_params = [];
+          Ast.closure_type_param_constraints = [];
+          Ast.closure_type_param_constraint_args = [];
           Ast.closure_params =
             List.map (fun name -> (name, Ast.Unit, None)) rest_names;
           closure_return = None;
@@ -476,7 +485,115 @@ and check_named_indirect_call (ctx : Check_context.t)
       let rendered = emit_with_saved output_expression in
       (TFunNamed (rest_fields, return_type), rendered)
 
-and check_indirect_call_plain (ctx : Check_context.t)
+(* Instantiate a generic closure call: fresh variables replace the
+   closure's type parameters, the call delegates to the named/plain
+   indirect paths, then constraints are checked against the inferred
+   types and dictionary arguments are appended for the closure
+   function's dictionary parameters. Partial application of a
+   constrained generic closure is rejected (remaining-params closure
+   would need captured dictionaries). *)
+and instantiate_generic_closure_call ctx vars callee_expression arguments
+    generic =
+  let replacements =
+    List.map (fun param -> (param, fresh_var ())) generic.generic_params
+  in
+  let freshened_named =
+    List.map
+      (fun (name, type_, default) ->
+        (name, substitute_type replacements type_, default))
+      generic.generic_named_params
+  in
+  let freshened_return =
+    substitute_type replacements generic.generic_return
+  in
+  (if generic.generic_constraints <> [] then
+     let supplied = List.length arguments in
+     let remaining =
+       List.filteri (fun index _ -> index >= supplied) freshened_named
+     in
+     if
+       List.length remaining > 0
+       && List.exists (fun (_, _, default) -> default = None) remaining
+     then
+       fail ~code:"E_TYPE_ARITY"
+         ~message:
+           "partial application of constrained generic closures is not \
+            supported"
+         ()
+     else ());
+  let result_type, checked_call =
+    check_indirect_call ctx vars callee_expression arguments
+      (TFunNamed (freshened_named, freshened_return))
+  in
+  List.iter
+    (fun (param, constraint_name, arg_tys) ->
+      let inferred_ty =
+        match List.assoc_opt param replacements with
+        | Some ty -> ty
+        | None -> TError
+      in
+      check_type_satisfies_with_args ctx.registry ctx.function_info param
+        constraint_name
+        (List.map (substitute_type replacements) arg_tys)
+        inferred_ty)
+    generic.generic_constraint_args;
+  let pseudo_func =
+    {
+      ctx.function_info with
+      func_type_params = generic.generic_params;
+      func_type_constraints = generic.generic_constraints;
+      func_type_constraint_args =
+        List.map
+          (fun (param, cname, tys) ->
+            ( param,
+              cname,
+              List.map (substitute_type replacements) tys ))
+          generic.generic_constraint_args;
+    }
+  in
+  let dictionary_arguments =
+    trait_dictionary_arguments ctx.function_info ctx.registry pseudo_func
+      replacements
+  in
+  (* Dictionary arguments belong to the innermost call to the callee;
+     the named-argument path wraps that call in a no-arg closure over
+     saved lets, so append through the wrapper's trailing call. *)
+  let rec append_dicts = function
+    | Ast.CallIndirect
+        ( Ast.Closure
+            {
+              Ast.closure_params = [];
+              Ast.closure_type_params = [];
+              _;
+            } as callee,
+          values ) ->
+        Ast.CallIndirect (append_dicts callee, values)
+    | Ast.CallIndirect (callee, values) ->
+        Ast.CallIndirect (callee, values @ dictionary_arguments)
+    | Ast.Call (callee, args) -> Ast.Call (callee, args @ dictionary_arguments)
+    | Ast.Closure closure ->
+        let rec append_last = function
+          | [] -> []
+          | [ Ast.Expr expression ] -> [ Ast.Expr (append_dicts expression) ]
+          | statement :: rest -> statement :: append_last rest
+        in
+        Ast.Closure
+          { closure with Ast.closure_body = append_last closure.closure_body }
+    | other -> other
+  in
+  (result_type, append_dicts checked_call)
+
+and check_indirect_call_plain (ctx : Check_context.t) vars
+    callee_expression arguments callee_type =
+  match prune callee_type with
+  | TFunGeneric generic ->
+      instantiate_generic_closure_call ctx vars callee_expression arguments
+        generic
+  | _ ->
+      check_indirect_call_plain_inner ctx vars callee_expression arguments
+        callee_type
+
+and check_indirect_call_plain_inner (ctx : Check_context.t)
     vars callee_expression arguments callee_type =
   let checked_arguments =
     check_plain_args ctx vars
@@ -553,6 +670,9 @@ and check_indirect_call_plain (ctx : Check_context.t)
         in
         let returned_closure =
           {
+            Ast.closure_type_params = [];
+            Ast.closure_type_param_constraints = [];
+            Ast.closure_type_param_constraint_args = [];
             Ast.closure_params =
               List.map (fun name -> (name, Ast.Unit, None)) rest_names;
             closure_return = None;
@@ -562,6 +682,9 @@ and check_indirect_call_plain (ctx : Check_context.t)
         in
         let outer_closure =
           {
+            Ast.closure_type_params = [];
+            Ast.closure_type_param_constraints = [];
+            Ast.closure_type_param_constraint_args = [];
             Ast.closure_params = [];
             closure_return = None;
             closure_body =
@@ -1004,6 +1127,9 @@ and check_function_call (ctx : Check_context.t) vars
         in
         let forwarding_closure =
           {
+            Ast.closure_type_params = [];
+            Ast.closure_type_param_constraints = [];
+            Ast.closure_type_param_constraint_args = [];
             Ast.closure_params =
               List.map (fun name -> (name, Ast.Unit, None)) forward_names;
             closure_return = None;
@@ -1060,6 +1186,21 @@ and instantiate_function_with_replacements func =
               (fun (name, type_, default) -> (name, clone type_, default))
               params,
             clone return )
+    | TFunGeneric generic ->
+        TFunGeneric
+          {
+            generic with
+            generic_constraint_args =
+              List.map
+                (fun (param, name, tys) ->
+                  (param, name, List.map clone tys))
+                generic.generic_constraint_args;
+            generic_named_params =
+              List.map
+                (fun (name, type_, default) -> (name, clone type_, default))
+                generic.generic_named_params;
+            generic_return = clone generic.generic_return;
+          }
   in
   let params =
     List.map

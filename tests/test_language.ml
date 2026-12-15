@@ -1510,6 +1510,81 @@ def main() -> unit:
     assert 1
 |pia}
 
+let test_generic_closures () =
+  let directory = Filename.temp_file "pia-generic-closures" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "generic_closures.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Sized:
+    def size(value: Self) -> int
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 3
+
+def main() -> unit:
+    let id = fn[T](value: T) -> T:
+        return value
+    print(id(1))
+    print(id("hello"))
+    let show = fn[T: Show](value: T) -> str:
+        return to_str(value)
+    print(show(42))
+    print(show("x"))
+    let pair = fn[T](a: T, b: T) -> T:
+        return b
+    let later = pair(1)
+    print(later(2))
+    let echo = fn[T: Sized](value: T) -> int:
+        return size(value)
+    print(echo(1))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "generic closures build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "generic closures output"
+        (String.concat "\n" [ "1"; "hello"; "42"; "x"; "2"; "3"; "" ])
+        output;
+      check "generic closures run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      expect_error "constrained generic closure partial application rejected"
+        "E_TYPE_ARITY"
+        {pia|
+trait Sized:
+    def size(value: Self) -> int
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 3
+
+def main() -> unit:
+    let pick = fn[T: Sized](a: T, b: T) -> T:
+        return a
+    let later = pick(1)
+|pia}
+
 let () =
   Harness.finish [
     test_core_language;
@@ -1532,6 +1607,7 @@ let () =
     test_finally;
     test_redundant_cases;
     test_full_pattern_exhaustiveness;
+    test_generic_closures;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

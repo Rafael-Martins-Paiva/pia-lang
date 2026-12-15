@@ -206,6 +206,14 @@ let rec ty_has_var ty =
   | Check_types.TFunNamed (params, return_type) ->
       List.exists (fun (_, param_type, _) -> ty_has_var param_type) params
       || ty_has_var return_type
+  | Check_types.TFunGeneric generic ->
+      List.exists
+        (fun (_, param_type, _) -> ty_has_var param_type)
+        generic.generic_named_params
+      || List.exists
+           (fun (_, _, tys) -> List.exists ty_has_var tys)
+           generic.generic_constraint_args
+      || ty_has_var generic.generic_return
   | Check_types.TUnit | Check_types.TBool | Check_types.TInt
   | Check_types.TFloat | Check_types.TStr | Check_types.TBytes
   | Check_types.TError ->
@@ -1104,13 +1112,65 @@ let convert_closure ?(dictionary_captures = []) ?mono_resolver closure :
                        (optimize_expression (rewrite_expression_types default))))
                 default;
           })
-        lowered.closure_params;
+        lowered.closure_params
+      @ (let dict_names =
+           let short name =
+             match String.rindex_opt name ':' with
+             | Some index ->
+                 String.sub name (index + 1) (String.length name - index - 1)
+             | None -> name
+           in
+           let dict_param param cname =
+             "__pia_dict_" ^ param ^ "_" ^ short cname
+           in
+           let user_dicts =
+             List.concat_map
+               (fun (param, constraints) ->
+                 List.filter_map
+                   (fun cname ->
+                     if List.mem cname Check_traits.known_type_constraints
+                     then None
+                     else
+                       let tys =
+                         match
+                           List.find_opt
+                             (fun (p, n, _) -> p = param && n = cname)
+                             lowered.closure_type_constraint_args
+                         with
+                         | Some (_, _, tys) -> tys
+                         | None -> []
+                       in
+                       if
+                         List.exists
+                           Check_traits.trait_dictionary_type_has_vars tys
+                       then Some (dict_param param cname)
+                       else None)
+                   constraints)
+               lowered.closure_type_constraints
+           in
+           let kind_dicts =
+             List.concat_map
+               (fun (param, constraints) ->
+                 List.filter_map
+                   (fun cname ->
+                     if List.mem cname Check_traits.known_type_constraints
+                     then Some (dict_param param cname)
+                     else None)
+                   constraints)
+               lowered.closure_type_constraints
+           in
+           user_dicts @ kind_dicts
+         in
+         List.map (fun name -> { name; default = None }) dict_names);
     body =
       erase_block_types
         (eliminate_dead_code
            (ssa_rename_block
               (optimize_block (rewrite_block_types lowered.closure_body))));
     environment = closure_environment ~dictionary_captures lowered;
+    type_params = lowered.closure_type_params;
+    type_constraints = lowered.closure_type_constraints;
+    type_constraint_args = lowered.closure_type_constraint_args;
   }
 
 let converted_environment converted = converted.environment
@@ -1118,6 +1178,9 @@ let converted_environment converted = converted.environment
 let to_hir_converted_closure (converted : converted_closure) : Hir.closure_decl
     =
   {
+    Hir.closure_type_params = converted.type_params;
+    closure_type_constraints = converted.type_constraints;
+    closure_type_constraint_args = converted.type_constraint_args;
     Hir.closure_params =
       List.map
         (fun param ->

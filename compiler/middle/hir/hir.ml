@@ -32,6 +32,9 @@ and case = {
 }
 
 and closure_decl = {
+  closure_type_params : Ast.ident list;
+  closure_type_constraints : (Ast.ident * Ast.ident list) list;
+  closure_type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
   closure_params : (Ast.ident * Ast.type_expr * expression option) list;
   closure_return : Ast.type_expr option;
   closure_body : statement list;
@@ -131,6 +134,11 @@ and lower_closure (closure : Ast.closure_decl) =
     closure_return = closure.closure_return;
     closure_body = List.map lower_statement closure.closure_body;
     closure_captures = closure.closure_captures;
+    closure_type_params = closure.closure_type_params;
+    closure_type_constraints = closure.closure_type_param_constraints;
+    (* Unchecked lowering has no environment to resolve constraint
+       argument types; typed lowering (Check_synthetic) fills them. *)
+    closure_type_constraint_args = [];
   }
 
 and lower_statement = function
@@ -233,6 +241,13 @@ and to_ast_case (case : case) =
 
 and to_ast_closure (closure : closure_decl) =
   {
+    Ast.closure_type_params = closure.closure_type_params;
+    Ast.closure_type_param_constraints = closure.closure_type_constraints;
+    Ast.closure_type_param_constraint_args =
+      List.map
+        (fun (param, cname, tys) ->
+          (param, cname, List.map Check_types.checked_type_to_ast tys))
+        closure.closure_type_constraint_args;
     Ast.closure_params =
       List.map
         (fun (name, type_, default) -> (name, type_, Option.map to_ast default))
