@@ -138,6 +138,7 @@ and check_builtin_value name =
   | "spawn" ->
       checked_closure [ TFun ([], TUnit) ] TInt (fun args -> call name args)
   | "block_on" -> checked_closure [ TInt ] TUnit (fun args -> call name args)
+  | "cancel" -> checked_closure [ TInt ] TUnit (fun args -> call name args)
   | "spawn_value" ->
       let element_type = fresh_var () in
       checked_closure [ TFun ([], element_type) ] (TNamed ("future", [ element_type ]))
@@ -173,7 +174,8 @@ and check_builtin_value name =
 and builtin_function = function
   | "__print" | "__secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
   | "assert" | "declassify" | "spawn" | "block_on" | "spawn_value"
-  | "await" | "channel" | "send" | "recv" | "recv_blocking" | "close" ->
+  | "await" | "channel" | "send" | "recv" | "recv_blocking" | "close"
+  | "cancel" ->
       true
   | _ -> false
 

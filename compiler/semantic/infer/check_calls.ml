@@ -1514,7 +1514,12 @@ and check_builtin_call_regular (ctx : Check_context.t)
       (TInt, Ast.Call (Ast.Variable "spawn", [ List.hd checked_arguments ]))
   | "block_on" ->
       let type_ = one "block_on" in
-      unify type_ TInt;
+      (match prune type_ with
+      | TInt | TNamed ("future", _) -> ()
+      | _ ->
+          fail ~code:"E_ASYNC"
+            ~message:"block_on expects a task id or future"
+            ());
       (TUnit, Ast.Call (Ast.Variable "block_on", [ List.hd checked_arguments ]))
   | "spawn_value" ->
       let type_ = one "spawn_value" in
@@ -1553,6 +1558,15 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ (TNamed ("channel", [ element_type ]));
       ( TOption element_type,
         Ast.Call (Ast.Variable "recv", [ List.hd checked_arguments ]) )
+  | "cancel" ->
+      let type_ = one "cancel" in
+      (match prune type_ with
+      | TInt | TNamed ("future", _) -> ()
+      | _ ->
+          fail ~code:"E_ASYNC"
+            ~message:"cancel expects a task id or future"
+            ());
+      (TUnit, Ast.Call (Ast.Variable "cancel", [ List.hd checked_arguments ]))
   | "recv_blocking" ->
       let type_ = one "recv_blocking" in
       let element_type = fresh_var () in

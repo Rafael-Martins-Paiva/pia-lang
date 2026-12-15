@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Task cancellation: `cancel(id|future)` marks a task for
+  unwinding at its next allocation safepoint (thread trampoline
+  longjmp, or never-run for queued cooperative tasks). Awaiting
+  a cancelled task is a fatal runtime error; `block_on` on one
+  succeeds idempotently.
 - Stop-the-world GC collection with worker safepoints: spawned
   threads register their stack ranges and park at allocation
   safepoints (or are scanned as blocked inside joins/condvars and

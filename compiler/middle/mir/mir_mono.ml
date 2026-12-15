@@ -26,6 +26,7 @@ let call_instantiation_key callee arguments =
             "deserialize";
             "spawn";
             "block_on";
+            "cancel";
             "spawn_value";
             "await";
             "channel";

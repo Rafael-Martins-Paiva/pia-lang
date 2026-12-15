@@ -139,6 +139,7 @@ void pia_gc_worker_blocked(int blocked) {
 }
 
 void pia_gc_safepoint(void) {
+    pia_task_check_cancel();
     if (pthread_equal(pthread_self(), pia_gc_main_thread)) return;
     if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE)) return;
     jmp_buf registers;

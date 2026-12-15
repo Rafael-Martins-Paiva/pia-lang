@@ -400,6 +400,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_block_on(%s);" result
         (String.concat ", " argument_names);
       result
+  | "cancel" ->
+      emitf ctx.emitter "PValue %s = pia_cancel(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "spawn_value" ->
       emitf ctx.emitter "PValue %s = pia_spawn_value(%s);" result
         (String.concat ", " argument_names);

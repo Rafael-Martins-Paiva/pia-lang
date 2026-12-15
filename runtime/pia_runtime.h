@@ -77,6 +77,7 @@ PValue pia_spawn(PValue thunk);
 PValue pia_block_on(PValue task_id);
 PValue pia_spawn_value(PValue thunk);
 PValue pia_await(PValue future_id);
+PValue pia_cancel(PValue task_id);
 void pia_scope_enter(void);
 void pia_scope_exit(void);
 PValue pia_channel_new(void);

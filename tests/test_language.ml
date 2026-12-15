@@ -2972,6 +2972,13 @@ def main() -> unit:
 def main() -> unit:
     let _ = recv_blocking(3)
 |pia};
+  check_ok "cancel accepts task ids and futures"
+    {pia|
+def main() -> unit:
+    let fut = spawn_value(fn() -> int: 1)
+    cancel(fut)
+    cancel(0)
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -3231,6 +3238,81 @@ def main() -> unit:
       in
       run_with "" "parallel";
       run_with "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
+  let cancel_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut ran = 0
+    let work = fn() -> unit:
+        ran = ran + 1
+    let id = spawn(work)
+    cancel(id)
+    block_on(id)
+    print(ran)
+    let self_work = fn() -> int:
+        cancel(1)
+        let _text = to_str([1, 2, 3])
+        ran = ran + 100
+        return 5
+    let fut = spawn_value(self_work)
+    block_on(fut)
+    print(ran)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:cancel_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "cooperative cancel builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          ("PIA_COOPERATIVE=1 " ^ Filename.quote artifact ^ " > "
+         ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "cooperative cancel output"
+        (String.concat "\n" [ "0"; "0"; "" ]) output;
+      check "cooperative cancel run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  let par_cancel_source =
+    {pia|
+def main() -> unit:
+    let churn = fn() -> int:
+        let mut total = 0
+        let mut i = 0
+        while i < 100000:
+            total = total + len(to_str([i, i + 1]))
+            i = i + 1
+        return total
+    let fut = spawn_value(churn)
+    cancel(fut)
+    block_on(fut)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:par_cancel_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "parallel cancel builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let status =
+        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+      in
+      check "parallel cancel exits cleanly" (status = 0);
       Sys.remove artifact;
   let press_source =
     {pia|from std_io import print

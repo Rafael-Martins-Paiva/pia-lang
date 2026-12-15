@@ -118,3 +118,13 @@ coleta agora é **stop-the-world**, só na thread principal:
   retoma. Worker sem alocação pode atrasar a coleta (limitação
   documentada); erro fatal com workers vivos segue terminando o
   processo.
+
+## Adendo 3 — cancelamento cooperativo
+
+`cancel(id|future)` marca a tarefa; o unwind acontece no próximo
+safepoint de alocação da própria tarefa (threads via `longjmp`
+para o trampolim da tarefa; tarefas cooperativas enfileiradas
+são marcadas concluídas sem executar). `await` em tarefa
+cancelada é erro fatal de runtime; `block_on` em cancelada é
+sucesso (join idempotente). Não há preempção: tarefa sem
+alocações não observa o cancelamento até o próximo safepoint.

@@ -118,7 +118,7 @@ and scan_call requirements callee =
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng"
       | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
-      | "send" | "recv" | "recv_blocking" | "close" ->
+      | "send" | "recv" | "recv_blocking" | "close" | "cancel" ->
           add_effect requirements "spawn" |> fun requirements ->
           add_cap requirements "spawn"
       | "panic" -> add_effect requirements "fail"
@@ -429,7 +429,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
     | "spawn" | "block_on" | "spawn_value" | "await" | "channel" | "send"
-    | "recv" | "recv_blocking" | "close" ->
+    | "recv" | "recv_blocking" | "close" | "cancel" ->
         { caps = [ "spawn" ]; effects = [ "spawn" ] }
     | "panic" | "assert" -> { caps = []; effects = [ "fail" ] }
     | _ -> empty
@@ -523,6 +523,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "recv";
                 "recv_blocking";
                 "close";
+                "cancel";
               ] ->
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects:[] ~called_name:name ~span:None ()

@@ -38,6 +38,7 @@ typedef struct {
     int started;
     int joined;
     int done;
+    int cancelled;
 } PiaTask;
 
 
@@ -50,6 +51,8 @@ static int pia_tasks_rooted = 0;
 static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
 static int pia_cooperative_mode = -1;
 static __thread size_t pia_current_task = (size_t)-1;
+static __thread jmp_buf pia_cancel_envs[64];
+static __thread int pia_cancel_depth = 0;
 static __thread size_t pia_scope_marks[PIA_MAX_SCOPES];
 static __thread int pia_scope_depth = 0;
 
@@ -61,19 +64,45 @@ static int pia_cooperative(void) {
     return pia_cooperative_mode;
 }
 
+void pia_task_check_cancel(void) {
+    if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
+    if (__atomic_load_n(&pia_tasks[pia_current_task].cancelled, __ATOMIC_ACQUIRE))
+        longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
+}
+
 static void *pia_task_thread(void *argument) {
     size_t id = (size_t)(uintptr_t)argument;
     pia_current_task = id;
     pia_gc_register_worker();
-    pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
+    if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
+        pia_cancel_depth++;
+        pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
+        pia_cancel_depth--;
+    } else {
+        pia_tasks[id].result = pia_unit();
+    }
     __atomic_store_n(&pia_tasks[id].done, 1, __ATOMIC_RELEASE);
     pia_gc_unregister_worker();
     return NULL;
 }
 
 static void pia_run_task_inline(size_t index) {
-    pia_tasks[index].done = 1;
-    pia_tasks[index].result = pia_indirect_call(pia_tasks[index].thunk, NULL);
+    PiaTask *task = &pia_tasks[index];
+    task->done = 1;
+    if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE)) {
+        task->result = pia_unit();
+        return;
+    }
+    size_t saved_current = pia_current_task;
+    pia_current_task = index;
+    if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
+        pia_cancel_depth++;
+        task->result = pia_indirect_call(task->thunk, NULL);
+        pia_cancel_depth--;
+    } else {
+        task->result = pia_unit();
+    }
+    pia_current_task = saved_current;
 }
 
 static void pia_join_task(size_t index) {
@@ -117,6 +146,7 @@ static PValue pia_enqueue(PValue thunk) {
     task->started = 0;
     task->joined = 0;
     task->done = 0;
+    task->cancelled = 0;
     if (!pia_cooperative()) {
         __atomic_add_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
         if (pthread_create(&task->thread, NULL, pia_task_thread, (void *)(uintptr_t)id) == 0) {
@@ -166,7 +196,25 @@ PValue pia_await(PValue future_id) {
     } else if (!task->done) {
         pia_run_through(target);
     }
+    if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
+        pia_fail("await on cancelled task");
     return pia_tasks[target].result;
+}
+
+PValue pia_cancel(PValue task_id) {
+    size_t target = pia_task_id_checked(task_id, "cancel");
+    pthread_mutex_lock(&pia_task_lock);
+    PiaTask *task = &pia_tasks[target];
+    int running = (task->started && !task->joined) || pia_current_task == target;
+    if (running || !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&task->cancelled, 1, __ATOMIC_RELEASE);
+        if (!task->started && pia_current_task != target) {
+            task->result = pia_unit();
+            __atomic_store_n(&task->done, 1, __ATOMIC_RELEASE);
+        }
+    }
+    pthread_mutex_unlock(&pia_task_lock);
+    return pia_unit();
 }
 
 void pia_scope_enter(void) {

@@ -19,6 +19,7 @@ let synthetic_builtin_type name expected =
     | "assert" -> Some (TFun ([ TBool; TStr ], TUnit))
     | "spawn" -> Some (TFun ([ TFun ([], TUnit) ], TInt))
     | "block_on" -> Some (TFun ([ TInt ], TUnit))
+    | "cancel" -> Some (TFun ([ TInt ], TUnit))
     | "spawn_value" ->
         let element = fresh_var () in
         Some (TFun ([ TFun ([], element) ], TNamed ("future", [ element ])))
