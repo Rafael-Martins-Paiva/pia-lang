@@ -72,6 +72,7 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
       checked_params
   in
   let ctx = Check_context.create module_name func_info aliases registry in
+  Check_context.linear_push_frame ctx;
   List.iter
     (fun (param : Check_registry.param_info) ->
       Check_context.linear_bind ctx param.Check_registry.param_name
@@ -80,7 +81,7 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
   let body_type, checked_body =
     Check.check_block ctx initial_vars func.body
   in
-  Check_context.check_linear_drops ctx;
+  Check_context.linear_pop_frame ctx;
   Check_traits.check_pending_serializable registry ctx;
   if func.return_type = None && not (has_return func.body) then
     Check_types.unify func_info.func_return body_type;

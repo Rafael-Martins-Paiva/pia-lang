@@ -213,6 +213,7 @@ and check_recursive_closure (ctx : Check_context.t)
           generic_return = return_type;
         }
   in
+  Check_context.linear_push_frame ctx;
   List.iter
     (fun (name, (type_, _)) -> Check_context.linear_bind ctx name type_)
     checked_params;
@@ -243,6 +244,7 @@ and check_recursive_closure (ctx : Check_context.t)
     S.check_block (Check_context.with_function_info ctx closure_function) recursive_vars
       closure.closure_body
   in
+  Check_context.linear_pop_frame ctx;
   let body_produces_value =
     match List.rev closure.closure_body with
     | Ast.Expr _ :: _ -> true
@@ -384,6 +386,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       func_return = return_type;
     }
   in
+  Check_context.linear_push_frame ctx;
   List.iter
     (fun (name, (type_, _)) -> Check_context.linear_bind ctx name type_)
     checked_params;
@@ -397,6 +400,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
     S.check_block (Check_context.with_function_info ctx closure_function) inner_vars
       closure.closure_body
   in
+  Check_context.linear_pop_frame ctx;
   let body_produces_value =
     match List.rev closure.closure_body with
     | Ast.Expr _ :: _ -> true

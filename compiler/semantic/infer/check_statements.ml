@@ -174,9 +174,13 @@ and check_match (ctx : Check_context.t) vars scrutinee
       scrutinee
   in
   let result_type = fresh_var () in
+  let snapshot = Check_context.linear_snapshot ctx in
+  let paths = ref [] in
   let checked_cases =
     List.map
       (fun (case : Ast.case) ->
+        Check_context.linear_restore ctx snapshot;
+        Check_context.linear_push_frame ctx;
         let pattern_vars, checked_pattern =
           Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry scrutinee_type
             case.pattern
@@ -202,6 +206,8 @@ and check_match (ctx : Check_context.t) vars scrutinee
           check_block ctx case_vars
             case.body
         in
+        Check_context.linear_pop_frame ctx;
+        paths := !(ctx.linear_frames) :: !paths;
         unify result_type body_type;
         {
           case with
@@ -211,11 +217,13 @@ and check_match (ctx : Check_context.t) vars scrutinee
         })
       cases
   in
+  Check_context.linear_join ctx !paths;
   Patterns.check_exhaustiveness ctx.registry (prune scrutinee_type) checked_cases;
   (prune result_type, Ast.Match (checked_scrutinee, checked_cases))
 
 and check_block (ctx : Check_context.t) vars statements
     =
+  Check_context.linear_push_frame ctx;
   let rec scan vars statements checked =
     match statements with
     | [] -> (TUnit, List.rev checked)
@@ -247,7 +255,9 @@ and check_block (ctx : Check_context.t) vars statements
         in
         scan vars_for_rest rest (checked_statement :: checked)
   in
-  scan vars statements []
+  let result = scan vars statements [] in
+  Check_context.linear_pop_frame ctx;
+  result
 
 and checked_function_alias (ctx : Check_context.t) vars expression =
   match expression with
@@ -540,31 +550,38 @@ and check_statement (ctx : Check_context.t) vars
         checked_condition
       in
       let checked_condition = check_condition if_stmt.condition in
-      let _, checked_then =
-        check_block ctx vars
-          if_stmt.then_body
+      let snapshot = Check_context.linear_snapshot ctx in
+      let paths = ref [] in
+      let run_branch body =
+        Check_context.linear_restore ctx snapshot;
+        let _, checked_body =
+          check_block ctx vars body
+        in
+        paths := !(ctx.linear_frames) :: !paths;
+        checked_body
       in
+      let checked_then = run_branch if_stmt.then_body in
       let checked_elifs =
         List.map
           (fun (condition, body) ->
+            Check_context.linear_restore ctx snapshot;
             let checked_condition = check_condition condition in
             let _, checked_body =
               check_block ctx vars
                 body
             in
+            paths := !(ctx.linear_frames) :: !paths;
             (checked_condition, checked_body))
           if_stmt.elifs
       in
       let checked_else =
         match if_stmt.else_body with
-        | None -> None
-        | Some body ->
-            let _, checked_body =
-              check_block ctx vars
-                body
-            in
-            Some checked_body
+        | None ->
+            paths := snapshot :: !paths;
+            None
+        | Some body -> Some (run_branch body)
       in
+      Check_context.linear_join ctx !paths;
       ( Ast.If
           {
             if_stmt with

@@ -248,14 +248,19 @@ and check_expression_raw (ctx : Check_context.t) vars
           condition
       in
       unify TBool condition_type;
+      let snapshot = Check_context.linear_snapshot ctx in
       let then_type, checked_then =
         check_expression ctx vars
           then_value
       in
+      let then_frames = !(ctx.linear_frames) in
+      Check_context.linear_restore ctx snapshot;
       let else_type, checked_else =
         check_expression ctx vars
           else_value
       in
+      Check_context.linear_join ctx
+        [ then_frames; !(ctx.linear_frames) ];
       unify then_type else_type;
       ( prune then_type,
         Ast.Conditional (checked_condition, checked_then, checked_else) )
@@ -277,20 +282,35 @@ and check_expression_raw (ctx : Check_context.t) vars
   | Ast.Try (body, cases) ->
       let result_type = fresh_var () in
       let exception_type = TNamed ("exn", []) in
+      let snapshot = Check_context.linear_snapshot ctx in
       let body_type, checked_body =
         check_block ctx vars body
       in
+      let body_frames = !(ctx.linear_frames) in
       let body_produces_value =
         match List.rev body with Ast.Expr _ :: _ -> true | _ -> false
       in
       if body_produces_value then unify result_type body_type;
+      (* Cases may run after a partially executed body: start them
+         from the join of the entry and body-exit states. *)
+      Check_context.linear_join ctx [ body_frames; snapshot ];
+      let case_start = !(ctx.linear_frames) in
+      let paths = ref [ body_frames ] in
       let checked_cases =
         List.map
           (fun (case : Ast.case) ->
+            Check_context.linear_restore ctx case_start;
+            Check_context.linear_push_frame ctx;
             let pattern_vars, checked_pattern =
               Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry
                 exception_type case.pattern
             in
+            List.iter
+              (fun (pattern_name, (pattern_type, _, _)) ->
+                Check_context.linear_bind ctx pattern_name pattern_type;
+                if Check_context.is_future_type pattern_type then
+                  Check_context.register_scope_future ctx pattern_name)
+              pattern_vars;
             let case_vars = pattern_vars @ vars in
             let checked_guard =
               match case.guard with
@@ -306,6 +326,8 @@ and check_expression_raw (ctx : Check_context.t) vars
               check_block ctx
                 case_vars case.body
             in
+            Check_context.linear_pop_frame ctx;
+            paths := !(ctx.linear_frames) :: !paths;
             unify result_type body_type;
             {
               case with
@@ -315,6 +337,7 @@ and check_expression_raw (ctx : Check_context.t) vars
             })
           cases
       in
+      Check_context.linear_join ctx !paths;
       (prune result_type, Ast.Try (checked_body, checked_cases))
   | Ast.TryFinally (body, cases, finalizer) ->
       let result_type, checked_try =

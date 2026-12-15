@@ -2279,6 +2279,111 @@ def main() -> unit:
     borrow t:
         print(t.raw)
 |pia};
+  check_ok "linear moved in both if branches typechecks"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    if true:
+        print(take(t))
+    else:
+        print(take(t))
+|pia};
+  check_ok "linear shadow in inner block restores outer binding"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let u = Token(raw=2)
+    if true:
+        let u = Token(raw=9)
+        print(take(u))
+    print(take(u))
+|pia};
+  check_ok "linear used in both conditional arms typechecks"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let n = take(t) if true else take(t)
+    print(n)
+|pia};
+  expect_error "linear moved on one path only is rejected at later use"
+    "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    if true:
+        print(take(t))
+    print(take(t))
+|pia};
+  expect_error "linear moved on one path only is rejected at drop"
+    "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    if true:
+        print(take(t))
+    print(0)
+|pia};
+  expect_error "linear used under and is partial" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let loud = true and take(t) > 0
+    print(loud)
+    print(take(t))
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

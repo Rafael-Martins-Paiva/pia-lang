@@ -77,7 +77,17 @@ let check_binary (ctx : Check_context.t) vars operator
       operand
   in
   let left_type, checked_left = check left in
+  let short_circuit_snapshot =
+    match operator with
+    | Ast.And | Ast.Or -> Some (Check_context.linear_snapshot ctx)
+    | _ -> None
+  in
   let right_type, checked_right = check right in
+  (match short_circuit_snapshot with
+  | None -> ()
+  | Some snapshot ->
+      Check_context.linear_join ctx
+        [ !(ctx.linear_frames); snapshot ]);
   let output checked_operator checked_left checked_right type_ =
     (type_, Ast.Binary (checked_operator, checked_left, checked_right))
   in

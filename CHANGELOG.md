@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Flow-sensitive linear tracking: `#[linear]` bindings are now
+  tracked per binding in scope frames (pushed/popped by blocks),
+  with path joins for `if`/`match`/conditionals/`and`-`or`
+  (moved on all paths stays moved; moved on some paths becomes
+  partial and is rejected at later use or drop) and shadow
+  restore at block exit. `try` uses a conservative join.
 - Cooperative channels: `channel[T]()`, non-blocking
   `send(ch, v) -> unit`, and `recv(ch) -> option[T]` (`None` when
   empty; producers run only via await/block_on/scope exit).

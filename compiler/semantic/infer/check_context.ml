@@ -14,12 +14,12 @@ type t = {
   unsafe_depth : int;
   in_loop : bool;
   borrowed_names : string list;
-  (* Linear ownership tracking, by variable name, for the function
+  (* Flow-sensitive linear ownership tracking for the function
      currently being checked (shared with nested closure bodies):
-     uses counts moves of each binding; bound names must be consumed
-     exactly once by the end of the function. *)
-  linear_uses : (string, int) Hashtbl.t;
-  linear_bound : (string, unit) Hashtbl.t;
+     a stack of scope frames, each a list of (name, count) binding
+     entries (0 = unused, 1 = moved, -1 = moved on some paths).
+     check_block pushes/pops frames; branch joins combine counts. *)
+  linear_frames : (string * int) list list ref;
   pending_serializable : Check_types.ty list ref;
   (* Stack of spawn scopes: future variable names created in each
      scope that have not been awaited yet. *)
@@ -39,8 +39,7 @@ let create module_name function_info aliases registry =
     unsafe_depth = 0;
     in_loop = false;
     borrowed_names = [];
-    linear_uses = Hashtbl.create 8;
-    linear_bound = Hashtbl.create 8;
+    linear_frames = ref [];
     pending_serializable = ref [];
     spawn_scopes = ref [];
   }
@@ -62,20 +61,97 @@ let is_linear_type registry type_ =
 let linear_fail message =
   Check_error.fail ~code:"E_LINEAR" ~message ()
 
+let linear_snapshot ctx = !(ctx.linear_frames)
+
+let linear_restore ctx snapshot = ctx.linear_frames := snapshot
+
+let linear_push_frame ctx =
+  ctx.linear_frames := [] :: !(ctx.linear_frames)
+
+let linear_pop_frame ctx =
+  match !(ctx.linear_frames) with
+  | [] -> ()
+  | frame :: rest ->
+      ctx.linear_frames := rest;
+      List.iter
+        (fun (name, count) ->
+          if count = 0 then
+            linear_fail
+              ("linear value `" ^ name
+             ^ "` is never used; linear values must be used exactly once")
+          else if count < 0 then
+            linear_fail
+              ("linear value `" ^ name
+             ^ "` is moved on some paths only; it may be dropped unused \
+                or used after being moved"))
+        frame
+
+(* Join per-path frame stacks (same shape, derived from one snapshot):
+   a binding is moved after the join only if every path moved it,
+   unused only if no path did; anything else is partial (-1). *)
+let linear_join ctx snapshots =
+  match snapshots with
+  | [] -> ()
+  | [ only ] -> ctx.linear_frames := only
+  | _ ->
+      let frame_count =
+        List.length (List.hd snapshots)
+      in
+      let joined_frames =
+        List.init frame_count (fun frame_index ->
+            let base_frame = List.nth (List.hd snapshots) frame_index in
+            List.map
+              (fun (name, _) ->
+                let counts =
+                  List.map
+                    (fun snapshot ->
+                      match List.assoc_opt name (List.nth snapshot frame_index) with
+                      | Some count -> count
+                      | None -> 0)
+                    snapshots
+                in
+                let joined =
+                  if List.for_all (fun count -> count = 1) counts then 1
+                  else if List.for_all (fun count -> count = 0) counts then 0
+                  else -1
+                in
+                (name, joined))
+              base_frame)
+      in
+      ctx.linear_frames := joined_frames
+
+let linear_find frames name =
+  let rec search = function
+    | [] -> None
+    | frame :: rest -> (
+        match List.assoc_opt name frame with
+        | Some _ as found -> found
+        | None -> search rest)
+  in
+  search frames
+
+let linear_set_count frames name count =
+  let rec search = function
+    | [] -> frames
+    | frame :: rest ->
+        if List.mem_assoc name frame then
+          (let rec update = function
+            | [] -> []
+            | (candidate, current) :: entries ->
+                if candidate = name then (candidate, count) :: entries
+                else (candidate, current) :: update entries
+           in
+           update frame)
+          :: rest
+        else frame :: search rest
+  in
+  search frames
+
 let linear_bind ctx name type_ =
-  if is_linear_type ctx.registry type_ then begin
-    let unused =
-      Hashtbl.mem ctx.linear_bound name
-      && Hashtbl.find_opt ctx.linear_uses name = Some 0
-    in
-    if unused then
-      linear_fail
-        ("linear value `" ^ name
-       ^ "` is shadowed before being used; linear values must be used \
-          exactly once");
-    Hashtbl.replace ctx.linear_uses name 0;
-    Hashtbl.replace ctx.linear_bound name ()
-  end
+  if is_linear_type ctx.registry type_ then
+    match !(ctx.linear_frames) with
+    | [] -> ctx.linear_frames := [ [ (name, 0) ] ]
+    | frame :: rest -> ctx.linear_frames := ((name, 0) :: frame) :: rest
 
 let linear_use ctx name type_ =
   if List.mem name ctx.borrowed_names then ()
@@ -84,26 +160,35 @@ let linear_use ctx name type_ =
       linear_fail
         ("linear value `" ^ name
        ^ "` cannot be used inside a loop (it would be used repeatedly)");
-    let count = Option.value ~default:0 (Hashtbl.find_opt ctx.linear_uses name) in
-    if count >= 1 then
-      linear_fail
-        ("linear value `" ^ name
-       ^ "` is used more than once; linear values must be used exactly \
-          once (use `clone` to borrow-copy explicitly)");
-    Hashtbl.replace ctx.linear_uses name (count + 1)
+    match linear_find !(ctx.linear_frames) name with
+    | None -> ()
+    | Some 1 ->
+        linear_fail
+          ("linear value `" ^ name
+         ^ "` is used more than once; linear values must be used exactly \
+            once (use `clone` or a `borrow` block to borrow explicitly)")
+    | Some count when count < 0 ->
+        linear_fail
+          ("linear value `" ^ name
+         ^ "` may already have been moved on another path")
+    | Some _ ->
+        ctx.linear_frames :=
+          linear_set_count !(ctx.linear_frames) name 1
   end
 
 let linear_release ctx name type_ =
-  if is_linear_type ctx.registry type_ then begin
-    let count = Option.value ~default:0 (Hashtbl.find_opt ctx.linear_uses name) in
-    if count > 0 then Hashtbl.replace ctx.linear_uses name (count - 1)
-  end
+  if is_linear_type ctx.registry type_ then
+    match linear_find !(ctx.linear_frames) name with
+    | Some 1 -> ctx.linear_frames := linear_set_count !(ctx.linear_frames) name 0
+    | _ -> ()
 
 let linear_assign ctx name type_ =
-  if is_linear_type ctx.registry type_ then begin
-    Hashtbl.replace ctx.linear_uses name 0;
-    Hashtbl.replace ctx.linear_bound name ()
-  end
+  if is_linear_type ctx.registry type_ then
+    match linear_find !(ctx.linear_frames) name with
+    | Some _ ->
+        ctx.linear_frames :=
+          linear_set_count !(ctx.linear_frames) name 0
+    | None -> linear_bind ctx name type_
 
 let is_future_type type_ =
   match Check_types.prune type_ with
@@ -121,11 +206,3 @@ let mark_future_awaited ctx name =
       (fun scope -> List.filter (fun candidate -> candidate <> name) scope)
       !(ctx.spawn_scopes)
 
-let check_linear_drops ctx =
-  Hashtbl.iter
-    (fun name () ->
-      if Hashtbl.find_opt ctx.linear_uses name = Some 0 then
-        linear_fail
-          ("linear value `" ^ name
-         ^ "` is never used; linear values must be used exactly once"))
-    ctx.linear_bound
