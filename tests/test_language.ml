@@ -1246,6 +1246,23 @@ def main() -> unit:
     unit
 |pia}
 
+let test_call_arguments_from_filled_children () =
+  check_ok "call argument types derive from filled children" {pia|
+def twice(value: int) -> int:
+    return value * 2
+
+def pair_up(left: int, right: int) -> (int, int):
+    return (left, right)
+
+def main() -> unit:
+    let values = [1, 2, 3]
+    let n = len(values)
+    let total = twice(n + len(values))
+    let pair = pair_up(twice(n), len([n, 2]))
+    let text = f"{total}"
+    unit
+|pia}
+
 let test_bare_assert_statement () =
   check_ok "bare assert statement in case body"
     {pia|
@@ -1293,4 +1310,5 @@ let () =
     test_variable_types_from_env;
     test_deterministic_types_synthetic_fill;
     test_list_tuple_types_from_children;
+    test_call_arguments_from_filled_children;
   ]

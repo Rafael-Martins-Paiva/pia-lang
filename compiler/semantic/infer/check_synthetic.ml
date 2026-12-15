@@ -244,17 +244,6 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
       Check_types.record_expression_type expression tuple_type;
       tuple_type
   | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
-      let recorded_arg_types =
-        List.map
-          (fun (argument : Ast.argument) ->
-            match local_literal_type argument.value with
-            | Some literal_type -> literal_type
-            | None ->
-                Option.value ~default:(fresh_var ())
-                  (Check_types.expression_type argument.value))
-          arguments
-      in
-      let _ = fill_child (TFun (recorded_arg_types, type_)) callee in
       (* In call position the checker resolves callees registry-first
          (builtins, then named functions), so a non-generic callee's type
          is derivable from the registry without consulting the identity
@@ -267,30 +256,34 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
               callee_name (fresh_var ())
         | _ -> None
       in
-      let callee_type =
+      let callee_type_opt =
         match synthetic_callee with
-        | Some callee_type -> callee_type
-        | None ->
-            Option.value
-              ~default:(TFun (recorded_arg_types, type_))
-              (Check_types.expression_type callee)
+        | Some callee_type -> Some callee_type
+        | None -> Check_types.expression_type callee
       in
       let param_types =
-        match prune callee_type with
-        | TFun (params, _) -> params
-        | TFunNamed (params, _) ->
+        match Option.map prune callee_type_opt with
+        | Some (TFun (params, _)) -> params
+        | Some (TFunNamed (params, _)) ->
             List.map (fun (_, param_type, _) -> param_type) params
         | _ -> []
       in
-      List.iteri
-        (fun index (argument : Ast.argument) ->
-          let argument_expected =
-            Option.value ~default:(fresh_var ())
-              (List.nth_opt param_types index)
-          in
-          let _ = fill_child argument_expected argument.value in
-          ())
-        arguments;
+      (* Fill each argument first: the returned child type replaces the
+         identity-table read that used to build `recorded_arg_types`. *)
+      let argument_types =
+        List.mapi
+          (fun index (argument : Ast.argument) ->
+            let argument_expected =
+              Option.value ~default:(fresh_var ())
+                (List.nth_opt param_types index)
+            in
+            fill_child argument_expected argument.value)
+          arguments
+      in
+      let callee_expected =
+        Option.value ~default:(TFun (argument_types, type_)) callee_type_opt
+      in
+      let _ = fill_child callee_expected callee in
       type_
   | Ast.Closure closure ->
       let param_types =

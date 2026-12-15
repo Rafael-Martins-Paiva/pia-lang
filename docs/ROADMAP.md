@@ -114,14 +114,14 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    `expression_type` nos pontos de attach do checker; a síntese
    ainda lê a tabela no lookup genérico fora do escopo threaded
    (statements internos e binders novos, onde o `vars` threaded
-   é vazio por segurança), para callees genéricas e para os
-   demais construtos — literais, f-strings e comparações/lógica
+   é vazio por segurança) e no fallback de callee
+   genérica/indireta — literais, f-strings e comparações/lógica
    (tipos determinísticos), variáveis locais via `vars`
    threaded (checadas primeiro, como no checker), callees
-   não-genéricas de registry/builtins, variáveis qualificadas e
-   `List`/`Tuple` (o fill agora retorna o tipo do nó e deriva
-   listas/tuplas dos filhos já preenchidos) já derivam seus
-   tipos sem consultar a tabela).
+   não-genéricas de registry/builtins, variáveis qualificadas,
+   `List`/`Tuple` e argumentos de chamada (derivados dos filhos
+   já preenchidos pelo retorno do fill) já derivam seus tipos sem
+   consultar a tabela).
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

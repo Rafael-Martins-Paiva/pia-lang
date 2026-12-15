@@ -85,6 +85,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table step: call arguments in the synthetic-fill pass now get
+  their types from the already-filled child expressions instead of
+  `Check_types.expression_type` lookups; the callee fallback only reads the
+  table for generic/indirect callees.
 - Identity-table step: `fill_synthetic_types` now returns the filled node
   type; `List`/`Tuple` node types derive from their already-filled children
   (recording the derived type) instead of an `expression_type` table read.
