@@ -143,9 +143,18 @@ module Make (P : S) = struct
           let name = expect_type_ident state "type parameter" in
           let constraints =
             if match_op state ":" then
-              let constraint_name = expect_type_ident state "type constraint" in
-              let constraint_args = parse_type_args state in
-              [ (constraint_name, constraint_args) ]
+              let rec chain accumulated =
+                let constraint_name =
+                  expect_type_ident state "type constraint"
+                in
+                let constraint_args = parse_type_args state in
+                let accumulated =
+                  (constraint_name, constraint_args) :: accumulated
+                in
+                if match_op state "+" then chain accumulated
+                else List.rev accumulated
+              in
+              chain []
             else []
           in
           let accumulated = (name, constraints) :: accumulated in
@@ -174,14 +183,19 @@ module Make (P : S) = struct
     let rec constraints accumulated accumulated_args =
       let type_param = expect_type_ident state "type parameter" in
       expect_op state ":";
-      let constraint_name = expect_type_ident state "type constraint" in
-      let constraint_args = parse_type_args state in
-      let accumulated =
-        add_type_param_constraint accumulated type_param constraint_name
+      let rec chain accumulated accumulated_args =
+        let constraint_name = expect_type_ident state "type constraint" in
+        let constraint_args = parse_type_args state in
+        let accumulated =
+          add_type_param_constraint accumulated type_param constraint_name
+        in
+        let accumulated_args =
+          (type_param, constraint_name, constraint_args) :: accumulated_args
+        in
+        if match_op state "+" then chain accumulated accumulated_args
+        else (accumulated, accumulated_args)
       in
-      let accumulated_args =
-        (type_param, constraint_name, constraint_args) :: accumulated_args
-      in
+      let accumulated, accumulated_args = chain accumulated accumulated_args in
       if match_op state "," then constraints accumulated accumulated_args
       else (accumulated, List.rev accumulated_args)
     in

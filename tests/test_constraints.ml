@@ -718,6 +718,96 @@ def min[T: Ordered](a: T, b: T) -> T:
       check "Ordered contract type_param_constraints" false;
       prerr_endline (Diagnostic.render_all diagnostics)
 
+let test_constraint_chaining () =
+  let directory = Filename.temp_file "pia-chain" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "chain.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def smaller[T: Ordered + Eq](a: T, b: T) -> T:
+    if a == b:
+        return a
+    if a < b:
+        return a
+    return b
+
+def show[T](value: T) -> str where T: Show + Ordered:
+    return to_str(value)
+
+def via_caller[T](a: T, b: T) -> T where T: Ordered + Eq:
+    return smaller(a, b)
+
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 42
+
+impl Named for int:
+    def name(value: int) -> str:
+        return "int"
+
+impl Sized for str:
+    def size(value: str) -> int:
+        return 100
+
+impl Named for str:
+    def name(value: str) -> str:
+        return "str"
+
+def both[X: Sized + Named](value: X) -> str:
+    return name(value) + ":" + to_str(size(value))
+
+def main() -> unit:
+    print(smaller(3, 7))
+    print(smaller(7, 3))
+    print(smaller(5, 5))
+    print(smaller("b", "a"))
+    print(show(42))
+    print(via_caller(1, 9))
+    print(both(1))
+    print(both("x"))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "constraint chaining builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "constraint chaining output"
+        (String.concat "\n"
+           [ "3"; "3"; "5"; "a"; "42"; "1"; "int:42"; "str:100"; "" ])
+        output;
+      check "constraint chaining runs" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  expect_error "unknown constraint in chain is rejected" "E_TYPE_CONSTRAINT"
+    {pia|
+def f[T: Ordered + Nope](v: T) -> T:
+    return v
+|pia}
+
 let () =
   Harness.finish [
     test_num_constraint;
@@ -727,4 +817,5 @@ let () =
     test_show_c_backend;
     test_eq_constraint;
     test_ordered_constraint;
+    test_constraint_chaining;
   ]

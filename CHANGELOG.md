@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Constraint `+` chaining: `[T: Ordered + Eq]` and
+  `where T: Show + Ordered` parse as sugar for repeated constraints
+  in both bracket and `where` forms (including trait-method and
+  closure type parameters), expanding into the existing constraint
+  lists so propagation, dictionaries and contracts are unchanged.
 - Local lockfile (`pion` phase 1): projects are discovered by walking
   up from the source file to `pia.toml`. Path dependencies resolve
   under their declared roots; `pia.lock` (JSON) pins sha256 tree
