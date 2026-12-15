@@ -176,6 +176,8 @@ type enum_decl = {
 type trait_method_decl = {
   name : ident;
   type_params : ident list;
+  type_param_constraints : (ident * ident list) list;
+  type_param_constraint_args : (ident * ident * type_expr list) list;
   params : parameter list;
   return_type : type_expr option;
   default_body : statement list option;

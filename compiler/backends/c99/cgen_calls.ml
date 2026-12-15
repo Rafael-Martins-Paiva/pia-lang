@@ -62,6 +62,107 @@ let rec gen_mir_named_call (ctx : Cgen_context.t) name
             find_in ctx.registry.Check_registry.functions
               (constructor_key ctx.current_module name)
       in
+      (* Trait dispatch callees are not registered functions: recover
+         (explicit, dictionary) counts from the trait method matching
+         this dispatch name so trailing dictionary arguments (receiver
+         dictionary plus method-constraint dictionaries) are rendered
+         through render_dictionary_argument like regular calls. *)
+      let dispatch_info =
+        if func <> None || not (String.starts_with ~prefix:"__trait_dispatch_" name)
+        then None
+        else
+          let found = ref None in
+          Hashtbl.iter
+            (fun trait_key (trait : Check_registry.trait_info) ->
+              List.iter
+                (fun (trait_method : Check_registry.trait_method_info) ->
+                  let candidate_arg_sets =
+                    []
+                    @ List.concat_map
+                        (fun impl ->
+                          [ impl.Check_registry.impl_trait_type_args ])
+                        (match
+                           Hashtbl.find_opt ctx.registry.trait_impls trait_key
+                         with
+                        | Some impls -> impls
+                        | None -> [])
+                  in
+                  List.iter
+                    (fun type_args ->
+                      if
+                        Check_traits.trait_dispatch_name ~type_args trait_key
+                          trait_method.trait_method_name
+                        = name
+                      then
+                        let user_count =
+                          List.fold_left
+                            (fun acc (param, constraints) ->
+                              List.fold_left
+                                (fun acc cname ->
+                                  if
+                                    List.mem cname
+                                      Check_traits.known_type_constraints
+                                  then acc
+                                  else
+                                    let arg_tys =
+                                      match
+                                        List.find_opt
+                                          (fun (p, n, _) ->
+                                            p = param && n = cname)
+                                          trait_method
+                                            .trait_method_type_constraint_args
+                                      with
+                                      | Some (_, _, tys) -> tys
+                                      | None -> []
+                                    in
+                                    if
+                                      List.exists
+                                        Check_traits
+                                          .trait_dictionary_type_has_vars
+                                        arg_tys
+                                    then acc + 1
+                                    else acc)
+                                acc constraints)
+                            0 trait_method.trait_method_type_constraints
+                        in
+                        let kind_count =
+                          List.fold_left
+                            (fun acc (_, constraints) ->
+                              acc
+                              + List.length
+                                  (List.filter
+                                     (fun cname ->
+                                       List.mem cname
+                                         Check_traits.known_type_constraints)
+                                     constraints))
+                            0 trait_method.trait_method_type_constraints
+                        in
+                        let receiver_count =
+                          if
+                            List.exists
+                              Check_traits.trait_dictionary_type_has_vars
+                              type_args
+                          then 1
+                          else 0
+                        in
+                        found :=
+                          Some
+                            ( List.length trait_method.trait_method_params,
+                              receiver_count + user_count + kind_count ))
+                    candidate_arg_sets)
+                trait.trait_methods)
+            ctx.registry.traits;
+          !found
+      in
+      match (func, dispatch_info) with
+      | None, Some (explicit_count, dictionary_count)
+        when dictionary_count > 0
+             && List.length arguments = explicit_count + dictionary_count ->
+          let explicit = take explicit_count arguments in
+          let dictionary = drop explicit_count arguments in
+          List.map render_plain_argument explicit
+          @ List.map render_dictionary_argument dictionary
+      | _, _ -> (
       match func with
       | Some func ->
           let explicit_count = List.length func.func_params in
@@ -78,7 +179,7 @@ let rec gen_mir_named_call (ctx : Cgen_context.t) name
             List.map render_plain_argument explicit
             @ List.map render_dictionary_argument dictionary
           else List.map render_plain_argument arguments
-      | None -> List.map render_plain_argument arguments
+      | None -> List.map render_plain_argument arguments)
   in
   emit_named_call_result ctx name rendered_arguments
 

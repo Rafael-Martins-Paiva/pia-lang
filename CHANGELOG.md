@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Constraints on generic trait method type parameters: trait methods
+  may declare `[U: Ordered]` (bracket and `where` forms); impl
+  constraints must match the trait method's after substitution.
+  Call sites check inferred types against the constraints (with
+  supertrait propagation), append dictionary arguments for method
+  constraints, and dispatch stubs forward them to the erased generic
+  impl functions; checked-kind dictionary keys are also collected
+  from trait dispatch call sites. Constraint arguments mentioning
+  `Self`/trait type parameters are rejected at trait registration.
 - Generic associated types (GATs): traits may declare `type Item[U]`,
   impls provide `type Item[U] = list[U]` (parameter names must match
   the trait's), and projections `Self::Item[U]`/`X::Item[U]` resolve

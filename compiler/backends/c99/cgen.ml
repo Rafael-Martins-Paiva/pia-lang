@@ -283,26 +283,80 @@ let emit_trait_dispatch emitter registry =
                       method_impls
                   else []
                 in
+                let method_dict_names =
+                  let is_kind cname =
+                    List.mem cname Check_traits.known_type_constraints
+                  in
+                  let has_vars_for param cname =
+                    match
+                      List.find_opt
+                        (fun (p, n, _) -> p = param && n = cname)
+                        trait_method.trait_method_type_constraint_args
+                    with
+                    | Some (_, _, tys) ->
+                        List.exists
+                          Check_traits.trait_dictionary_type_has_vars tys
+                    | None -> false
+                  in
+                  let user_dicts =
+                    List.concat_map
+                      (fun (param, constraints) ->
+                        List.filter_map
+                          (fun cname ->
+                            if
+                              (not (is_kind cname))
+                              && has_vars_for param cname
+                            then Some ()
+                            else None)
+                          constraints)
+                      trait_method.trait_method_type_constraints
+                  in
+                  let kind_dicts =
+                    List.concat_map
+                      (fun (_, constraints) ->
+                        List.filter_map
+                          (fun cname ->
+                            if is_kind cname then Some () else None)
+                          constraints)
+                      trait_method.trait_method_type_constraints
+                  in
+                  List.mapi
+                    (fun index _ ->
+                      "pia_method_dict_" ^ string_of_int index)
+                    (user_dicts @ kind_dicts)
+                in
                 ( dispatch_name,
                   List.length trait_method.trait_method_params,
                   impls,
                   dictionary_impls,
-                  dictionary_enabled )
+                  dictionary_enabled,
+                  method_dict_names )
                 :: accumulated)
               accumulated rendered_requested)
           accumulated trait.Check_registry.trait_methods)
       registry.Check_registry.traits []
-    |> List.sort (fun (left, _, _, _, _) (right, _, _, _, _) ->
+    |> List.sort (fun (left, _, _, _, _, _) (right, _, _, _, _, _) ->
            compare left right)
   in
   List.iter
-    (fun (dispatch_name, arity, impls, dictionary_impls, dictionary_enabled) ->
+    (fun ( dispatch_name,
+           arity,
+           impls,
+           dictionary_impls,
+           dictionary_enabled,
+           method_dict_names ) ->
       let rendered_dispatch_name = mangle dispatch_name in
-      let rendered_args = c_args arity in
-      let rendered_call_args = rendered_args in
-      let dispatch_arg_names =
+      let regular_names =
         List.init arity (fun index -> Printf.sprintf "a%d" index)
-        @ if dictionary_enabled then [ "pia_dict_key" ] else []
+      in
+      let rendered_call_args =
+        if method_dict_names = [] then c_args arity
+        else String.concat ", " (regular_names @ method_dict_names)
+      in
+      let dispatch_arg_names =
+        regular_names
+        @ (if dictionary_enabled then [ "pia_dict_key" ] else [])
+        @ method_dict_names
       in
       let rendered_dispatch_params =
         if dispatch_arg_names = [] then "void"

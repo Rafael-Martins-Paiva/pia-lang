@@ -296,9 +296,105 @@ let register_traits registry modules aliases =
                               ("trait method `" ^ trait_method.name
                              ^ "` first parameter must have type `Self`")
                             ()));
+                  let trait_method_type_constraints =
+                    List.map
+                      (fun (type_param, constraints) ->
+                        if not (List.mem type_param trait_method.type_params)
+                        then
+                          Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                            ~message:
+                              ("constraint on unknown type parameter `"
+                              ^ type_param ^ "`")
+                            ();
+                        check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
+                          ~kind:"type constraint" constraints;
+                        let constraints =
+                          List.map
+                            (canonical_type_constraint registry module_name
+                               aliases)
+                            constraints
+                        in
+                        List.iter
+                          (fun constraint_name ->
+                            if
+                              not
+                                (List.mem constraint_name
+                                   Check_traits.known_type_constraints
+                                || Hashtbl.mem registry.Check_registry.traits
+                                     constraint_name)
+                            then
+                              Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                                ~message:
+                                  ("unknown type constraint `"
+                                  ^ constraint_name ^ "`")
+                                ())
+                          constraints;
+                        (type_param, constraints))
+                      trait_method.type_param_constraints
+                  in
+                  let trait_method_type_constraint_args =
+                    List.map
+                      (fun (type_param, constraint_name, arg_exprs) ->
+                        let constraint_name =
+                          canonical_type_constraint registry module_name
+                            aliases constraint_name
+                        in
+                        if
+                          not
+                            (List.mem constraint_name
+                               Check_traits.known_type_constraints
+                            || Hashtbl.mem registry.Check_registry.traits
+                                 constraint_name)
+                        then
+                          Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                            ~message:
+                              ("unknown type constraint `" ^ constraint_name
+                              ^ "`")
+                            ();
+                        List.iter
+                          (fun arg_ty ->
+                            let rec contains_forbidden_var ty =
+                              match Check_types.prune ty with
+                              | Check_types.TVar var ->
+                                  var.name = "Self"
+                                  || List.mem var.name trait_type_params
+                                  || String.starts_with ~prefix:"Self::"
+                                       var.name
+                              | Check_types.TList item
+                              | Check_types.TOption item ->
+                                  contains_forbidden_var item
+                              | Check_types.TTuple items
+                              | Check_types.TNamed (_, items) ->
+                                  List.exists contains_forbidden_var items
+                              | Check_types.TResult (ok, error) ->
+                                  contains_forbidden_var ok
+                                  || contains_forbidden_var error
+                              | Check_types.TFun (params, return_type) ->
+                                  List.exists contains_forbidden_var params
+                                  || contains_forbidden_var return_type
+                              | Check_types.TFunNamed (params, return_type) ->
+                                  List.exists
+                                    contains_forbidden_var
+                                    (List.map (fun (_, t, _) -> t) params)
+                                  || contains_forbidden_var return_type
+                              | _ -> false
+                            in
+                            if contains_forbidden_var arg_ty then
+                              Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                                ~message:
+                                  "trait method constraint arguments cannot                                    mention `Self` or trait type parameters"
+                                ())
+                          (List.map check_method_type arg_exprs);
+                        ( type_param,
+                          constraint_name,
+                          List.map check_method_type arg_exprs ))
+                      trait_method.type_param_constraint_args
+                  in
                   {
                     Check_registry.trait_method_name = trait_method.name;
                     trait_method_type_params = trait_method.type_params;
+                    trait_method_type_constraints;
+                    trait_method_type_constraint_args;
                     trait_method_params =
                       List.map
                         (fun (param : Ast.parameter) ->
@@ -1145,8 +1241,15 @@ let expand_trait_impls registry modules =
                               Ast.name = trait_method.trait_method_name;
                               type_params =
                                 trait_method.trait_method_type_params;
-                              type_param_constraints = [];
-                              type_param_constraint_args = [];
+                              type_param_constraints =
+                                trait_method.trait_method_type_constraints;
+                              type_param_constraint_args =
+                                List.map
+                                  (fun (param, cname, tys) ->
+                                    ( param,
+                                      cname,
+                                      List.map checked_type_to_ast tys ))
+                                  trait_method.trait_method_type_constraint_args;
                               params =
                                 List.map
                                   (fun (param_name, param_type) ->
@@ -1175,17 +1278,7 @@ let expand_trait_impls registry modules =
                       ~message:
                         ("implementation method `"
                         ^ implemented.name
-                        ^ "` type parameters must match the trait method                            type parameters")
-                      ();
-                  if implemented.type_param_constraints <> [] then
-                    Check_error.fail ~code:"E_TRAIT_METHOD"
-                      ~message:
-                        "implementation methods cannot declare type                          parameter constraints"
-                      ();
-                  if implemented.type_param_constraint_args <> [] then
-                    Check_error.fail ~code:"E_TRAIT_METHOD"
-                      ~message:
-                        "implementation methods cannot declare type constraints"
+                        ^ "` type parameters must match the trait method type parameters")
                       ();
                   if
                     List.exists
@@ -1265,6 +1358,72 @@ let expand_trait_impls registry modules =
                         ("implementation method `" ^ implemented.name
                        ^ "` return type mismatch")
                       ();
+                  (* Method type-parameter constraints must match the
+                     trait method's exactly (after substitution). *)
+                  let rendered_constraints constraints_list arg_entries =
+                    List.sort String.compare
+                      (List.concat_map
+                         (fun (param, constraints) ->
+                           List.map
+                             (fun cname ->
+                               let arg_tys =
+                                 match
+                                   List.find_opt
+                                     (fun (p, n, _) ->
+                                       p = param && n = cname)
+                                     arg_entries
+                                 with
+                                 | Some (_, _, tys) -> tys
+                                 | None -> []
+                               in
+                               param ^ ":" ^ cname
+                               ^ Check_traits.rendered_type_args arg_tys)
+                             constraints)
+                         constraints_list)
+                  in
+                  let expected_constraints_rendered =
+                    rendered_constraints
+                      trait_method.trait_method_type_constraints
+                      (List.map
+                         (fun (param, cname, tys) ->
+                           ( param,
+                             cname,
+                             List.map
+                               (Check_types.substitute_type impl_replacements)
+                               tys ))
+                         trait_method.trait_method_type_constraint_args)
+                  in
+                  let actual_constraint_entries =
+                    List.map
+                      (fun (param, cname, arg_exprs) ->
+                        ( param,
+                          canonical_type_constraint registry module_name
+                            aliases cname,
+                          List.map
+                            (fun arg_expr ->
+                              Check_types.substitute_type impl_replacements
+                                (check_method_type arg_expr))
+                            arg_exprs ))
+                      implemented.type_param_constraint_args
+                  in
+                  let actual_constraints_rendered =
+                    rendered_constraints
+                      (List.map
+                         (fun (param, constraints) ->
+                           ( param,
+                             List.map
+                               (canonical_type_constraint registry
+                                  module_name aliases)
+                               constraints ))
+                         implemented.type_param_constraints)
+                      actual_constraint_entries
+                  in
+                  if expected_constraints_rendered <> actual_constraints_rendered then
+                    Check_error.fail ~code:"E_TRAIT_METHOD"
+                      ~message:
+                        ("implementation method `" ^ implemented.name
+                        ^ "` constraints must match the trait method constraints")
+                      ();
                   let trait_short_name = Check_pattern_util.constructor_short trait_key in
                   let generated_short_name =
                     "__trait_"
@@ -1295,8 +1454,20 @@ let expand_trait_impls registry modules =
                       implemented with
                       name = generated_short_name;
                       type_params = trait_method.trait_method_type_params;
-                      type_param_constraints = [];
-                      type_param_constraint_args = [];
+                      type_param_constraints =
+                        trait_method.trait_method_type_constraints;
+                      type_param_constraint_args =
+                        List.map
+                          (fun (param, cname, tys) ->
+                            ( param,
+                              cname,
+                              List.map
+                                (fun ty ->
+                                  checked_type_to_ast
+                                    (Check_types.substitute_type
+                                       impl_replacements ty))
+                                tys ))
+                          trait_method.trait_method_type_constraint_args;
                       params = generated_params;
                       return_type = Some generated_return_type;
                       attributes = [];

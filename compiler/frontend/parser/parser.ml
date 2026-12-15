@@ -848,15 +848,29 @@ let parse_trait_method state =
   let type_params_with_constraints =
     Types.parse_type_params_with_constraints state
   in
-  if
-    List.exists
+  let type_params = List.map fst type_params_with_constraints in
+  let nonempty_constraints =
+    List.filter
       (fun (_, constraints) -> constraints <> [])
       type_params_with_constraints
-  then
-    fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
-      ~message:"trait method type parameters cannot have constraints"
-      (current_span state);
-  let type_params = List.map fst type_params_with_constraints in
+  in
+  let type_param_constraints =
+    List.map
+      (fun (name, constraints) ->
+        ( name,
+          List.map (fun (constraint_name, _) -> constraint_name) constraints
+        ))
+      nonempty_constraints
+  in
+  let type_param_constraint_args =
+    List.concat_map
+      (fun (name, constraints) ->
+        List.map
+          (fun (constraint_name, type_args) ->
+            (name, constraint_name, type_args))
+          constraints)
+      nonempty_constraints
+  in
   expect_op state "(";
   let params = parse_params state in
   List.iter
@@ -869,13 +883,26 @@ let parse_trait_method state =
   let return_type =
     if match_op state "->" then Some (Types.parse_type state) else None
   in
+  let type_param_constraints, type_param_constraint_args =
+    Types.parse_where_constraints state type_param_constraints
+      type_param_constraint_args
+  in
   let default_body =
     if match_op state ":" then Some (parse_block state)
     else (
       expect_newline state;
       None)
   in
-  { Ast.name; type_params; params; return_type; default_body; span = Some span }
+  {
+    Ast.name;
+    type_params;
+    type_param_constraints;
+    type_param_constraint_args;
+    params;
+    return_type;
+    default_body;
+    span = Some span;
+  }
 
 let parse_trait_type_params = Types.parse_trait_type_params
 let _ = parse_trait_type_params

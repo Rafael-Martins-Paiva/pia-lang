@@ -658,6 +658,31 @@ let trait_method_json checked_module (trait_method : Check_registry.trait_method
       ("name", json_string trait_method.trait_method_name);
       ( "type_params",
         json_string_list trait_method.trait_method_type_params );
+      ( "type_param_constraints",
+        json_list
+          (fun (name, constraints) ->
+            json_object
+              [
+                ("name", json_string name);
+                ( "constraints",
+                  json_string_list
+                    (List.map
+                       (fun constraint_name ->
+                         let arg_tys =
+                           match
+                             List.find_opt
+                               (fun (param, cname, _) ->
+                                 param = name && cname = constraint_name)
+                               trait_method.trait_method_type_constraint_args
+                           with
+                           | Some (_, _, tys) -> tys
+                           | None -> []
+                         in
+                         constraint_name
+                         ^ Check_traits.rendered_type_args arg_tys)
+                       constraints) );
+              ])
+          trait_method.trait_method_type_constraints );
       ("type_signature", json_string (checked_type_name type_signature));
       ("params", json_list param_json params);
       ( "return_type",

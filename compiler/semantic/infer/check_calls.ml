@@ -842,6 +842,41 @@ and check_trait_method_call (ctx : Check_context.t)
                       :: checked_values))
           in
           let checked_rest = check_rest remaining_param_types checked_rest [] in
+          (* Method type-parameter constraints are checked against the
+             inferred types (fresh per-call variables, possibly linked
+             by the argument unifications above). *)
+          List.iter
+            (fun (param, constraint_name, arg_tys) ->
+              let inferred_ty =
+                match List.assoc_opt param replacements with
+                | Some ty -> ty
+                | None -> TError
+              in
+              let sub_args =
+                List.map (substitute_type replacements) arg_tys
+              in
+              check_type_satisfies_with_args ctx.registry ctx.function_info
+                param constraint_name sub_args inferred_ty)
+            trait_method.trait_method_type_constraint_args;
+          let method_dictionary_arguments =
+            let pseudo_func =
+              {
+                ctx.function_info with
+                func_type_params = trait_method.trait_method_type_params;
+                func_type_constraints =
+                  trait_method.trait_method_type_constraints;
+                func_type_constraint_args =
+                  List.map
+                    (fun (param, cname, tys) ->
+                      ( param,
+                        cname,
+                        List.map (substitute_type replacements) tys ))
+                    trait_method.trait_method_type_constraint_args;
+              }
+            in
+            trait_dictionary_arguments ctx.function_info ctx.registry
+              pseudo_func replacements
+          in
           let checked_first = { Ast.name = None; value = checked_first } in
           let checked_arguments = checked_first :: checked_rest in
           let type_param_name =
@@ -876,7 +911,8 @@ and check_trait_method_call (ctx : Check_context.t)
             ( result_type,
               Ast.Call
                 ( Ast.Variable dispatch_name,
-                  checked_arguments @ dictionary_arguments ) ))
+                  checked_arguments @ dictionary_arguments
+                  @ method_dictionary_arguments ) ))
   | _ ->
       fail ~code:"E_TRAIT_METHOD_AMBIGUOUS"
         ~message:("trait method `" ^ name ^ "` is provided by multiple traits")

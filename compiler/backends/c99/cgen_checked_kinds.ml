@@ -173,6 +173,61 @@ let checked_kind_dictionary_keys registry checked_modules =
             scan_statement aliases statement;
             scan_block aliases rest)
   and collect_checked_kind_call aliases name arguments =
+    (* Trait-method calls go through dispatch stubs, not registered
+       functions: their trailing method-constraint dictionary arguments
+       (after regular params and any receiver dictionary) carry the
+       concrete kind keys the generated impl bodies consume. *)
+    let collect_dispatch_call () =
+      Hashtbl.iter
+        (fun trait_key (trait : Check_registry.trait_info) ->
+          List.iter
+            (fun (trait_method : Check_registry.trait_method_info) ->
+              let candidate_arg_sets =
+                [ [] ]
+                @ List.concat_map
+                    (fun impl -> [ impl.Check_registry.impl_trait_type_args ])
+                    (match
+                       Hashtbl.find_opt registry.Check_registry.trait_impls
+                         trait_key
+                     with
+                    | Some impls -> impls
+                    | None -> [])
+              in
+              if
+                List.exists
+                  (fun type_args ->
+                    Check_traits.trait_dispatch_name ~type_args trait_key
+                      trait_method.trait_method_name
+                    = name)
+                  candidate_arg_sets
+              then
+                let kind_requirements =
+                  List.concat_map
+                    (fun (_, constraints) ->
+                      List.filter
+                        (fun cname ->
+                          List.mem cname
+                            Check_traits.known_type_constraints)
+                        constraints)
+                    trait_method.trait_method_type_constraints
+                in
+                let kind_count = List.length kind_requirements in
+                let total_count = List.length arguments in
+                if kind_count > 0 && total_count >= kind_count then
+                  let suffix =
+                    drop_checked (total_count - kind_count) arguments
+                  in
+                  List.iter2
+                    (fun kind (argument : Ast.argument) ->
+                      match argument.value with
+                      | Ast.Literal (Ast.StringLiteral key) ->
+                          add_key kind key
+                      | _ -> ())
+                    kind_requirements suffix)
+            trait.trait_methods)
+        registry.Check_registry.traits
+    in
+    collect_dispatch_call ();
     let source =
       match List.assoc_opt name aliases with
       | Some source -> source

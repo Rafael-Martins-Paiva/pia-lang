@@ -1392,6 +1392,84 @@ def main() -> unit:
         (String.concat "\n" [ "42"; "42"; "42"; "int"; "7"; "nums"; "" ])
         output;
       if status <> 0 then prerr_endline output;
+  let constrained_name =
+    Filename.concat directory "constrained_methods.pia"
+  in
+  let constrained_source =
+    {pia|from std_io import print
+
+
+trait Converter:
+    def convert[U: Ordered](value: Self, src: U) -> U
+    def describe(value: Self) -> str
+
+impl Converter for int:
+    def convert[U: Ordered](value: int, src: U) -> U:
+        return src
+    def describe(value: int) -> str:
+        return "int"
+
+trait Echo:
+    def echo[T: Show](value: Self, item: T) -> str:
+        return to_str(item)
+    def label(value: Self) -> str:
+        return "echo-label"
+
+impl Echo for str:
+    def label(value: str) -> str:
+        return "echoer"
+
+def via_convert[U: Ordered](src: U) -> U:
+    return convert(1, src)
+
+def main() -> unit:
+    print(convert(1, "hello"))
+    print(convert(1, 42))
+    print(convert(1, 2.5))
+    print(describe(1))
+    print(echo("x", 42))
+    print(echo("x", "hi"))
+    print(label("x"))
+    print(via_convert(7))
+|pia}
+  in
+  (match
+     Pia.build_source ~source_name:constrained_name
+       ~contents:constrained_source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Error diagnostics ->
+      check "constrained generic trait methods build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "constrained generic trait methods output"
+        (String.concat "\n"
+           [ "hello"; "42"; "2.5"; "int"; "42"; "hi"; "echoer"; "7"; "" ])
+        output;
+      check "constrained generic trait methods run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact);
+  expect_error "impl constraints must match trait method constraints"
+    "E_TRAIT_METHOD"
+    {pia|
+trait Converter:
+    def convert[U: Ordered](value: Self, src: U) -> U
+
+impl Converter for int:
+    def convert[U](value: int, src: U) -> U:
+        return src
+|pia};
       (match
          Pia.contract_source ~source_name ~contents:source
            ~options:Pia.Driver.default_options ()

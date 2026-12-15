@@ -252,7 +252,7 @@ negativos) antes de ser declarado implementado:
    T`/`= Self`, sintetizados no impl omitente; contrato renderiza
    `{name,default}`), métodos genéricos de trait (`def m[U](...)`
    com dispatch por instanciação via função erased; params casam por
-   nome, sem constraints ainda), GATs (`type Item[U]`, projeções
+   nome; constraints em type params de método), GATs (`type Item[U]`, projeções
    `Self::Item[U]`/`X::Item[U]` como aplicações nomeadas expandidas
    via associados do impl), `where` em `fn`/records —
    isolados em `Check_traits`.

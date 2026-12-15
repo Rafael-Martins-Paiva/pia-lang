@@ -979,12 +979,40 @@ let trait_items_of_json ~module_name obj =
                           block_of_json ~module_name items
                       | _ -> None
                     in
+                    let simple_constraints, constraint_args =
+                      parse_constraints ~module_name meth
+                    in
+                    let rendered_constraints =
+                      match get_list_opt meth "type_param_constraints" with
+                      | None -> []
+                      | Some entries ->
+                          List.concat_map
+                            (fun entry ->
+                              match get_string_opt entry "name" with
+                              | None -> []
+                              | Some param ->
+                                  List.filter_map
+                                    (fun constraint_json ->
+                                      match Json.as_string constraint_json with
+                                      | Some rendered ->
+                                          Some (param, rendered)
+                                      | None -> None)
+                                    (match
+                                       get_list_opt entry "constraints"
+                                     with
+                                     | Some items -> items
+                                     | None -> []))
+                            entries
+                    in
                     Some
                       ( name,
                         string_list meth "type_params",
                         params,
                         return_text,
-                        default_body ))
+                        default_body,
+                        simple_constraints,
+                        constraint_args,
+                        rendered_constraints ))
               methods
       in
       let trait_decl =
@@ -1047,10 +1075,12 @@ let trait_items_of_json ~module_name obj =
                     entries);
             methods =
               List.map
-                (fun (name, method_type_params, params, return_text, default_body) ->
+                (fun (name, method_type_params, params, return_text, default_body, simple_constraints, constraint_args, _) ->
                   {
                     Ast.name;
                     type_params = method_type_params;
+                    type_param_constraints = simple_constraints;
+                    type_param_constraint_args = constraint_args;
                     params =
                       List.map
                         (fun (param_name, type_text) ->
@@ -1126,17 +1156,76 @@ let trait_items_of_json ~module_name obj =
                             (fun method_name ->
                               match
                                 List.find_opt
-                                  (fun (name, _, _, _, _) -> name = method_name)
+                                  (fun (name, _, _, _, _, _, _, _) ->
+                                    name = method_name)
                                   raw_methods
                               with
                               | None -> None
-                              | Some (_, method_type_params, params, return_text, _) ->
+                              | Some
+                                  ( _,
+                                    method_type_params,
+                                    params,
+                                    return_text,
+                                    _,
+                                    _,
+                                    _,
+                                    rendered_constraints ) ->
                                   Some
                                     {
                                       Ast.name = method_name;
                                       type_params = method_type_params;
-                                      type_param_constraints = [];
-                                      type_param_constraint_args = [];
+                                      type_param_constraints =
+                                        (let entries =
+                                           List.filter_map
+                                             (fun (param, rendered) ->
+                                               match
+                                                 parse_type_string
+                                                   ~module_name
+                                                   (substitute_rendered
+                                                      replacements rendered)
+                                               with
+                                               | Ast.Apply (cname, cargs) ->
+                                                   Some
+                                                     (param, cname, cargs)
+                                               | Ast.Named cname ->
+                                                   Some (param, cname, [])
+                                               | _ -> None)
+                                             rendered_constraints
+                                         in
+                                         List.fold_left
+                                           (fun accumulated
+                                                (param, _, _) ->
+                                             if
+                                               List.exists
+                                                 (fun existing ->
+                                                   existing = param)
+                                                 accumulated
+                                             then accumulated
+                                             else accumulated @ [ param ])
+                                           []
+                                           entries
+                                         |> List.map (fun param ->
+                                              ( param,
+                                                List.filter_map
+                                                  (fun (p, cname, _) ->
+                                                    if p = param then
+                                                      Some cname
+                                                    else None)
+                                                  entries )));
+                                      type_param_constraint_args =
+                                        List.filter_map
+                                          (fun (param, rendered) ->
+                                            match
+                                              parse_type_string ~module_name
+                                                (substitute_rendered
+                                                   replacements rendered)
+                                            with
+                                            | Ast.Apply (cname, cargs) ->
+                                                Some (param, cname, cargs)
+                                            | Ast.Named cname ->
+                                                Some (param, cname, [])
+                                            | _ -> None)
+                                          rendered_constraints;
                                       params =
                                         List.map
                                           (fun (param_name, type_text) ->
