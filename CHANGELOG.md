@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: the calls cluster (direct/indirect/trait-method/
+  builtin call checking and argument checking: `check_call` and family,
+  `check_builtin_call` family, trait type-argument helpers) moved out of
+  `check.ml` into the new service functor `Check_calls.Make`, with the
+  recursive expression checker, checked-kind dispatch and constructor
+  checking injected through the `S` module type (service cells in
+  `check.ml`, as for operators). Behavior and generated C unchanged
+  (goldens untouched); `check.ml` shrinks from 2727 to 1491 lines.
 - Inference-context step: the operators cluster (`check_binary`,
   `check_unary`, `check_index`, `check_field`) moved out of `check.ml`
   into the new service functor `Check_operators.Make` (modelled on

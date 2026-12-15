@@ -70,9 +70,12 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    serviços `Check_operators.Make` (serviços `check_expression` e
    `checked_kind_dispatch` injetados via células instaladas pelo host,
    como `Check_patterns.Make`); `check.ml` caiu de 2949 para 2727
-   linhas sem mudança de comportamento. Resta dividir os demais
-   clusters (chamadas, closures, construtores, statements) e o
-   cluster `gen_*` do backend.
+   linhas sem mudança de comportamento. O cluster de chamadas
+   (`check_call` e família, builtin calls, argument checking) seguiu
+   para `Check_calls.Make` (serviços: checker recursivo, dispatch de
+   kinds, construtores); `check.ml` caiu para 1491 linhas. Resta
+   dividir closures, construtores, statements/match e o cluster
+   `gen_*` do backend.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.
