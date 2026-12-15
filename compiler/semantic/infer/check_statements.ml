@@ -143,6 +143,17 @@ and check_builtin_value name =
       let element_type = fresh_var () in
       checked_closure [ TNamed ("future", [ element_type ]) ] element_type
         (fun args -> call name args)
+  | "channel" ->
+      checked_closure [] (TNamed ("channel", [ fresh_var () ]))
+        (fun args -> call name args)
+  | "send" ->
+      let element_type = fresh_var () in
+      checked_closure [ TNamed ("channel", [ element_type ]); element_type ]
+        TUnit (fun args -> call name args)
+  | "recv" ->
+      let element_type = fresh_var () in
+      checked_closure [ TNamed ("channel", [ element_type ]) ]
+        (TOption element_type) (fun args -> call name args)
   | "declassify" ->
       let value_type = fresh_var () in
       checked_closure [ value_type ] value_type (fun args -> call name args)
@@ -152,7 +163,7 @@ and check_builtin_value name =
 and builtin_function = function
   | "__print" | "__secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
   | "assert" | "declassify" | "spawn" | "block_on" | "spawn_value"
-  | "await" ->
+  | "await" | "channel" | "send" | "recv" ->
       true
   | _ -> false
 

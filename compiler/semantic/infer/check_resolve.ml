@@ -15,7 +15,7 @@ let named_type_arity registry name =
       | None -> (
           match name with
           | "map" -> 2
-          | "set" | "array" | "future" -> 1
+          | "set" | "array" | "future" | "channel" -> 1
           | _ -> 0))
 
 let rec find_type_in_ancestors current_module registry name =
@@ -215,6 +215,9 @@ and type_of_expanding current_module aliases registry expanding type_params
       | "future" ->
           check_arity 1;
           TNamed ("future", args)
+      | "channel" ->
+          check_arity 1;
+          TNamed ("channel", args)
       | "option" ->
           check_arity 1;
           TOption (List.hd args)
@@ -326,7 +329,10 @@ and check_type_known_with_params current_module aliases registry type_params
         else if name = "option" then check_arity 1
         else if name = "result" then check_arity 2
         else if name = "map" then check_arity 2
-        else if name = "set" || name = "array" || name = "future" then
+        else if
+          name = "set" || name = "array" || name = "future"
+          || name = "channel"
+        then
           check_arity 1
         else
           let resolved =

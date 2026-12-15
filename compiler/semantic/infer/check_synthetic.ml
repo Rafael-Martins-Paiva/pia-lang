@@ -25,6 +25,14 @@ let synthetic_builtin_type name expected =
     | "await" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("future", [ element ]) ], element))
+    | "channel" ->
+        Some (TFun ([], TNamed ("channel", [ fresh_var () ])))
+    | "send" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("channel", [ element ]); element ], TUnit))
+    | "recv" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("channel", [ element ]) ], TOption element))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->

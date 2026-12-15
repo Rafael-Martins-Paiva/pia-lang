@@ -276,8 +276,9 @@ negativos) antes de ser declarado implementado:
    hash do `.piai`, raízes, revogação (ADR 0003, item 3).
 5. Async/spawn: modelo decidido (ADR 0004, concorrência
    estruturada cooperativa); implementados `spawn`/`block_on`,
-   `spawn_value`/`await` (futures com valores) e `spawn_scope:`
-   (join estruturado); restam canais e paralelismo real após
+   `spawn_value`/`await` (futures com valores), `spawn_scope:`
+   (join estruturado) e canais cooperativos não-bloqueantes;
+   resta paralelismo real após
    auditoria de thread-safety do GC.
 6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); serialização segura mínima implementada (`serialize`/`deserialize[T]` com schema, rejeitando secret/linear/opaque/funções).
 7. Ownership: fatia `#[linear]` + regiões `borrow x:` lexicais implementadas (uso único por nome, empréstimos observacionais e de bloco, drop-check no fim da função); resta borrow checking com regiões nomeadas/análise de fluxo e `\&mut`-style access.

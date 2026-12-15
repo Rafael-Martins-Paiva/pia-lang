@@ -1530,6 +1530,22 @@ and check_builtin_call_regular (ctx : Check_context.t)
       in
       ( TNamed ("future", [ element_type ]),
         Ast.Call (Ast.Variable "spawn_value", [ List.hd checked_arguments ]) )
+  | "channel" ->
+      check_arity "channel" 0 arguments;
+      ( TNamed ("channel", [ fresh_var () ]),
+        Ast.Call (Ast.Variable "channel", []) )
+  | "send" ->
+      check_arity "send" 2 arguments;
+      let element_type = fresh_var () in
+      unify (List.nth checked_types 0) (TNamed ("channel", [ element_type ]));
+      unify element_type (List.nth checked_types 1);
+      (TUnit, Ast.Call (Ast.Variable "send", checked_arguments))
+  | "recv" ->
+      let type_ = one "recv" in
+      let element_type = fresh_var () in
+      unify type_ (TNamed ("channel", [ element_type ]));
+      ( TOption element_type,
+        Ast.Call (Ast.Variable "recv", [ List.hd checked_arguments ]) )
   | "await" ->
       let type_ = one "await" in
       let element_type =

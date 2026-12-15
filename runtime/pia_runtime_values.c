@@ -100,6 +100,76 @@ void pia_scope_enter(void) {
     pia_scope_marks[pia_scope_depth++] = pia_task_count;
 }
 
+/* Cooperative channels (ADR 0004 slices): unbounded FIFO queues in
+   a fixed GC-rooted table; handles are int ids in PValue. send is
+   non-blocking by construction; recv on an empty channel yields
+   None (the producer runs only via block_on/await/scope exit). */
+typedef struct {
+    PValue *items;
+    size_t head;
+    size_t count;
+    size_t capacity;
+} PiaChannel;
+
+#define PIA_MAX_CHANNELS 256
+
+static PiaChannel pia_channels[PIA_MAX_CHANNELS];
+static size_t pia_channel_count = 0;
+static int pia_channels_rooted = 0;
+
+static size_t pia_channel_id_checked(PValue channel_id, const char *operation) {
+    if (channel_id.tag != P_INT) pia_fail2(operation, "requires a channel");
+    if (channel_id.int_value < 0 || (unsigned long long)channel_id.int_value >= (unsigned long long)pia_channel_count)
+        pia_fail("unknown channel id");
+    return (size_t)channel_id.int_value;
+}
+
+PValue pia_channel_new(void) {
+    if (!pia_channels_rooted) {
+        pia_gc_register_root(pia_channels, sizeof(pia_channels));
+        pia_channels_rooted = 1;
+    }
+    if (pia_channel_count >= PIA_MAX_CHANNELS) pia_fail("channel capacity exceeded");
+    size_t id = pia_channel_count++;
+    pia_channels[id].items = NULL;
+    pia_channels[id].head = 0;
+    pia_channels[id].count = 0;
+    pia_channels[id].capacity = 0;
+    return pia_int((long long)id);
+}
+
+PValue pia_channel_send(PValue channel_id, PValue value) {
+    size_t id = pia_channel_id_checked(channel_id, "send");
+    PiaChannel *channel = &pia_channels[id];
+    if (channel->count == channel->capacity) {
+        if (channel->head > 0) {
+            size_t live = channel->count - channel->head;
+            memmove(channel->items, channel->items + channel->head, sizeof(PValue) * live);
+            channel->count = live;
+            channel->head = 0;
+        }
+        if (channel->count == channel->capacity) {
+            size_t capacity = channel->capacity == 0 ? 4 : channel->capacity * 2;
+            channel->items = (PValue *)pia_xrealloc(channel->items, pia_checked_size_mul(sizeof(PValue), capacity));
+            channel->capacity = capacity;
+        }
+    }
+    channel->items[channel->count++] = value;
+    return pia_unit();
+}
+
+PValue pia_channel_recv(PValue channel_id) {
+    size_t id = pia_channel_id_checked(channel_id, "recv");
+    PiaChannel *channel = &pia_channels[id];
+    if (channel->head >= channel->count) return pia_enum_new("None", 0, NULL);
+    PValue value = channel->items[channel->head++];
+    if (channel->head == channel->count) {
+        channel->head = 0;
+        channel->count = 0;
+    }
+    return pia_enum_new("Some", 1, &value);
+}
+
 void pia_scope_exit(void) {
     if (pia_scope_depth <= 0) pia_fail("spawn scope exit without enter");
     size_t start = pia_scope_marks[--pia_scope_depth];

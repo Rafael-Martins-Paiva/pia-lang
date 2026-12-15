@@ -51,7 +51,10 @@ Restava escolher o modelo. Alternativas consideradas:
   (idempotente, roda pendentes até o id) e `spawn_scope:` (join de
   todas as filhas na saída; futuros criados no escopo exigem
   `await` por nome antes da saída; `return` dentro do escopo é
-  rejeitado). Canais na stdlib, açúcar `async def` e resultados
-  retidos além do processo ficam para fatias seguintes.
+  rejeitado). Canais cooperativos implementados na fatia
+  seguinte: `channel[T]()`, `send(ch, v)` (não-bloqueante, fila
+  ilimitada) e `recv(ch) -> option[T]` (`None` se vazio; o
+  produtor só roda via await/block_on/saída de escopo). Açúcar
+  `async def` e blocking recv ficam para fatias seguintes.
 - Paralelismo real só depois de auditoria de thread-safety do GC
   (raízes por thread) e do cadeado de exceções.

@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Cooperative channels: `channel[T]()`, non-blocking
+  `send(ch, v) -> unit`, and `recv(ch) -> option[T]` (`None` when
+  empty; producers run only via await/block_on/scope exit).
+  Unbounded queues over a 256-channel GC-rooted table; channel
+  operations infer the `spawn` cap/effect.
 - Futures and structured spawn scopes: `spawn_value(thunk) ->
   future[T]` and `await(future) -> T` (idempotent; runs pending
   tasks FIFO through the future id and returns the stored

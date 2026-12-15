@@ -2578,6 +2578,26 @@ def main() -> unit:
 def main() -> unit:
     let _ = await(3)
 |pia};
+  check_ok "channel send and recv typecheck"
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    send(ch, 1)
+    let _ = recv(ch)
+|pia};
+  expect_error "channel send type mismatch is rejected" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    send(ch, "x")
+|pia};
+  expect_error "channel send inside pure function is rejected"
+    "E_PURE_VIOLATION"
+    {pia|
+#[effect(pure)]
+def f(ch: channel[int]) -> unit:
+    send(ch, 1)
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2651,6 +2671,69 @@ def main() -> unit:
         Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
       in
       check "async spawn unknown id fails at runtime" (status <> 0);
+      Sys.remove artifact
+  ;
+  let chan_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let ch: channel[int] = channel()
+    match recv(ch):
+        case Some(_v):
+            print("unexpected")
+        case None:
+            print("empty")
+    send(ch, 40)
+    send(ch, 2)
+    match recv(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print("bad")
+    match recv(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print("bad")
+    let jobs: channel[str] = channel()
+    let work = fn() -> int:
+        send(jobs, "job")
+        return 7
+    spawn_scope:
+        let producer = spawn_value(work)
+        print(await(producer))
+        match recv(jobs):
+            case Some(v):
+                print(v)
+            case None:
+                print("bad")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:chan_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "channels build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "channels output"
+        (String.concat "\n" [ "empty"; "40"; "2"; "7"; "job"; "" ])
+        output;
+      check "channels run" (status = 0);
+      if status <> 0 then prerr_endline output;
       Sys.remove artifact
 
 let () =
