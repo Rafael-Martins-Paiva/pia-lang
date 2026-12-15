@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Typed-pipeline step: the compiler driver is now three typed stages
+  (`check_stage`, `contract_stage`/`root_module_stage`,
+  `compile_stage`) returning `stage_result` and composed with
+  `bind_stage`/`map_stage`; exceptions from the checker internals are
+  converted to diagnostic lists at the single `stage` boundary, and
+  the contract stage's internal `E_INTERNAL` failure is a typed
+  `Error` instead of an escaping raise. Public driver/Pia signatures
+  and diagnostics are unchanged (goldens untouched).
 - Backend-context step: central MIR expression and closure emission
   (`gen_mir_expression`, `gen_mir_binary`, `gen_closure`,
   `emit_converted_closure`) moved out of `cgen.ml` into the new service

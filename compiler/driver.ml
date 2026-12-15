@@ -2,6 +2,21 @@ type options = Check_session.options
 
 let default_options = Check_session.default_options
 
+(* Typed pipeline: each stage (check, contract, compile) is a function
+   returning a stage_result; stages compose with bind/map and no
+   exception crosses a stage boundary except through the single
+   conversion point `stage`, which turns the checker's
+   exception-as-flow internals (lex/parse/check errors) into typed
+   diagnostic failures at the boundary. *)
+
+type 'a stage_result = ('a, Diagnostic.t list) result
+
+let bind_stage result continue =
+  match result with Ok value -> continue value | Error _ as failure -> failure
+
+let map_stage continue = function
+  | Ok value -> Ok (continue value)
+  | Error _ as failure -> failure
 
 let source_span source =
   Span.point ~file:source.Source_file.name ~line:1 ~column:1 ~offset:0
@@ -34,28 +49,33 @@ let diagnostic_of_exception source exception_ =
           ~span:(source_span source) ();
       ]
 
-let checked_source source ~options =
-  try
-    Ok
-      (Loader.check_source ~source_name:source.Source_file.name
-         ~contents:source.contents ~options:options)
-  with exception_ -> Error (diagnostic_of_exception source exception_)
+(* The single exception-to-result conversion point for a stage. *)
+let stage source run =
+  try Ok (run ()) with exception_ -> Error (diagnostic_of_exception source exception_)
 
-let checked_source_with_warnings source ~options =
-  match checked_source source ~options with
+let fail1 code message source =
+  Error [ Diagnostic.error ~code ~message ~span:(source_span source) () ]
+
+(* ---- stage 1: lex/parse/check ---------------------------------------- *)
+
+let check_stage source ~options : Checker.result stage_result =
+  stage source (fun () ->
+      Loader.check_source ~source_name:source.Source_file.name
+        ~contents:source.contents ~options)
+
+let checked_with_warnings_stage source ~options :
+    (Checker.result * Diagnostic.t list) stage_result =
+  match check_stage source ~options with
   | Ok checked -> Ok (checked, checked.Checker.warnings)
-  | Error diagnostics ->
-      Error (List.rev !Check_session.warnings @ diagnostics)
+  | Error diagnostics -> Error (List.rev !Check_session.warnings @ diagnostics)
 
 let check_with_warnings source ~options =
-  match checked_source_with_warnings source ~options with
+  match checked_with_warnings_stage source ~options with
   | Ok (_, warnings) -> Ok warnings
   | Error diagnostics -> Error diagnostics
 
 let check source ~options =
-  match checked_source source ~options with
-  | Ok _ -> Ok ()
-  | Error diagnostics -> Error diagnostics
+  match check_stage source ~options with Ok _ -> Ok () | Error d -> Error d
 
 let module_name_from_path path =
   let base = Filename.basename path in
@@ -63,32 +83,40 @@ let module_name_from_path path =
   | Some name -> name
   | None -> base
 
+(* ---- stage 2: contract ------------------------------------------------ *)
+
+let root_module_stage source (checked : Checker.result) :
+    Checker.checked_module stage_result =
+  let root_name =
+    if source.Source_file.name = "" then "_"
+    else
+      Check_registry.module_key
+        (module_name_from_path source.Source_file.name)
+  in
+  match
+    List.find_opt
+      (fun checked_module ->
+        checked_module.Checker.checked_module_name = root_name)
+      checked.modules
+  with
+  | Some checked_module -> Ok checked_module
+  | None -> (
+      match List.rev checked.modules with
+      | checked_module :: _ -> Ok checked_module
+      | [] -> fail1 "E_INTERNAL" "no checked modules" source)
+
+let contract_stage source (checked : Checker.result) checked_module :
+    string stage_result =
+  stage source (fun () ->
+      Contract.generate ~registry:checked.registry
+        ~checked_modules:checked.modules checked_module)
+
 let contract_with_warnings source ~options =
-  match checked_source_with_warnings source ~options with
-  | Error diagnostics -> Error diagnostics
-  | Ok (checked, warnings) ->
-      let root_name =
-        if source.Source_file.name = "" then "_"
-        else Check_registry.module_key (module_name_from_path source.Source_file.name)
-      in
-      let checked_module =
-        match
-          List.find_opt
-            (fun checked_module ->
-              checked_module.Checker.checked_module_name = root_name)
-            checked.modules
-        with
-        | Some checked_module -> checked_module
-        | None -> (
-            match List.rev checked.modules with
-            | checked_module :: _ -> checked_module
-            | [] ->
-                Check_error.fail ~code:"E_INTERNAL" ~message:"no checked modules" ())
-      in
-      Ok
-        ( Contract.generate ~registry:checked.registry
-            ~checked_modules:checked.modules checked_module,
-          warnings )
+  bind_stage (checked_with_warnings_stage source ~options)
+    (fun (checked, warnings) ->
+      bind_stage (root_module_stage source checked) (fun checked_module ->
+          map_stage (fun rendered -> (rendered, warnings))
+            (contract_stage source checked checked_module)))
 
 let contract source ~options =
   match contract_with_warnings source ~options with
@@ -113,61 +141,54 @@ let contract_object_path contract_path =
   | Some base -> base ^ ".o"
   | None -> contract_path ^ ".o"
 
+(* ---- stage 3: compile -------------------------------------------------- *)
+
+let contract_modules_of (checked : Checker.result) =
+  List.filter
+    (fun checked_module ->
+      String.ends_with ~suffix:".piai"
+        checked_module.Checker.checked_module_path)
+    checked.modules
+
+let compile_stage source (checked : Checker.result) warnings ~options :
+    (string * Diagnostic.t list) stage_result =
+  let compile ~object_mode ~extra_objects ~output_path =
+    stage source (fun () ->
+        (compile_c checked ~output_path ~object_mode ~extra_objects, warnings))
+  in
+  let contract_modules = contract_modules_of checked in
+  if options.Check_session.emit_object then
+    match contract_modules with
+    | first :: _ ->
+        fail1 "E_BUILD"
+          ("cannot emit object: module `" ^ first.Checker.checked_module_name
+          ^ "` was loaded from a .piai contract; object compilation needs \
+             .pia sources for every module")
+          source
+    | [] ->
+        compile ~object_mode:true ~extra_objects:[]
+          ~output_path:(object_path_for source.Source_file.name)
+  else
+    let objects =
+      List.map
+        (fun checked_module ->
+          contract_object_path checked_module.Checker.checked_module_path)
+        contract_modules
+    in
+    match List.find_opt (fun path -> not (Sys.file_exists path)) objects with
+    | Some missing ->
+        fail1 "E_BUILD"
+          ("separate compilation: object `" ^ missing
+          ^ "` not found; build the dependency first with \
+             `pia build <source>.pia --object`")
+          source
+    | None ->
+        compile ~object_mode:false ~extra_objects:objects
+          ~output_path:(artifact_path source.Source_file.name)
+
 let build_with_warnings source ~options =
-  match checked_source_with_warnings source ~options with
-  | Error diagnostics -> Error diagnostics
-  | Ok (checked, warnings) ->
-      let contract_modules =
-        List.filter
-          (fun checked_module ->
-            String.ends_with ~suffix:".piai"
-              checked_module.Checker.checked_module_path)
-          checked.modules
-      in
-      let compile ~object_mode ~extra_objects ~output_path =
-        try
-          Ok
-            ( compile_c checked ~output_path ~object_mode ~extra_objects,
-              warnings )
-        with exception_ -> Error (diagnostic_of_exception source exception_)
-      in
-      if options.Check_session.emit_object then
-        (match contract_modules with
-        | first :: _ ->
-            Error
-              [
-                Diagnostic.error ~code:"E_BUILD"
-                  ~message:
-                    ("cannot emit object: module `"
-                    ^ first.Checker.checked_module_name
-                    ^ "` was loaded from a .piai contract; object compilation \
-                       needs .pia sources for every module")
-                  ~span:(source_span source) ();
-              ]
-        | [] ->
-            compile ~object_mode:true ~extra_objects:[]
-              ~output_path:(object_path_for source.Source_file.name))
-      else
-        let objects =
-          List.map
-            (fun checked_module ->
-              contract_object_path checked_module.Checker.checked_module_path)
-            contract_modules
-        in
-        (match List.find_opt (fun path -> not (Sys.file_exists path)) objects with
-        | Some missing ->
-            Error
-              [
-                Diagnostic.error ~code:"E_BUILD"
-                  ~message:
-                    ("separate compilation: object `" ^ missing
-                   ^ "` not found; build the dependency first with \
-                      `pia build <source>.pia --object`")
-                  ~span:(source_span source) ();
-              ]
-        | None ->
-            compile ~object_mode:false ~extra_objects:objects
-              ~output_path:(artifact_path source.Source_file.name))
+  bind_stage (checked_with_warnings_stage source ~options)
+    (fun (checked, warnings) -> compile_stage source checked warnings ~options)
 
 let build source ~options =
   match build_with_warnings source ~options with

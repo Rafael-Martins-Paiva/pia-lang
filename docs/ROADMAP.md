@@ -192,10 +192,14 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    introduzido (ver item 1), assim como o contexto de emissão do
    backend e a extração do driver (`Cgen_driver.Make`); resta dividir
    `check_expression_raw` e o restante do cluster `gen_*` em
-   módulos-functor sobre esses contextos e o pipeline real com
-   resultados tipados por estágio.
+   módulos-functor sobre esses contextos.
 3. **Pipeline real** — resultados tipados por estágio no lugar de
-   exceções como fluxo.
+   exceções como fluxo. Feito no driver: estágios `check_stage` →
+   `contract_stage`/`root_module_stage` → `compile_stage` retornam
+   `stage_result` e compõem via `bind_stage`/`map_stage`, com um único
+   ponto de conversão exceção→diagnósticos (`stage`); o `fail` que
+   escapava no estágio de contrato virou `Error` tipado. Resta tipar
+   os estágios internos do loader (lex/parse/check por módulo).
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com
    as fachadas `Mir`/`Check`/`Cgen`, a duplicação de
    `Driver.options`/`Pia_driver.options` — hoje um só tipo em
