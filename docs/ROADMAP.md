@@ -90,9 +90,14 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    backend, `Cgen_context.t` (emitter/registry/módulo) foi threaded
    pelo cluster `gen_*` e o driver por-função/módulo/programa
    (`emit_function_named`…`generate`) foi extraído para
-   `Cgen_driver.Make`; `cgen.ml` caiu de 1577 para 1373 linhas. Resta
-   dividir o restante do cluster `gen_*` (calls/match/statements de
-   emissão MIR) em functors sobre o contexto.
+   `Cgen_driver.Make`; `cgen.ml` caiu de 1577 para 1373 linhas. A
+   emissão de chamadas MIR (`gen_mir_named_call`/`gen_mir_call`/
+   `gen_mir_indirect_call`/`emit_named_call_result`/
+   `render_dictionary_from_key`) seguiu para `Cgen_calls.Make`
+   (serviços: emissão geral de expressões MIR e literais via célula);
+   `cgen.ml` caiu para 1060 linhas. Resta dividir o restante do
+   cluster `gen_*` (match/try/statements/blocos de emissão MIR) em
+   functors sobre o contexto.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.

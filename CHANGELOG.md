@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Backend-context step: MIR call emission (`gen_mir_named_call`,
+  `gen_mir_call`, `gen_mir_indirect_call`, `emit_named_call_result`,
+  `render_dictionary_from_key`) moved out of `cgen.ml` into the new
+  service functor `Cgen_calls.Make`, with general MIR expression
+  emission and literal rendering injected through the `S` module type
+  (service cell in `cgen.ml`, as for the checker functors). Behavior
+  and generated C unchanged (goldens untouched); `cgen.ml` shrinks
+  from 1373 to 1060 lines.
 - Backend-context step: a single `Cgen_context.t` record (emitter,
   registry, current module) is now threaded through the C99 generation
   cluster (`gen_mir_expression` and family, match/try emission, block
