@@ -215,7 +215,7 @@ version = 1
   | Ok rendered ->
       check "contract generated" true;
       check "contract includes schema"
-        (string_contains rendered "\"schema_version\":\"0.1\"");
+        (string_contains rendered "\"schema_version\":\"0.2\"");
       check "contract includes exposed only"
         (string_contains rendered "\"name\":\"make\"");
       check "contract excludes internals"
@@ -520,7 +520,7 @@ let test_cli_tools () =
   check "pia doc checked contract markdown"
     (string_contains doc_output "# run"
     && string_contains doc_output "```json"
-    && string_contains doc_output "\"schema_version\":\"0.1\"");
+    && string_contains doc_output "\"schema_version\":\"0.2\"");
   write run_source
     "#[expose(inc, main)]\n\n# Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
   let doc_comment_status, doc_comment_output =
@@ -1432,6 +1432,109 @@ def main() -> unit:
                 diagnostics))
   | None -> ())
 
+let test_piai_v2_linking () =
+  let directory = Filename.temp_file "pia-piai-v2" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(Boom, Render, render_it, defaulted)]
+
+exception Boom(code: int)
+
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return "int:" + to_str(value)
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value)
+
+def defaulted(x: int = 40 + 2) -> int:
+    return x
+|pia}
+  in
+  write_text dep_path dep_source;
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  (match
+     Pia.build_source ~source_name:dep_path ~contents:dep_source
+       ~options:object_options ()
+   with
+  | Error diagnostics ->
+      check "piai v2 linking: object build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok _artifact -> (
+      check "piai v2 linking: object build" true;
+      write_text (Filename.concat directory "dep.piai")
+        (match
+           Pia.contract_source ~source_name:dep_path ~contents:dep_source
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok rendered -> rendered
+        | Error _ -> "");
+      Sys.remove dep_path;
+      let main_path = Filename.concat directory "main.pia" in
+      let main_source =
+        {pia|
+#[expose(main)]
+from std_io import print
+from dep import Boom, render_it, defaulted
+
+def main() -> unit:
+    print(render_it(41))
+    print(defaulted())
+    print(try:
+        raise Boom(code=7)
+    case Boom(code):
+        code)
+|pia}
+      in
+      write_text main_path main_source;
+      (match
+         Pia.check_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "piai v2 linking: check against contract only" true
+      | Error diagnostics ->
+          check "piai v2 linking: check against contract only" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
+      (match
+         Pia.build_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error diagnostics ->
+          check "piai v2 linking: separate build links" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact ->
+          let log_path = artifact ^ ".test.log" in
+          let status =
+            Sys.command
+              (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+              ^ " 2>&1")
+          in
+          let output =
+            let channel = open_in_bin log_path in
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () ->
+                really_input_string channel (in_channel_length channel))
+          in
+          check "piai v2 linking: separate build links" (status = 0);
+          check_string "piai v2 linking: linked program output"
+            "int:41\n42\n7\n" output;
+          Sys.remove artifact)))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -1452,4 +1555,5 @@ let () =
     test_gc_stress;
     test_piai_consumable;
     test_piai_linking;
+    test_piai_v2_linking;
   ]

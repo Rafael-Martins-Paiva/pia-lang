@@ -82,6 +82,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (functions/records/enums/opaque/values, caps and effects enforced across
   the boundary for checking; see the linking entry above for builds). Shared hand-written JSON module in the compiler
   library (`compiler/json.ml`) now backs both contract loading and `pia lsp`.
+- Contract schema 0.2: exposed exceptions render as items (type
+  parameters, named payloads) and reconstruct in the loader; traits
+  render `associated_types` and implementations as grouped objects
+  (`target`, `trait_type_args`, `associated_types`, `methods`), and the
+  loader rebuilds trait declarations plus synthetic impl blocks with
+  signatures specialized by substituting `Self`, trait type arguments
+  and associated types in rendered types. Default expressions for
+  function parameters and record fields render as a JSON tree over the
+  reconstructible subset (literals, variables, constructors, calls,
+  operators, field/index, conditional, f-strings; otherwise `null` with
+  the primitive-synthesis fallback), so e.g. `x: int = 40 + 2` keeps its
+  value across the boundary. Schema 0.1 contracts remain accepted.
+  Constructors of contract-only modules are declared by prototype in
+  importers (definitions stay in the linked `.o`). Contract goldens
+  regenerated for schema 0.2.
 
 ### Changed
 

@@ -117,6 +117,185 @@ let rec type_dependencies type_ =
       @ type_dependencies return
   | _ -> []
 
+(* Default expressions travel in the contract as a small JSON tree over
+   the expression subset that has a faithful reconstruction (literals,
+   variables, constructors, calls, operators, field/index, conditional,
+   f-strings). Anything outside the subset encodes as null and the
+   loader falls back to a synthesized primitive default. *)
+let rec expression_json_opt expression =
+  let obj kind fields =
+    Some (json_object (("kind", json_string kind) :: fields))
+  in
+  match expression with
+  | Ast.Literal (Ast.IntLiteral raw) ->
+      obj "int" [ ("value", json_string raw) ]
+  | Ast.Literal (Ast.FloatLiteral raw) ->
+      obj "float" [ ("value", json_string raw) ]
+  | Ast.Literal (Ast.BoolLiteral value) ->
+      obj "bool" [ ("value", if value then "true" else "false") ]
+  | Ast.Literal (Ast.StringLiteral value) ->
+      obj "str" [ ("value", json_string value) ]
+  | Ast.Literal (Ast.BytesLiteral value) ->
+      obj "bytes" [ ("value", json_string value) ]
+  | Ast.Literal Ast.UnitLiteral -> obj "unit" []
+  | Ast.Variable name -> obj "var" [ ("name", json_string name) ]
+  | Ast.Constructor name -> obj "ctor" [ ("name", json_string name) ]
+  | Ast.ConstructorValue name ->
+      obj "ctor_value" [ ("name", json_string name) ]
+  | Ast.List items -> (
+      let encoded = List.map expression_json_opt items in
+      if List.for_all Option.is_some encoded then
+        obj "list"
+          [
+            ( "items",
+              json_list (fun value -> value) (List.map Option.get encoded) );
+          ]
+      else None)
+  | Ast.Tuple items -> (
+      let encoded = List.map expression_json_opt items in
+      if List.for_all Option.is_some encoded then
+        obj "tuple"
+          [
+            ( "items",
+              json_list (fun value -> value) (List.map Option.get encoded) );
+          ]
+      else None)
+  | Ast.Call (callee, arguments) -> (
+      match expression_json_opt callee with
+      | None -> None
+      | Some callee_json ->
+          let encoded =
+            List.map
+              (fun (argument : Ast.argument) ->
+                Option.map
+                  (fun value ->
+                    json_object
+                      [
+                        ( "name",
+                          match argument.Ast.name with
+                          | Some name -> json_string name
+                          | None -> "null" );
+                        ("value", value);
+                      ])
+                  (expression_json_opt argument.value))
+              arguments
+          in
+          if List.for_all Option.is_some encoded then
+            obj "call"
+              [
+                ("callee", callee_json);
+                ( "args",
+                  json_list (fun value -> value)
+                    (List.map Option.get encoded) );
+              ]
+          else None)
+  | Ast.Binary (operator, left, right) -> (
+      let name =
+        match operator with
+        | Ast.Add -> "add"
+        | Ast.Subtract -> "subtract"
+        | Ast.Multiply -> "multiply"
+        | Ast.Divide -> "divide"
+        | Ast.Modulo -> "modulo"
+        | Ast.Equal -> "equal"
+        | Ast.NotEqual -> "not_equal"
+        | Ast.Less -> "less"
+        | Ast.LessEqual -> "less_equal"
+        | Ast.Greater -> "greater"
+        | Ast.GreaterEqual -> "greater_equal"
+        | Ast.And -> "and"
+        | Ast.Or -> "or"
+        | Ast.In -> "in"
+      in
+      match (expression_json_opt left, expression_json_opt right) with
+      | Some left_json, Some right_json ->
+          obj "binary"
+            [
+              ("op", json_string name);
+              ("left", left_json);
+              ("right", right_json);
+            ]
+      | _ -> None)
+  | Ast.Unary (operator, value) -> (
+      match expression_json_opt value with
+      | None -> None
+      | Some value_json ->
+          obj "unary"
+            [
+              ( "op",
+                json_string
+                  (match operator with Ast.Negate -> "negate" | Ast.Not -> "not")
+              );
+              ("value", value_json);
+            ])
+  | Ast.Field (record, name) -> (
+      match expression_json_opt record with
+      | None -> None
+      | Some record_json ->
+          obj "field"
+            [ ("record", record_json); ("name", json_string name) ])
+  | Ast.Index (collection, index) -> (
+      match (expression_json_opt collection, expression_json_opt index) with
+      | Some collection_json, Some index_json ->
+          obj "index"
+            [ ("collection", collection_json); ("index", index_json) ]
+      | _ -> None)
+  | Ast.Conditional (condition, then_value, else_value) -> (
+      match
+        ( expression_json_opt condition,
+          expression_json_opt then_value,
+          expression_json_opt else_value )
+      with
+      | Some condition_json, Some then_json, Some else_json ->
+          obj "conditional"
+            [
+              ("condition", condition_json);
+              ("then_value", then_json);
+              ("else_value", else_json);
+            ]
+      | _ -> None)
+  | Ast.FString parts -> (
+      let encoded =
+        List.map
+          (fun part ->
+            match part with
+            | Ast.FLiteral value ->
+                Some
+                  (json_object
+                     [
+                       ("kind", json_string "lit");
+                       ("value", json_string value);
+                     ])
+            | Ast.FExpression expression ->
+                Option.map
+                  (fun value ->
+                    json_object
+                      [
+                        ("kind", json_string "expr");
+                        ("value", value);
+                      ])
+                  (expression_json_opt expression))
+          parts
+      in
+      if List.for_all Option.is_some encoded then
+        obj "fstring"
+          [
+            ( "parts",
+              json_list (fun value -> value) (List.map Option.get encoded) );
+          ]
+      else None)
+  | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
+  | Ast.Try _ | Ast.TryFinally _ ->
+      None
+
+let default_json default =
+  match default with
+  | None -> "null"
+  | Some expression -> (
+      match expression_json_opt expression with
+      | Some encoded -> encoded
+      | None -> "null")
+
 let param_json param =
   json_object
     [
@@ -124,6 +303,7 @@ let param_json param =
       ("type", json_string (checked_type_name param.param_type));
       ( "has_default",
         if Option.is_some param.param_default then "true" else "false" );
+      ("default", default_json param.param_default);
     ]
 
 let rendered_constraint info type_param constraint_name =
@@ -237,6 +417,7 @@ let type_json (checked_module : Checker.checked_module) type_info =
                   ( "has_default",
                     if Option.is_some field.field_default then "true"
                     else "false" );
+                  ("default", default_json field.field_default);
                 ])
             record_fields
         in
@@ -250,6 +431,7 @@ let type_json (checked_module : Checker.checked_module) type_info =
                   ( "has_default",
                     if Option.is_some field.field_default then "true"
                     else "false" );
+                  ("default", default_json field.field_default);
                 ])
             record_fields
         in
@@ -333,15 +515,116 @@ let trait_method_json checked_module (trait_method : Check_registry.trait_method
       ("origin", json_string checked_module.Checker.checked_module_path);
     ]
 
-let trait_json (checked_module : Checker.checked_module) registry trait_key
-    (trait : Check_registry.trait_info) =
-  let impls =
+(* Implementation entries in the registry are per-method; the contract
+   groups them by (target type key, rendered trait type arguments) into
+   one implementation object per impl block. *)
+let impl_groups_json registry trait_key =
+  let entries =
     match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
-    | Some impls ->
-        List.sort_uniq String.compare
-          (List.map (fun impl -> impl.Check_registry.impl_type_key) impls)
+    | Some entries -> entries
     | None -> []
   in
+  let groups : (string * string, Check_registry.trait_impl_info list) Hashtbl.t =
+    Hashtbl.create 8
+  in
+  List.iter
+    (fun impl ->
+      let key =
+        ( impl.Check_registry.impl_type_key,
+          Check_traits.rendered_type_args impl.impl_trait_type_args )
+      in
+      let current =
+        match Hashtbl.find_opt groups key with Some group -> group | None -> []
+      in
+      Hashtbl.replace groups key (impl :: current))
+    entries;
+  Hashtbl.fold
+    (fun (type_key, _) group accumulated ->
+      let first = List.hd group in
+      let impl =
+        json_object
+          [
+            ("target", json_string type_key);
+            ( "trait_type_args",
+              json_string_list
+                (List.map checked_type_name first.Check_registry.impl_trait_type_args) );
+            ( "associated_types",
+              json_list
+                (fun (name, type_) ->
+                  json_object
+                    [
+                      ("name", json_string name);
+                      ("type", json_string (checked_type_name type_));
+                    ])
+                first.Check_registry.impl_associated_types );
+            ( "methods",
+              json_string_list
+                (sorted_strings
+                   (List.map
+                      (fun entry -> entry.Check_registry.impl_method_name)
+                      group)) );
+          ]
+      in
+      impl :: accumulated)
+    groups []
+  |> List.sort String.compare
+
+let exception_json (checked_module : Checker.checked_module) registry
+    qualified_name payload =
+  let short_name = Check_pattern_util.constructor_short qualified_name in
+  let names =
+    match
+      Hashtbl.find_opt registry.Check_registry.exception_payload_names
+        qualified_name
+    with
+    | Some names -> names
+    | None -> []
+  in
+  let payload_names =
+    if names = [] then
+      List.mapi (fun index _ -> "arg" ^ string_of_int index) payload
+    else names
+  in
+  let type_params =
+    match
+      Hashtbl.find_opt registry.Check_registry.exception_type_params
+        qualified_name
+    with
+    | Some params -> params
+    | None -> []
+  in
+  let params =
+    List.map2
+      (fun name type_ ->
+        json_object
+          [
+            ("name", json_string name);
+            ("type", json_string (checked_type_name type_));
+          ])
+      payload_names payload
+  in
+  json_object
+    [
+      ("kind", json_string "exception");
+      ("name", json_string short_name);
+      ( "type_signature",
+        json_string
+          (if type_params = [] then short_name
+           else
+             short_name ^ "[" ^ String.concat ", " type_params ^ "]") );
+      ("type_params", json_string_list type_params);
+      ("payload_names", json_string_list payload_names);
+      ("params", json_list (fun value -> value) params);
+      ("origin", json_string checked_module.Checker.checked_module_path);
+      ( "hash",
+        json_string
+          ("sha256:" ^ Sha256.sha256_hex checked_module.Checker.checked_module_source)
+      );
+    ]
+
+let trait_json (checked_module : Checker.checked_module) registry trait_key
+    (trait : Check_registry.trait_info) =
+  let impls = impl_groups_json registry trait_key in
   json_object
     [
       ("kind", json_string "trait");
@@ -354,9 +637,10 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
              ^ String.concat ", " trait.trait_type_params
              ^ "]") );
       ("type_params", json_string_list trait.trait_type_params);
+      ("associated_types", json_string_list trait.trait_associated_types);
       ( "methods",
         json_list (trait_method_json checked_module) trait.trait_methods );
-      ("implementations", json_string_list impls);
+      ("implementations", json_list (fun value -> value) impls);
       ("origin", json_string checked_module.Checker.checked_module_path);
       ( "hash",
         json_string
@@ -427,14 +711,31 @@ let generate ~registry ~checked_modules
       registry.Check_registry.types []
     |> List.sort (fun left right -> compare left right)
   in
+  let exceptions =
+    let module_prefix = module_name ^ "::" in
+    Hashtbl.fold
+      (fun qualified_name payload accumulated ->
+        let short_name =
+          Check_pattern_util.constructor_short qualified_name
+        in
+        if
+          String.starts_with ~prefix:module_prefix qualified_name
+          && exposed checked_module short_name
+        then
+          exception_json checked_module registry qualified_name payload
+          :: accumulated
+        else accumulated)
+      registry.Check_registry.exception_payloads []
+    |> List.sort (fun left right -> compare left right)
+  in
   let trust = checked_module.checked_module_trust in
-  let exposed_items = functions @ values @ types @ traits in
+  let exposed_items = functions @ values @ types @ traits @ exceptions in
   let exposed_items =
     List.sort (fun left right -> compare left right) exposed_items
   in
   json_object
     [
-      ("schema_version", json_string "0.1");
+      ("schema_version", json_string "0.2");
       ( "module",
         json_object
           [

@@ -100,7 +100,7 @@ Funções internas `_raw_read`, `_format`, `_sanitize`, `_derive_key` não apare
 
 ```json
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "module": {
     "name": "storage",
     "version": "0.1.0",

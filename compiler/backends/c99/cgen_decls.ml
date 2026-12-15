@@ -52,10 +52,13 @@ let emit_constructor_definitions emitter registry ~skip_prefixes =
   in
   List.iter
     (fun constructor ->
-      if is_skipped constructor.Check_patterns.ctor_qualified_name then ()
-      else
       let name = constructor_name constructor.Check_patterns.ctor_qualified_name in
       let count = constructor_arity registry constructor in
+      if is_skipped constructor.Check_patterns.ctor_qualified_name then
+        (* Contract-only module: the definition lives in the linked
+           object; declare it so importer code can call it. *)
+        emitf emitter "PValue %s(%s);" name (c_params count)
+      else
       let short_name = constructor.ctor_short_name in
       emitf emitter "PValue %s(%s);" name (c_params count);
       match constructor.ctor_kind with

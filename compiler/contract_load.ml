@@ -1,11 +1,13 @@
 (* Reconstruct a synthetic Ast.module_ from a generated .piai contract so
    the checker can typecheck importers against the contract alone
-   (separate compilation, check-only). Schema 0.1 limitations: exceptions
-   and traits are not rendered as exposed items and cannot be reconstructed;
-   default *values* are not rendered (only has_default flags), so synthetic
-   defaults are generated for primitive types and omitted otherwise;
-   function bodies are absent, so the driver rejects builds that would need
-   contract-only modules. *)
+   (separate compilation, check-only). Schema 0.2 additionally renders
+   exposed exceptions, traits with their implementations (associated
+   types and trait type arguments), and default expressions over a
+   reconstructible subset, so all of those cross the contract boundary.
+   Schema 0.1 contracts are still accepted, with traits reconstructed
+   without implementations and defaults synthesized for primitive types.
+   Function bodies are absent, so the driver rejects builds that would
+   need contract-only modules unless objects are linked. *)
 
 exception Load_error of string
 
@@ -216,6 +218,156 @@ let rec default_for_type = function
       | None -> None)
   | _ -> None
 
+(* ---- default expression decoding -------------------------------------- *)
+
+let rec expression_of_json value =
+  let items_of key =
+    match get_list_opt value key with Some items -> items | None -> []
+  in
+  let decode_all jsons =
+    let rec loop acc = function
+      | [] -> Some (List.rev acc)
+      | json :: rest -> (
+          match expression_of_json json with
+          | Some decoded -> loop (decoded :: acc) rest
+          | None -> None)
+    in
+    loop [] jsons
+  in
+  let sub key = Option.bind (Json.get key value) expression_of_json in
+  match get_string_opt value "kind" with
+  | Some "int" ->
+      Option.map
+        (fun raw -> Ast.Literal (Ast.IntLiteral raw))
+        (get_string_opt value "value")
+  | Some "float" ->
+      Option.map
+        (fun raw -> Ast.Literal (Ast.FloatLiteral raw))
+        (get_string_opt value "value")
+  | Some "bool" ->
+      Option.map
+        (fun flag -> Ast.Literal (Ast.BoolLiteral flag))
+        (get_bool_opt value "value")
+  | Some "str" ->
+      Option.map
+        (fun text -> Ast.Literal (Ast.StringLiteral text))
+        (get_string_opt value "value")
+  | Some "bytes" ->
+      Option.map
+        (fun text -> Ast.Literal (Ast.BytesLiteral text))
+        (get_string_opt value "value")
+  | Some "unit" -> Some (Ast.Literal Ast.UnitLiteral)
+  | Some "var" ->
+      Option.map (fun name -> Ast.Variable name) (get_string_opt value "name")
+  | Some "ctor" ->
+      Option.map
+        (fun name -> Ast.Constructor name)
+        (get_string_opt value "name")
+  | Some "ctor_value" ->
+      Option.map
+        (fun name -> Ast.ConstructorValue name)
+        (get_string_opt value "name")
+  | Some "list" -> Option.map (fun items -> Ast.List items) (decode_all (items_of "items"))
+  | Some "tuple" -> Option.map (fun items -> Ast.Tuple items) (decode_all (items_of "items"))
+  | Some "call" -> (
+      match sub "callee" with
+      | None -> None
+      | Some callee ->
+          let decoded =
+            List.map
+              (fun argument ->
+                match
+                  Option.bind (Json.get "value" argument) expression_of_json
+                with
+                | Some value ->
+                    Some
+                      {
+                        Ast.name = get_string_opt argument "name";
+                        value;
+                      }
+                | None -> None)
+              (items_of "args")
+          in
+          if List.for_all Option.is_some decoded then
+            Some (Ast.Call (callee, List.map Option.get decoded))
+          else None)
+  | Some "binary" -> (
+      let operator =
+        match get_string_opt value "op" with
+        | Some "add" -> Some Ast.Add
+        | Some "subtract" -> Some Ast.Subtract
+        | Some "multiply" -> Some Ast.Multiply
+        | Some "divide" -> Some Ast.Divide
+        | Some "modulo" -> Some Ast.Modulo
+        | Some "equal" -> Some Ast.Equal
+        | Some "not_equal" -> Some Ast.NotEqual
+        | Some "less" -> Some Ast.Less
+        | Some "less_equal" -> Some Ast.LessEqual
+        | Some "greater" -> Some Ast.Greater
+        | Some "greater_equal" -> Some Ast.GreaterEqual
+        | Some "and" -> Some Ast.And
+        | Some "or" -> Some Ast.Or
+        | Some "in" -> Some Ast.In
+        | _ -> None
+      in
+      match (operator, sub "left", sub "right") with
+      | Some operator, Some left, Some right ->
+          Some (Ast.Binary (operator, left, right))
+      | _ -> None)
+  | Some "unary" -> (
+      let operator =
+        match get_string_opt value "op" with
+        | Some "negate" -> Some Ast.Negate
+        | Some "not" -> Some Ast.Not
+        | _ -> None
+      in
+      match (operator, sub "value") with
+      | Some operator, Some operand -> Some (Ast.Unary (operator, operand))
+      | _ -> None)
+  | Some "field" -> (
+      match (sub "record", get_string_opt value "name") with
+      | Some record, Some name -> Some (Ast.Field (record, name))
+      | _ -> None)
+  | Some "index" -> (
+      match (sub "collection", sub "index") with
+      | Some collection, Some index -> Some (Ast.Index (collection, index))
+      | _ -> None)
+  | Some "conditional" -> (
+      match (sub "condition", sub "then_value", sub "else_value") with
+      | Some condition, Some then_value, Some else_value ->
+          Some (Ast.Conditional (condition, then_value, else_value))
+      | _ -> None)
+  | Some "fstring" ->
+      let decoded =
+        List.map
+          (fun part ->
+            match get_string_opt part "kind" with
+            | Some "lit" ->
+                Option.map
+                  (fun text -> Ast.FLiteral text)
+                  (get_string_opt part "value")
+            | Some "expr" ->
+                Option.map
+                  (fun expression -> Ast.FExpression expression)
+                  (Option.bind (Json.get "value" part) expression_of_json)
+            | _ -> None)
+          (items_of "parts")
+      in
+      if List.for_all Option.is_some decoded then
+        Some (Ast.FString (List.map Option.get decoded))
+      else None
+  | _ -> None
+
+(* A rendered default expression wins over the primitive synthesis;
+   unencodable or absent defaults (schema 0.1) fall back to it. *)
+let default_of_json obj type_expr =
+  match Json.get "default" obj with
+  | Some ((Json.Obj _) as encoded) -> (
+      match expression_of_json encoded with
+      | Some expression -> Some expression
+      | None -> default_for_type type_expr)
+  | _ -> default_for_type type_expr
+
 (* ---- item synthesis --------------------------------------------------- *)
 
 let attribute ~name ~payload = { Ast.name; payload; span = None }
@@ -271,7 +423,7 @@ let field_of_json ~module_name ~with_default obj =
            type_expr;
            default =
              (if with_default && has_default then
-                default_for_type type_expr
+                default_of_json obj type_expr
               else None);
            span = None;
          }
@@ -368,6 +520,42 @@ let item_of_json ~module_name obj =
                  span = None;
                })
       | None -> None)
+  | Some "exception" -> (
+      match get_string_opt obj "name" with
+      | Some name ->
+          let params =
+            match get_list_opt obj "params" with
+            | Some params -> params
+            | None -> []
+          in
+          let payload =
+            List.filter_map
+              (fun param ->
+                match get_string_opt param "type" with
+                | Some type_text ->
+                    Some (parse_type_string ~module_name type_text)
+                | None -> None)
+              params
+          in
+          let names =
+            List.filter_map (fun param -> get_string_opt param "name") params
+          in
+          let payload_names =
+            if names <> [] && List.for_all is_positional_name names then []
+            else if List.length names = List.length payload then names
+            else []
+          in
+          Some
+            (Ast.Exception
+               {
+                 Ast.name;
+                 type_params = string_list obj "type_params";
+                 payload;
+                 payload_names;
+                 attributes = [];
+                 span = None;
+               })
+      | None -> None)
   | Some "opaque" -> (
       match get_string_opt obj "name" with
       | Some name ->
@@ -414,7 +602,7 @@ let item_of_json ~module_name obj =
                              type_expr;
                              default =
                                (if has_default then
-                                  default_for_type type_expr
+                                  default_of_json param type_expr
                                 else None);
                              span = None;
                            }
@@ -472,15 +660,248 @@ let item_of_json ~module_name obj =
       | _ -> None)
   | _ -> None
 
+(* Substitute whole identifier tokens (including `A::B` chains such as
+   `Self::Item`) in a rendered type string. Used to specialize trait
+   method signatures for a reconstructed implementation: `Self` becomes
+   the target type, trait type parameters become the impl's type
+   arguments, and `Self::Assoc` becomes the associated type. *)
+let substitute_rendered replacements text =
+  let is_ident_start c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+  in
+  let is_ident_char c =
+    is_ident_start c || (c >= '0' && c <= '9')
+  in
+  let buffer = Buffer.create (String.length text + 16) in
+  let length = String.length text in
+  let index = ref 0 in
+  let read_ident () =
+    let start = !index in
+    while !index < length && is_ident_char text.[!index] do
+      incr index
+    done;
+    String.sub text start (!index - start)
+  in
+  while !index < length do
+    let char = text.[!index] in
+    if is_ident_start char then (
+      let first = read_ident () in
+      let combined =
+        if
+          !index + 2 < length
+          && text.[!index] = ':'
+          && text.[!index + 1] = ':'
+          && is_ident_start text.[!index + 2]
+        then (
+          index := !index + 2;
+          first ^ "::" ^ read_ident ())
+        else first
+      in
+      match List.assoc_opt combined replacements with
+      | Some replacement -> Buffer.add_string buffer replacement
+      | None -> Buffer.add_string buffer combined)
+    else (
+      Buffer.add_char buffer char;
+      incr index)
+  done;
+  Buffer.contents buffer
+
+let trait_items_of_json ~module_name obj =
+  match get_string_opt obj "name" with
+  | None -> []
+  | Some trait_name ->
+      let type_params = string_list obj "type_params" in
+      let raw_methods =
+        match get_list_opt obj "methods" with
+        | None -> []
+        | Some methods ->
+            List.filter_map
+              (fun meth ->
+                match get_string_opt meth "name" with
+                | None -> None
+                | Some name ->
+                    let params =
+                      match get_list_opt meth "params" with
+                      | None -> []
+                      | Some params ->
+                          List.filter_map
+                            (fun param ->
+                              match
+                                ( get_string_opt param "name",
+                                  get_string_opt param "type" )
+                              with
+                              | Some param_name, Some type_text ->
+                                  Some (param_name, type_text)
+                              | _ -> None)
+                            params
+                    in
+                    let return_text =
+                      Option.value ~default:"unit"
+                        (get_string_opt meth "return_type")
+                    in
+                    Some (name, params, return_text))
+              methods
+      in
+      let trait_decl =
+        Ast.Trait
+          {
+            Ast.name = trait_name;
+            type_params;
+            attributes = [];
+            associated_types = string_list obj "associated_types";
+            methods =
+              List.map
+                (fun (name, params, return_text) ->
+                  {
+                    Ast.name;
+                    params =
+                      List.map
+                        (fun (param_name, type_text) ->
+                          {
+                            Ast.name = param_name;
+                            type_expr =
+                              parse_type_string ~module_name type_text;
+                            default = None;
+                            span = None;
+                          })
+                        params;
+                    return_type =
+                      Some (parse_type_string ~module_name return_text);
+                    span = None;
+                  })
+                raw_methods;
+            span = None;
+          }
+      in
+      let zip_trunc left right =
+        let rec loop acc = function
+          | x :: xs, y :: ys -> loop ((x, y) :: acc) (xs, ys)
+          | _ -> List.rev acc
+        in
+        loop [] (left, right)
+      in
+      let impl_items =
+        match get_list_opt obj "implementations" with
+        | None -> []
+        | Some implementations ->
+            List.filter_map
+              (fun impl ->
+                match Json.as_string impl with
+                | Some _ ->
+                    (* Schema 0.1: bare target keys carry no trait type
+                       arguments or associated types to rebuild from. *)
+                    None
+                | None -> (
+                    match get_string_opt impl "target" with
+                    | None -> None
+                    | Some target_text ->
+                        let trait_arg_texts =
+                          string_list impl "trait_type_args"
+                        in
+                        let associated =
+                          match get_list_opt impl "associated_types" with
+                          | None -> []
+                          | Some entries ->
+                              List.filter_map
+                                (fun entry ->
+                                  match
+                                    ( get_string_opt entry "name",
+                                      get_string_opt entry "type" )
+                                  with
+                                  | Some name, Some type_text ->
+                                      Some (name, type_text)
+                                  | _ -> None)
+                                entries
+                        in
+                        let replacements =
+                          ("Self", target_text)
+                          :: zip_trunc type_params trait_arg_texts
+                          @ List.map
+                              (fun (name, type_text) ->
+                                ("Self::" ^ name, type_text))
+                              associated
+                        in
+                        let substitute text =
+                          parse_type_string ~module_name
+                            (substitute_rendered replacements text)
+                        in
+                        let methods =
+                          List.filter_map
+                            (fun method_name ->
+                              match
+                                List.find_opt
+                                  (fun (name, _, _) -> name = method_name)
+                                  raw_methods
+                              with
+                              | None -> None
+                              | Some (_, params, return_text) ->
+                                  Some
+                                    {
+                                      Ast.name = method_name;
+                                      type_params = [];
+                                      type_param_constraints = [];
+                                      type_param_constraint_args = [];
+                                      params =
+                                        List.map
+                                          (fun (param_name, type_text) ->
+                                            {
+                                              Ast.name = param_name;
+                                              type_expr =
+                                                substitute type_text;
+                                              default = None;
+                                              span = None;
+                                            })
+                                          params;
+                                      return_type =
+                                        Some (substitute return_text);
+                                      attributes = [];
+                                      body = [];
+                                      span = None;
+                                    })
+                            (string_list impl "methods")
+                        in
+                        Some
+                          (Ast.TraitImpl
+                             {
+                               Ast.trait_name;
+                               trait_type_args =
+                                 List.map
+                                   (parse_type_string ~module_name)
+                                   trait_arg_texts;
+                               target =
+                                 parse_type_string ~module_name target_text;
+                               attributes = [];
+                               associated_types =
+                                 List.map
+                                   (fun (name, type_text) ->
+                                     (name, substitute type_text))
+                                   associated;
+                               methods;
+                               span = None;
+                             })))
+              implementations
+      in
+      trait_decl :: impl_items
+
+let items_of_json ~module_name obj =
+  match get_string_opt obj "kind" with
+  | Some "trait" -> trait_items_of_json ~module_name obj
+  | _ -> (
+      match item_of_json ~module_name obj with
+      | Some item -> [ item ]
+      | None -> [])
+
 let load ~contents =
   let contract =
     try Json.parse contents with Json.Parse_error message ->
       fail ("invalid .piai contract: " ^ message)
   in
   (match get_string_opt contract "schema_version" with
-  | Some "0.1" -> ()
+  | Some "0.1" | Some "0.2" -> ()
   | Some other ->
-      fail ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.1)")
+      fail
+        ("unsupported .piai schema_version `" ^ other
+        ^ "` (expected 0.1 or 0.2)")
    | None -> fail "missing schema_version in .piai contract");
   let module_object =
     match Json.get "module" contract with
@@ -494,8 +915,7 @@ let load ~contents =
   in
   let items =
     match get_list_opt contract "exposed_items" with
-    | Some items ->
-        List.filter_map (item_of_json ~module_name) items
+    | Some items -> List.concat_map (items_of_json ~module_name) items
     | None -> fail "missing exposed_items in .piai contract"
   in
   let expose_payload = string_list contract "expose_list" in

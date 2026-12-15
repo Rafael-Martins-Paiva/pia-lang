@@ -203,7 +203,9 @@ def render_it[T](value: T) -> str where T: Render:
         (string_contains rendered "\"kind\":\"trait\""
         && string_contains rendered "\"name\":\"Render\""
         && string_contains rendered "\"type_signature\":\"(Self) -> str\""
-        && string_contains rendered "\"implementations\":[\"int\"]");
+        && string_contains rendered
+             "\"implementations\":[{\"target\":\"int\""
+        && string_contains rendered "\"methods\":[\"render\"]");
       match
         Pia.contract_source ~source_name:"test.pia"
           ~contents:
@@ -465,7 +467,10 @@ def first_it[X, T](input: X) -> T where X: Container[T]:
         (string_contains rendered "\"name\":\"Container\""
         && string_contains rendered "\"type_params\":[\"T\"]");
       check "container contract impl target"
-        (string_contains rendered "\"implementations\":[\"list[int]\"]");
+        (string_contains rendered
+           "\"implementations\":[{\"target\":\"list[int]\""
+        && string_contains rendered
+             "\"trait_type_args\":[\"int\"]");
       match
         Pia.contract_source ~source_name:"test.pia"
           ~contents:

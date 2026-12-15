@@ -168,13 +168,17 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    primitivas gated, print, raise); `pia_runtime_internal.h`
    declara os helpers compartilhados. Build/verify/CI compilam
    os cinco arquivos.
-5. **Compilação separada** — `.piai` 0.1 consumível implementado:
+5. **Compilação separada** — `.piai` 0.2 consumível implementado:
    loader reconstrói AST sintética do contrato quando só há
-   `.piai`; `pia build --object` compila um módulo para `.o` e o
-   build do importador linka os objetos dos módulos-contrato
-   (infra compartilhada como símbolos fracos `PIA_WEAK`).
-   Resta schema v2 (exceções/traits/defaults no contrato,
-   instanciações genéricas linkáveis) e integração com lockfile.
+   `.piai` (schema 0.1 também aceito); itens incluem exceções,
+   traits com impls/agrupados e defaults como árvore JSON sobre o
+   subconjunto reconstruível; `pia build --object` compila um
+   módulo para `.o` e o build do importador linka os objetos dos
+   módulos-contrato (construtores declarados por protótipo no
+   importador, definidos no `.o`; infra compartilhada como
+   símbolos fracos `PIA_WEAK`).
+   Resta instanciações genéricas de contrato linkáveis para
+   instanciações novas no importador e integração com lockfile.
 
 ## Completude da linguagem (ordem de dependência)
 
