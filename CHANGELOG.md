@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `async def` sugar: `async def name(params) -> ret:` desugars
+  to a wrapper returning `future[ret]` that spawns a thunk
+  calling the private body function (defaults stay on the
+  wrapper and forward by name; generics and recursion work;
+  `async` trait impl methods are rejected with `E_ASYNC`).
 - Real parallelism for spawn (ADR 0004 addendum): after a GC and
   exception-frame audit, `spawn`/`spawn_value` now run on worker
   threads by default (`-pthread`): the GC registry is mutex

@@ -1228,6 +1228,101 @@ let substitute_trait_exprs replacements =
   in
   (go_expr, go_stmt)
 
+(* `async def name(params) -> ret:` desugars to a private body
+   function `name__async_body` plus a wrapper `name` returning
+   `future[ret]` that spawns a thunk calling the body. The
+   wrapper carries the declaration's attributes (minus the async
+   marker); the body function is attribute-free and invoked by
+   the generated thunk. *)
+let expand_async_defs modules =
+  let has_async_marker attributes =
+    List.exists
+      (fun (attribute : Ast.attribute) -> attribute.Ast.name = "async")
+      attributes
+  in
+  List.map
+    (fun (module_name, module_path, module_source, (module_ : Ast.module_)) ->
+      let items =
+        List.concat_map
+          (fun item ->
+            match item with
+            | Ast.Function func when has_async_marker func.attributes ->
+                let impl_name = func.name ^ "__async_body" in
+                let impl_func =
+                  {
+                    func with
+                    Ast.name = impl_name;
+                    Ast.attributes = [];
+                    Ast.params =
+                      List.map
+                        (fun (param : Ast.parameter) ->
+                          { param with Ast.default = None })
+                        func.params;
+                  }
+                in
+                let thunk =
+                  {
+                    Ast.closure_type_params = [];
+                    closure_type_param_constraints = [];
+                    closure_type_param_constraint_args = [];
+                    closure_params = [];
+                    closure_mutable_params = [];
+                    closure_return = func.return_type;
+                    closure_body =
+                      [
+                        Ast.Return
+                          ( Some
+                              (Ast.Call
+                                 ( Ast.Variable impl_name,
+                                   List.map
+                                     (fun (param : Ast.parameter) ->
+                                       {
+                                         Ast.name = Some param.Ast.name;
+                                         Ast.value = Ast.Variable param.Ast.name;
+                                       })
+                                     func.params )),
+                            None );
+                      ];
+                    closure_captures = [];
+                  }
+                in
+                let wrapper =
+                  {
+                    func with
+                    Ast.attributes =
+                      List.filter
+                        (fun (attribute : Ast.attribute) ->
+                          attribute.Ast.name <> "async")
+                        func.attributes;
+                    Ast.return_type =
+                      (match func.return_type with
+                      | Some return_type ->
+                          Some
+                            (Ast.Apply ("future", [ return_type ]))
+                      | None -> None);
+                    Ast.body =
+                      [
+                        Ast.Return
+                          ( Some
+                              (Ast.Call
+                                 ( Ast.Variable "spawn_value",
+                                   [
+                                     {
+                                       Ast.name = None;
+                                       Ast.value = Ast.Closure thunk;
+                                     };
+                                   ] )),
+                            None );
+                      ];
+                  }
+                in
+                [ Ast.Function impl_func; Ast.Function wrapper ]
+            | _ -> [ item ])
+          module_.items
+      in
+      (module_name, module_path, module_source, { module_ with items }))
+    modules
+
 let expand_trait_impls registry modules =
   let expand_module
       (module_name, module_path, module_source, (module_ : Ast.module_)) =
@@ -1407,6 +1502,20 @@ let expand_trait_impls registry modules =
                 (List.map
                    (fun (func : Ast.function_decl) -> func.name)
                    impl.methods);
+              if
+                List.exists
+                  (fun (func : Ast.function_decl) ->
+                    List.exists
+                      (fun (attribute : Ast.attribute) ->
+                        attribute.Ast.name = "async")
+                      func.attributes)
+                  impl.methods
+              then
+                Check_error.fail ~code:"E_ASYNC"
+                  ~message:
+                    "async def is not supported for trait implementation \
+                     methods"
+                  ();
               check_duplicate_names ~code:"E_TRAIT_ASSOC_DUPLICATE"
                 ~kind:"associated type"
                 (List.map (fun (name, _, _) -> name) impl.associated_types);

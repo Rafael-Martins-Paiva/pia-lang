@@ -487,6 +487,7 @@ and check_modules modules ~options =
         [ (module_name, module_path, module_source, syntax) ]
         (aliases source))
     sources;
+  let sources = Checker.expand_async_defs sources in
   let sources_with_traits = Checker.expand_trait_impls registry sources in
   Checker.validate_supertrait_impls registry;
   let expanded_modules =

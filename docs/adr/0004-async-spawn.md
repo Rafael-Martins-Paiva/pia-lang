@@ -55,7 +55,9 @@ Restava escolher o modelo. Alternativas consideradas:
   seguinte: `channel[T]()`, `send(ch, v)` (não-bloqueante, fila
   ilimitada) e `recv(ch) -> option[T]` (`None` se vazio; o
   produtor só roda via await/block_on/saída de escopo). Açúcar
-  `async def` e blocking recv ficam para fatias seguintes.
+  `async def` implementado na fatia seguinte (desugar para
+  wrapper `future[T]` + `spawn_value` sobre corpo privado);
+  blocking recv fica para fatia seguinte.
 - Paralelismo real só depois de auditoria de thread-safety do GC
   (raízes por thread) e do cadeado de exceções.
 

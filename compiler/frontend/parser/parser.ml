@@ -1147,6 +1147,11 @@ let parse_trait_item state attributes span =
 
 let rec parse_item state attributes =
   let span = current_span state in
+  let async_ = match_keyword state "async" in
+  if async_ && not (check_keyword state "def") then
+    fail ~code:"E_PARSE_EXPECTED_DEF"
+      ~message:"expected `def` after `async`"
+      (current_span state);
   if match_keyword state "opaque" then
     let name = expect_type_ident state "opaque type name" in
     let type_params = Types.parse_type_params state in
@@ -1308,7 +1313,11 @@ let rec parse_item state attributes =
         type_param_constraint_args;
         params;
         return_type;
-        attributes;
+        attributes =
+          (if async_ then
+             attributes
+             @ [ { Ast.name = "async"; payload = []; span = None } ]
+           else attributes);
         body;
         span = Some span;
       })

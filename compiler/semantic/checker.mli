@@ -117,6 +117,10 @@ val find_trait_method :
 
 val checked_type_to_ast : Check_types.ty -> Ast.type_expr
 
+val expand_async_defs :
+  (string * 'a * 'b * Ast.module_) list ->
+  (string * 'a * 'b * Ast.module_) list
+
 val expand_trait_impls :
   Check_registry.registry ->
   (string * 'a * 'b * Ast.module_) list ->

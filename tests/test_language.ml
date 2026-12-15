@@ -2804,6 +2804,29 @@ def main() -> unit:
 def f(ch: channel[int]) -> unit:
     send(ch, 1)
 |pia};
+  check_ok "async def declaration and await typecheck"
+    {pia|
+async def greet(name: str) -> str:
+    return "hello " + name
+
+def main() -> unit:
+    let _ = await(greet("world"))
+|pia};
+  expect_error "async def in trait impl is rejected" "E_ASYNC"
+    {pia|
+trait R:
+    def render(value: Self) -> str
+
+impl R for int:
+    async def render(value: int) -> str:
+        return "x"
+|pia};
+  expect_error "pure async def is rejected" "E_PURE_VIOLATION"
+    {pia|
+#[effect(pure)]
+async def f() -> int:
+    return 1
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2939,6 +2962,58 @@ def main() -> unit:
         (String.concat "\n" [ "empty"; "40"; "2"; "7"; "job"; "" ])
         output;
       check "channels run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  let asyncdef_source =
+    {pia|from std_io import print
+
+
+async def greet(name: str, punct: str = "!") -> str:
+    return "hello " + name + punct
+
+async def countdown(n: int) -> int:
+    if n <= 0:
+        return 0
+    let rest = countdown(n - 1)
+    return await(rest) + 1
+
+async def ident[T](value: T) -> T:
+    return value
+
+def main() -> unit:
+    let a = greet("world")
+    let b = greet(name="pia", punct="?")
+    print(await(a))
+    print(await(b))
+    print(await(countdown(3)))
+    print(await(ident(42)))
+    print(await(ident("x")))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:asyncdef_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "async def builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "async def output"
+        (String.concat "\n"
+           [ "hello world!"; "hello pia?"; "3"; "42"; "x"; "" ])
+        output;
+      check "async def run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
   let par_source =

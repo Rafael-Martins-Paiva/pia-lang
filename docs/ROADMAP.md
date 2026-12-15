@@ -277,12 +277,14 @@ negativos) antes de ser declarado implementado:
 5. Async/spawn: modelo decidido (ADR 0004, concorrência
    estruturada cooperativa); implementados `spawn`/`block_on`,
    `spawn_value`/`await` (futures com valores), `spawn_scope:`
-(join estruturado) e canais não-bloqueantes; paralelismo real
-   implementado após auditoria do GC (mutex + coleta suprimida com
-   workers ativos + exn thread-local), com fallback cooperativo
-   via `PIA_COOPERATIVE=1`.
+   (join estruturado), canais não-bloqueantes e açúcar
+   `async def`; paralelismo real implementado após auditoria do
+   GC (mutex + coleta suprimida com workers ativos + exn
+   thread-local), com fallback cooperativo via
+   `PIA_COOPERATIVE=1`. Resta recv bloqueante integrado ao
+   scheduler.
 6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); serialização segura mínima implementada (`serialize`/`deserialize[T]` com schema, rejeitando secret/linear/opaque/funções).
-7. Ownership: fatia `#[linear]` + regiões `borrow x:` + tracking flow-sensitive por binding (frames de escopo, joins de `if`/`match`/condicional/`and`-`or`, drop-check por bloco) implementadas; borrow nomeado e `&mut`-style (`borrow mut x as nome:`) implementados; resta paralelismo real (abaixo) e regiões com lifetimes tipados.
+7. Ownership: fatia `#[linear]` + regiões `borrow x:` + tracking flow-sensitive por binding (frames de escopo, joins de `if`/`match`/condicional/`and`-`or`, drop-check por bloco) implementadas; borrow nomeado e `&mut`-style (`borrow mut x as nome:`) implementados; restam regiões com lifetimes tipados.
 
 ## Tooling
 
