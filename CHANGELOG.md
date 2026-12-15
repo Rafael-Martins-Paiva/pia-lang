@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: the constructors cluster (`check_constructor`
+  and family: record/enum/exception constructors, named/mixed payloads,
+  constructor values, module constructor/field targets) moved out of
+  `check.ml` into the new service functor `Check_constructors.Make`,
+  with the recursive expression checker injected through the `S`
+  module type (service cell in `check.ml`) and arity counting delegated
+  to the sibling `Check_calls` functor. The `check_constructor`
+  service cell used by `Check_calls` now installs
+  `Constructors.check_constructor`. Behavior and generated C unchanged
+  (goldens untouched); `check.ml` shrinks from 1323 to 859 lines.
 - Inference-context step: the closures cluster (`check_closure`,
   `check_recursive_closure`, `check_closure_defaults`) moved out of
   `check.ml` into the new service functor `Check_closures.Make`, with

@@ -77,8 +77,12 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    de closures (`check_closure`/`check_recursive_closure`/
    `check_closure_defaults`) seguiu para `Check_closures.Make`
    (serviços: checker recursivo e `check_block`); `check.ml` caiu
-   para 1323 linhas. Resta dividir construtores, statements/match e
-   o cluster `gen_*` do backend.
+   para 1323 linhas. O cluster de construtores (`check_constructor`
+   e família, records/enums/exceções/named payloads/module targets)
+   seguiu para `Check_constructors.Make` (serviço: checker recursivo;
+   arity via o functor irmão `Check_calls`); `check.ml` caiu para
+   859 linhas. Resta dividir statements/match/variable e o cluster
+   `gen_*` do backend.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.
