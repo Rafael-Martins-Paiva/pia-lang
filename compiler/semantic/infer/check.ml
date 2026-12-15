@@ -2,10 +2,10 @@ open Check_registry
 open Check_resolve
 open Check_traits
 
-let rec check_expression current_module current_function aliases registry vars
+let rec check_expression (ctx : Check_context.t) vars
     expression =
   let type_, checked_expression =
-    check_expression_raw current_module current_function aliases registry vars
+    check_expression_raw ctx vars
       expression
   in
   (* No expression-type table is recorded here: typed Hir for checked
@@ -14,27 +14,27 @@ let rec check_expression current_module current_function aliases registry vars
      check_values.ml), when all checker links are final. *)
   (type_, checked_expression)
 
-and check_expression_raw current_module current_function aliases registry vars
+and check_expression_raw (ctx : Check_context.t) vars
     expression =
   match expression with
   | Ast.Literal literal -> Check_types.literal_type literal
   | Ast.Variable name ->
       check_no_dynamic_eval name;
-      check_variable current_module current_function aliases registry vars name
+      check_variable ctx vars name
   | Ast.Constructor name ->
-      check_expression current_module current_function aliases registry vars
+      check_expression ctx vars
         (Ast.Variable name)
   | Ast.ConstructorValue name when name = "None" ->
-      check_variable current_module current_function aliases registry vars name
+      check_variable ctx vars name
   | Ast.ConstructorValue name ->
-      check_constructor_value current_module aliases registry name
+      check_constructor_value ctx name
   | Ast.List items ->
       let element_type = fresh_var () in
       let checked_items =
         List.map
           (fun item ->
             let item_type, checked_item =
-              check_expression current_module current_function aliases registry
+              check_expression ctx
                 vars item
             in
             unify element_type item_type;
@@ -45,70 +45,69 @@ and check_expression_raw current_module current_function aliases registry vars
   | Ast.Tuple items ->
       let checked =
         List.map
-          (check_expression current_module current_function aliases registry
+          (check_expression ctx
              vars)
           items
       in
       (TTuple (List.map fst checked), Ast.Tuple (List.map snd checked))
   | Ast.Call (callee, arguments) ->
-      check_call current_module current_function aliases registry vars callee
+      check_call ctx vars callee
         arguments
   | Ast.CallIndirect (callee, arguments) ->
-      check_call current_module current_function aliases registry vars callee
+      check_call ctx vars callee
         arguments
   | Ast.Closure closure ->
-      check_closure current_module current_function aliases registry vars
+      check_closure ctx vars
         closure
   | Ast.Field (record, field_name) -> (
       match
-        module_field_target current_module registry vars record field_name
+        module_field_target ctx vars record field_name
       with
       | Some name ->
-          check_expression current_module current_function aliases registry vars
+          check_expression ctx vars
             (Ast.Variable name)
       | None -> (
           match
-            module_constructor_target current_module registry vars record
+            module_constructor_target ctx vars record
               field_name
           with
           | Some name ->
-              check_call current_module current_function aliases registry vars
+              check_call ctx vars
                 (Ast.Variable name) []
           | None ->
               let record_type, checked_record =
-                check_expression current_module current_function aliases
-                  registry vars record
+                check_expression ctx vars record
               in
-              check_field registry record_type checked_record field_name))
+              check_field ctx record_type checked_record field_name))
   | Ast.Binary (operator, left, right) ->
-      check_binary current_module current_function aliases registry vars
+      check_binary ctx vars
         operator left right
   | Ast.Unary (operator, operand) ->
-      check_unary current_module current_function aliases registry vars operator
+      check_unary ctx vars operator
         operand
   | Ast.Conditional (condition, then_value, else_value) ->
       let condition_type, checked_condition =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           condition
       in
       unify TBool condition_type;
       let then_type, checked_then =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           then_value
       in
       let else_type, checked_else =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           else_value
       in
       unify then_type else_type;
       ( prune then_type,
         Ast.Conditional (checked_condition, checked_then, checked_else) )
   | Ast.Match (scrutinee, cases) ->
-      check_match current_module current_function aliases registry vars
+      check_match ctx vars
         scrutinee cases
   | Ast.Raise raise_expression ->
       let exception_type, checked_exception =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           raise_expression
       in
       (match prune exception_type with
@@ -122,7 +121,7 @@ and check_expression_raw current_module current_function aliases registry vars
       let result_type = fresh_var () in
       let exception_type = TNamed ("exn", []) in
       let body_type, checked_body =
-        check_block current_module current_function aliases registry vars body
+        check_block ctx vars body
       in
       let body_produces_value =
         match List.rev body with Ast.Expr _ :: _ -> true | _ -> false
@@ -132,7 +131,7 @@ and check_expression_raw current_module current_function aliases registry vars
         List.map
           (fun (case : Ast.case) ->
             let pattern_vars, checked_pattern =
-              Patterns.check_pattern current_module aliases registry
+              Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry
                 exception_type case.pattern
             in
             let case_vars = pattern_vars @ vars in
@@ -141,14 +140,13 @@ and check_expression_raw current_module current_function aliases registry vars
               | None -> None
               | Some guard ->
                   let guard_type, checked_guard =
-                    check_expression current_module current_function aliases
-                      registry case_vars guard
+                    check_expression ctx case_vars guard
                   in
                   unify TBool guard_type;
                   Some checked_guard
             in
             let body_type, checked_case_body =
-              check_block current_module current_function aliases registry
+              check_block ctx
                 case_vars case.body
             in
             unify result_type body_type;
@@ -163,7 +161,7 @@ and check_expression_raw current_module current_function aliases registry vars
       (prune result_type, Ast.Try (checked_body, checked_cases))
   | Ast.TryFinally (body, cases, finalizer) ->
       let result_type, checked_try =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           (Ast.Try (body, cases))
       in
       let checked_body, checked_cases =
@@ -172,7 +170,7 @@ and check_expression_raw current_module current_function aliases registry vars
         | _ -> assert false
       in
       let _, checked_finalizer =
-        check_block current_module current_function aliases registry vars
+        check_block ctx vars
           finalizer
       in
       ( prune result_type,
@@ -185,33 +183,32 @@ and check_expression_raw current_module current_function aliases registry vars
             | Ast.FLiteral text -> Ast.FLiteral text
             | Ast.FExpression expression ->
                 let _, checked_expression =
-                  check_expression current_module current_function aliases
-                    registry vars expression
+                  check_expression ctx vars expression
                 in
                 Ast.FExpression checked_expression)
           parts
       in
       (TStr, Ast.FString checked_parts)
   | Ast.Index (collection, index) ->
-      check_index current_module current_function aliases registry vars
+      check_index ctx vars
         collection index
 
-and check_variable current_module _current_function aliases registry vars name =
+and check_variable (ctx : Check_context.t) vars name =
   match List.assoc_opt name vars with
   | Some (type_, _, _) -> (type_, Ast.Variable name)
   | None -> (
-      match find_constructor current_module aliases registry name with
+      match find_constructor ctx.module_name ctx.aliases ctx.registry name with
       | Some ctor ->
-          check_constructor current_module _current_function aliases registry
+          check_constructor ctx
             vars ctor []
       | None -> (
-          match find_value current_module aliases registry name with
+          match find_value ctx.module_name ctx.aliases ctx.registry name with
           | Some value ->
               (value.value_type, Ast.Variable value.value_qualified_name)
           | None -> (
-              match find_function current_module aliases registry name with
+              match find_function ctx.module_name ctx.aliases ctx.registry name with
               | Some original_func ->
-                  check_call_exposure current_module name original_func;
+                  check_call_exposure ctx.module_name name original_func;
                   let func = instantiate_function original_func in
                   ( TFun
                       ( List.map (fun param -> param.param_type) func.func_params,
@@ -280,17 +277,17 @@ and builtin_function = function
       true
   | _ -> false
 
-and check_call current_module current_function aliases registry vars callee
+and check_call (ctx : Check_context.t) vars callee
     arguments =
-  match module_call_target current_module registry vars callee arguments with
+  match module_call_target ctx vars callee arguments with
   | Some (name, remaining_arguments) ->
-      check_call current_module current_function aliases registry vars
+      check_call ctx vars
         (Ast.Variable name) remaining_arguments
   | None ->
-      check_call_regular current_module current_function aliases registry vars
+      check_call_regular ctx vars
         callee arguments
 
-and module_call_target current_module registry vars callee arguments =
+and module_call_target (ctx : Check_context.t) vars callee arguments =
   match (callee, arguments) with
   | Ast.Variable member, { name = None; value = receiver } :: remaining -> (
       let rec receiver_path expression accumulated =
@@ -307,38 +304,38 @@ and module_call_target current_module registry vars callee arguments =
           if List.mem_assoc root vars then None
           else
             let component_name = String.concat "::" components in
-            if Hashtbl.mem registry.modules component_name then
+            if Hashtbl.mem ctx.registry.modules component_name then
               Some (component_name ^ "::" ^ member, remaining)
             else
-              match find_module_key current_module registry component_name with
+              match find_module_key ctx.module_name ctx.registry component_name with
               | Some module_name -> Some (module_name ^ "::" ^ member, remaining)
               | None -> None))
   | _ -> None
 
-and check_call_regular current_module current_function aliases registry vars
+and check_call_regular (ctx : Check_context.t) vars
     callee arguments =
   match callee with
   | Ast.Constructor name -> (
       check_no_dynamic_eval name;
       if name = "Some" then
-        check_some current_module current_function aliases registry vars
+        check_some ctx vars
           arguments
       else if name = "Ok" then
-        check_ok current_module current_function aliases registry vars arguments
+        check_ok ctx vars arguments
       else if name = "Err" then
-        check_err current_module current_function aliases registry vars
+        check_err ctx vars
           arguments
       else if name = "None" then (
         check_arity name 0 arguments;
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           (Ast.Variable name))
       else
-        match find_constructor current_module aliases registry name with
+        match find_constructor ctx.module_name ctx.aliases ctx.registry name with
         | Some ctor ->
-            check_constructor current_module current_function aliases registry
+            check_constructor ctx
               vars ctor arguments
         | None ->
-            check_function_call current_module current_function aliases registry
+            check_function_call ctx
               vars callee name arguments)
   | Ast.Variable name -> (
       check_no_dynamic_eval name;
@@ -348,7 +345,7 @@ and check_call_regular current_module current_function aliases registry vars
             match source_function with
             | Some original_name -> (
                 match
-                  find_function current_module aliases registry original_name
+                  find_function ctx.module_name ctx.aliases ctx.registry original_name
                 with
                 | Some original_func -> List.length original_func.func_params
                 | None -> -1)
@@ -366,96 +363,91 @@ and check_call_regular current_module current_function aliases registry vars
           match source_function with
           | Some original_name when full_plain_call -> (
               match
-                find_function current_module aliases registry original_name
+                find_function ctx.module_name ctx.aliases ctx.registry original_name
               with
               | Some original_func ->
-                  check_indirect_call_alias current_module current_function
-                    aliases registry vars callee arguments original_func
+                  check_indirect_call_alias ctx vars callee arguments original_func
               | None ->
-                  check_indirect_call current_module current_function aliases
-                    registry vars callee arguments callee_type)
+                  check_indirect_call ctx vars callee arguments callee_type)
           | _ ->
-              check_indirect_call current_module current_function aliases
-                registry vars callee arguments callee_type)
+              check_indirect_call ctx vars callee arguments callee_type)
       | None -> (
           if name = "Some" then
-            check_some current_module current_function aliases registry vars
+            check_some ctx vars
               arguments
           else if name = "Ok" then
-            check_ok current_module current_function aliases registry vars
+            check_ok ctx vars
               arguments
           else if name = "Err" then
-            check_err current_module current_function aliases registry vars
+            check_err ctx vars
               arguments
           else if name = "None" then (
             check_arity name 0 arguments;
-            check_expression current_module current_function aliases registry
+            check_expression ctx
               vars (Ast.Variable name))
           else if name = "__print" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__secure_log" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__read_file" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__write_file" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__get_env" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__now" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__random_int" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "__read_line" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "len" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "clone" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "to_str" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "to_int" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "to_float" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "panic" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "assert" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else if name = "declassify" then
-            check_builtin_call current_module current_function aliases registry
+            check_builtin_call ctx
               vars callee name arguments
           else
-            match find_constructor current_module aliases registry name with
+            match find_constructor ctx.module_name ctx.aliases ctx.registry name with
             | Some ctor ->
-                check_constructor current_module current_function aliases
-                  registry vars ctor arguments
+                check_constructor ctx vars ctor arguments
             | None ->
-                check_function_call current_module current_function aliases
-                  registry vars callee name arguments))
+                check_function_call ctx vars callee name arguments))
   | _ ->
       let callee_type, checked_callee =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           callee
       in
-      check_indirect_call current_module current_function aliases registry vars
+      check_indirect_call ctx vars
         checked_callee arguments callee_type
 
-and check_closure_defaults current_module current_function aliases registry vars
+and check_closure_defaults (ctx : Check_context.t) vars
     checked_params raw_params =
   let rec scan checked raw seen_default =
     match (checked, raw) with
@@ -470,7 +462,7 @@ and check_closure_defaults current_module current_function aliases registry vars
             scan checked_rest raw_rest false
         | Some expression ->
             let actual_type, _ =
-              check_expression current_module current_function aliases registry
+              check_expression ctx
                 vars expression
             in
             unify type_ actual_type;
@@ -478,7 +470,7 @@ and check_closure_defaults current_module current_function aliases registry vars
   in
   scan checked_params raw_params false
 
-and check_recursive_closure current_module current_function aliases registry
+and check_recursive_closure (ctx : Check_context.t)
     vars name (closure : Ast.closure_decl) =
   let rec reject_duplicates seen remaining =
     match remaining with
@@ -491,29 +483,29 @@ and check_recursive_closure current_module current_function aliases registry
         reject_duplicates (param_name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
-  let type_param_env = func_type_param_env current_function in
+  let type_param_env = func_type_param_env ctx.function_info in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->
-        check_type_known_with_params current_module aliases registry
-          (func_type_param_names current_function)
+        check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+          (func_type_param_names ctx.function_info)
           type_expr;
         ( name,
-          ( type_of_with_params current_module aliases registry type_param_env
+          ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
               type_expr,
             false ) ))
       closure.closure_params
   in
-  check_closure_defaults current_module current_function aliases registry vars
+  check_closure_defaults ctx vars
     checked_params closure.closure_params;
   let return_type =
     match closure.closure_return with
     | None -> fresh_var ()
     | Some type_expr ->
-        check_type_known_with_params current_module aliases registry
-          (func_type_param_names current_function)
+        check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+          (func_type_param_names ctx.function_info)
           type_expr;
-        type_of_with_params current_module aliases registry type_param_env
+        type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
           type_expr
   in
   let named_param_types =
@@ -532,7 +524,7 @@ and check_recursive_closure current_module current_function aliases registry
   in
   let closure_function =
     {
-      current_function with
+      ctx.function_info with
       func_qualified_name = "<closure>";
       func_short_name = "<closure>";
       func_params = [];
@@ -540,7 +532,7 @@ and check_recursive_closure current_module current_function aliases registry
     }
   in
   let body_type, checked_body =
-    check_block current_module closure_function aliases registry recursive_vars
+    check_block (Check_context.with_function_info ctx closure_function) recursive_vars
       closure.closure_body
   in
   let body_produces_value =
@@ -560,7 +552,7 @@ and check_recursive_closure current_module current_function aliases registry
   in
   (prune recursive_type, Ast.Closure checked_closure)
 
-and check_closure current_module current_function aliases registry vars closure
+and check_closure (ctx : Check_context.t) vars closure
     =
   let rec reject_duplicates seen params =
     match params with
@@ -573,34 +565,34 @@ and check_closure current_module current_function aliases registry vars closure
         reject_duplicates (name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
-  let type_param_env = func_type_param_env current_function in
+  let type_param_env = func_type_param_env ctx.function_info in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->
-        check_type_known_with_params current_module aliases registry
-          (func_type_param_names current_function)
+        check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+          (func_type_param_names ctx.function_info)
           type_expr;
         ( name,
-          ( type_of_with_params current_module aliases registry type_param_env
+          ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
               type_expr,
             false ) ))
       closure.closure_params
   in
-  check_closure_defaults current_module current_function aliases registry vars
+  check_closure_defaults ctx vars
     checked_params closure.closure_params;
   let return_type =
     match closure.closure_return with
     | None -> fresh_var ()
     | Some type_expr ->
-        check_type_known_with_params current_module aliases registry
-          (func_type_param_names current_function)
+        check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+          (func_type_param_names ctx.function_info)
           type_expr;
-        type_of_with_params current_module aliases registry type_param_env
+        type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
           type_expr
   in
   let closure_function =
     {
-      current_function with
+      ctx.function_info with
       func_qualified_name = "<closure>";
       func_short_name = "<closure>";
       func_params = [];
@@ -614,7 +606,7 @@ and check_closure current_module current_function aliases registry vars closure
   in
   let inner_vars = checked_vars @ vars in
   let body_type, checked_body =
-    check_block current_module closure_function aliases registry inner_vars
+    check_block (Check_context.with_function_info ctx closure_function) inner_vars
       closure.closure_body
   in
   let body_produces_value =
@@ -640,9 +632,9 @@ and check_closure current_module current_function aliases registry vars closure
   in
   (TFunNamed (named_param_types, checked_return), Ast.Closure checked_closure)
 
-and check_indirect_call_alias current_module current_function aliases registry
+and check_indirect_call_alias (ctx : Check_context.t)
     vars callee_expression arguments original_func =
-  check_call_exposure current_module original_func.func_short_name original_func;
+  check_call_exposure ctx.module_name original_func.func_short_name original_func;
   let func, replacements =
     instantiate_function_with_replacements original_func
   in
@@ -667,18 +659,18 @@ and check_indirect_call_alias current_module current_function aliases registry
           (func_type_scheme_vars original_func)
   in
   let checked_arguments =
-    check_arguments current_module current_function aliases registry vars func
+    check_arguments ctx vars func
       arguments
   in
-  check_type_constraints registry current_function original_func type_args;
+  check_type_constraints ctx.registry ctx.function_info original_func type_args;
   let dictionary_arguments =
-    trait_dictionary_arguments current_function registry original_func type_args
+    trait_dictionary_arguments ctx.function_info ctx.registry original_func type_args
   in
   ( func.func_return,
     Ast.CallIndirect
       (callee_expression, checked_arguments @ dictionary_arguments) )
 
-and check_indirect_call current_module current_function aliases registry vars
+and check_indirect_call (ctx : Check_context.t) vars
     callee_expression arguments callee_type =
   let named =
     List.exists
@@ -694,17 +686,15 @@ and check_indirect_call current_module current_function aliases registry vars
       in
       if (not named) && no_defaults && supplied_count < param_count then
         let param_types = List.map (fun (_, type_, _) -> type_) params in
-        check_indirect_call_plain current_module current_function aliases
-          registry vars callee_expression arguments
+        check_indirect_call_plain ctx vars callee_expression arguments
           (TFun (param_types, return))
       else
-        check_named_indirect_call current_module current_function aliases
-          registry vars callee_expression arguments params return
+        check_named_indirect_call ctx vars callee_expression arguments params return
   | _ ->
-      check_indirect_call_plain current_module current_function aliases registry
+      check_indirect_call_plain ctx
         vars callee_expression arguments callee_type
 
-and check_named_indirect_call current_module current_function aliases registry
+and check_named_indirect_call (ctx : Check_context.t)
     vars callee_expression arguments params return_type =
   let rec reject_duplicates seen remaining =
     match remaining with
@@ -771,7 +761,7 @@ and check_named_indirect_call current_module current_function aliases registry
     List.sort (fun (_, left, _) (_, right, _) -> compare left right) matched
     |> List.map (fun (field_name, _, (argument : Ast.argument)) ->
            let actual_type, checked_value =
-             check_expression current_module current_function aliases registry
+             check_expression ctx
                vars argument.value
            in
            unify (field_type field_name) actual_type;
@@ -809,8 +799,7 @@ and check_named_indirect_call current_module current_function aliases registry
              | None -> None
              | Some expression ->
                  let actual_type, checked_value =
-                   check_expression current_module current_function aliases
-                     registry [] expression
+                   check_expression ctx [] expression
                  in
                  unify type_ actual_type;
                  Some (field_name, checked_value))
@@ -912,10 +901,10 @@ and check_named_indirect_call current_module current_function aliases registry
       let rendered = emit_with_saved output_expression in
       (TFunNamed (rest_fields, return_type), rendered)
 
-and check_indirect_call_plain current_module current_function aliases registry
+and check_indirect_call_plain (ctx : Check_context.t)
     vars callee_expression arguments callee_type =
   let checked_arguments =
-    check_plain_args current_module current_function aliases registry vars
+    check_plain_args ctx vars
       arguments
   in
   let normalized_callee_type =
@@ -1024,37 +1013,37 @@ and check_arity_count name expected actual =
        ^ string_of_int actual)
       ()
 
-and check_some current_module current_function aliases registry vars arguments =
+and check_some (ctx : Check_context.t) vars arguments =
   check_arity "Some" 1 arguments;
   let item_type, checked_value =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       (List.hd arguments).value
   in
   ( TOption item_type,
     Ast.Call (Ast.Constructor "Some", [ { name = None; value = checked_value } ])
   )
 
-and check_ok current_module current_function aliases registry vars arguments =
+and check_ok (ctx : Check_context.t) vars arguments =
   check_arity "Ok" 1 arguments;
   let ok_type, checked_value =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       (List.hd arguments).value
   in
   ( TResult (ok_type, fresh_var ()),
     Ast.Call (Ast.Constructor "Ok", [ { name = None; value = checked_value } ])
   )
 
-and check_err current_module current_function aliases registry vars arguments =
+and check_err (ctx : Check_context.t) vars arguments =
   check_arity "Err" 1 arguments;
   let error_type, checked_value =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       (List.hd arguments).value
   in
   ( TResult (fresh_var (), error_type),
     Ast.Call (Ast.Constructor "Err", [ { name = None; value = checked_value } ])
   )
 
-and check_plain_args current_module current_function aliases registry vars
+and check_plain_args (ctx : Check_context.t) vars
     (arguments : Ast.argument list) =
   List.map
     (fun (argument : Ast.argument) ->
@@ -1062,19 +1051,19 @@ and check_plain_args current_module current_function aliases registry vars
         fail ~code:"E_TYPE_CONSTRUCTOR_FIELD_UNKNOWN"
           ~message:"named arguments require a known record constructor" ();
       let type_, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           argument.value
       in
       (type_, { argument with value = checked_value }))
     arguments
 
-and scheme_var_type_constraint_args current_function (var : tyvar)
+and scheme_var_type_constraint_args (ctx : Check_context.t) (var : tyvar)
     constraint_name =
   match
     List.find_opt
       (fun (type_param, name, _) ->
         type_param = var.name && name = constraint_name)
-      current_function.func_type_constraint_args
+      ctx.function_info.func_type_constraint_args
   with
   | Some (_, _, type_args) -> type_args
   | None -> []
@@ -1082,12 +1071,12 @@ and scheme_var_type_constraint_args current_function (var : tyvar)
 and fresh_trait_type_args (trait : trait_info) =
   List.map (fun _ -> fresh_var ()) trait.trait_type_params
 
-and trait_type_args_for_type registry current_function (trait : trait_info)
+and trait_type_args_for_type (ctx : Check_context.t) (trait : trait_info)
     trait_method_name type_ =
   match prune type_ with
   | TVar var -> (
       match
-        scheme_var_type_constraint_args current_function var
+        scheme_var_type_constraint_args ctx var
           trait.trait_qualified_name
       with
       | [] -> fresh_trait_type_args trait
@@ -1096,7 +1085,7 @@ and trait_type_args_for_type registry current_function (trait : trait_info)
       let type_key = trait_type_key type_ in
       let impls =
         match
-          Hashtbl.find_opt registry.trait_impls trait.trait_qualified_name
+          Hashtbl.find_opt ctx.registry.trait_impls trait.trait_qualified_name
         with
         | Some impls -> impls
         | None -> []
@@ -1112,7 +1101,7 @@ and trait_type_args_for_type registry current_function (trait : trait_info)
       | Some impl -> impl.impl_trait_type_args
       | None -> fresh_trait_type_args trait)
 
-and associated_type_replacements current_function registry (trait : trait_info)
+and associated_type_replacements (ctx : Check_context.t) (trait : trait_info)
     trait_method_name first_type type_args =
   let receiver_type = prune first_type in
   List.map
@@ -1125,7 +1114,7 @@ and associated_type_replacements current_function registry (trait : trait_info)
             match
               List.find_opt
                 (fun (scheme_var : tyvar) -> scheme_var.name = projection)
-                current_function.func_scheme_vars
+                ctx.function_info.func_scheme_vars
             with
             | Some scheme_var -> TVar scheme_var
             | None -> fresh_named_var projection)
@@ -1134,7 +1123,7 @@ and associated_type_replacements current_function registry (trait : trait_info)
             let rendered_args = rendered_type_args type_args in
             let impls =
               match
-                Hashtbl.find_opt registry.trait_impls trait.trait_qualified_name
+                Hashtbl.find_opt ctx.registry.trait_impls trait.trait_qualified_name
               with
               | Some impls -> impls
               | None -> []
@@ -1160,7 +1149,7 @@ and associated_type_replacements current_function registry (trait : trait_info)
       (source, replacement))
     trait.trait_associated_types
 
-and check_trait_method_call current_module current_function aliases registry
+and check_trait_method_call (ctx : Check_context.t)
     vars name (arguments : Ast.argument list) =
   let candidates =
     Hashtbl.fold
@@ -1172,7 +1161,7 @@ and check_trait_method_call current_module current_function aliases registry
         with
         | Some trait_method -> (trait, trait_method) :: accumulated
         | None -> accumulated)
-      registry.traits []
+      ctx.registry.traits []
   in
   match candidates with
   | [] -> None
@@ -1197,8 +1186,7 @@ and check_trait_method_call current_module current_function aliases registry
             List.map
               (fun (argument : Ast.argument) ->
                 let actual_type, checked_value =
-                  check_expression current_module current_function aliases
-                    registry vars argument.value
+                  check_expression ctx vars argument.value
                 in
                 (actual_type, checked_value))
               arguments
@@ -1206,13 +1194,13 @@ and check_trait_method_call current_module current_function aliases registry
           let first_type, checked_first = List.hd checked_expressions in
           let checked_rest = List.tl checked_expressions in
           let trait_type_args =
-            trait_type_args_for_type registry current_function trait
+            trait_type_args_for_type ctx trait
               trait_method.trait_method_name first_type
           in
           let replacements =
             [ ("Self", first_type) ]
             @ List.combine trait.trait_type_params trait_type_args
-            @ associated_type_replacements current_function registry trait
+            @ associated_type_replacements ctx trait
                 trait_method.trait_method_name first_type trait_type_args
           in
           let first_required_type =
@@ -1245,7 +1233,7 @@ and check_trait_method_call current_module current_function aliases registry
           let type_param_name =
             match first_type with TVar var -> var.name | _ -> name
           in
-          check_type_satisfies_with_args registry current_function
+          check_type_satisfies_with_args ctx.registry ctx.function_info
             type_param_name trait.trait_qualified_name trait_type_args
             first_type;
           let result_type =
@@ -1279,20 +1267,20 @@ and check_trait_method_call current_module current_function aliases registry
         ~message:("trait method `" ^ name ^ "` is provided by multiple traits")
         ()
 
-and check_function_call current_module current_function aliases registry vars
+and check_function_call (ctx : Check_context.t) vars
     callee name (arguments : Ast.argument list) =
-  match find_function current_module aliases registry name with
+  match find_function ctx.module_name ctx.aliases ctx.registry name with
   | None -> (
       match
-        check_trait_method_call current_module current_function aliases registry
+        check_trait_method_call ctx
           vars name arguments
       with
       | Some result -> result
       | None ->
-          check_builtin_call current_module current_function aliases registry
+          check_builtin_call ctx
             vars callee name arguments)
   | Some original_func ->
-      check_call_exposure current_module name original_func;
+      check_call_exposure ctx.module_name name original_func;
       (* `std_io.print` is the public output sink: secret arguments are
          rejected here, at the call site, since the wrapper body only
          sees its own type parameter. *)
@@ -1300,7 +1288,7 @@ and check_function_call current_module current_function aliases registry vars
         List.iter
           (fun (argument : Ast.argument) ->
             if
-              secret_expression current_module aliases registry []
+              secret_expression ctx.module_name ctx.aliases ctx.registry []
                 argument.value
             then
               fail ~code:"E_SECRET_PUBLIC"
@@ -1310,7 +1298,7 @@ and check_function_call current_module current_function aliases registry vars
                 ())
           arguments;
       let recursive =
-        original_func.func_qualified_name = current_function.func_qualified_name
+        original_func.func_qualified_name = ctx.function_info.func_qualified_name
       in
       let func, replacements =
         if recursive then (original_func, [])
@@ -1379,19 +1367,19 @@ and check_function_call current_module current_function aliases registry vars
           }
         in
         let rendered =
-          check_indirect_call current_module current_function aliases registry
+          check_indirect_call ctx
             vars (Ast.Closure forwarding_closure) arguments func_type
         in
-        check_type_constraints registry current_function original_func type_args;
+        check_type_constraints ctx.registry ctx.function_info original_func type_args;
         rendered)
       else
         let checked_arguments =
-          check_arguments current_module current_function aliases registry vars
+          check_arguments ctx vars
             func arguments
         in
-        check_type_constraints registry current_function original_func type_args;
+        check_type_constraints ctx.registry ctx.function_info original_func type_args;
         let dictionary_arguments =
-          trait_dictionary_arguments current_function registry original_func
+          trait_dictionary_arguments ctx.function_info ctx.registry original_func
             type_args
         in
         let callee = Ast.Variable original_func.func_qualified_name in
@@ -1437,7 +1425,7 @@ and instantiate_function func =
   let instantiated, _ = instantiate_function_with_replacements func in
   instantiated
 
-and check_arguments current_module current_function aliases registry vars func
+and check_arguments (ctx : Check_context.t) vars func
     (arguments : Ast.argument list) =
   let named =
     List.exists
@@ -1470,8 +1458,7 @@ and check_arguments current_module current_function aliases registry vars func
           match take param.param_name [] remaining with
           | Some (argument, rest) ->
               let actual_type, checked_value =
-                check_expression current_module current_function aliases
-                  registry vars argument.value
+                check_expression ctx vars argument.value
               in
               unify param.param_type actual_type;
               order rest_params rest named_mode
@@ -1480,8 +1467,7 @@ and check_arguments current_module current_function aliases registry vars func
               match find_positional remaining with
               | Some (argument, rest) ->
                   let actual_type, checked_value =
-                    check_expression current_module current_function aliases
-                      registry vars argument.value
+                    check_expression ctx vars argument.value
                   in
                   unify param.param_type actual_type;
                   order rest_params rest named_mode
@@ -1493,8 +1479,7 @@ and check_arguments current_module current_function aliases registry vars func
           match find_positional remaining with
           | Some (argument, rest) ->
               let actual_type, checked_value =
-                check_expression current_module current_function aliases
-                  registry vars argument.value
+                check_expression ctx vars argument.value
               in
               unify param.param_type actual_type;
               order rest_params rest named_mode
@@ -1511,7 +1496,7 @@ and check_arguments current_module current_function aliases registry vars func
     match param.param_default with
     | Some default ->
         let actual_type, checked_value =
-          check_expression current_module current_function aliases registry []
+          check_expression ctx []
             default
         in
         unify param.param_type actual_type;
@@ -1524,7 +1509,7 @@ and check_arguments current_module current_function aliases registry vars func
   in
   order func.func_params arguments named []
 
-and check_constructor_value current_module aliases registry name =
+and check_constructor_value (ctx : Check_context.t) name =
   let checked_closure param_count call =
     let names =
       List.init param_count (fun index -> "__ctor_arg_" ^ string_of_int index)
@@ -1543,12 +1528,12 @@ and check_constructor_value current_module aliases registry name =
         closure_captures = [];
       }
   in
-  match find_constructor current_module aliases registry name with
+  match find_constructor ctx.module_name ctx.aliases ctx.registry name with
   | Some ctor -> (
-      check_ctor_exposure registry current_module ctor;
+      check_ctor_exposure ctx.registry ctx.module_name ctor;
       match ctor.ctor_kind with
       | RecordConstructor ->
-          let type_info = Hashtbl.find registry.types ctor.ctor_type in
+          let type_info = Hashtbl.find ctx.registry.types ctor.ctor_type in
           let fields =
             match type_info.kind with RecordType fields -> fields | _ -> []
           in
@@ -1565,7 +1550,7 @@ and check_constructor_value current_module aliases registry name =
             checked_closure (List.length fields) (fun args ->
                 Ast.Call (Ast.Constructor ctor.ctor_qualified_name, args)) )
       | EnumConstructor ->
-          let type_info = Hashtbl.find registry.types ctor.ctor_type in
+          let type_info = Hashtbl.find ctx.registry.types ctor.ctor_type in
           let case =
             match type_info.kind with
             | EnumType cases ->
@@ -1592,14 +1577,14 @@ and check_constructor_value current_module aliases registry name =
       | ExceptionConstructor ->
           let original_payload =
             match
-              find_in registry.exception_payloads ctor.ctor_qualified_name
+              find_in ctx.registry.exception_payloads ctor.ctor_qualified_name
             with
             | Some payload -> payload
             | None -> []
           in
           let type_params =
             match
-              find_in registry.exception_type_params ctor.ctor_qualified_name
+              find_in ctx.registry.exception_type_params ctor.ctor_qualified_name
             with
             | Some params -> params
             | None -> []
@@ -1641,29 +1626,28 @@ and check_constructor_value current_module aliases registry name =
             ~message:("unknown constructor `" ^ name ^ "`")
             ())
 
-and check_constructor current_module current_function aliases registry vars ctor
+and check_constructor (ctx : Check_context.t) vars ctor
     arguments =
-  check_ctor_exposure registry current_module ctor;
+  check_ctor_exposure ctx.registry ctx.module_name ctor;
   match ctor.ctor_kind with
   | RecordConstructor ->
-      check_record current_module current_function aliases registry vars ctor
+      check_record ctx vars ctor
         arguments
   | EnumConstructor ->
-      check_enum_constructor current_module current_function aliases registry
+      check_enum_constructor ctx
         vars ctor arguments
   | ExceptionConstructor ->
-      check_exception_constructor current_module current_function aliases
-        registry vars ctor arguments
+      check_exception_constructor ctx vars ctor arguments
 
-and check_exception_constructor current_module current_function aliases registry
+and check_exception_constructor (ctx : Check_context.t)
     vars ctor arguments =
   let original_payload =
-    match find_in registry.exception_payloads ctor.ctor_qualified_name with
+    match find_in ctx.registry.exception_payloads ctor.ctor_qualified_name with
     | Some payload -> payload
     | None -> []
   in
   let type_params =
-    match find_in registry.exception_type_params ctor.ctor_qualified_name with
+    match find_in ctx.registry.exception_type_params ctor.ctor_qualified_name with
     | Some params -> params
     | None -> []
   in
@@ -1679,7 +1663,7 @@ and check_exception_constructor current_module current_function aliases registry
     if named then
       let payload_names =
         match
-          find_in registry.exception_payload_names ctor.ctor_qualified_name
+          find_in ctx.registry.exception_payload_names ctor.ctor_qualified_name
         with
         | Some names -> names
         | None -> []
@@ -1691,16 +1675,16 @@ and check_exception_constructor current_module current_function aliases registry
           enum_payload_names = payload_names;
         }
       in
-      check_named_payload current_module current_function aliases registry vars
+      check_named_payload ctx vars
         case substitution arguments
     else
-      check_expected_args current_module current_function aliases registry vars
+      check_expected_args ctx vars
         payload arguments
   in
   ( TNamed ("exn", []),
     Ast.Call (Ast.Constructor ctor.ctor_qualified_name, checked_args) )
 
-and check_expected_args current_module current_function aliases registry vars
+and check_expected_args (ctx : Check_context.t) vars
     expected (arguments : Ast.argument list) =
   if
     List.exists
@@ -1713,16 +1697,16 @@ and check_expected_args current_module current_function aliases registry vars
   List.map2
     (fun expected_type (argument : Ast.argument) ->
       let actual_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           argument.value
       in
       unify expected_type actual_type;
       ({ name = None; value = checked_value } : Ast.argument))
     expected arguments
 
-and check_enum_constructor current_module current_function aliases registry vars
+and check_enum_constructor (ctx : Check_context.t) vars
     ctor (arguments : Ast.argument list) =
-  let type_info = Hashtbl.find registry.types ctor.ctor_type in
+  let type_info = Hashtbl.find ctx.registry.types ctor.ctor_type in
   let case =
     match type_info.kind with
     | EnumType cases ->
@@ -1743,17 +1727,17 @@ and check_enum_constructor current_module current_function aliases registry vars
   in
   let checked_args =
     if named then
-      check_named_payload current_module current_function aliases registry vars
+      check_named_payload ctx vars
         case substitution arguments
     else
-      check_expected_args current_module current_function aliases registry vars
+      check_expected_args ctx vars
         (List.map (substitute_type substitution) case.enum_payload)
         arguments
   in
   ( TNamed (ctor.ctor_type, type_args),
     Ast.Call (Ast.Constructor ctor.ctor_qualified_name, checked_args) )
 
-and check_named_payload current_module current_function aliases registry vars
+and check_named_payload (ctx : Check_context.t) vars
     case substitution arguments =
   if case.enum_payload_names = [] then
     fail ~code:"E_TYPE_CONSTRUCTOR_FIELD_UNKNOWN"
@@ -1784,7 +1768,7 @@ and check_named_payload current_module current_function aliases registry vars
               ()
         | Some (argument, rest) ->
             let actual_type, checked_value =
-              check_expression current_module current_function aliases registry
+              check_expression ctx
                 vars argument.value
             in
             unify expected_type actual_type;
@@ -1798,9 +1782,9 @@ and check_named_payload current_module current_function aliases registry vars
   in
   scan case.enum_payload_names payload [] arguments
 
-and check_record current_module current_function aliases registry vars ctor
+and check_record (ctx : Check_context.t) vars ctor
     (arguments : Ast.argument list) =
-  let type_info = Hashtbl.find registry.types ctor.ctor_type in
+  let type_info = Hashtbl.find ctx.registry.types ctor.ctor_type in
   let fields =
     match type_info.kind with
     | RecordType fields -> fields
@@ -1820,13 +1804,13 @@ and check_record current_module current_function aliases registry vars ctor
       fields
   in
   let checked_args =
-    check_mixed_record current_module current_function aliases registry vars
+    check_mixed_record ctx vars
       fields arguments
   in
   ( TNamed (ctor.ctor_type, type_args),
     Ast.Call (Ast.Constructor ctor.ctor_qualified_name, checked_args) )
 
-and check_mixed_record current_module current_function aliases registry vars
+and check_mixed_record (ctx : Check_context.t) vars
     (fields : field_info list) (arguments : Ast.argument list) =
   let rec take_named name scanned (remaining : Ast.argument list) =
     match remaining with
@@ -1864,7 +1848,7 @@ and check_mixed_record current_module current_function aliases registry vars
   reject_duplicates [] arguments;
   let check_argument (field : field_info) (argument : Ast.argument) =
     let actual_type, checked_value =
-      check_expression current_module current_function aliases registry vars
+      check_expression ctx vars
         argument.value
     in
     unify field.field_type actual_type;
@@ -1874,7 +1858,7 @@ and check_mixed_record current_module current_function aliases registry vars
     match field.field_default with
     | Some default ->
         let actual_type, checked_value =
-          check_expression current_module current_function aliases registry []
+          check_expression ctx []
             default
         in
         unify field.field_type actual_type;
@@ -1960,7 +1944,7 @@ and check_mixed_record current_module current_function aliases registry vars
   in
   scan fields arguments [] false
 
-and module_constructor_target current_module registry vars record field_name =
+and module_constructor_target (ctx : Check_context.t) vars record field_name =
   let rec receiver_path expression accumulated =
     match expression with
     | Ast.Variable name -> Some (name :: accumulated)
@@ -1970,16 +1954,16 @@ and module_constructor_target current_module registry vars record field_name =
   match receiver_path record [] with
   | Some (root :: _ as components) when not (List.mem_assoc root vars) -> (
       let component_name = String.concat "::" components in
-      match find_module_key current_module registry component_name with
+      match find_module_key ctx.module_name ctx.registry component_name with
       | Some module_name ->
           let constructor_name = module_name ^ "::" ^ field_name in
-          if find_in registry.constructors constructor_name <> None then
+          if find_in ctx.registry.constructors constructor_name <> None then
             Some constructor_name
           else None
       | None -> None)
   | _ -> None
 
-and module_field_target current_module registry vars record field_name =
+and module_field_target (ctx : Check_context.t) vars record field_name =
   let rec receiver_path expression accumulated =
     match expression with
     | Ast.Variable name -> Some (name :: accumulated)
@@ -1989,18 +1973,18 @@ and module_field_target current_module registry vars record field_name =
   match receiver_path record [] with
   | Some (root :: _ as components) when not (List.mem_assoc root vars) -> (
       let component_name = String.concat "::" components in
-      match find_module_key current_module registry component_name with
+      match find_module_key ctx.module_name ctx.registry component_name with
       | Some module_name ->
           let value_name = module_name ^ "::" ^ field_name in
-          if find_in registry.values value_name <> None then Some value_name
+          if find_in ctx.registry.values value_name <> None then Some value_name
           else None
       | None -> None)
   | _ -> None
 
-and check_field registry record_type checked_record field_name =
+and check_field (ctx : Check_context.t) record_type checked_record field_name =
   match prune record_type with
   | TNamed (type_name, type_args) -> (
-      match find_in registry.types type_name with
+      match find_in ctx.registry.types type_name with
       | None ->
           fail ~code:"E_TYPE_FIELD_UNKNOWN"
             ~message:("unknown record type `" ^ type_name ^ "`")
@@ -2037,21 +2021,21 @@ and check_field registry record_type checked_record field_name =
         ~message:("field access on non-record type `" ^ type_name other ^ "`")
         ()
 
-and checked_kind_scheme_var current_function type_ kind =
+and checked_kind_scheme_var (ctx : Check_context.t) type_ kind =
   match prune type_ with
   | TVar var ->
       if
         List.exists
           (fun (scheme_var : tyvar) -> scheme_var.id = var.id)
-          current_function.func_scheme_vars
-        && scheme_var_has_constraint current_function var kind
+          ctx.function_info.func_scheme_vars
+        && scheme_var_has_constraint ctx.function_info var kind
       then Some var
       else None
   | _ -> None
 
-and checked_kind_dispatch current_function type_ kind method_name checked_args
+and checked_kind_dispatch (ctx : Check_context.t) type_ kind method_name checked_args
     result_type =
-  match checked_kind_scheme_var current_function type_ kind with
+  match checked_kind_scheme_var ctx type_ kind with
   | None -> None
   | Some var ->
       let dictionary_arg =
@@ -2068,10 +2052,10 @@ and checked_kind_dispatch current_function type_ kind method_name checked_args
             (Ast.Variable dispatch_name, checked_arguments @ [ dictionary_arg ])
         )
 
-and check_binary current_module current_function aliases registry vars operator
+and check_binary (ctx : Check_context.t) vars operator
     left right =
   let check operand =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       operand
   in
   let left_type, checked_left = check left in
@@ -2084,7 +2068,7 @@ and check_binary current_module current_function aliases registry vars operator
     | TVar var ->
         List.exists
           (fun (scheme_var : tyvar) -> scheme_var.id = var.id)
-          current_function.func_scheme_vars
+          ctx.function_info.func_scheme_vars
     | _ -> false
   in
   let reject_scheme_var operation type_ =
@@ -2092,13 +2076,13 @@ and check_binary current_module current_function aliases registry vars operator
     if scheme_type_var type_ then
       match (type_, operation) with
       | TVar var, "ordering"
-        when scheme_var_has_constraint current_function var "Ordered" ->
+        when scheme_var_has_constraint ctx.function_info var "Ordered" ->
           ()
       | TVar var, "equality"
-        when scheme_var_has_constraint current_function var "Eq" ->
+        when scheme_var_has_constraint ctx.function_info var "Eq" ->
           ()
       | TVar var, ("`+`" | "arithmetic")
-        when scheme_var_has_constraint current_function var "Num" ->
+        when scheme_var_has_constraint ctx.function_info var "Num" ->
           ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
@@ -2120,7 +2104,7 @@ and check_binary current_module current_function aliases registry vars operator
         match operator with Ast.Equal -> "equal" | _ -> "not_equal"
       in
       match
-        checked_kind_dispatch current_function left_type "Eq" method_name
+        checked_kind_dispatch ctx left_type "Eq" method_name
           [ checked_left; checked_right ]
           TBool
       with
@@ -2142,7 +2126,7 @@ and check_binary current_module current_function aliases registry vars operator
         | _ -> "greater_equal"
       in
       match
-        checked_kind_dispatch current_function left_type "Ordered" method_name
+        checked_kind_dispatch ctx left_type "Ordered" method_name
           [ checked_left; checked_right ]
           TBool
       with
@@ -2152,7 +2136,7 @@ and check_binary current_module current_function aliases registry vars operator
       reject_scheme_var "`+`" left_type;
       unify left_type right_type;
       match
-        checked_kind_dispatch current_function left_type "Num" "add"
+        checked_kind_dispatch ctx left_type "Num" "add"
           [ checked_left; checked_right ]
           (prune left_type)
       with
@@ -2179,7 +2163,7 @@ and check_binary current_module current_function aliases registry vars operator
         | _ -> "divide"
       in
       match
-        checked_kind_dispatch current_function left_type "Num" method_name
+        checked_kind_dispatch ctx left_type "Num" method_name
           [ checked_left; checked_right ]
           (prune left_type)
       with
@@ -2206,10 +2190,10 @@ and check_binary current_module current_function aliases registry vars operator
       | _ ->
           fail ~code:"E_TYPE_MISMATCH" ~message:"`in` requires list or str" ())
 
-and check_unary current_module current_function aliases registry vars operator
+and check_unary (ctx : Check_context.t) vars operator
     operand =
   let operand_type, checked_operand =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       operand
   in
   match operator with
@@ -2222,12 +2206,12 @@ and check_unary current_module current_function aliases registry vars operator
         | TVar var ->
             List.exists
               (fun (scheme_var : tyvar) -> scheme_var.id = var.id)
-              current_function.func_scheme_vars
+              ctx.function_info.func_scheme_vars
         | _ -> false
       in
       (if scheme_type_var then
          match prune operand_type with
-         | TVar var when scheme_var_has_constraint current_function var "Num" ->
+         | TVar var when scheme_var_has_constraint ctx.function_info var "Num" ->
              ()
          | _ ->
              fail ~code:"E_TYPE_MISMATCH"
@@ -2241,20 +2225,20 @@ and check_unary current_module current_function aliases registry vars operator
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"negation requires numeric operand" ());
       match
-        checked_kind_dispatch current_function operand_type "Num" "negate"
+        checked_kind_dispatch ctx operand_type "Num" "negate"
           [ checked_operand ] (prune operand_type)
       with
       | Some result -> result
       | None -> (prune operand_type, Ast.Unary (operator, checked_operand)))
 
-and check_index current_module current_function aliases registry vars collection
+and check_index (ctx : Check_context.t) vars collection
     index =
   let collection_type, checked_collection =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       collection
   in
   let index_type, checked_index =
-    check_expression current_module current_function aliases registry vars index
+    check_expression ctx vars index
   in
   unify TInt index_type;
   match prune collection_type with
@@ -2269,10 +2253,10 @@ and check_index current_module current_function aliases registry vars collection
       fail ~code:"E_TYPE_MISMATCH" ~message:"indexing requires list/str/bytes"
         ()
 
-and check_match current_module current_function aliases registry vars scrutinee
+and check_match (ctx : Check_context.t) vars scrutinee
     (cases : Ast.case list) =
   let scrutinee_type, checked_scrutinee =
-    check_expression current_module current_function aliases registry vars
+    check_expression ctx vars
       scrutinee
   in
   let result_type = fresh_var () in
@@ -2280,7 +2264,7 @@ and check_match current_module current_function aliases registry vars scrutinee
     List.map
       (fun (case : Ast.case) ->
         let pattern_vars, checked_pattern =
-          Patterns.check_pattern current_module aliases registry scrutinee_type
+          Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry scrutinee_type
             case.pattern
         in
         let case_vars = pattern_vars @ vars in
@@ -2289,14 +2273,13 @@ and check_match current_module current_function aliases registry vars scrutinee
           | None -> None
           | Some guard ->
               let guard_type, checked_guard =
-                check_expression current_module current_function aliases
-                  registry case_vars guard
+                check_expression ctx case_vars guard
               in
               unify TBool guard_type;
               Some checked_guard
         in
         let body_type, checked_body =
-          check_block current_module current_function aliases registry case_vars
+          check_block ctx case_vars
             case.body
         in
         unify result_type body_type;
@@ -2308,10 +2291,10 @@ and check_match current_module current_function aliases registry vars scrutinee
         })
       cases
   in
-  Patterns.check_exhaustiveness registry (prune scrutinee_type) checked_cases;
+  Patterns.check_exhaustiveness ctx.registry (prune scrutinee_type) checked_cases;
   (prune result_type, Ast.Match (checked_scrutinee, checked_cases))
 
-and check_block current_module current_function aliases registry vars statements
+and check_block (ctx : Check_context.t) vars statements
     =
   let rec scan vars statements checked =
     match statements with
@@ -2331,7 +2314,7 @@ and check_block current_module current_function aliases registry vars statements
         scan vars [ Ast.Expr wrapped ] checked
     | [ statement ] -> (
         let checked_statement, value_type, _ =
-          check_statement current_module current_function aliases registry vars
+          check_statement ctx vars
             statement
         in
         match checked_statement with
@@ -2339,30 +2322,30 @@ and check_block current_module current_function aliases registry vars statements
         | _ -> (TUnit, List.rev (checked_statement :: checked)))
     | statement :: rest ->
         let checked_statement, _, vars_for_rest =
-          check_statement current_module current_function aliases registry vars
+          check_statement ctx vars
             statement
         in
         scan vars_for_rest rest (checked_statement :: checked)
   in
   scan vars statements []
 
-and checked_function_alias current_module aliases registry vars expression =
+and checked_function_alias (ctx : Check_context.t) vars expression =
   match expression with
   | Ast.Variable name -> (
       match List.assoc_opt name vars with
       | Some (_, _, source_function) -> source_function
       | None -> (
-          match find_function current_module aliases registry name with
+          match find_function ctx.module_name ctx.aliases ctx.registry name with
           | Some original_func -> Some original_func.func_qualified_name
           | None -> None))
   | _ -> None
 
-and check_statement current_module current_function aliases registry vars
+and check_statement (ctx : Check_context.t) vars
     statement =
   match statement with
   | Ast.Expr expression ->
       let expression_type, checked_expression =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           expression
       in
       (Ast.Expr checked_expression, expression_type, vars)
@@ -2372,19 +2355,18 @@ and check_statement current_module current_function aliases registry vars
       match let_decl.let_value with
       | Ast.Closure closure ->
           let inferred_type, checked_value =
-            check_recursive_closure current_module current_function aliases
-              registry vars let_decl.let_name closure
+            check_recursive_closure ctx vars let_decl.let_name closure
           in
           let declared_type =
             match let_decl.let_type with
             | None -> inferred_type
             | Some type_expr ->
-                check_type_known_with_params current_module aliases registry
-                  (func_type_param_names current_function)
+                check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+                  (func_type_param_names ctx.function_info)
                   type_expr;
-                let type_param_env = func_type_param_env current_function in
+                let type_param_env = func_type_param_env ctx.function_info in
                 let type_ =
-                  type_of_with_params current_module aliases registry
+                  type_of_with_params ctx.module_name ctx.aliases ctx.registry
                     type_param_env type_expr
                 in
                 unify type_ inferred_type;
@@ -2404,23 +2386,23 @@ and check_statement current_module current_function aliases registry vars
       let source_function =
         if let_decl.let_mutable then None
         else
-          checked_function_alias current_module aliases registry vars
+          checked_function_alias ctx vars
             let_decl.let_value
       in
       let inferred_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           let_decl.let_value
       in
       let declared_type =
         match let_decl.let_type with
         | None -> inferred_type
         | Some type_expr -> (
-            check_type_known_with_params current_module aliases registry
-              (func_type_param_names current_function)
+            check_type_known_with_params ctx.module_name ctx.aliases ctx.registry
+              (func_type_param_names ctx.function_info)
               type_expr;
-            let type_param_env = func_type_param_env current_function in
+            let type_param_env = func_type_param_env ctx.function_info in
             let type_ =
-              type_of_with_params current_module aliases registry type_param_env
+              type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
                 type_expr
             in
             unify type_ inferred_type;
@@ -2437,7 +2419,7 @@ and check_statement current_module current_function aliases registry vars
       (Ast.Let checked_decl, TUnit, vars_for_rest)
   | Ast.Assign (name, value, span) -> (
       let value_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           value
       in
       match List.assoc_opt name vars with
@@ -2455,7 +2437,7 @@ and check_statement current_module current_function aliases registry vars
           (Ast.Assign (name, checked_value, span), TUnit, vars))
   | Ast.FieldAssign (name, field_name, value, span) -> (
       let value_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           value
       in
       match List.assoc_opt name vars with
@@ -2471,7 +2453,7 @@ and check_statement current_module current_function aliases registry vars
               ?span ();
           match prune record_type with
           | TNamed (type_name, type_args) -> (
-              match find_in registry.types type_name with
+              match find_in ctx.registry.types type_name with
               | None ->
                   fail ~code:"E_TYPE_FIELD_UNKNOWN"
                     ~message:("unknown record type `" ^ type_name ^ "`")
@@ -2517,7 +2499,7 @@ and check_statement current_module current_function aliases registry vars
                 ~message:"field assignment requires a mutable record" ?span ()))
   | Ast.NestedFieldAssign (name, field_path, value, span) -> (
       let value_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           value
       in
       match List.assoc_opt name vars with
@@ -2542,7 +2524,7 @@ and check_statement current_module current_function aliases registry vars
                 | [] -> current_type
                 | field_name :: rest ->
                     let inner_type, _ =
-                      check_field registry current_type (Ast.Variable name)
+                      check_field ctx current_type (Ast.Variable name)
                         field_name
                     in
                     field_type inner_type rest
@@ -2554,12 +2536,12 @@ and check_statement current_module current_function aliases registry vars
                 vars )))
   | Ast.IndexAssign (name, index, value, span) -> (
       let index_type, checked_index =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           index
       in
       unify TInt index_type;
       let value_type, checked_value =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           value
       in
       match List.assoc_opt name vars with
@@ -2590,21 +2572,21 @@ and check_statement current_module current_function aliases registry vars
       let checked_value =
         match value with
         | None ->
-            unify current_function.func_return TUnit;
+            unify ctx.function_info.func_return TUnit;
             None
         | Some expression ->
             let actual_type, checked_expression =
-              check_expression current_module current_function aliases registry
+              check_expression ctx
                 vars expression
             in
-            unify actual_type current_function.func_return;
+            unify actual_type ctx.function_info.func_return;
             Some checked_expression
       in
       (Ast.Return (checked_value, span), TUnit, vars)
   | Ast.If if_stmt ->
       let check_condition condition =
         let condition_type, checked_condition =
-          check_expression current_module current_function aliases registry vars
+          check_expression ctx vars
             condition
         in
         unify TBool condition_type;
@@ -2612,7 +2594,7 @@ and check_statement current_module current_function aliases registry vars
       in
       let checked_condition = check_condition if_stmt.condition in
       let _, checked_then =
-        check_block current_module current_function aliases registry vars
+        check_block ctx vars
           if_stmt.then_body
       in
       let checked_elifs =
@@ -2620,7 +2602,7 @@ and check_statement current_module current_function aliases registry vars
           (fun (condition, body) ->
             let checked_condition = check_condition condition in
             let _, checked_body =
-              check_block current_module current_function aliases registry vars
+              check_block ctx vars
                 body
             in
             (checked_condition, checked_body))
@@ -2631,7 +2613,7 @@ and check_statement current_module current_function aliases registry vars
         | None -> None
         | Some body ->
             let _, checked_body =
-              check_block current_module current_function aliases registry vars
+              check_block ctx vars
                 body
             in
             Some checked_body
@@ -2648,17 +2630,17 @@ and check_statement current_module current_function aliases registry vars
         vars )
   | Ast.While (condition, body, span) ->
       let condition_type, checked_condition =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           condition
       in
       unify TBool condition_type;
       let _, checked_body =
-        check_block current_module current_function aliases registry vars body
+        check_block ctx vars body
       in
       (Ast.While (checked_condition, checked_body, span), TUnit, vars)
   | Ast.For (name, iterable, body, span) ->
       let iterable_type, checked_iterable =
-        check_expression current_module current_function aliases registry vars
+        check_expression ctx vars
           iterable
       in
       let element_type =
@@ -2671,7 +2653,7 @@ and check_statement current_module current_function aliases registry vars
       in
       let inner_vars = (name, (element_type, false, None)) :: vars in
       let _, checked_body =
-        check_block current_module current_function aliases registry inner_vars
+        check_block ctx inner_vars
           body
       in
       (Ast.For (name, checked_iterable, checked_body, span), TUnit, vars)
@@ -2710,23 +2692,23 @@ and check_statement current_module current_function aliases registry vars
               fail ~code:"E_CAP_WITH_TYPE" ~message:"invalid capability type" ())
         capabilities;
       let _, checked_body =
-        check_block current_module current_function aliases registry vars body
+        check_block ctx vars body
       in
       (Ast.With (capabilities, checked_body, span), TUnit, vars)
   | Ast.Errdefer _ ->
       fail ~code:"E_TYPE_MISMATCH"
         ~message:"`errdefer` is only valid as a block statement" ()
 
-and check_builtin_call current_module current_function aliases registry vars
+and check_builtin_call (ctx : Check_context.t) vars
     callee name arguments =
   if name = "declassify" then
-    check_declassify current_module current_function aliases registry vars
+    check_declassify ctx vars
       callee arguments
   else
-    check_builtin_call_regular current_module current_function aliases registry
+    check_builtin_call_regular ctx
       vars callee name arguments
 
-and check_declassify current_module current_function aliases registry vars
+and check_declassify (ctx : Check_context.t) vars
     callee arguments =
   let value_type = fresh_var () in
   let optional_string name =
@@ -2740,7 +2722,7 @@ and check_declassify current_module current_function aliases registry vars
     {
       func_qualified_name = "declassify";
       func_short_name = "declassify";
-      func_module = current_module;
+      func_module = ctx.module_name;
       func_type_params = [];
       func_type_constraints = [];
       func_type_constraint_args = [];
@@ -2765,15 +2747,15 @@ and check_declassify current_module current_function aliases registry vars
     }
   in
   let checked_arguments =
-    check_arguments current_module current_function aliases registry vars
+    check_arguments ctx vars
       synthetic_function arguments
   in
   (value_type, Ast.Call (callee, checked_arguments))
 
-and check_builtin_call_regular current_module current_function aliases registry
+and check_builtin_call_regular (ctx : Check_context.t)
     vars _callee name arguments =
   let checked_with_names =
-    check_plain_args current_module current_function aliases registry vars
+    check_plain_args ctx vars
       arguments
   in
   let checked_arguments = List.map snd checked_with_names in
@@ -2787,8 +2769,8 @@ and check_builtin_call_regular current_module current_function aliases registry
   let assert_primitive_module ~allowed name public_name =
     if
       not
-        (current_module = allowed
-        || String.starts_with ~prefix:(allowed ^ "::") current_module)
+        (ctx.module_name = allowed
+        || String.starts_with ~prefix:(allowed ^ "::") ctx.module_name)
     then
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:
@@ -2804,7 +2786,7 @@ and check_builtin_call_regular current_module current_function aliases registry
       assert_std_io_primitive name "print";
       ignore (one "__print");
       if
-        secret_expression current_module aliases registry []
+        secret_expression ctx.module_name ctx.aliases ctx.registry []
           (List.hd arguments).value
       then
         fail ~code:"E_SECRET_PUBLIC"
@@ -2830,11 +2812,11 @@ and check_builtin_call_regular current_module current_function aliases registry
       let type_param_name =
         match prune type_ with TVar var -> var.name | _ -> "clone"
       in
-      check_type_satisfies registry current_function type_param_name "Clone"
+      check_type_satisfies ctx.registry ctx.function_info type_param_name "Clone"
         type_;
       let result_type = prune type_ in
       match
-        checked_kind_dispatch current_function type_ "Clone" "clone"
+        checked_kind_dispatch ctx type_ "Clone" "clone"
           [ (List.hd checked_arguments).value ]
           result_type
       with
@@ -2849,12 +2831,12 @@ and check_builtin_call_regular current_module current_function aliases registry
           if
             List.exists
               (fun (scheme_var : tyvar) -> scheme_var.id = var.id)
-              current_function.func_scheme_vars
+              ctx.function_info.func_scheme_vars
           then
-            check_type_satisfies registry current_function var.name "Show" type_
+            check_type_satisfies ctx.registry ctx.function_info var.name "Show" type_
       | _ -> ());
       match
-        checked_kind_dispatch current_function type_ "Show" "to_str"
+        checked_kind_dispatch ctx type_ "Show" "to_str"
           [ (List.hd checked_arguments).value ]
           TStr
       with

@@ -61,7 +61,13 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    (`check_expression_raw` e suas ~60 ramificações) e o cluster
    `gen_*` de `cgen.ml` só se dividem com um contexto único
    (functor/record de serviços, como `Check_patterns.Make`),
-   não por corte de texto.
+   não por corte de texto. Feito o primeiro passo: `Check_context.t`
+   (módulo, função enclosing, aliases, registry) é threaded por todo
+   o grupo recursivo com `vars` separado por escopo, e sub-contextos
+   de closure via `with_function_info` — comportamento e goldens
+   inalterados. Resta dividir o grupo em módulos-functor sobre esse
+   contexto (serviços), começando pelos clusters de operadores e de
+   chamadas.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.
@@ -145,9 +151,10 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    (`checked_function_body_hir`/`checked_value_hir`) consomem esse Hir
    após o checking completo, `Hir.lower` não lê mais a tabela
    (`type_ = None` para Ast não-checado) e a API da tabela foi removida
-   de `Check_types`/loader. Resta o contexto único de inferência
-   (dividir `check_expression_raw` e o cluster `gen_*`) e o pipeline
-   real com resultados tipados por estágio.
+   de `Check_types`/loader. O contexto único de inferência foi
+   introduzido (ver item 1); resta dividir `check_expression_raw` e
+   o cluster `gen_*` em módulos-functor sobre ele e o pipeline real
+   com resultados tipados por estágio.
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

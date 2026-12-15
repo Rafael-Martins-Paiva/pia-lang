@@ -836,9 +836,11 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
                         | _ -> Check_types.TError
                       in
                       let actual_type, _ =
-                        Check.check_expression module_name
-                          (dummy_function module_name Check_types.TUnit)
-                          aliases registry [] expression
+                        Check.check_expression
+                          (Check_context.create module_name
+                             (dummy_function module_name Check_types.TUnit)
+                             aliases registry)
+                          [] expression
                       in
                       if Check_resolve.type_contains_vars field_type then
                         Check_error.fail ~code:"E_TYPE_MISMATCH"

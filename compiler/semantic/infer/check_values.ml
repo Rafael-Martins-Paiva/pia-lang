@@ -34,9 +34,11 @@ let check_value registry module_name (value : Ast.value_decl) aliases =
   | None -> None
   | Some value_info ->
       let actual_type, checked_expression =
-        Check.check_expression module_name
-          (dummy_function module_name value_info.value_type)
-          aliases registry [] value.value
+        Check.check_expression
+          (Check_context.create module_name
+             (dummy_function module_name value_info.value_type)
+             aliases registry)
+          [] value.value
       in
       Check_types.unify value_info.value_type actual_type;
       let value_info =

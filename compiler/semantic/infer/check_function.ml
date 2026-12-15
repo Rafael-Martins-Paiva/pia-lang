@@ -54,8 +54,9 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
           | None -> None
           | Some expression ->
               let actual_type, checked_expression =
-                Check.check_expression module_name func_info aliases registry []
-                  expression
+                Check.check_expression
+                  (Check_context.create module_name func_info aliases registry)
+                  [] expression
               in
               Check_types.unify param.Check_registry.param_type actual_type;
               Some checked_expression
@@ -71,8 +72,9 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
       checked_params
   in
   let body_type, checked_body =
-    Check.check_block module_name func_info aliases registry initial_vars
-      func.body
+    Check.check_block
+      (Check_context.create module_name func_info aliases registry)
+      initial_vars func.body
   in
   if func.return_type = None && not (has_return func.body) then
     Check_types.unify func_info.func_return body_type;

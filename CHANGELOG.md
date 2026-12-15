@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: a single `Check_context.t` record (module,
+  enclosing function, aliases, registry) is now threaded through the
+  whole checker core (`check_expression_raw` and its mutually recursive
+  helpers) instead of four loose arguments, with scope variables kept
+  separate. Closure checking derives sub-contexts via
+  `Check_context.with_function_info`; external entry points
+  (`check_function`, `check_values`, record-field default checking)
+  build the context once via `Check_context.create`. Behavior and
+  generated C unchanged (goldens untouched) — this is the seam that
+  later splits the recursive core into service-functor modules.
 - Identity-table retirement: the synthetic pass now builds typed `Hir`
   structurally (`Check_synthetic.typed_expression`/`typed_statements`
   return `(ty * Hir.expression)` / `(ty * Hir.statement list)` with the
