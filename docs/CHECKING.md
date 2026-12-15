@@ -33,7 +33,7 @@ EffectReal(f)    efeitos realmente produzidos por f
 EffectCaller(c)  efeitos permitidos no caller, se verificados
 
 TrustMod(m)   #[trust] do módulo
-Require(c)    política #[trust: require ...] no caller
+Require(c)    política #[trust(require ...)] no caller
 Source(i)     procedência verificada de i
 
 Label(e)      classificação secret/public + trusted/untrusted + tenant + origem
@@ -120,10 +120,10 @@ all capabilities in exposed signatures are allowed
 all trust/data requirements are recorded
 ```
 
-### `#[expose: all]`
+### `#[expose(all)]`
 
 ```text
-#[expose: all] or #[expose: *] requires #[confirm: dev_only] or migration confirm
+#[expose(all)] or #[expose(*)] requires #[confirm(dev_only)] or migration confirm
 build_release == false
 Policy(no_expose_all) == false
 Policy(no_expose_all_in_release) does not block dev
@@ -134,8 +134,8 @@ contract generated in this build is not reused for release cache
 Exceções restritas:
 
 ```text
-#[expose: *] #[confirm: legacy]       migration temporary
-#[expose: *] #[confirm: migration]   migration verified
+#[expose(*)] #[confirm(legacy)]       migration temporary
+#[expose(*)] #[confirm(migration)]   migration verified
 build --unseal=m                     build-time only; source unchanged
 build --unseal=*                     build-time only; warning
 ```
@@ -240,7 +240,7 @@ E_NO_AMBIENT_CAPABILITIES
 EffectReal(f) = ∅
 ```
 
-`#[effect: pure]` não pode aparecer junto com outro efeito. Não se usa `#[effect: pure, rng]`.
+`#[effect(pure)]` não pode aparecer junto com outro efeito. Não se usa `#[effect(pure, rng)]`.
 
 ### Anotação
 
@@ -311,14 +311,14 @@ Source(i) must verify required signature, hash, root, allowlist, revocation
 ### Formas
 
 ```text
-#[trust: signed key]
-#[trust: signed key, hash hash]
-#[trust: hash hash]
-#[trust: require signed]
-#[trust: require signed by key]
-#[trust: reject if unsigned]
-#[trust: root key]
-#[trust: allow pattern]
+#[trust(signed key)]
+#[trust(signed key, hash hash)]
+#[trust(hash hash)]
+#[trust(require signed)]
+#[trust(require signed by key)]
+#[trust(reject if unsigned)]
+#[trust(root key)]
+#[trust(allow pattern)]
 ```
 
 ### Requisito
@@ -435,15 +435,15 @@ Contra SQL injection, XSS, SSRF, command injection, path traversal, broken acces
 ### `#[confirm]`
 
 ```text
-#[confirm: dev_only]
-#[confirm: legacy]
-#[confirm: migration]
+#[confirm(dev_only)]
+#[confirm(legacy)]
+#[confirm(migration)]
 ```
 
 ### `no_expose_all`
 
 ```text
-Policy(no_expose_all) blocks #[expose: all] / #[expose: *] in dev and release
+Policy(no_expose_all) blocks #[expose(all)] / #[expose(*)] in dev and release
 Policy(no_expose_all_in_release) blocks only release
 ```
 
@@ -452,8 +452,8 @@ Policy(no_expose_all_in_release) blocks only release
 Condições em `build --release`:
 
 ```text
-no #[confirm: dev_only]
-no #[expose: all] / #[expose: *] unless policy explicitly permits, which no_expose_all would forbid
+no #[confirm(dev_only)]
+no #[expose(all)] / #[expose(*)] unless policy explicitly permits, which no_expose_all would forbid
 no --unseal
 no --unseal=*
 no --legacy-visibility

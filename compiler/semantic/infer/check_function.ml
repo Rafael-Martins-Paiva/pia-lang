@@ -1,5 +1,5 @@
 type checked_function = {
-  checked_function_info : Check.function_info;
+  checked_function_info : Check_registry.function_info;
   checked_function_body : Ast.statement list;
 }
 
@@ -29,15 +29,15 @@ let has_return statements =
   scan statements
 
 let check_function registry module_name (func : Ast.function_decl) aliases =
-  Check.current_span := func.span;
-  let qualified_name = Check.qualified module_name func.name in
-  let func_info = Hashtbl.find registry.Check.functions qualified_name in
+  Check_session.current_span := func.span;
+  let qualified_name = Check_registry.qualified module_name func.name in
+  let func_info = Hashtbl.find registry.Check_registry.functions qualified_name in
   let rec scan_defaults seen_default = function
     | [] -> ()
     | (param : Ast.parameter) :: rest ->
         if Option.is_some param.default then scan_defaults true rest
         else if seen_default then
-          Check.fail ~code:"E_TYPE_PARAM"
+          Check_error.fail ~code:"E_TYPE_PARAM"
             ~message:"non-default parameter follows default parameter"
             ?span:param.span ()
         else scan_defaults false rest
@@ -54,17 +54,17 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
                 Check.check_expression module_name func_info aliases registry []
                   expression
               in
-              Check.unify param.Check.param_type actual_type;
+              Check_types.unify param.Check_registry.param_type actual_type;
               Some checked_expression
         in
-        { param with Check.param_default = checked_default })
+        { param with Check_registry.param_default = checked_default })
       func.params func_info.func_params
   in
   let func_info = { func_info with func_params = checked_params } in
-  Hashtbl.replace registry.Check.functions qualified_name func_info;
+  Hashtbl.replace registry.Check_registry.functions qualified_name func_info;
   let initial_vars =
     List.map
-      (fun param -> (param.Check.param_name, (param.param_type, false, None)))
+      (fun param -> (param.Check_registry.param_name, (param.param_type, false, None)))
       checked_params
   in
   let body_type, checked_body =
@@ -72,18 +72,18 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
       func.body
   in
   if func.return_type = None && not (has_return func.body) then
-    Check.unify func_info.func_return body_type;
+    Check_types.unify func_info.func_return body_type;
   let checked_func_info =
-    match Hashtbl.find_opt registry.Check.functions qualified_name with
+    match Hashtbl.find_opt registry.Check_registry.functions qualified_name with
     | Some info -> info
     | None -> func_info
   in
   List.iter
-    (fun (scheme_var : Check.tyvar) ->
+    (fun (scheme_var : Check_types.tyvar) ->
       match scheme_var.link with
       | None -> ()
       | Some _ ->
-          Check.fail ~code:"E_TYPE_MISMATCH"
+          Check_error.fail ~code:"E_TYPE_MISMATCH"
             ~message:
               ("unconstrained type parameter `" ^ scheme_var.name
              ^ "` was constrained inside generic body; add explicit \

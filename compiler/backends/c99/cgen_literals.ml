@@ -24,7 +24,7 @@ module Make (P : S) = struct
           (if value then 1 else 0);
         result
     | Ast.IntLiteral raw ->
-        let value = Check.render_integer_literal raw in
+        let value = Check_types.render_integer_literal raw in
         emitf emitter "PValue %s = pia_int(%s);" result value;
         result
     | Ast.FloatLiteral raw ->

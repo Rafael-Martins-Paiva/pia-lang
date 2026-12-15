@@ -19,7 +19,7 @@ module Make : functor (P : S) -> sig
 
   val emit_pattern :
     P.emitter ->
-    Check.registry ->
+    Check_registry.registry ->
     string ->
     Ast.pattern ->
     (unit -> unit) ->

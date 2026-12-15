@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 def apply(transform: int -> int, value: int) -> int:
     return transform(value)

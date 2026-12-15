@@ -31,28 +31,28 @@ let json_string_list values = json_list json_string values
 let sorted_strings values = List.sort_uniq String.compare values
 
 let rec checked_type_name type_ =
-  match Check.prune type_ with
-  | Check.TUnit -> "unit"
-  | Check.TBool -> "bool"
-  | Check.TInt -> "int"
-  | Check.TFloat -> "float"
-  | Check.TStr -> "str"
-  | Check.TBytes -> "bytes"
-  | Check.TList item -> "list[" ^ checked_type_name item ^ "]"
-  | Check.TTuple items ->
+  match Check_types.prune type_ with
+  | Check_types.TUnit -> "unit"
+  | Check_types.TBool -> "bool"
+  | Check_types.TInt -> "int"
+  | Check_types.TFloat -> "float"
+  | Check_types.TStr -> "str"
+  | Check_types.TBytes -> "bytes"
+  | Check_types.TList item -> "list[" ^ checked_type_name item ^ "]"
+  | Check_types.TTuple items ->
       "(" ^ String.concat ", " (List.map checked_type_name items) ^ ")"
-  | Check.TOption item -> "option[" ^ checked_type_name item ^ "]"
-  | Check.TResult (ok, error) ->
+  | Check_types.TOption item -> "option[" ^ checked_type_name item ^ "]"
+  | Check_types.TResult (ok, error) ->
       "result[" ^ checked_type_name ok ^ ", " ^ checked_type_name error ^ "]"
-  | Check.TNamed (name, args) ->
+  | Check_types.TNamed (name, args) ->
       if args = [] then name
       else
         name ^ "[" ^ String.concat ", " (List.map checked_type_name args) ^ "]"
-  | Check.TFun (params, return) ->
+  | Check_types.TFun (params, return) ->
       "("
       ^ String.concat ", " (List.map checked_type_name params)
       ^ ") -> " ^ checked_type_name return
-  | Check.TFunNamed (params, return) ->
+  | Check_types.TFunNamed (params, return) ->
       let rendered_params =
         List.map
           (fun (name, type_, default) ->
@@ -63,30 +63,30 @@ let rec checked_type_name type_ =
       "("
       ^ String.concat ", " rendered_params
       ^ ") -> " ^ checked_type_name return
-  | Check.TVar var -> if var.name = "_" then "unknown" else var.name
-  | Check.TError -> "error"
+  | Check_types.TVar var -> if var.name = "_" then "unknown" else var.name
+  | Check_types.TError -> "error"
 
 let trust_clause_json clause =
   match clause with
-  | Check.TSigned key ->
+  | Check_attributes.TSigned key ->
       json_object [ ("kind", json_string "signed"); ("key", json_string key) ]
-  | Check.THash hash ->
+  | Check_attributes.THash hash ->
       json_object [ ("kind", json_string "hash"); ("hash", json_string hash) ]
-  | Check.TRequireSigned key ->
+  | Check_attributes.TRequireSigned key ->
       json_object
         [
           ("kind", json_string "require_signed");
           ("key", match key with None -> "null" | Some key -> json_string key);
         ]
-  | Check.TRejectIfUnsigned ->
+  | Check_attributes.TRejectIfUnsigned ->
       json_object [ ("kind", json_string "reject_if_unsigned") ]
-  | Check.TRoot key ->
+  | Check_attributes.TRoot key ->
       json_object [ ("kind", json_string "root"); ("key", json_string key) ]
-  | Check.TAllow pattern ->
+  | Check_attributes.TAllow pattern ->
       json_object
         [ ("kind", json_string "allow"); ("pattern", json_string pattern) ]
 
-let trust_clause_name = Check.trust_clause_name
+let trust_clause_name = Check_attributes.trust_clause_name
 
 let inferred name inferred_requirements =
   match Hashtbl.find_opt inferred_requirements name with
@@ -94,24 +94,24 @@ let inferred name inferred_requirements =
   | None -> Security_checks.empty
 
 let data_labels attributes =
-  match Check.attribute "data" attributes with
+  match Check_attributes.attribute "data" attributes with
   | None -> [ "public" ]
   | Some attribute ->
       if attribute.payload = [] then [ "public" ] else attribute.payload
 
 let exposed checked_module name =
-  checked_module.Check_driver.checked_exposed_all
+  checked_module.Checker.checked_exposed_all
   || List.mem name checked_module.checked_exposed_names
 
 let rec type_dependencies type_ =
-  match Check.prune type_ with
-  | Check.TNamed (name, args) -> name :: List.concat_map type_dependencies args
-  | Check.TList item | Check.TOption item -> type_dependencies item
-  | Check.TResult (ok, error) -> type_dependencies ok @ type_dependencies error
-  | Check.TTuple items -> List.concat_map type_dependencies items
-  | Check.TFun (params, return) ->
+  match Check_types.prune type_ with
+  | Check_types.TNamed (name, args) -> name :: List.concat_map type_dependencies args
+  | Check_types.TList item | Check_types.TOption item -> type_dependencies item
+  | Check_types.TResult (ok, error) -> type_dependencies ok @ type_dependencies error
+  | Check_types.TTuple items -> List.concat_map type_dependencies items
+  | Check_types.TFun (params, return) ->
       List.concat_map type_dependencies params @ type_dependencies return
-  | Check.TFunNamed (params, return) ->
+  | Check_types.TFunNamed (params, return) ->
       List.concat_map type_dependencies
         (List.map (fun (_, type_, _) -> type_) params)
       @ type_dependencies return
@@ -120,7 +120,7 @@ let rec type_dependencies type_ =
 let param_json param =
   json_object
     [
-      ("name", json_string param.Check.param_name);
+      ("name", json_string param.Check_registry.param_name);
       ("type", json_string (checked_type_name param.param_type));
       ( "has_default",
         if Option.is_some param.param_default then "true" else "false" );
@@ -131,16 +131,16 @@ let rendered_constraint info type_param constraint_name =
     match
       List.find_opt
         (fun (param, name, _) -> param = type_param && name = constraint_name)
-        info.Check.func_type_constraint_args
+        info.Check_registry.func_type_constraint_args
     with
     | Some (_, _, type_args) -> type_args
     | None -> []
   in
-  constraint_name ^ Check.rendered_type_args type_args
+  constraint_name ^ Check_traits.rendered_type_args type_args
 
-let function_json (checked_module : Check_driver.checked_module)
-    (checked_function : Check_driver.checked_function) inferred_requirements =
-  let info = checked_function.Check_driver.checked_function_info in
+let function_json (checked_module : Checker.checked_module)
+    (checked_function : Checker.checked_function) inferred_requirements =
+  let info = checked_function.Checker.checked_function_info in
   let inferred_requirements =
     inferred info.func_qualified_name inferred_requirements
   in
@@ -166,10 +166,10 @@ let function_json (checked_module : Check_driver.checked_module)
   in
   let trust = checked_module.checked_module_trust @ info.func_trust in
   let param_types =
-    List.map (fun param -> param.Check.param_type) info.func_params
+    List.map (fun param -> param.Check_registry.param_type) info.func_params
   in
   let type_signature =
-    checked_type_name (Check.TFun (param_types, info.func_return))
+    checked_type_name (Check_types.TFun (param_types, info.func_return))
   in
   json_object
     [
@@ -215,8 +215,8 @@ let function_json (checked_module : Check_driver.checked_module)
       );
     ]
 
-let type_json (checked_module : Check_driver.checked_module) type_info =
-  let name = type_info.Check.type_short_name in
+let type_json (checked_module : Checker.checked_module) type_info =
+  let name = type_info.Check_patterns.type_short_name in
   let opaque =
     List.exists
       (fun (attribute : Ast.attribute) -> attribute.name = "opaque")
@@ -224,14 +224,14 @@ let type_json (checked_module : Check_driver.checked_module) type_info =
   in
   let kind, fields, constructors =
     match type_info.kind with
-    | Check.RecordType _ when opaque -> ("opaque", [], [])
-    | Check.RecordType record_fields ->
+    | Check_patterns.RecordType _ when opaque -> ("opaque", [], [])
+    | Check_patterns.RecordType record_fields ->
         let fields =
           List.map
             (fun field ->
               json_object
                 [
-                  ("name", json_string field.Check.field_name);
+                  ("name", json_string field.Check_patterns.field_name);
                   ("type", json_string (checked_type_name field.field_type));
                   ("exposed", "true");
                   ( "has_default",
@@ -245,7 +245,7 @@ let type_json (checked_module : Check_driver.checked_module) type_info =
             (fun field ->
               json_object
                 [
-                  ("name", json_string field.Check.field_name);
+                  ("name", json_string field.Check_patterns.field_name);
                   ("type", json_string (checked_type_name field.field_type));
                   ( "has_default",
                     if Option.is_some field.field_default then "true"
@@ -262,12 +262,12 @@ let type_json (checked_module : Check_driver.checked_module) type_info =
             ]
         in
         ("record", fields, [ constructor ])
-    | Check.EnumType enum_cases ->
+    | Check_patterns.EnumType enum_cases ->
         let constructors =
           List.map
             (fun case ->
               let payload_names =
-                if case.Check.enum_payload_names = [] then
+                if case.Check_patterns.enum_payload_names = [] then
                   List.mapi
                     (fun index _ -> "arg" ^ string_of_int index)
                     case.enum_payload
@@ -311,15 +311,15 @@ let type_json (checked_module : Check_driver.checked_module) type_info =
       );
     ]
 
-let trait_method_json checked_module (trait_method : Check.trait_method_info) =
+let trait_method_json checked_module (trait_method : Check_registry.trait_method_info) =
   let params =
     List.map
       (fun (name, type_) ->
-        { Check.param_name = name; param_type = type_; param_default = None })
+        { Check_registry.param_name = name; param_type = type_; param_default = None })
       trait_method.trait_method_params
   in
   let type_signature =
-    Check.TFun
+    Check_types.TFun
       ( List.map snd trait_method.trait_method_params,
         trait_method.trait_method_return )
   in
@@ -330,16 +330,16 @@ let trait_method_json checked_module (trait_method : Check.trait_method_info) =
       ("params", json_list param_json params);
       ( "return_type",
         json_string (checked_type_name trait_method.trait_method_return) );
-      ("origin", json_string checked_module.Check_driver.checked_module_path);
+      ("origin", json_string checked_module.Checker.checked_module_path);
     ]
 
-let trait_json (checked_module : Check_driver.checked_module) registry trait_key
-    (trait : Check.trait_info) =
+let trait_json (checked_module : Checker.checked_module) registry trait_key
+    (trait : Check_registry.trait_info) =
   let impls =
-    match Hashtbl.find_opt registry.Check.trait_impls trait_key with
+    match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
     | Some impls ->
         List.sort_uniq String.compare
-          (List.map (fun impl -> impl.Check.impl_type_key) impls)
+          (List.map (fun impl -> impl.Check_registry.impl_type_key) impls)
     | None -> []
   in
   json_object
@@ -357,16 +357,16 @@ let trait_json (checked_module : Check_driver.checked_module) registry trait_key
       ( "methods",
         json_list (trait_method_json checked_module) trait.trait_methods );
       ("implementations", json_string_list impls);
-      ("origin", json_string checked_module.Check_driver.checked_module_path);
+      ("origin", json_string checked_module.Checker.checked_module_path);
       ( "hash",
         json_string
           ("sha256:"
-          ^ Sha256.sha256_hex checked_module.Check_driver.checked_module_source
+          ^ Sha256.sha256_hex checked_module.Checker.checked_module_source
           ) );
     ]
 
-let value_json (checked_module : Check_driver.checked_module) value =
-  let info = value.Check_driver.checked_value_info in
+let value_json (checked_module : Checker.checked_module) value =
+  let info = value.Checker.checked_value_info in
   json_object
     [
       ("kind", json_string "value");
@@ -383,16 +383,16 @@ let value_json (checked_module : Check_driver.checked_module) value =
     ]
 
 let generate ~registry ~checked_modules
-    (checked_module : Check_driver.checked_module) =
+    (checked_module : Checker.checked_module) =
   let inferred_requirements = Security_checks.check ~registry checked_modules in
-  let module_name = checked_module.Check_driver.checked_module_name in
+  let module_name = checked_module.Checker.checked_module_name in
   let source_hash =
     "sha256:" ^ Sha256.sha256_hex checked_module.checked_module_source
   in
   let functions =
     checked_module.checked_functions
     |> List.filter (fun checked_function ->
-           checked_function.Check_driver.checked_function_info.func_exposed)
+           checked_function.Checker.checked_function_info.func_exposed)
     |> List.map (fun checked_function ->
            function_json checked_module checked_function inferred_requirements)
   in
@@ -400,7 +400,7 @@ let generate ~registry ~checked_modules
     checked_module.checked_values
     |> List.filter (fun checked_value ->
            exposed checked_module
-             checked_value.Check_driver.checked_value_info.value_short_name)
+             checked_value.Checker.checked_value_info.value_short_name)
     |> List.map (value_json checked_module)
   in
   let traits =
@@ -408,23 +408,23 @@ let generate ~registry ~checked_modules
     Hashtbl.fold
       (fun trait_key trait accumulated ->
         if
-          (trait_key = trait.Check.trait_short_name
+          (trait_key = trait.Check_registry.trait_short_name
           || String.starts_with ~prefix:module_prefix trait_key)
           && exposed checked_module trait.trait_short_name
         then trait_json checked_module registry trait_key trait :: accumulated
         else accumulated)
-      registry.Check.traits []
+      registry.Check_registry.traits []
     |> List.sort (fun left right -> compare left right)
   in
   let types =
     Hashtbl.fold
       (fun _ type_info accumulated ->
         if
-          type_info.Check.type_module = module_name
+          type_info.Check_patterns.type_module = module_name
           && exposed checked_module type_info.type_short_name
         then type_json checked_module type_info :: accumulated
         else accumulated)
-      registry.Check.types []
+      registry.Check_registry.types []
     |> List.sort (fun left right -> compare left right)
   in
   let trust = checked_module.checked_module_trust in
@@ -448,17 +448,17 @@ let generate ~registry ~checked_modules
               match
                 List.find_opt
                   (fun clause ->
-                    match clause with Check.TRoot _ -> true | _ -> false)
+                    match clause with Check_attributes.TRoot _ -> true | _ -> false)
                   trust
               with
-              | Some (Check.TRoot key) -> json_string key
+              | Some (Check_attributes.TRoot key) -> json_string key
               | _ -> "null" );
             ( "allowlist",
               json_string_list
                 (List.filter_map
                    (fun clause ->
                      match clause with
-                     | Check.TAllow pattern -> Some pattern
+                     | Check_attributes.TAllow pattern -> Some pattern
                      | _ -> None)
                    trust) );
             ( "policy",
@@ -513,22 +513,22 @@ let generate ~registry ~checked_modules
       ( "dependencies",
         json_string_list
           (let rec collect accumulated type_ =
-             match Check.prune type_ with
-             | Check.TNamed (name, args) ->
+             match Check_types.prune type_ with
+             | Check_types.TNamed (name, args) ->
                  let accumulated =
                    if String.contains name ':' then name :: accumulated
                    else accumulated
                  in
                  List.fold_left collect accumulated args
-             | Check.TList item | Check.TOption item -> collect accumulated item
-             | Check.TResult (ok, error) ->
+             | Check_types.TList item | Check_types.TOption item -> collect accumulated item
+             | Check_types.TResult (ok, error) ->
                  let accumulated = collect accumulated ok in
                  collect accumulated error
-             | Check.TTuple items -> List.fold_left collect accumulated items
-             | Check.TFun (params, return) ->
+             | Check_types.TTuple items -> List.fold_left collect accumulated items
+             | Check_types.TFun (params, return) ->
                  let accumulated = List.fold_left collect accumulated params in
                  collect accumulated return
-             | Check.TFunNamed (params, return) ->
+             | Check_types.TFunNamed (params, return) ->
                  let accumulated =
                    List.fold_left collect accumulated
                      (List.map (fun (_, type_, _) -> type_) params)
@@ -540,13 +540,13 @@ let generate ~registry ~checked_modules
              | [] -> List.rev accumulated
              | checked_function :: rest ->
                  let info =
-                   checked_function.Check_driver.checked_function_info
+                   checked_function.Checker.checked_function_info
                  in
                  if info.func_exposed then
                    let accumulated =
                      List.fold_left collect accumulated
                        (List.map
-                          (fun param -> param.Check.param_type)
+                          (fun param -> param.Check_registry.param_type)
                           info.func_params)
                    in
                    let accumulated = collect accumulated info.func_return in

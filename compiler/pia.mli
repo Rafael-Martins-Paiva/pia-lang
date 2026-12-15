@@ -1,10 +1,6 @@
 module Diagnostic = Diagnostic
 module Driver = Driver
 module Pia_format = Pia_format
-module Phase = Phase
-module Pipeline = Pipeline
-module Reserved = Reserved
-module Result_ext = Result_ext
 module Source_file = Source_file
 module Span = Span
 

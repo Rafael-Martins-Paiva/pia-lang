@@ -12,6 +12,6 @@ val scan_statement : requirements -> Ast.statement -> requirements
 val called_functions_in_block : Ast.statement list -> Ast.ident list
 
 val check :
-  registry:Check.registry ->
-  Check_driver.checked_module list ->
+  registry:Check_registry.registry ->
+  Checker.checked_module list ->
   (Ast.ident, requirements) Hashtbl.t

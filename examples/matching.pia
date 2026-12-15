@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 enum Shape:
     Empty

@@ -255,7 +255,7 @@ trust/cap/effect metadata
 - preservar atributos `#[...]`;
 - exigir `#[expose]` no topo se gramática final;
 - preservar `_nome` como identificador, não privacidade;
-- preservar `#[expose: all]`, `#[confirm: dev_only]`;
+- preservar `#[expose(all)]`, `#[confirm(dev_only)]`;
 - preservar `from X import Y as Z`;
 - preservar `with fs: Fs`;
 - preservar `match/case`, guards, exhaustive patterns.
@@ -353,9 +353,9 @@ TrustRequireSignedBy key
 TrustRoot key
 TrustAllow pattern
 ```
-- `#[trust: signed ...]`;
-- `#[trust: hash ...]`;
-- `#[trust: require signed by ...]`;
+- `#[trust(signed ...)]`;
+- `#[trust(hash ...)]`;
+- `#[trust(require signed by ...)]`;
 - verificação de assinatura;
 - verificação de hash;
 - trust roots;
@@ -502,8 +502,8 @@ Flags:
 
 Regras:
 
-- `#[expose: all]` exige `#[confirm: dev_only]`;
-- `#[confirm: dev_only]` rejeitado em `--release`;
+- `#[expose(all)]` exige `#[confirm(dev_only)]`;
+- `#[confirm(dev_only)]` rejeitado em `--release`;
 - `--unseal` só dev;
 - `--unseal=*` warning;
 - `no_expose_all` bane `all`;
@@ -808,7 +808,7 @@ Fase inicial válida:
 - [ ] `#[expose]`, `#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[policy]`, `#[confirm]` parseados;
 - [ ] verificação de `#[expose]` nomes;
 - [ ] `#[cap]` envelope + herança + subset + caller `with`;
-- [ ] `#[effect: pure]` + propagação;
+- [ ] `#[effect(pure)]` + propagação;
 - [ ] trust propagação + `require signed`;
 - [ ] IFC `secret/public` + sink checking;
 - [ ] linearity mínima para capacidades;

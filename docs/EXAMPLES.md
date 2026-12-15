@@ -15,7 +15,7 @@ projeto/
 ├── net.pia              ← envelope net + hash
 ├── plugin.pia           ← rejeita plugin não assinado
 ├── main.pia             ← aplicação
-├── storage_tests.pia    ← #[expose: all] restrito a dev
+├── storage_tests.pia    ← #[expose(all)] restrito a dev
 └── errors.txt           ← saída hipotética do compilador
 ```
 
@@ -28,15 +28,15 @@ projeto/
 #
 # Configuração do projeto. Declarativa, sem código executável.
 
-#[policy: no_expose_all]
-#[policy: require_trusted_imports]
-#[policy: no_ambient_capabilities]
-#[policy: no_dynamic_eval]
-#[policy: explicit_declassify]
-#[policy: explicit_unsafe]
+#[policy(no_expose_all)]
+#[policy(require_trusted_imports)]
+#[policy(no_ambient_capabilities)]
+#[policy(no_dynamic_eval)]
+#[policy(explicit_declassify)]
+#[policy(explicit_unsafe)]
 
-#[trust: root  "release-key.pub"]
-#[trust: allow "github.com/acme/*"]
+#[trust(root  "release-key.pub")]
+#[trust(allow "github.com/acme/*")]
 ```
 
 ---
@@ -46,41 +46,41 @@ projeto/
 ```python
 # crypto.pia
 #
-# Criptografia. keygen:rng; encrypt/decrypt:pure; envelope #[cap: rng].
+# Criptografia. keygen:rng; encrypt/decrypt:pure; envelope #[cap(rng)].
 # Só o que está em #[expose] atravessa a fronteira.
 
-#[trust:  signed "release-key.pub", hash "sha256:9f2a…"]
-#[cap:    rng]
-#[expose: Key, keygen, encrypt, decrypt]
+#[trust(signed "release-key.pub", hash "sha256:9f2a…")]
+#[cap(rng)]
+#[expose(Key, keygen, encrypt, decrypt)]
 
 record Key:
     stream: bytes
     scheme: str = "aes256"
 
-#[effect: rng]
+#[effect(rng)]
 def keygen() -> Key:
     seed = Rng.bytes(32)
     return _derive_key(seed)
 
-#[effect: pure]
+#[effect(pure)]
 def encrypt(msg: bytes, key: Key) -> bytes:
     return _xor(_pad(msg), key.stream)
 
-#[effect: pure]
+#[effect(pure)]
 def decrypt(ct: bytes, key: Key) -> bytes:
     return _unpad(_xor(ct, key.stream))
 
 # ─── interno: invisível fora de crypto.pia ───
-#[effect: pure]
+#[effect(pure)]
 def _derive_key(seed: bytes) -> Key:  ...
 
-#[effect: pure]
+#[effect(pure)]
 def _pad(msg: bytes)        -> bytes: ...
 
-#[effect: pure]
+#[effect(pure)]
 def _unpad(p: bytes)        -> bytes: ...
 
-#[effect: pure]
+#[effect(pure)]
 def _xor(a: bytes, b: bytes) -> bytes: ...
 ```
 
@@ -111,14 +111,14 @@ module crypto
 ```python
 # storage.pia
 #
-# O envelope é #[cap: fs], mas a única porta de leitura exposta
+# O envelope é #[cap(fs)], mas a única porta de leitura exposta
 # (public_read) atenua a autoridade: só "public/".
 
-#[cap:    fs]
-#[effect: io]
-#[expose: Config, public_read, save_config]
+#[cap(fs)]
+#[effect(io)]
+#[expose(Config, public_read, save_config)]
 
-#[derive: eq, show]
+#[derive(eq, show)]
 record Config:
     host: str
     port: int = 443
@@ -146,10 +146,10 @@ def _format(c: Config) -> str:
 ```python
 # net.pia
 
-#[trust:  signed "release-key.pub", hash "sha256:3b7c…"]
-#[cap:    net]
-#[effect: net]
-#[expose: get, post]
+#[trust(signed "release-key.pub", hash "sha256:3b7c…")]
+#[cap(net)]
+#[effect(net)]
+#[expose(get, post)]
 
 def get(url: UrlTrusted, timeout: int = 30) -> bytes:
     return Net.request("GET", url, timeout=timeout)
@@ -169,11 +169,11 @@ Se `get` e `post` recebem `UrlTrusted`, o caller precisa converter `UrlUntrusted
 #
 # Carrega plugins, mas só se a assinatura bater.
 
-#[cap:    fs]
-#[effect: io, unsafe]
-#[expose: load, UntrustedPlugin]
+#[cap(fs)]
+#[effect(io, unsafe)]
+#[expose(load, UntrustedPlugin)]
 
-#[derive: show]
+#[derive(show)]
 record UntrustedPlugin(message: str): ...
 
 def load(path: FilePathSafe) -> Plugin:
@@ -190,7 +190,7 @@ Regras conceituais:
 - `Trust.verify` verifica assinatura;
 - `Plugin.decode` aceita tipo concreto;
 - plugin não recebe `Fs`, `Net`, `Db`, `Rng`, `Env`, `Unsafe`, salvo concessão;
-- `#[trust: require signed]` no caller pode exigir origem assinada;
+- `#[trust(require signed)]` no caller pode exigir origem assinada;
 - plugin não assinado é rejeitado em runtime e/ou compile-time, conforme distribuição.
 
 ---
@@ -200,27 +200,27 @@ Regras conceituais:
 ```python
 # main.pia
 
-#[trust:  require signed by "release-key.pub"]
-#[cap:    fs, net, rng, env, stdio]
-#[effect: io, fs, net, rng, env, stdio]
+#[trust(require signed by "release-key.pub")]
+#[cap(fs, net, rng, env, stdio)]
+#[effect(io, fs, net, rng, env, stdio)]
 
 from crypto  import encrypt, keygen, Key
 from storage import public_read, save_config, Config
 from net     import get as http_get
 from plugin  import load as load_plugin, UntrustedPlugin
 
-#[cap: net]
-#[effect: net]
+#[cap(net)]
+#[effect(net)]
 def fetch_config(url: UrlTrusted) -> Config:
     raw = http_get(url)
     return _parse(raw)
 
-#[effect: pure]
+#[effect(pure)]
 def _parse(raw: bytes) -> Config:
     return Config(host="api.example.com", port=443)
 
-#[cap: stdio]
-#[effect: stdio]
+#[cap(stdio)]
+#[effect(stdio)]
 def secure_log(msg: str) -> unit:
     Stdio.write(Stdio.stderr, f"[seguro] {msg}\n")
 
@@ -275,10 +275,10 @@ Anotação no exemplo `print(f"ok, cipher_len={len(cipher)}, hosts={hosts}")`: `
 #
 # Testes que precisam de função interna. Só compila em dev.
 
-#[expose: all]
-#[confirm: dev_only]
-#[cap: fs]
-#[effect: io]
+#[expose(all)]
+#[confirm(dev_only)]
+#[cap(fs)]
+#[effect(io)]
 
 from storage import _raw_read
 
@@ -290,12 +290,12 @@ Tentar compilar com release:
 
 ```text
 $ pia build --release
-Erro: #[confirm: dev_only] rejeitado em build --release
+Erro: #[confirm(dev_only)] rejeitado em build --release
   storage_tests.pia:4
   dica: remova storage_tests.pia do build de produção.
 ```
 
-Projeto com `#[policy: no_expose_all]` rejeita `#[expose: all]` mesmo em dev; alternativa é expor só `_raw_read` num módulo de testes com `#[expose: _raw_read]`, sem `all`, ainda com `#[confirm: dev_only]`, ou testar através de API pública.
+Projeto com `#[policy(no_expose_all)]` rejeita `#[expose(all)]` mesmo em dev; alternativa é expor só `_raw_read` num módulo de testes com `#[expose(_raw_read)]`, sem `all`, ainda com `#[confirm(dev_only)]`, ou testar através de API pública.
 
 ---
 
@@ -318,12 +318,12 @@ main.pia:22 — chamada a net.get em fetch_config
 main.pia:60 — print
 
     print(API_KEY)
-          ^^^^^^^ tem classificação [data: secret]
+          ^^^^^^^ tem classificação [data(secret)]
 
-  `print` é sumidouro público (aceita apenas [data: public])
+  `print` é sumidouro público (aceita apenas [data(public)])
 
   dica: use `secure_log(API_KEY)` se o sumidouro for autorizado,
-        ou remova #[data: secret] (não recomendado).
+        ou remova #[data(secret)] (não recomendado).
 
 ═══ Erro 3: import não exposto ═══
 
@@ -339,7 +339,7 @@ main.pia:9 — from storage import _raw_read
 plugin.pia:12 — fs.read
 
   origem: "untrusted-mirror.com" (não assinado)
-  política: #[trust: require signed by "release-key.pub"]
+  política: #[trust(require signed by "release-key.pub")]
 
   dica: assine o pacote, ou adicione à allowlist em project.pia.
 
@@ -347,21 +347,21 @@ plugin.pia:12 — fs.read
 
 storage.pia:8 — função "sync"
 
-  envelope do módulo: #[cap: fs]
-  função pede:        #[cap: net]   ← excede o teto
+  envelope do módulo: #[cap(fs)]
+  função pede:        #[cap(net)]   ← excede o teto
 
-  dica: mova "sync" para um módulo com #[cap: fs, net],
+  dica: mova "sync" para um módulo com #[cap(fs, net)],
         ou remova "net" desta função.
 
-═══ Aviso: #[expose: all] em modo dev ═══
+═══ Aviso: #[expose(all)] em modo dev ═══
 
 storage_tests.pia:2
 
-  #[expose: all]
+  #[expose(all)]
   ^^^^^^^^^^^^^^ expõe _raw_read, _format
 
-  permitido porque #[confirm: dev_only] está presente e o build é dev.
-  rejeitado por #[policy: no_expose_all], se o projeto ativar policy.
+  permitido porque #[confirm(dev_only)] está presente e o build é dev.
+  rejeitado por #[policy(no_expose_all)], se o projeto ativar policy.
   SERÁ REJEITADO em --release.
 ```
 
@@ -370,13 +370,13 @@ storage_tests.pia:2
 ## O que este projeto demonstra
 
 1. **Cofre fechado por padrão:** `_raw_read`, `_pad`, `_format`, `_sanitize` não aparecem fora; o contrato público só contém `#[expose]`.
-2. **Envelope ≠ autoridade da função:** `storage.pia` tem `#[cap: fs]`, mas `public_read` atenua para `public/`; a capacidade ampla fica interna.
+2. **Envelope ≠ autoridade da função:** `storage.pia` tem `#[cap(fs)]`, mas `public_read` atenua para `public/`; a capacidade ampla fica interna.
 3. **Capacidade viaja pelo `with`:** `main` só compila com `fs`, `net`, `rng`; se faltar `rng`, `keygen()` falha em compile-time.
 4. **Efeitos verificados:** função `pure` não pode fazer I/O; `save_config`, `http_get`, `load_plugin` marcam efeitos.
 5. **Data-flow estático:** `print(API_KEY)` falha; `secure_log` só passa se for sumidouro autorizado; `declassify` seria explícito.
 6. **Supply chain rastreável:** `crypto` e `net` carregam trust + hash; `main` exige signed; `plugin` verifica assinatura; lista `#[expose]` limita ataque.
 7. **Tipos opacos:** `UrlTrusted`, `TrustedSqlString`, `SafeHtml`, `ShellCommand`, `FilePathSafe`, `TenantScoped`, `Secret`, `Untrusted` são usados onde a segurança exige construção controlada.
-8. **Modo dev controlado:** `#[expose: all]` só com `#[confirm: dev_only]`, não com `#[policy: no_expose_all]`, e rejeitado em release.
+8. **Modo dev controlado:** `#[expose(all)]` só com `#[confirm(dev_only)]`, não com `#[policy(no_expose_all)]`, e rejeitado em release.
 
 ---
 

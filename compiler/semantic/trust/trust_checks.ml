@@ -2,24 +2,24 @@ let has_signed ?(key = None) clauses =
   List.exists
     (fun clause ->
       match clause with
-      | Check.TSigned signed_key -> (
+      | Check_attributes.TSigned signed_key -> (
           match key with None -> true | Some key -> key = signed_key)
       | _ -> false)
     clauses
 
 let has_hash clauses =
   List.exists
-    (fun clause -> match clause with Check.THash _ -> true | _ -> false)
+    (fun clause -> match clause with Check_attributes.THash _ -> true | _ -> false)
     clauses
 
 let has_root clauses =
   List.exists
-    (fun clause -> match clause with Check.TRoot _ -> true | _ -> false)
+    (fun clause -> match clause with Check_attributes.TRoot _ -> true | _ -> false)
     clauses
 
 let has_allow clauses =
   List.exists
-    (fun clause -> match clause with Check.TAllow _ -> true | _ -> false)
+    (fun clause -> match clause with Check_attributes.TAllow _ -> true | _ -> false)
     clauses
 
 let check_caller_requirements ~caller_trust ~callee_trust ~callee_module
@@ -27,48 +27,48 @@ let check_caller_requirements ~caller_trust ~callee_trust ~callee_module
   List.iter
     (fun clause ->
       match clause with
-      | Check.TRequireSigned key ->
+      | Check_attributes.TRequireSigned key ->
           if not (has_signed ~key callee_trust) then
-            Check.fail ~code:"E_TRUST_REQUIRE_SIGNED"
+            Check_error.fail ~code:"E_TRUST_REQUIRE_SIGNED"
               ~message:
                 ("caller requires signed source; `" ^ called_name
                ^ "` comes from `" ^ callee_module
                ^ "` without matching `signed` trust")
               ~hints:
                 [
-                  "sign the package; add a matching #[trust: signed ...]; use \
+                  "sign the package; add a matching #[trust(signed ...)]; use \
                    an allowlisted exception";
                 ]
               ()
-      | Check.TRejectIfUnsigned ->
+      | Check_attributes.TRejectIfUnsigned ->
           if not (has_signed callee_trust) then
-            Check.fail ~code:"E_TRUST_REJECT_UNSIGNED"
+            Check_error.fail ~code:"E_TRUST_REJECT_UNSIGNED"
               ~message:("unsigned dependency `" ^ called_name ^ "` rejected")
               ()
-      | Check.TRoot key ->
+      | Check_attributes.TRoot key ->
           if
             not
               (has_root callee_trust || has_root caller_trust
               || has_signed ~key:(Some key) callee_trust)
           then
-            Check.fail ~code:"E_TRUST_ROOT"
+            Check_error.fail ~code:"E_TRUST_ROOT"
               ~message:
                 ("trust root `" ^ key ^ "` is not configured for `"
                ^ called_name ^ "`")
               ()
-      | Check.TAllow pattern ->
+      | Check_attributes.TAllow pattern ->
           if not (has_allow caller_trust || has_allow callee_trust) then
-            Check.fail ~code:"E_TRUST_ALLOWLIST"
+            Check_error.fail ~code:"E_TRUST_ALLOWLIST"
               ~message:
                 ("source `" ^ called_name
                ^ "` is not covered by trust allowlist `" ^ pattern ^ "`")
               ()
-      | Check.TSigned key ->
+      | Check_attributes.TSigned key ->
           if not (has_signed ~key:(Some key) callee_trust) then
-            Check.fail ~code:"E_TRUST_UNSIGNED"
+            Check_error.fail ~code:"E_TRUST_UNSIGNED"
               ~message:("`" ^ called_name ^ "` is not signed by `" ^ key ^ "`")
               ()
-      | Check.THash _ -> ())
+      | Check_attributes.THash _ -> ())
     caller_trust
 
 let rec scan_expression registry checked_module checked_function expression =
@@ -151,16 +151,16 @@ let rec scan_expression registry checked_module checked_function expression =
       scan_expression registry checked_module checked_function collection;
       scan_expression registry checked_module checked_function index
 
-and check_call registry (checked_module : Check_driver.checked_module)
-    (checked_function : Check_driver.checked_function) callee =
+and check_call registry (checked_module : Checker.checked_module)
+    (checked_function : Checker.checked_function) callee =
   match callee with
   | Ast.Variable name -> (
-      match Hashtbl.find_opt registry.Check.functions name with
+      match Hashtbl.find_opt registry.Check_registry.functions name with
       | None -> ()
       | Some called ->
           if called.func_module <> checked_module.checked_module_name then (
             let caller_trust =
-              checked_function.Check_driver.checked_function_info.func_trust
+              checked_function.Checker.checked_function_info.func_trust
               @ checked_module.checked_module_trust
             in
             let callee_trust = module_trust registry called.func_module in
@@ -171,20 +171,20 @@ and check_call registry (checked_module : Check_driver.checked_module)
                 checked_module.checked_module_policy
               && not (has_signed callee_trust)
             then
-              Check.fail ~code:"E_REQUIRE_TRUSTED_IMPORTS"
+              Check_error.fail ~code:"E_REQUIRE_TRUSTED_IMPORTS"
                 ~message:
                   ("untrusted import `" ^ name
-                 ^ "` under `#[policy: require_trusted_imports]`")
+                 ^ "` under `#[policy(require_trusted_imports)]`")
                 ()))
   | _ -> ()
 
 and module_trust registry module_name =
-  match Hashtbl.find_opt registry.Check.modules module_name with
+  match Hashtbl.find_opt registry.Check_registry.modules module_name with
   | Some module_info -> module_info.module_trust
   | None -> []
 
-and scan_block registry (checked_module : Check_driver.checked_module)
-    (checked_function : Check_driver.checked_function) statements =
+and scan_block registry (checked_module : Checker.checked_module)
+    (checked_function : Checker.checked_function) statements =
   List.iter
     (fun statement ->
       match statement with
@@ -234,62 +234,62 @@ and scan_block registry (checked_module : Check_driver.checked_module)
 
 let check ~registry checked_modules =
   List.iter
-    (fun (checked_module : Check_driver.checked_module) ->
+    (fun (checked_module : Checker.checked_module) ->
       let module_trust =
         module_trust registry checked_module.checked_module_name
       in
       List.iter
-        (fun (checked_function : Check_driver.checked_function) ->
+        (fun (checked_function : Checker.checked_function) ->
           List.iter
             (fun clause ->
               match clause with
-              | Check.TSigned key ->
+              | Check_attributes.TSigned key ->
                   if
                     not
                       (List.exists
                          (fun c ->
                            match c with
-                           | Check.TSigned k when k = key -> true
+                           | Check_attributes.TSigned k when k = key -> true
                            | _ -> false)
                          module_trust)
                   then
-                    Check.fail ~code:"E_TRUST_INJECTED"
+                    Check_error.fail ~code:"E_TRUST_INJECTED"
                       ~message:"function trust cannot invent `signed` clause" ()
-              | Check.THash hash ->
+              | Check_attributes.THash hash ->
                   if
                     not
                       (List.exists
                          (fun c ->
                            match c with
-                           | Check.THash h when h = hash -> true
+                           | Check_attributes.THash h when h = hash -> true
                            | _ -> false)
                          module_trust)
                   then
-                    Check.fail ~code:"E_TRUST_INJECTED"
+                    Check_error.fail ~code:"E_TRUST_INJECTED"
                       ~message:"function trust cannot invent `hash` clause" ()
-              | Check.TRoot key ->
+              | Check_attributes.TRoot key ->
                   if
                     not
                       (List.exists
                          (fun c ->
                            match c with
-                           | Check.TRoot k when k = key -> true
+                           | Check_attributes.TRoot k when k = key -> true
                            | _ -> false)
                          module_trust)
                   then
-                    Check.fail ~code:"E_TRUST_INJECTED"
+                    Check_error.fail ~code:"E_TRUST_INJECTED"
                       ~message:"function trust cannot invent `root` clause" ()
-              | Check.TAllow pattern ->
+              | Check_attributes.TAllow pattern ->
                   if
                     not
                       (List.exists
                          (fun c ->
                            match c with
-                           | Check.TAllow p when p = pattern -> true
+                           | Check_attributes.TAllow p when p = pattern -> true
                            | _ -> false)
                          module_trust)
                   then
-                    Check.fail ~code:"E_TRUST_INJECTED"
+                    Check_error.fail ~code:"E_TRUST_INJECTED"
                       ~message:"function trust cannot invent `allow` clause" ()
               | _ -> ())
             checked_function.checked_function_info.func_trust;

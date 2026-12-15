@@ -1,359 +1,6 @@
-type finalizer_scope = Cgen_exceptions.finalizer_scope = {
-  frame : string;
-  statements : Ast.statement list;
-}
-
-type emitter = {
-  mutable output : Buffer.t;
-  auxiliary : Buffer.t;
-  mutable temp_counter : int;
-  mutable exn_frames : string list;
-  mutable finalizers : finalizer_scope list;
-  mutable current_dictionary_params : string list;
-  mono_clones : (string, string) Hashtbl.t;
-  mono_value_clones : (string, unit) Hashtbl.t;
-  mutable inline_functions : (string * Mir.inline_candidate) list;
-}
-
-let create_emitter () =
-  {
-    output = Buffer.create 8192;
-    auxiliary = Buffer.create 8192;
-    temp_counter = 0;
-    exn_frames = [];
-    finalizers = [];
-    current_dictionary_params = [];
-    mono_clones = Hashtbl.create 16;
-    mono_value_clones = Hashtbl.create 16;
-    inline_functions = [];
-  }
-
-let emit emitter text =
-  Buffer.add_string emitter.output text;
-  Buffer.add_char emitter.output '\n'
-
-let emitf emitter format = Printf.ksprintf (emit emitter) format
-
-let emit_aux emitter text =
-  Buffer.add_string emitter.auxiliary text;
-  Buffer.add_char emitter.auxiliary '\n'
-
-let emitf_aux emitter format = Printf.ksprintf (emit_aux emitter) format
-
-let temp emitter prefix =
-  let number = emitter.temp_counter in
-  emitter.temp_counter <- emitter.temp_counter + 1;
-  Printf.sprintf "pia_t%d_%s" number prefix
-
-let mangle = Cgen_names.mangle
-let func_name = Cgen_names.func_name
-let function_pointer_name = Cgen_names.function_pointer_name
-let value_name = Cgen_names.value_name
-let constructor_name = Cgen_names.constructor_name
-let local_name = Cgen_names.local_name
-let local_value = Cgen_names.local_value
-let constructor_short = Cgen_names.constructor_short
-let constructor_key = Cgen_names.constructor_key
-let c_string = Cgen_names.c_string
-let c_bytes = Cgen_names.c_bytes
-let clean_number = Cgen_names.clean_number
-
-let find_in table name =
-  if Hashtbl.mem table name then Some (Hashtbl.find table name) else None
-
-let rec mono_type_suffix type_ =
-  match Check.prune type_ with
-  | Check.TUnit -> "unit"
-  | Check.TBool -> "bool"
-  | Check.TInt -> "int"
-  | Check.TFloat -> "float"
-  | Check.TStr -> "str"
-  | Check.TBytes -> "bytes"
-  | Check.TError -> "error"
-  | Check.TVar var -> "var_" ^ var.Check_types.name
-  | Check.TList element -> "list__" ^ mono_type_suffix element
-  | Check.TTuple elements ->
-      "tuple__" ^ String.concat "__" (List.map mono_type_suffix elements)
-  | Check.TOption element -> "option__" ^ mono_type_suffix element
-  | Check.TResult (ok, error) ->
-      "result__" ^ mono_type_suffix ok ^ "__" ^ mono_type_suffix error
-  | Check.TNamed (name, args) ->
-      mangle name
-      ^
-      if args = [] then ""
-      else "__" ^ String.concat "__" (List.map mono_type_suffix args)
-  | Check.TFun (params, return_type) ->
-      "fun__"
-      ^ String.concat "__" (List.map mono_type_suffix params)
-      ^ "__ret__"
-      ^ mono_type_suffix return_type
-  | Check.TFunNamed (params, return_type) ->
-      "fun__"
-      ^ String.concat "__"
-          (List.map
-             (fun (_, param_type, _) -> mono_type_suffix param_type)
-             params)
-      ^ "__ret__"
-      ^ mono_type_suffix return_type
-
-let mono_suffix type_args =
-  String.concat "_" (List.map mono_type_suffix type_args)
-
-let rec extract_type_bindings bindings param_type argument_type =
-  match (Check.prune param_type, Check.prune argument_type) with
-  | Check.TVar var, argument ->
-      if List.mem_assoc var.Check_types.name bindings then bindings
-      else (var.Check_types.name, argument) :: bindings
-  | Check.TList param, Check.TList argument ->
-      extract_type_bindings bindings param argument
-  | Check.TTuple params, Check.TTuple arguments ->
-      List.fold_left2 extract_type_bindings bindings params arguments
-  | Check.TOption param, Check.TOption argument ->
-      extract_type_bindings bindings param argument
-  | Check.TResult (param_ok, param_error), Check.TResult (ok, error) ->
-      extract_type_bindings
-        (extract_type_bindings bindings param_ok ok)
-        param_error error
-  | Check.TNamed (_, params), Check.TNamed (_, arguments) ->
-      if List.length params = List.length arguments then
-        List.fold_left2 extract_type_bindings bindings params arguments
-      else bindings
-  | ( ((Check.TFun _ | Check.TFunNamed _) as param_function),
-      ((Check.TFun _ | Check.TFunNamed _) as argument_function) ) ->
-      let param_parts =
-        match param_function with
-        | Check.TFun (params, return_type) -> (params, return_type)
-        | Check.TFunNamed (params, return_type) ->
-            (List.map (fun (_, param_type, _) -> param_type) params, return_type)
-        | _ -> ([], Check.TUnit)
-      in
-      let argument_parts =
-        match argument_function with
-        | Check.TFun (params, return_type) -> (params, return_type)
-        | Check.TFunNamed (params, return_type) ->
-            (List.map (fun (_, param_type, _) -> param_type) params, return_type)
-        | _ -> ([], Check.TUnit)
-      in
-      let param_types, param_return = param_parts in
-      let argument_types, argument_return = argument_parts in
-      let bindings =
-        if List.length param_types = List.length argument_types then
-          List.fold_left2 extract_type_bindings bindings param_types
-            argument_types
-        else bindings
-      in
-      extract_type_bindings bindings param_return argument_return
-  | _ -> bindings
-
-let rec contains_type_var type_ =
-  match Check.prune type_ with
-  | Check.TVar _ -> true
-  | Check.TList item -> contains_type_var item
-  | Check.TTuple items -> List.exists contains_type_var items
-  | Check.TOption item -> contains_type_var item
-  | Check.TResult (ok, error) -> contains_type_var ok || contains_type_var error
-  | Check.TNamed (_, args) -> List.exists contains_type_var args
-  | Check.TFun (params, return_type) ->
-      List.exists contains_type_var params || contains_type_var return_type
-  | Check.TFunNamed (params, return_type) ->
-      List.exists
-        (fun (_, param_type, _) -> contains_type_var param_type)
-        params
-      || contains_type_var return_type
-  | Check.TUnit | Check.TBool | Check.TInt | Check.TFloat | Check.TStr
-  | Check.TBytes | Check.TError ->
-      false
-
-let monomorphization_type_args func argument_types =
-  if List.length argument_types <> List.length func.Check.func_params then None
-  else
-    let bindings =
-      List.fold_left2
-        (fun bindings param argument_type ->
-          extract_type_bindings bindings param.Check.param_type argument_type)
-        [] func.Check.func_params argument_types
-    in
-    let rec lookup = function
-      | [] -> Some []
-      | name :: rest -> (
-          match List.assoc_opt name bindings with
-          | None -> None
-          | Some type_ -> (
-              match lookup rest with
-              | None -> None
-              | Some types -> Some (type_ :: types)))
-    in
-    match lookup func.Check.func_type_params with
-    | Some types when not (List.exists contains_type_var types) -> Some types
-    | _ -> None
-
-let resolve_unconstrained_generic registry current_module name =
-  let func =
-    match find_in registry.Check.functions name with
-    | Some func -> Some func
-    | None ->
-        find_in registry.Check.functions (constructor_key current_module name)
-  in
-  match func with
-  | Some func
-    when func.Check.func_type_params <> []
-         && func.Check.func_type_constraints = []
-         && func.Check.func_type_constraint_args = [] ->
-      Some func
-  | _ -> None
-
-let mono_clone_for emitter registry current_module callee_name argument_types =
-  match resolve_unconstrained_generic registry current_module callee_name with
-  | None -> None
-  | Some func -> (
-      match monomorphization_type_args func argument_types with
-      | None -> None
-      | Some type_args ->
-          Hashtbl.find_opt emitter.mono_clones
-            (func.Check.func_qualified_name ^ "\x00" ^ mono_suffix type_args))
-
-let clone_suffixes_for emitter qualified_name =
-  let prefix = qualified_name ^ "\x00" in
-  let suffixes = ref [] in
-  Hashtbl.iter
-    (fun key _ ->
-      if String.starts_with ~prefix key then
-        suffixes :=
-          String.sub key (String.length prefix)
-            (String.length key - String.length prefix)
-          :: !suffixes)
-    emitter.mono_clones;
-  List.sort_uniq String.compare !suffixes
-
-let is_mono_clone emitter name =
-  Hashtbl.fold
-    (fun _ clone found -> found || String.equal clone name)
-    emitter.mono_clones false
-
-let collect_monomorphization_clones emitter registry checked_modules =
-  let consider current_module mir_block =
-    List.iter
-      (fun (inst : Mir.call_instantiation) ->
-        match
-          resolve_unconstrained_generic registry current_module inst.callee
-        with
-        | None -> ()
-        | Some func -> (
-            match monomorphization_type_args func inst.argument_types with
-            | None -> ()
-            | Some type_args ->
-                let suffix = mono_suffix type_args in
-                Hashtbl.replace emitter.mono_clones
-                  (func.Check.func_qualified_name ^ "\x00" ^ suffix)
-                  (func.Check.func_qualified_name ^ "__mono_" ^ suffix)))
-      (Mir.call_instantiations mir_block);
-    List.iter
-      (fun (inst : Mir.call_instantiation) ->
-        match
-          resolve_unconstrained_generic registry current_module inst.callee
-        with
-        | None -> ()
-        | Some func -> (
-            match monomorphization_type_args func inst.argument_types with
-            | None -> ()
-            | Some type_args ->
-                let suffix = mono_suffix type_args in
-                let clone_name =
-                  func.Check.func_qualified_name ^ "__mono_" ^ suffix
-                in
-                Hashtbl.replace emitter.mono_value_clones clone_name ();
-                Hashtbl.replace emitter.mono_clones
-                  (func.Check.func_qualified_name ^ "\x00" ^ suffix)
-                  clone_name))
-      (Mir.function_value_instantiations mir_block);
-    List.iter
-      (fun (inst : Mir.call_instantiation) ->
-        match
-          resolve_unconstrained_generic registry current_module inst.callee
-        with
-        | None -> ()
-        | Some func -> (
-            match monomorphization_type_args func inst.argument_types with
-            | None -> ()
-            | Some type_args ->
-                let suffix = mono_suffix type_args in
-                let clone_name =
-                  func.Check.func_qualified_name ^ "__mono_" ^ suffix
-                in
-                Hashtbl.replace emitter.mono_value_clones clone_name ();
-                Hashtbl.replace emitter.mono_clones
-                  (func.Check.func_qualified_name ^ "\x00" ^ suffix)
-                  clone_name))
-      (List.map
-         (fun (source, param_types) ->
-           { Mir.callee = source; argument_types = param_types })
-         (Mir.aliased_function_values mir_block))
-  in
-  List.iter
-    (fun checked_module ->
-      let current_module = checked_module.Check_driver.checked_module_name in
-      List.iter
-        (fun checked_function ->
-          consider current_module
-            (Mir.lower_block
-               (List.map Hir.lower_statement
-                  checked_function.Check_driver.checked_function_body)))
-        checked_module.Check_driver.checked_functions;
-      List.iter
-        (fun checked_value ->
-          consider current_module
-            (Mir.lower_block
-               [
-                 Hir.lower_statement
-                   (Ast.Expr checked_value.Check_driver.checked_value_expression);
-               ]))
-        checked_module.Check_driver.checked_values)
-    checked_modules
-
-let collect_inline_functions emitter checked_modules =
-  emitter.inline_functions <-
-    List.concat_map
-      (fun checked_module ->
-        List.filter_map
-          (fun checked_function ->
-            let info = checked_function.Check_driver.checked_function_info in
-            if
-              info.Check.func_type_params <> []
-              || List.exists
-                   (fun (param : Check.param_info) ->
-                     Option.is_some param.Check.param_default)
-                   info.Check.func_params
-            then None
-            else
-              let params =
-                List.map
-                  (fun (param : Check.param_info) -> param.Check.param_name)
-                  info.Check.func_params
-              in
-              match
-                Mir.single_return_inline params
-                  (Mir.optimize_block
-                     (Mir.lower_block
-                        (List.map Hir.lower_statement
-                           checked_function.Check_driver.checked_function_body)))
-              with
-              | Some candidate ->
-                  Some (info.Check.func_qualified_name, candidate)
-              | None -> None)
-          checked_module.Check_driver.checked_functions)
-      checked_modules
-
-let optimize_expression_named emitter current_module expression =
-  Mir.inline_named_expression ~current_module emitter.inline_functions
-    (Mir.optimize_expression expression)
-
-let optimize_block_named emitter current_module block =
-  Mir.inline_named_calls ~current_module emitter.inline_functions
-    (Mir.optimize_block block)
-
-let optimize_case_named emitter current_module case =
-  Mir.inline_named_case ~current_module emitter.inline_functions
-    (Mir.optimize_case case)
+open Cgen_emitter
+open Cgen_mono
+open Cgen_decls
 
 module Literals = Cgen_literals.Make (struct
   type nonrec emitter = emitter
@@ -372,30 +19,30 @@ end)
 
 let rec gen_expression emitter registry current_module expression =
   let expression =
-    Mir.to_hir_mir_expression
-      (Mir.erase_expression_types
-         (Mir.ssa_rename_expression
-            (Mir.rewrite_function_value_expression
+    Mir_convert.to_hir_mir_expression
+      (Mir_erase.erase_expression_types
+         (Mir_ssa.ssa_rename_expression
+            (Mir_mono.rewrite_function_value_expression
                (mono_clone_for emitter registry current_module)
                (optimize_expression_named emitter current_module
-                  (Mir.rewrite_expression
+                  (Mir_mono.rewrite_expression
                      (mono_clone_for emitter registry current_module)
-                     (Mir.lower_expression expression))))))
+                     (Mir_mono.lower_expression expression))))))
   in
   gen_expression_ast emitter registry current_module (Hir.to_ast expression)
 
 and gen_expression_ast emitter registry current_module expression =
   let expression =
     Hir.to_ast
-      (Mir.to_hir_mir_expression
-         (Mir.erase_expression_types
-            (Mir.ssa_rename_expression
-               (Mir.rewrite_function_value_expression
+      (Mir_convert.to_hir_mir_expression
+         (Mir_erase.erase_expression_types
+            (Mir_ssa.ssa_rename_expression
+               (Mir_mono.rewrite_function_value_expression
                   (mono_clone_for emitter registry current_module)
                   (optimize_expression_named emitter current_module
-                     (Mir.rewrite_expression
+                     (Mir_mono.rewrite_expression
                         (mono_clone_for emitter registry current_module)
-                        (Mir.lower_expression (Hir.lower expression))))))))
+                        (Mir_mono.lower_expression (Hir.lower expression))))))))
   in
   match expression with
   | Ast.Literal literal -> Literals.gen_literal emitter literal
@@ -403,13 +50,13 @@ and gen_expression_ast emitter registry current_module expression =
       let result = temp emitter "var" in
       let rendered_name =
         if
-          find_in registry.Check.functions name <> None
+          find_in registry.Check_registry.functions name <> None
           || is_mono_clone emitter name
         then "pia_function(" ^ function_pointer_name name ^ ")"
         else if String.contains name ':' then value_name name
         else if name = "None" || name = "Some" || name = "Ok" || name = "Err"
         then
-          Check.fail ~code:"E_CODEGEN" ~message:"constructor used without call"
+          Check_error.fail ~code:"E_CODEGEN" ~message:"constructor used without call"
             ()
         else local_value name
       in
@@ -418,7 +65,7 @@ and gen_expression_ast emitter registry current_module expression =
   | Ast.Constructor name ->
       gen_named_call emitter registry current_module name []
   | Ast.ConstructorValue _ ->
-      Check.fail ~code:"E_CODEGEN" ~message:"unexpanded constructor value" ()
+      Check_error.fail ~code:"E_CODEGEN" ~message:"unexpanded constructor value" ()
   | Ast.List items ->
       let item_names =
         List.map (gen_expression_ast emitter registry current_module) items
@@ -634,7 +281,7 @@ and gen_binary emitter registry current_module operator left right =
 
 and gen_closure emitter registry current_module closure =
   let converted =
-    Mir.convert_closure ~dictionary_captures:emitter.current_dictionary_params
+    Mir_mono.convert_closure ~dictionary_captures:emitter.current_dictionary_params
       ~mono_resolver:(mono_clone_for emitter registry current_module)
       closure
   in
@@ -643,9 +290,9 @@ and gen_closure emitter registry current_module closure =
 and emit_converted_closure emitter registry current_module converted =
   let closure_name = temp emitter "closure_fn" in
   let param_names =
-    List.map (fun param -> param.Mir.name) converted.Mir.params
+    List.map (fun param -> param.Mir_types.name) converted.Mir_types.params
   in
-  let captures = converted.Mir.environment in
+  let captures = converted.Mir_types.environment in
   let saved_output = emitter.output in
   let saved_exn_frames = emitter.exn_frames in
   let saved_finalizers = emitter.finalizers in
@@ -658,8 +305,8 @@ and emit_converted_closure emitter registry current_module converted =
   emit_block_value emitter registry current_module
     (List.map
        (fun statement ->
-         Hir.to_ast_statement (Mir.to_hir_mir_statement statement))
-       converted.Mir.body)
+         Hir.to_ast_statement (Mir_convert.to_hir_mir_statement statement))
+       converted.Mir_types.body)
     result;
   let rendered_body = Buffer.contents generated_body in
   emitter.output <- saved_output;
@@ -790,11 +437,11 @@ and gen_named_call emitter registry current_module name
               if accumulated <> None then accumulated
               else
                 let methods =
-                  match find_in registry.Check.traits trait_key with
+                  match find_in registry.Check_registry.traits trait_key with
                   | Some trait ->
                       List.map
                         (fun trait_method ->
-                          trait_method.Check.trait_method_name)
+                          trait_method.Check_registry.trait_method_name)
                         trait.trait_methods
                   | None -> []
                 in
@@ -802,39 +449,39 @@ and gen_named_call emitter registry current_module name
                   (fun impl ->
                     List.exists
                       (fun method_name ->
-                        Check.trait_dispatch_name
-                          ~type_args:impl.Check.impl_trait_type_args trait_key
+                        Check_traits.trait_dispatch_name
+                          ~type_args:impl.Check_registry.impl_trait_type_args trait_key
                           method_name
                         = key)
                       methods)
                   impls
                 |> Option.map (fun impl -> (trait_key, impl)))
-            registry.Check.trait_impls None
+            registry.Check_registry.trait_impls None
         in
         (match matching with
         | None -> ()
         | Some (trait_key, impl) ->
             let rendered_type_args =
-              Check.rendered_type_args impl.Check.impl_trait_type_args
+              Check_traits.rendered_type_args impl.Check_registry.impl_trait_type_args
             in
             emitf emitter "pia_dictionary_set_rendered_type_args(%s, %s);"
               result
               (c_string rendered_type_args);
             emitf emitter "pia_dictionary_set_key(%s, %s);" result
-              (c_string impl.Check.impl_type_key);
+              (c_string impl.Check_registry.impl_type_key);
             let methods =
-              match find_in registry.Check.traits trait_key with
+              match find_in registry.Check_registry.traits trait_key with
               | Some trait ->
                   List.map
-                    (fun trait_method -> trait_method.Check.trait_method_name)
+                    (fun trait_method -> trait_method.Check_registry.trait_method_name)
                     trait.trait_methods
               | None -> []
             in
             List.iter
               (fun method_name ->
                 let target =
-                  Check.trait_dispatch_name
-                    ~type_args:impl.Check.impl_trait_type_args trait_key
+                  Check_traits.trait_dispatch_name
+                    ~type_args:impl.Check_registry.impl_trait_type_args trait_key
                     method_name
                 in
                 emitf emitter "pia_dictionary_add_target(%s, %s);" result
@@ -842,7 +489,7 @@ and gen_named_call emitter registry current_module name
               methods;
             List.iter
               (fun (name, type_) ->
-                let rendered_type = Check.trait_type_key type_ in
+                let rendered_type = Check_traits.trait_type_key type_ in
                 emitf emitter "pia_dictionary_add_associated_type(%s, %s, %s);"
                   result (c_string name) (c_string rendered_type);
                 let nested = temp emitter "nested_dictionary" in
@@ -856,7 +503,7 @@ and gen_named_call emitter registry current_module name
                 emitf emitter "pia_dictionary_add_associated_type(%s, %s, %s);"
                   nested (c_string name) (c_string rendered_type);
                 emitf emitter "pia_dictionary_add_nested(%s, %s);" result nested)
-              impl.Check.impl_associated_types);
+              impl.Check_registry.impl_associated_types);
         result
     | _ -> render_plain_argument argument
   in
@@ -887,17 +534,17 @@ and gen_named_call emitter registry current_module name
       @ List.map render_dictionary_argument dictionary
     else
       let func =
-        match find_in registry.Check.functions name with
+        match find_in registry.Check_registry.functions name with
         | Some func -> Some func
         | None ->
-            find_in registry.Check.functions
+            find_in registry.Check_registry.functions
               (constructor_key current_module name)
       in
       match func with
       | Some func ->
-          let explicit_count = List.length func.Check.func_params in
+          let explicit_count = List.length func.Check_registry.func_params in
           let dictionary_count =
-            List.length (Check.trait_dictionary_requirements registry func)
+            List.length (Check_traits.trait_dictionary_requirements registry func)
           in
           let supplied_count = List.length arguments in
           if
@@ -973,11 +620,11 @@ and gen_named_call emitter registry current_module name
       result
   | _ ->
       let key = constructor_key current_module name in
-      if find_in registry.Check.constructors key <> None then (
+      if find_in registry.Check_registry.constructors key <> None then (
         emitf emitter "PValue %s = %s(%s);" result (constructor_name key)
           (String.concat ", " argument_names);
         result)
-      else if find_in registry.Check.functions key <> None then (
+      else if find_in registry.Check_registry.functions key <> None then (
         emitf emitter "PValue %s = %s(%s);" result (func_name key)
           (String.concat ", " argument_names);
         result)
@@ -996,34 +643,34 @@ and gen_named_call emitter registry current_module name
           array;
         result)
       else
-        Check.fail ~code:"E_CODEGEN"
+        Check_error.fail ~code:"E_CODEGEN"
           ~message:("unknown call target `" ^ name ^ "`")
           ()
 
 and gen_match emitter registry current_module scrutinee cases =
   let scrutinee =
-    Mir.to_hir_mir_expression
-      (Mir.erase_expression_types
-         (Mir.ssa_rename_expression
-            (Mir.rewrite_function_value_expression
+    Mir_convert.to_hir_mir_expression
+      (Mir_erase.erase_expression_types
+         (Mir_ssa.ssa_rename_expression
+            (Mir_mono.rewrite_function_value_expression
                (mono_clone_for emitter registry current_module)
                (optimize_expression_named emitter current_module
-                  (Mir.rewrite_expression
+                  (Mir_mono.rewrite_expression
                      (mono_clone_for emitter registry current_module)
-                     (Mir.lower_expression scrutinee))))))
+                     (Mir_mono.lower_expression scrutinee))))))
   in
   let cases =
-    List.map Mir.to_hir_mir_case
-      (List.map Mir.erase_case_types
+    List.map Mir_convert.to_hir_mir_case
+      (List.map Mir_erase.erase_case_types
          (List.map
             (fun case ->
               let case = optimize_case_named emitter current_module case in
               let guard =
                 Option.map
                   (fun guard ->
-                    Mir.rewrite_function_value_expression
+                    Mir_mono.rewrite_function_value_expression
                       (mono_clone_for emitter registry current_module)
-                      (Mir.rewrite_expression
+                      (Mir_mono.rewrite_expression
                          (mono_clone_for emitter registry current_module)
                          guard))
                   case.guard
@@ -1032,11 +679,11 @@ and gen_match emitter registry current_module scrutinee cases =
                 case with
                 guard;
                 body =
-                  Mir.rewrite_function_values
+                  Mir_mono.rewrite_function_values
                     (mono_clone_for emitter registry current_module)
                     case.body;
               })
-            (Mir.lower_cases cases)))
+            (Mir_mono.lower_cases cases)))
   in
   gen_match_ast emitter registry current_module (Hir.to_ast scrutinee)
     (List.map Hir.to_ast_case cases)
@@ -1154,18 +801,18 @@ and emit_block_ast emitter registry current_module statements =
 and emit_block_value emitter registry current_module statements result =
   let statements =
     List.map Hir.to_ast_statement
-      (List.map Mir.to_hir_mir_statement
-         (Mir.erase_block_types
-            (Mir.eliminate_dead_code
-               (Mir.ssa_rename_block
-                  (Mir.rewrite_aliased_function_values
+      (List.map Mir_convert.to_hir_mir_statement
+         (Mir_erase.erase_block_types
+            (Mir_dce.eliminate_dead_code
+               (Mir_ssa.ssa_rename_block
+                  (Mir_mono.rewrite_aliased_function_values
                      (mono_clone_for emitter registry current_module)
-                     (Mir.rewrite_function_values
+                     (Mir_mono.rewrite_function_values
                         (mono_clone_for emitter registry current_module)
-                        (Mir.rewrite_calls
+                        (Mir_mono.rewrite_calls
                            (mono_clone_for emitter registry current_module)
                            (optimize_block_named emitter current_module
-                              (Mir.lower_block
+                              (Mir_mono.lower_block
                                  (List.map Hir.lower_statement
                                     statements))))))))))
   in
@@ -1237,7 +884,7 @@ and emit_statement_ast emitter registry current_module statement =
           in
           emitf emitter "pia_field_set(%s, %s, %s);" record
             (c_string final_field) value_name
-      | [] -> Check.fail ~code:"E_CODEGEN" ~message:"empty nested field path" ()
+      | [] -> Check_error.fail ~code:"E_CODEGEN" ~message:"empty nested field path" ()
       )
   | Ast.IndexAssign (name, index, value, _) ->
       let index_name =
@@ -1314,140 +961,6 @@ let literal_string = Literals.literal_string
 let gen_literal = Literals.gen_literal
 let _ = (literal_string, gen_literal)
 
-let c_params count =
-  if count = 0 then "void"
-  else
-    String.concat ", "
-      (List.init count (fun index -> Printf.sprintf "PValue a%d" index))
-
-let c_args count =
-  String.concat ", " (List.init count (fun index -> Printf.sprintf "a%d" index))
-
-let constructor_arity registry constructor =
-  match constructor.Check.ctor_kind with
-  | Check.RecordConstructor -> (
-      match find_in registry.Check.types constructor.ctor_type with
-      | Some { kind = Check.RecordType fields; _ } -> List.length fields
-      | _ -> 0)
-  | Check.EnumConstructor -> (
-      match find_in registry.Check.types constructor.ctor_type with
-      | Some { kind = Check.EnumType cases; _ } -> (
-          match
-            List.find_opt
-              (fun case ->
-                case.Check.enum_case_name = constructor.ctor_short_name)
-              cases
-          with
-          | Some case -> List.length case.enum_payload
-          | None -> 0)
-      | _ -> 0)
-  | Check.ExceptionConstructor -> (
-      match
-        find_in registry.Check.exception_payloads
-          constructor.ctor_qualified_name
-      with
-      | Some payload -> List.length payload
-      | None -> 0)
-
-let emit_constructor_definitions emitter registry =
-  let constructors =
-    Hashtbl.fold
-      (fun _ constructor accumulated -> constructor :: accumulated)
-      registry.Check.constructors []
-    |> List.sort (fun left right ->
-           compare left.Check.ctor_qualified_name
-             right.Check.ctor_qualified_name)
-  in
-  List.iter
-    (fun constructor ->
-      let name = constructor_name constructor.Check.ctor_qualified_name in
-      let count = constructor_arity registry constructor in
-      let short_name = constructor.ctor_short_name in
-      emitf emitter "PValue %s(%s);" name (c_params count);
-      match constructor.ctor_kind with
-      | Check.RecordConstructor ->
-          let field_names =
-            match find_in registry.Check.types constructor.ctor_type with
-            | Some { kind = Check.RecordType fields; _ } ->
-                List.map (fun field -> field.Check.field_name) fields
-            | _ -> []
-          in
-          let type_short_name = constructor.ctor_short_name in
-          emitf emitter "PValue %s(%s) {" name (c_params count);
-          (if count = 0 then
-             emitf emitter "return pia_record_new(%s, 0, NULL, NULL);"
-               (c_string type_short_name)
-           else
-             let rendered_field_names =
-               String.concat ", " (List.map c_string field_names)
-             in
-             let rendered_args =
-               String.concat ", "
-                 (List.init count (fun index -> Printf.sprintf "a%d" index))
-             in
-             emitf emitter "PValue items[%d] = { %s };" count rendered_args;
-             emitf emitter "const char *field_names[%d] = { %s };" count
-               rendered_field_names;
-             emitf emitter "return pia_record_new(%s, %d, field_names, items);"
-               (c_string type_short_name) count);
-          emit emitter "}"
-      | Check.EnumConstructor ->
-          emitf emitter "PValue %s(%s) {" name (c_params count);
-          if count = 0 then
-            emitf emitter "return pia_enum_new(%s, 0, NULL);"
-              (c_string short_name)
-          else (
-            emitf emitter "PValue items[%d] = { %s };" count (c_args count);
-            emitf emitter "return pia_enum_new(%s, %d, items);"
-              (c_string short_name) count);
-          emit emitter "}"
-      | Check.ExceptionConstructor ->
-          emitf emitter "PValue %s(%s) {" name (c_params count);
-          if count = 0 then
-            emitf emitter "return pia_exception_new(%s, 0, NULL);"
-              (c_string short_name)
-          else (
-            emitf emitter "PValue items[%d] = { %s };" count (c_args count);
-            emitf emitter "return pia_exception_new(%s, %d, items);"
-              (c_string short_name) count);
-          emit emitter "}")
-    constructors
-
-let emit_function_prototypes emitter registry =
-  let functions =
-    Hashtbl.fold
-      (fun _ func accumulated -> func :: accumulated)
-      registry.Check.functions []
-    |> List.sort (fun left right ->
-           compare left.Check.func_qualified_name
-             right.Check.func_qualified_name)
-  in
-  List.iter
-    (fun func ->
-      let dictionary_count =
-        List.length (Check.trait_dictionary_requirements registry func)
-      in
-      emitf emitter "PValue %s(%s);"
-        (func_name func.Check.func_qualified_name)
-        (c_params (List.length func.func_params + dictionary_count));
-      List.iter
-        (fun suffix ->
-          emitf emitter "PValue %s(%s);"
-            (func_name (func.Check.func_qualified_name ^ "__mono_" ^ suffix))
-            (c_params (List.length func.func_params + dictionary_count)))
-        (clone_suffixes_for emitter func.Check.func_qualified_name);
-      emitf emitter "PValue %s(PValue *pia_args, void *pia_env);"
-        (function_pointer_name func.Check.func_qualified_name);
-      List.iter
-        (fun suffix ->
-          let clone_name =
-            func.Check.func_qualified_name ^ "__mono_" ^ suffix
-          in
-          if Hashtbl.mem emitter.mono_value_clones clone_name then
-            emitf emitter "PValue %s(PValue *pia_args, void *pia_env);"
-              (function_pointer_name clone_name))
-        (clone_suffixes_for emitter func.Check.func_qualified_name))
-    functions
 
 let checked_kind_dispatch_name kind method_name =
   "__trait_dispatch_" ^ kind ^ "_" ^ method_name
@@ -1537,13 +1050,13 @@ let emit_trait_dispatch emitter registry =
     Hashtbl.fold
       (fun trait_key trait accumulated ->
         List.fold_left
-          (fun accumulated (trait_method : Check.trait_method_info) ->
+          (fun accumulated (trait_method : Check_registry.trait_method_info) ->
             let method_impls =
-              match Hashtbl.find_opt registry.Check.trait_impls trait_key with
+              match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
               | Some impls ->
                   List.filter
                     (fun impl ->
-                      impl.Check.impl_method_name
+                      impl.Check_registry.impl_method_name
                       = trait_method.trait_method_name)
                     impls
               | None -> []
@@ -1551,7 +1064,7 @@ let emit_trait_dispatch emitter registry =
             let requested_type_args =
               let from_impls =
                 List.map
-                  (fun impl -> impl.Check.impl_trait_type_args)
+                  (fun impl -> impl.Check_registry.impl_trait_type_args)
                   method_impls
               in
               let from_functions =
@@ -1560,14 +1073,14 @@ let emit_trait_dispatch emitter registry =
                     List.filter_map
                       (fun (_, name, type_args) ->
                         if name = trait_key then Some type_args else None)
-                      func.Check.func_type_constraint_args
+                      func.Check_registry.func_type_constraint_args
                     @ accumulated)
-                  registry.Check.functions []
+                  registry.Check_registry.functions []
               in
               ([] :: from_impls) @ from_functions
             in
             let rendered_requested =
-              List.map Check.rendered_type_args requested_type_args
+              List.map Check_traits.rendered_type_args requested_type_args
             in
             let rendered_requested =
               List.sort_uniq String.compare rendered_requested
@@ -1582,35 +1095,35 @@ let emit_trait_dispatch emitter registry =
                   match
                     List.find_opt
                       (fun type_args ->
-                        Check.rendered_type_args type_args = rendered_args)
+                        Check_traits.rendered_type_args type_args = rendered_args)
                       requested_type_args
                   with
                   | Some type_args -> type_args
                   | None -> []
                 in
                 let dispatch_name =
-                  Check.trait_dispatch_name ~type_args trait_key
+                  Check_traits.trait_dispatch_name ~type_args trait_key
                     trait_method.trait_method_name
                 in
                 let impls =
                   List.filter
                     (fun impl ->
-                      impl.Check.impl_method_name
+                      impl.Check_registry.impl_method_name
                       = trait_method.trait_method_name
-                      && Check.rendered_type_args
-                           impl.Check.impl_trait_type_args
+                      && Check_traits.rendered_type_args
+                           impl.Check_registry.impl_trait_type_args
                          = rendered_args)
                     method_impls
                 in
                 let dictionary_enabled =
-                  List.exists Check.trait_dictionary_type_has_vars type_args
+                  List.exists Check_traits.trait_dictionary_type_has_vars type_args
                 in
                 let dictionary_impls =
                   if dictionary_enabled then
                     List.map
                       (fun impl ->
-                        ( Check.trait_dispatch_name
-                            ~type_args:impl.Check.impl_trait_type_args trait_key
+                        ( Check_traits.trait_dispatch_name
+                            ~type_args:impl.Check_registry.impl_trait_type_args trait_key
                             trait_method.trait_method_name,
                           impl ))
                       method_impls
@@ -1623,8 +1136,8 @@ let emit_trait_dispatch emitter registry =
                   dictionary_enabled )
                 :: accumulated)
               accumulated rendered_requested)
-          accumulated trait.Check.trait_methods)
-      registry.Check.traits []
+          accumulated trait.Check_registry.trait_methods)
+      registry.Check_registry.traits []
     |> List.sort (fun (left, _, _, _, _) (right, _, _, _, _) ->
            compare left right)
   in
@@ -1649,14 +1162,14 @@ let emit_trait_dispatch emitter registry =
         rendered_dispatch_params;
       let emit_impl_call impl =
         let call =
-          func_name impl.Check.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
+          func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
         in
-        match impl.Check.impl_runtime_tag with
+        match impl.Check_registry.impl_runtime_tag with
         | "P_RECORD" | "P_ENUM" | "P_EXCEPTION" ->
             emitf emitter
               "if (a0.tag == %s && strcmp(a0.name, %s) == 0) return %s;"
-              impl.Check.impl_runtime_tag
-              (c_string impl.Check.impl_runtime_name)
+              impl.Check_registry.impl_runtime_tag
+              (c_string impl.Check_registry.impl_runtime_name)
               call
         | tag ->
             if tag = "" then emitf emitter "return %s;" call
@@ -1664,7 +1177,7 @@ let emit_trait_dispatch emitter registry =
       in
       let emit_dictionary_impl_call (concrete_dispatch_name, impl) =
         let call =
-          func_name impl.Check.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
+          func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
         in
         emitf emitter
           "if (pia_dictionary_has_target(pia_dict_key, %s)) return %s;"
@@ -1682,17 +1195,17 @@ let emit_function_ptr_wrappers emitter registry =
   let functions =
     Hashtbl.fold
       (fun _ func accumulated -> func :: accumulated)
-      registry.Check.functions []
+      registry.Check_registry.functions []
     |> List.sort (fun left right ->
-           compare left.Check.func_qualified_name
-             right.Check.func_qualified_name)
+           compare left.Check_registry.func_qualified_name
+             right.Check_registry.func_qualified_name)
   in
   List.iter
     (fun func ->
-      let name = func.Check.func_qualified_name in
+      let name = func.Check_registry.func_qualified_name in
       let count = List.length func.func_params in
       let dictionary_count =
-        List.length (Check.trait_dictionary_requirements registry func)
+        List.length (Check_traits.trait_dictionary_requirements registry func)
       in
       let total_count = count + dictionary_count in
       let wrapper_name = function_pointer_name name in
@@ -1720,19 +1233,19 @@ let emit_function_ptr_wrappers emitter registry =
     functions
 
 let emit_function_named emitter registry current_module ~name checked_function =
-  let info = checked_function.Check_driver.checked_function_info in
+  let info = checked_function.Checker.checked_function_info in
   let dictionary_requirements =
-    Check.trait_dictionary_requirements registry info
+    Check_traits.trait_dictionary_requirements registry info
   in
   let rendered_params =
     List.map
       (fun param ->
-        Printf.sprintf "PValue %s" (local_name param.Check.param_name ^ "_arg"))
+        Printf.sprintf "PValue %s" (local_name param.Check_registry.param_name ^ "_arg"))
       info.func_params
     @ List.map
         (fun requirement ->
           Printf.sprintf "PValue %s"
-            (local_name requirement.Check.dictionary_param_name ^ "_arg"))
+            (local_name requirement.Check_registry.dictionary_param_name ^ "_arg"))
         dictionary_requirements
   in
   let params =
@@ -1741,13 +1254,13 @@ let emit_function_named emitter registry current_module ~name checked_function =
   emitf emitter "PValue %s(%s) {" (func_name name) params;
   List.iter
     (fun param ->
-      let cell = local_name param.Check.param_name in
+      let cell = local_name param.Check_registry.param_name in
       emitf emitter "PValue *%s = pia_alloc();" cell;
       emitf emitter "*%s = %s;" cell (cell ^ "_arg"))
     info.func_params;
   List.iter
     (fun requirement ->
-      let cell = local_name requirement.Check.dictionary_param_name in
+      let cell = local_name requirement.Check_registry.dictionary_param_name in
       emitf emitter "PValue *%s = pia_alloc();" cell;
       emitf emitter "*%s = %s;" cell (cell ^ "_arg"))
     dictionary_requirements;
@@ -1755,7 +1268,7 @@ let emit_function_named emitter registry current_module ~name checked_function =
   let previous_dictionary_params = emitter.current_dictionary_params in
   emitter.current_dictionary_params <-
     List.map
-      (fun requirement -> requirement.Check.dictionary_param_name)
+      (fun requirement -> requirement.Check_registry.dictionary_param_name)
       dictionary_requirements;
   emitf emitter "PValue %s = pia_unit();" result;
   emit_block_value emitter registry current_module
@@ -1765,39 +1278,39 @@ let emit_function_named emitter registry current_module ~name checked_function =
   emitter.current_dictionary_params <- previous_dictionary_params
 
 let emit_function emitter registry current_module checked_function =
-  let info = checked_function.Check_driver.checked_function_info in
+  let info = checked_function.Checker.checked_function_info in
   emit_function_named emitter registry current_module
-    ~name:info.Check.func_qualified_name checked_function;
+    ~name:info.Check_registry.func_qualified_name checked_function;
   List.iter
     (fun suffix ->
       emit_function_named emitter registry current_module
-        ~name:(info.Check.func_qualified_name ^ "__mono_" ^ suffix)
+        ~name:(info.Check_registry.func_qualified_name ^ "__mono_" ^ suffix)
         checked_function)
-    (clone_suffixes_for emitter info.Check.func_qualified_name)
+    (clone_suffixes_for emitter info.Check_registry.func_qualified_name)
 
-let emit_module_values emitter (checked_module : Check_driver.checked_module) =
+let emit_module_values emitter (checked_module : Checker.checked_module) =
   List.iter
     (fun checked_value ->
-      let info = checked_value.Check_driver.checked_value_info in
+      let info = checked_value.Checker.checked_value_info in
       emitf emitter "PValue %s;" (value_name info.value_qualified_name))
-    checked_module.Check_driver.checked_values
+    checked_module.Checker.checked_values
 
 let emit_module_value_prototypes emitter
-    (checked_module : Check_driver.checked_module) =
+    (checked_module : Checker.checked_module) =
   List.iter
     (fun checked_value ->
-      let info = checked_value.Check_driver.checked_value_info in
+      let info = checked_value.Checker.checked_value_info in
       emitf emitter "extern PValue %s;" (value_name info.value_qualified_name))
     checked_module.checked_values
 
 let emit_module_init emitter registry current_module
-    (checked_module : Check_driver.checked_module) =
+    (checked_module : Checker.checked_module) =
   let init_name = "pia_init_" ^ mangle current_module in
   emitf emitter "void %s(void);" init_name;
   emitf emitter "void %s(void) {" init_name;
   List.iter
     (fun checked_value ->
-      let info = checked_value.Check_driver.checked_value_info in
+      let info = checked_value.Checker.checked_value_info in
       let value_name = value_name info.value_qualified_name in
       emit emitter "{";
       let rendered =
@@ -1812,10 +1325,10 @@ let emit_module_init emitter registry current_module
 let find_main checked_modules =
   List.find_opt
     (fun checked_function ->
-      checked_function.Check_driver.checked_function_info.func_short_name
+      checked_function.Checker.checked_function_info.func_short_name
       = "main")
     (List.concat_map
-       (fun checked_module -> checked_module.Check_driver.checked_functions)
+       (fun checked_module -> checked_module.Checker.checked_functions)
        checked_modules)
 
 let emit_c_main emitter checked_modules =
@@ -1823,7 +1336,7 @@ let emit_c_main emitter checked_modules =
     List.map
       (fun checked_module ->
         "pia_init_"
-        ^ mangle checked_module.Check_driver.checked_module_name
+        ^ mangle checked_module.Checker.checked_module_name
         ^ "();")
       checked_modules
   in
@@ -1831,16 +1344,16 @@ let emit_c_main emitter checked_modules =
     match find_main checked_modules with
     | None -> [ "return 0;" ]
     | Some checked_main -> (
-        let info = checked_main.Check_driver.checked_function_info in
+        let info = checked_main.Checker.checked_function_info in
         let params = info.func_params in
         let call_name = func_name info.func_qualified_name in
-        match Check.prune info.func_return with
-        | Check.TUnit -> (
+        match Check_types.prune info.func_return with
+        | Check_types.TUnit -> (
             match params with
             | [] -> [ call_name ^ "();"; "return 0;" ]
             | [ param ] -> (
-                match Check.prune param.param_type with
-                | Check.TList Check.TStr ->
+                match Check_types.prune param.param_type with
+                | Check_types.TList Check_types.TStr ->
                     let rendered =
                       [
                         "PValue *pia_argv_values = (PValue \
@@ -1856,14 +1369,14 @@ let emit_c_main emitter checked_modules =
                     in
                     rendered
                 | _ ->
-                    Check.fail ~code:"E_TYPE_RETURN"
+                    Check_error.fail ~code:"E_TYPE_RETURN"
                       ~message:"`main` parameter must be `list[str]`" ())
             | _ ->
-                Check.fail ~code:"E_TYPE_ARITY"
+                Check_error.fail ~code:"E_TYPE_ARITY"
                   ~message:"`main` expects no arguments or `argv: list[str]`" ()
             )
         | _ ->
-            Check.fail ~code:"E_TYPE_RETURN" ~message:"`main` must return unit"
+            Check_error.fail ~code:"E_TYPE_RETURN" ~message:"`main` must return unit"
               ())
   in
   emit emitter "int main(int argc, char **argv) {";
@@ -1871,7 +1384,7 @@ let emit_c_main emitter checked_modules =
   let argc_used =
     match find_main checked_modules with
     | Some checked_main ->
-        checked_main.Check_driver.checked_function_info.func_params <> []
+        checked_main.Checker.checked_function_info.func_params <> []
     | None -> false
   in
   if not argc_used then emit emitter "(void)argc; (void)argv;";
@@ -1879,7 +1392,7 @@ let emit_c_main emitter checked_modules =
   emit emitter "}"
 
 let generate checked =
-  let registry = checked.Check_driver.registry in
+  let registry = checked.Checker.registry in
   let checked_modules = checked.modules in
   let emitter = create_emitter () in
   collect_monomorphization_clones emitter registry checked_modules;
@@ -1895,12 +1408,12 @@ let generate checked =
   List.iter
     (fun checked_module ->
       emitf emitter "void pia_init_%s(void);"
-        (mangle checked_module.Check_driver.checked_module_name))
+        (mangle checked_module.Checker.checked_module_name))
     checked_modules;
   List.iter (emit_module_values emitter) checked_modules;
   List.iter
     (fun checked_module ->
-      let current_module = checked_module.Check_driver.checked_module_name in
+      let current_module = checked_module.Checker.checked_module_name in
       List.iter
         (emit_function emitter registry current_module)
         checked_module.checked_functions)
@@ -1908,7 +1421,7 @@ let generate checked =
   List.iter
     (fun checked_module ->
       emit_module_init emitter registry
-        checked_module.Check_driver.checked_module_name checked_module)
+        checked_module.Checker.checked_module_name checked_module)
     checked_modules;
   emit emitter (Buffer.contents emitter.auxiliary);
   emit_c_main emitter checked_modules;
@@ -1976,7 +1489,7 @@ let build checked ~output_path =
   let c_source = generate checked in
   (try write_file generated_c c_source
    with Sys_error message ->
-     Check.fail ~code:"E_BUILD"
+     Check_error.fail ~code:"E_BUILD"
        ~message:("cannot write generated C: " ^ message)
        ());
   let c_compiler =
@@ -1988,7 +1501,7 @@ let build checked ~output_path =
     match find_runtime_dir () with
     | Some dir -> dir
     | None ->
-        Check.fail ~code:"E_BUILD"
+        Check_error.fail ~code:"E_BUILD"
           ~message:
             "pia C runtime not found (pia_runtime.c/pia_runtime.h); set \
              PIA_RUNTIME_DIR to the runtime directory"
@@ -2004,7 +1517,7 @@ let build checked ~output_path =
   let status = Sys.command command in
   (if status <> 0 then
      let log = match read_file log_path with Some log -> log | None -> "" in
-     Check.fail ~code:"E_BUILD"
+     Check_error.fail ~code:"E_BUILD"
        ~message:("C compiler rejected generated program\n" ^ log)
        ~hints:[ "generated C retained at `" ^ generated_c ^ "`" ]
        ()

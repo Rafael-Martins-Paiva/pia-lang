@@ -72,19 +72,19 @@ module_decl  = { attribute } "module" ident ":" NEWLINE
 Atributos reconhecidos no topo de módulo:
 
 ```ebnf
-expose_attr   = "#[" "expose" ":" expose_list "]" ;
+expose_attr   = "#[" "expose" "(" expose_list ")" "]" ;
 expose_list   = expose_name { "," expose_name } | "all" | "*" ;
 expose_name   = ident ;
 
-cap_attr      = "#[" "cap" ":" cap_list "]" ;
+cap_attr      = "#[" "cap" "(" cap_list ")" "]" ;
 cap_list      = cap_name { "," cap_name } ;
 cap_name      = ident ;
 
-effect_attr   = "#[" "effect" ":" effect_list "]" ;
+effect_attr   = "#[" "effect" "(" effect_list ")" "]" ;
 effect_list   = effect_name { "," effect_name } | "pure" ;
 effect_name   = ident ;
 
-trust_attr    = "#[" "trust" ":" trust_body "]" ;
+trust_attr    = "#[" "trust" "(" trust_body ")" "]" ;
 trust_body    = trust_clause { "," trust_clause } ;
 trust_clause  = "signed" string
               | "hash" string
@@ -94,17 +94,17 @@ trust_clause  = "signed" string
               | "allow" string
               | "require" ident { string } ... ;
 
-policy_attr   = "#[" "policy" ":" policy_name { "," policy_name } "]" ;
+policy_attr   = "#[" "policy" "(" policy_name { "," policy_name } ")" "]" ;
 policy_name   = ident ;
 
-confirm_attr  = "#[" "confirm" ":" confirm_name "]" ;
+confirm_attr  = "#[" "confirm" "(" confirm_name ")" "]" ;
 confirm_name  = "dev_only" | "legacy" | "migration" ;
 
-derive_attr   = "#[" "derive" ":" derive_name { "," derive_name } "]" ;
+derive_attr   = "#[" "derive" "(" derive_name { "," derive_name } ")" "]" ;
 derive_name   = ident ;
 ```
 
-`pure` e `rng` são valores de `#[effect]`, não de `#[expose]`. `#[effect: pure, rng]` é inválido: `pure` não combina com outros efeitos. `#[expose: all]` exige `#[confirm: dev_only]`, salvo migração explícita, e `no_expose_all` pode banir.
+`pure` e `rng` são valores de `#[effect]`, não de `#[expose]`. `#[effect(pure, rng)]` é inválido: `pure` não combina com outros efeitos. `#[expose(all)]` exige `#[confirm(dev_only)]`, salvo migração explícita, e `no_expose_all` pode banir.
 
 ---
 
@@ -147,7 +147,7 @@ attribute    = expose_attr
              | data_attr
              | ... ;
 
-data_attr    = "#[" "data" ":" data_label { "," data_label } "]" ;
+data_attr    = "#[" "data" "(" data_label { "," data_label } ")" "]" ;
 data_label   = "secret" | "public" | "trusted" | "untrusted" | ident ;
 ```
 
@@ -314,7 +314,7 @@ required caps of calls inside block ⊆ CapCaller(with_block)
 
 ## 10. `with` não substitui argumentos por si só
 
-`with` fornece capacidades no escopo; funções ainda declaram `#[cap: ...]`. O checker verifica caller. Whether capability values are passed explicitly, implicitly, or by runtime context is an implementation detail, but must preserve no ambient authority.
+`with` fornece capacidades no escopo; funções ainda declaram `#[cap(...)]`. O checker verifica caller. Whether capability values are passed explicitly, implicitly, or by runtime context is an implementation detail, but must preserve no ambient authority.
 
 ---
 

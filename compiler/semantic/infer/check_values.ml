@@ -1,11 +1,11 @@
 type checked_value = {
-  checked_value_info : Check.value_info;
+  checked_value_info : Check_registry.value_info;
   checked_value_expression : Ast.expression;
 }
 
 let dummy_function module_name return_type =
   {
-    Check.func_qualified_name = "";
+    Check_registry.func_qualified_name = "";
     func_short_name = "";
     func_module = module_name;
     func_type_params = [];
@@ -26,8 +26,8 @@ let register_values registry module_name (module_ : Ast.module_) aliases =
   Check_registration.register_values registry module_name module_ aliases
 
 let check_value registry module_name (value : Ast.value_decl) aliases =
-  let qualified_name = Check.qualified module_name value.name in
-  match Hashtbl.find_opt registry.Check.values qualified_name with
+  let qualified_name = Check_registry.qualified module_name value.name in
+  match Hashtbl.find_opt registry.Check_registry.values qualified_name with
   | None -> None
   | Some value_info ->
       let actual_type, checked_expression =
@@ -35,11 +35,11 @@ let check_value registry module_name (value : Ast.value_decl) aliases =
           (dummy_function module_name value_info.value_type)
           aliases registry [] value.value
       in
-      Check.unify value_info.value_type actual_type;
+      Check_types.unify value_info.value_type actual_type;
       let value_info =
-        { value_info with value_type = Check.prune value_info.value_type }
+        { value_info with value_type = Check_types.prune value_info.value_type }
       in
-      Hashtbl.replace registry.Check.values qualified_name value_info;
+      Hashtbl.replace registry.Check_registry.values qualified_name value_info;
       Some
         {
           checked_value_info = value_info;

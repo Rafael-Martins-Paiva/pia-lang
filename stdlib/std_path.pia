@@ -1,4 +1,4 @@
-#[expose: join, basename, dirname, extension, is_absolute, normalize, is_within]
+#[expose(join, basename, dirname, extension, is_absolute, normalize, is_within)]
 
 from std_string import slice, split, starts_with, ends_with, join as join_parts
 

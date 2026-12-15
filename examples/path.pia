@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 from std_path import join, basename, extension, normalize, is_within
 

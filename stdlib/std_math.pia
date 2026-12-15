@@ -1,4 +1,4 @@
-#[expose: abs, min, max, clamp, sign, pow, factorial, gcd, is_even, is_odd, sum_squares]
+#[expose(abs, min, max, clamp, sign, pow, factorial, gcd, is_even, is_odd, sum_squares)]
 
 def abs(value: int) -> int:
     if value < 0:

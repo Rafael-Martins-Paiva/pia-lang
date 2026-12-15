@@ -24,7 +24,7 @@ Itens `[core]` indicam núcleo; verificar `PROFILE.md` para saber o que está im
 ## 1.1 Módulos como cofres
 
 - Módulos são **fechados por padrão**.
-- Nada atravessa fronteira sem `#[expose: ...]`.
+- Nada atravessa fronteira sem `#[expose(...)]`.
 - `#[expose]` aparece uma vez, no topo do módulo.
 - `#[expose]` lista funções, tipos, valores, construtores, reexports e submódulos quando permitido.
 - Superfície pública é exatamente `#[expose]`, salvo `unseal`, `dev`, `legacy`, `migration`, policy explícita.
@@ -48,20 +48,20 @@ Itens `[core]` indicam núcleo; verificar `PROFILE.md` para saber o que está im
 
 ## 1.2 Capacidades `#[cap]`
 
-- `#[cap: ...]` no módulo define **teto absoluto** `CapMod(m)`.
-- `#[cap: ...]` em função declara `CapFun(f)`, quando explícito.
+- `#[cap(...)]` no módulo define **teto absoluto** `CapMod(m)`.
+- `#[cap(...)]` em função declara `CapFun(f)`, quando explícito.
 - `CapFun(f)`, se explícito, precisa ser subset `CapFun(f) ⊆ CapMod(m)`.
 - Função com `#[cap]` omitido tem `CapReq(f)` inferida/verificada.
 - `CapReq(f) ⊆ CapMod(m)`.
 - Caller `with` fornece `CapCaller(caller)`.
 - `CapReq(f) ⊆ CapCaller(caller)`.
-- `#[cap: fs]` em função exige `fs ⊆ CapMod(m)`.
+- `#[cap(fs)]` em função exige `fs ⊆ CapMod(m)`.
 - Chamador `with fs: Fs` precisa cobrir `fs`.
 - Função com `CapReq(f) = ∅` não exige capacidade.
 - Função exposta carrega `required_cap`, `module_cap_ceiling`, `caller_required_cap`.
 - Função interna não adiciona superfície externa, mas precisa estar dentro do envelope.
 - Sem capacidade ambiente em perfil estrito.
-- `#[policy: no_ambient_capabilities]`.
+- `#[policy(no_ambient_capabilities)]`.
 - Capacidades são **não forjáveis**.
 - Capacidades são **lineares** em perfil estrito.
 - Capacidades podem ser transferidas, consumidas, emprestadas ou atenuadas conforme regra.
@@ -111,7 +111,7 @@ Unsafe         escape hatch inseguro
 - Erro `E_CAP_OUTSIDE_MODULE`.
 - Erro `E_CAP_MISSING_CALLER`.
 - Sugestão `with fs: Fs`, `with net: Net`, `with rng: Rng`.
-- Sugestão `#[cap: fs, net]`.
+- Sugestão `#[cap(fs, net)]`.
 - Sugestão `mova para módulo com envelope ampliado`.
 - Sugestão `use wrapper atenuado`.
 
@@ -119,12 +119,12 @@ Unsafe         escape hatch inseguro
 
 ### Mínimo `[core]`
 
-- `#[effect: pure]`.
-- `#[effect: pure]` significa `EffectReal(f) = ∅`.
+- `#[effect(pure)]`.
+- `#[effect(pure)]` significa `EffectReal(f) = ∅`.
 - `pure` não combina com `rng`, `io`, `fs`, `net`, `env`, `stdio`, `time`, `fail`, `async`, `spawn`, `unsafe`.
-- Não existe `#[effect: pure, rng]`.
-- `#[effect: io]`.
-- `#[effect: fs]`, `#[effect: net]`, `#[effect: rng]`, etc. `[advanced]`.
+- Não existe `#[effect(pure, rng)]`.
+- `#[effect(io)]`.
+- `#[effect(fs)]`, `#[effect(net)]`, `#[effect(rng)]`, etc. `[advanced]`.
 - Efeito descreve o que função faz, não só o que retorna.
 - `pure` proíbe I/O, rede, FS, DB, ambiente, relógio, aleatoriedade, mutação observável, saída.
 - Efeitos não podem ser escondidos em chamadas internas.
@@ -134,7 +134,7 @@ Unsafe         escape hatch inseguro
 - `EffectFun(f)`, se explícito, não pode conter efeito proibido.
 - `#[effect]` de função verificado contra `#[effect]` de módulo quando houver envelope.
 - `#[cap]` + `#[effect]`: autoridade + consequência.
-- Normalmente rede exige `#[cap: net]` + `#[effect: net]`.
+- Normalmente rede exige `#[cap(net)]` + `#[effect(net)]`.
 - Efeitos aparecem no contrato público.
 - Biblioteca pode expor `SafeQuery`, escondendo `UnsafeQuery`.
 - Construtor interno da biblioteca segura pode conter efeito bruto; consumidor da API segura não.
@@ -188,8 +188,8 @@ pure + anything invalid
 - Pattern matching.
 - F-strings `[advanced]`.
 - List comprehensions `[advanced]`.
-- `#[derive: eq, show]`, `#[derive: eq]`, `#[derive: show]`, `#[derive: ...]` `[advanced]`.
-- `#[derive: show]` não pode vazar `secret`; `Key` opaco não deriva `show`.
+- `#[derive(eq, show)]`, `#[derive(eq)]`, `#[derive(show)]`, `#[derive(...)]` `[advanced]`.
+- `#[derive(show)]` não pode vazar `secret`; `Key` opaco não deriva `show`.
 - Immutability por padrão recomendada.
 - `let`, `mut`, shadowing, escopo a fixar.
 
@@ -277,13 +277,13 @@ pure + anything invalid
 - Reexports explícitos.
 - Nested modules `[advanced]`.
 - `#[expose]`, `#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[policy]`, `#[confirm]`.
-- `#[expose: ...]`.
-- `#[expose: all]`.
-- `#[expose: *]`.
-- `#[confirm: dev_only]`.
-- `#[confirm: legacy]`.
-- `#[confirm: migration]`.
-- `#[derive: ...]`.
+- `#[expose(...)]`.
+- `#[expose(all)]`.
+- `#[expose(*)]`.
+- `#[confirm(dev_only)]`.
+- `#[confirm(legacy)]`.
+- `#[confirm(migration)]`.
+- `#[derive(...)]`.
 - Comments `#`.
 - `#[` vs `#` no lexer.
 - Attributes verificados, não decoração inerte.
@@ -299,11 +299,11 @@ def name(arg: Type, optional: int = 1) -> Return:
 - Retorno tipado.
 - Defaults.
 - `...` em documentação/exemplos iniciais.
-- `#[effect: pure]`, `#[effect: io]`, etc.
-- `#[cap: ...]`.
-- `#[trust: ...]`.
-- `#[data: secret]`, `#[data: public]`.
-- `#[confirm: ...]`.
+- `#[effect(pure)]`, `#[effect(io)]`, etc.
+- `#[cap(...)]`.
+- `#[trust(...)]`.
+- `#[data(secret)]`, `#[data(public)]`.
+- `#[confirm(...)]`.
 - `raise`.
 - `match`, `case`, guards.
 - `with`.
@@ -317,17 +317,17 @@ def name(arg: Type, optional: int = 1) -> Return:
 
 ## `#[trust]`
 
-- `#[trust: signed "release-key.pub"]`.
-- `#[trust: signed "release-key.pub", hash "sha256:..."]`.
-- `#[trust: hash "sha256:..."]`.
-- `#[trust: require signed]`.
-- `#[trust: require signed by "release-key.pub"]`.
-- `#[trust: reject if unsigned]`.
-- `#[trust: root "release-key.pub"]`.
-- `#[trust: allow "github.com/acme/*"]`.
+- `#[trust(signed "release-key.pub")]`.
+- `#[trust(signed "release-key.pub", hash "sha256:...")]`.
+- `#[trust(hash "sha256:...")]`.
+- `#[trust(require signed)]`.
+- `#[trust(require signed by "release-key.pub")]`.
+- `#[trust(reject if unsigned)]`.
+- `#[trust(root "release-key.pub")]`.
+- `#[trust(allow "github.com/acme/*")]`.
 - Trust no módulo propaga para item exposto.
 - Consumidor vê procedência.
-- Caller `#[trust: require signed by ...]`.
+- Caller `#[trust(require signed by ...)]`.
 - Pacote/módulo inteiro verificado, não só função.
 - Hash confere conteúdo.
 - Assinatura confere chave.
@@ -353,8 +353,8 @@ def name(arg: Type, optional: int = 1) -> Return:
 
 ## Dados
 
-- `#[data: secret]`.
-- `#[data: public]`.
+- `#[data(secret)]`.
+- `#[data(public)]`.
 - Confidencialidade `secret` / `public`.
 - Integridade `trusted` / `untrusted`.
 - `Secret<T>`.
@@ -511,11 +511,11 @@ def name(arg: Type, optional: int = 1) -> Return:
 
 ## Dev `[core]`
 
-- `#[expose: all]` só com `#[confirm: dev_only]`.
-- `#[expose: *]` alias só se gramática final incluir; restrito.
-- `#[confirm: dev_only]` rejeitado em `build --release`.
-- `#[policy: no_expose_all]`.
-- `#[policy: no_expose_all_in_release]`.
+- `#[expose(all)]` só com `#[confirm(dev_only)]`.
+- `#[expose(*)]` alias só se gramática final incluir; restrito.
+- `#[confirm(dev_only)]` rejeitado em `build --release`.
+- `#[policy(no_expose_all)]`.
+- `#[policy(no_expose_all_in_release)]`.
 - `build --release`.
 - `build --unseal=storage`.
 - `build --unseal=*`.
@@ -530,10 +530,10 @@ def name(arg: Type, optional: int = 1) -> Return:
 ## Migration `[advanced]`
 
 - `build --legacy-visibility`.
-- `#[expose: *] #[confirm: legacy]`.
-- `#[expose: *] #[confirm: migration]`.
-- `#[confirm: legacy]`.
-- `#[confirm: migration]`.
+- `#[expose(*)] #[confirm(legacy)]`.
+- `#[expose(*)] #[confirm(migration)]`.
+- `#[confirm(legacy)]`.
+- `#[confirm(migration)]`.
 - `pia migrate --expose-from-imports src/`.
 - Ferramenta escaneia `from X import Y`.
 - Ferramenta adiciona `Y` ao `#[expose]` de `X`.
@@ -741,7 +741,7 @@ def name(arg: Type, optional: int = 1) -> Return:
 - **Secret leakage:** `secret`, `public`, `declassify`, sink checks.
 - **Cross-tenant leakage:** `TenantScoped`, tenant checks, query restrictions.
 - **Unsafe escape:** explicit `unsafe`, confinement, audit.
-- **Dev accidental exposure:** `#[expose: all]`, `dev_only`, `no_expose_all`, `unseal`, release checks.
+- **Dev accidental exposure:** `#[expose(all)]`, `dev_only`, `no_expose_all`, `unseal`, release checks.
 - **Module accidental exposure:** closed default; only `#[expose]`; private type checking; no `_` reliance.
 
 ---

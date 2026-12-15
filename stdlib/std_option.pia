@@ -1,4 +1,4 @@
-#[expose: is_some, is_none, unwrap_or, map, filter, flatten, or_else]
+#[expose(is_some, is_none, unwrap_or, map, filter, flatten, or_else)]
 
 def is_some[T](value: option[T]) -> bool:
     match value:

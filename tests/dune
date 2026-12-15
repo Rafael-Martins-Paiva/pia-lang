@@ -1,7 +1,37 @@
 (test
- (name test_pia)
- (modules test_pia)
- (libraries pia))
+ (name test_core_types)
+ (modules test_core_types)
+ (libraries pia harness))
+
+(test
+ (name test_language)
+ (modules test_language)
+ (libraries pia harness))
+
+(test
+ (name test_generics)
+ (modules test_generics)
+ (libraries pia harness))
+
+(test
+ (name test_traits)
+ (modules test_traits)
+ (libraries pia harness))
+
+(test
+ (name test_constraints)
+ (modules test_constraints)
+ (libraries pia harness))
+
+(test
+ (name test_functions)
+ (modules test_functions)
+ (libraries pia harness))
+
+(test
+ (name test_backend_cli)
+ (modules test_backend_cli)
+ (libraries pia harness))
 
 (test
  (name test_golden)

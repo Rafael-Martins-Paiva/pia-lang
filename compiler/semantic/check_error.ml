@@ -8,7 +8,7 @@ type error = {
 
 exception Check_error of error
 
-let current_span = ref None
+let current_span = Check_session.current_span
 
 let fail ~code ~message ?span ?(notes = []) ?(hints = []) () =
   let span = match span with Some _ -> span | None -> !current_span in

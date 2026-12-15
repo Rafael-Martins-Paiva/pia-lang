@@ -80,7 +80,7 @@ module Make (R : S) = struct
     | Ast.VariablePattern name ->
         ([ (name, (scrutinee_type, false, None)) ], Ast.VariablePattern name)
     | Ast.LiteralPattern literal ->
-        let literal_type, _ = Check_literal.check literal in
+        let literal_type, _ = Check_types.literal_type literal in
         unify scrutinee_type literal_type;
         ([], Ast.LiteralPattern literal)
     | Ast.ConstructorPattern (name, nested_patterns) ->

@@ -487,7 +487,7 @@ Full security boundary requires auditing not just checker syntax but generated r
 ### 4.10. Async + concurrency
 
 - async/spawn runtime ausente;
-- `#[effect: async/spawn]` não implica runtime handlers;
+- `#[effect(async/spawn)]` não implica runtime handlers;
 - no concurrency in generated runtime;
 - compiler itself not designed reentrant/thread-safe;
 - no cancellation + structured concurrency + channels + actors + `async fn` + await;

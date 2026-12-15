@@ -10,7 +10,7 @@
 ### Regra
 
 ```text
-Nada atravessa a fronteira do módulo sem um #[expose: ...] explícito.
+Nada atravessa a fronteira do módulo sem um #[expose(...)] explícito.
 ```
 
 ### Ambiente
@@ -52,10 +52,10 @@ Erro: import não exposto
 Forma:
 
 ```python
-#[expose: encrypt, decrypt, Key]
-#[expose: public_read, save_config, Config]
-#[expose: all]             # só dev + #[confirm: dev_only], policy permitindo
-#[expose: *]               # alias só se a gramática final incluir; restrito
+#[expose(encrypt, decrypt, Key)]
+#[expose(public_read, save_config, Config)]
+#[expose(all)]             # só dev + #[confirm(dev_only)], policy permitindo
+#[expose(*)]               # alias só se a gramática final incluir; restrito
 ```
 
 Checks:
@@ -70,11 +70,11 @@ Checks:
 - trust próprio do item não pode ser inventado localmente;
 - assinatura não contém tipo interno indisponível;
 - dependências transitivas de tipos são satisfeitas;
-- `#[expose: all]` exige `#[confirm: dev_only]`;
-- `#[expose: all]` é rejeitado em `--release`;
-- `#[policy: no_expose_all]` bane `all` / `*`;
-- `#[expose: *] #[confirm: legacy]` só em migração;
-- `#[expose: *] #[confirm: migration]` só em migração verificada.
+- `#[expose(all)]` exige `#[confirm(dev_only)]`;
+- `#[expose(all)]` é rejeitado em `--release`;
+- `#[policy(no_expose_all)]` bane `all` / `*`;
+- `#[expose(*)] #[confirm(legacy)]` só em migração;
+- `#[expose(*)] #[confirm(migration)]` só em migração verificada.
 
 ---
 
@@ -83,8 +83,8 @@ Checks:
 ### Módulo
 
 ```python
-#[cap: fs]
-#[cap: fs, net, rng]
+#[cap(fs)]
+#[cap(fs, net, rng)]
 ```
 
 - `#[cap]` do módulo é teto absoluto;
@@ -97,7 +97,7 @@ Checks:
 ### Função
 
 ```python
-#[cap: fs]             # explícita; subconjunto do módulo
+#[cap(fs)]             # explícita; subconjunto do módulo
 ```
 
 - omitido herda teto do módulo para checagem;
@@ -126,18 +126,18 @@ with fs: Fs, net: Net:
 ## 4. `#[effect]`
 
 ```python
-#[effect: pure]
-#[effect: io]
-#[effect: fs]
-#[effect: net]
-#[effect: rng]
-#[effect: env]
-#[effect: stdio]
-#[effect: time]
-#[effect: fail]
-#[effect: async]
-#[effect: spawn]
-#[effect: unsafe]
+#[effect(pure)]
+#[effect(io)]
+#[effect(fs)]
+#[effect(net)]
+#[effect(rng)]
+#[effect(env)]
+#[effect(stdio)]
+#[effect(time)]
+#[effect(fail)]
+#[effect(async)]
+#[effect(spawn)]
+#[effect(unsafe)]
 ```
 
 ### Regras
@@ -149,8 +149,8 @@ with fs: Fs, net: Net:
 - efeitos são expostos no contrato;
 - módulo pode declarar envelope;
 - função pode declarar efeito próprio restrito ao envelope;
-- `#[effect: pure]` em função não pode chamar função `io`;
-- `#[cap: net]` não substitui `#[effect: net]`; são eixos complementares.
+- `#[effect(pure)]` em função não pode chamar função `io`;
+- `#[cap(net)]` não substitui `#[effect(net)]`; são eixos complementares.
 
 ---
 
@@ -159,9 +159,9 @@ with fs: Fs, net: Net:
 ### Módulo
 
 ```python
-#[trust: signed "release-key.pub"]
-#[trust: signed "release-key.pub", hash "sha256:..."]
-#[trust: hash "sha256:..."]
+#[trust(signed "release-key.pub")]
+#[trust(signed "release-key.pub", hash "sha256:...")]
+#[trust(hash "sha256:...")]
 ```
 
 Trust do módulo propaga para todo item exposto.
@@ -169,8 +169,8 @@ Trust do módulo propaga para todo item exposto.
 ### Consumidor
 
 ```python
-#[trust: require signed]
-#[trust: require signed by "release-key.pub"]
+#[trust(require signed)]
+#[trust(require signed by "release-key.pub")]
 ```
 
 Checks:
@@ -187,8 +187,8 @@ Checks:
 ### Projeto
 
 ```python
-#[trust: root  "release-key.pub"]
-#[trust: allow "github.com/acme/*"]
+#[trust(root  "release-key.pub")]
+#[trust(allow "github.com/acme/*")]
 ```
 
 ---
@@ -196,10 +196,10 @@ Checks:
 ## 6. `#[data]`
 
 ```python
-#[data: secret]
+#[data(secret)]
 API_KEY = Env.get("API_KEY")
 
-#[data: public]
+#[data(public)]
 VERSION = "1.0"
 ```
 
@@ -218,8 +218,8 @@ VERSION = "1.0"
 ### Wrapper
 
 ```python
-#[expose: public_read]
-#[cap: fs]
+#[expose(public_read)]
+#[cap(fs)]
 
 def public_read(path: str) -> bytes:
     if not path.startswith("public/"):
@@ -330,31 +330,31 @@ build --legacy-visibility
 - `--unseal` não pode herdar trust extra;
 - `--unseal` não pode reutilizar cache dev como cache release.
 
-### `#[expose: all]`
+### `#[expose(all)]`
 
 ```python
-#[expose: all]
-#[confirm: dev_only]
+#[expose(all)]
+#[confirm(dev_only)]
 ```
 
-- exige `#[confirm: dev_only]`;
-- `#[confirm: dev_only]` rejeitado em release;
-- `#[policy: no_expose_all]` bane `all`;
-- `#[policy: no_expose_all_in_release]` bane só release;
+- exige `#[confirm(dev_only)]`;
+- `#[confirm(dev_only)]` rejeitado em release;
+- `#[policy(no_expose_all)]` bane `all`;
+- `#[policy(no_expose_all_in_release)]` bane só release;
 - preferir lista explícita antes de subir.
 
 ### Legacy
 
 ```python
-#[expose: *]
-#[confirm: legacy]
+#[expose(*)]
+#[confirm(legacy)]
 ```
 
 ou
 
 ```python
-#[expose: *]
-#[confirm: migration]
+#[expose(*)]
+#[confirm(migration)]
 ```
 
 - `legacy` para escape temporário;
@@ -400,7 +400,7 @@ warning: "Y" não exposto por "X"
 ## 11. Submódulos
 
 ```python
-#[expose: read, write]
+#[expose(read, write)]
 module storage_public:
     def read(p: str) -> bytes: ...
     def write(p: str, b: bytes) -> unit: ...

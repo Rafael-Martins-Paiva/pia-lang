@@ -232,8 +232,8 @@ Mas o functor/módulo interno que constrói a biblioteca precisa ser auditado. O
 Para rede, por exemplo, duas checagens diferentes:
 
 ```text
-#[cap: net]      há autoridade?
-#[effect: net]   há consequência?
+#[cap(net)]      há autoridade?
+#[effect(net)]   há consequência?
 with net: Net    caller forneceu autoridade?
 ```
 
@@ -244,7 +244,7 @@ with net: Net    caller forneceu autoridade?
 ### Confidencialidade
 
 ```python
-#[data: secret]
+#[data(secret)]
 API_KEY = Env.get("API_KEY")
 ```
 
@@ -342,8 +342,8 @@ Regras conceituais:
 ### Trust propaga com exposição
 
 ```python
-#[trust: signed "release-key.pub", hash "sha256:..."]
-#[expose: encrypt]
+#[trust(signed "release-key.pub", hash "sha256:...")]
+#[expose(encrypt)]
 def encrypt(...): ...
 ```
 
@@ -352,7 +352,7 @@ Consumidor vê `encrypt` vindo de `crypto`, assinado por `release-key.pub`, com 
 ### Trust exigido
 
 ```python
-#[trust: require signed by "release-key.pub"]
+#[trust(require signed by "release-key.pub")]
 def login(...): ...
 ```
 
@@ -385,7 +385,7 @@ Itens não expostos não podem ser chamados externamente, mas ainda podem ser at
 
 ### Sem eval
 
-Produção não precisa de `eval`. Se `eval` existir, deve ser efeito separado com capacidade própria, sandbox e `unsafe`/`dynamic` explícito. Pia recomenda `#[policy: no_dynamic_eval]`.
+Produção não precisa de `eval`. Se `eval` existir, deve ser efeito separado com capacidade própria, sandbox e `unsafe`/`dynamic` explícito. Pia recomenda `#[policy(no_dynamic_eval)]`.
 
 ### Serialização segura
 
@@ -406,7 +406,7 @@ Regras:
 ### `unsafe`
 
 ```python
-#[expose: ...]
+#[expose(...)]
 module foo_unsafe:
     ...
 ```
@@ -513,16 +513,16 @@ declassify   libera secret; explícito, autorizado, auditado
 Policy relevante:
 
 ```python
-#[policy: no_expose_all]
-#[policy: no_expose_all_in_release]
-#[policy: no_dynamic_eval]
-#[policy: no_unchecked_deserialization]
-#[policy: no_ambient_capabilities]
-#[policy: explicit_unsafe]
-#[policy: explicit_declassify]
-#[policy: require_trusted_imports]
-#[policy: no_public_secret]
-#[policy: no_tenant_leak]
+#[policy(no_expose_all)]
+#[policy(no_expose_all_in_release)]
+#[policy(no_dynamic_eval)]
+#[policy(no_unchecked_deserialization)]
+#[policy(no_ambient_capabilities)]
+#[policy(explicit_unsafe)]
+#[policy(explicit_declassify)]
+#[policy(require_trusted_imports)]
+#[policy(no_public_secret)]
+#[policy(no_tenant_leak)]
 ```
 
 ---

@@ -31,15 +31,15 @@ Pia toma como referências modelos de segurança de Rust, Swift, Wasm Component 
 
 ### 2.1 Fronteira fechada
 
-No topo de um módulo, a lista `#[expose: ...]` declara tudo que pode ser visto por quem importa o módulo:
+No topo de um módulo, a lista `#[expose(...)]` declara tudo que pode ser visto por quem importa o módulo:
 
 ```python
 # crypto.pia
 
-#[expose: encrypt, decrypt, Key]
-#[cap:    rng]
-#[effect: pure]
-#[trust:  signed "release-key.pub"]
+#[expose(encrypt, decrypt, Key)]
+#[cap(rng)]
+#[effect(pure)]
+#[trust(signed "release-key.pub")]
 
 def encrypt(msg: bytes, key: Key) -> bytes:
     ...
@@ -64,7 +64,7 @@ Consequências:
 ### 2.2 Regra única
 
 ```text
-Nada atravessa a fronteira do módulo sem um #[expose: ...] explícito.
+Nada atravessa a fronteira do módulo sem um #[expose(...)] explícito.
 ```
 
 Em termos de resolução de nomes:
@@ -92,10 +92,10 @@ Ao cruzar a fronteira, o resolver consulta `exposed`, não `internal`. A regra a
 Cada item exposto carrega, no contrato público:
 
 - seu nome e tipo;
-- as capacidades que pode exigir, `#[cap: ...]`;
+- as capacidades que pode exigir, `#[cap(...)]`;
 - o teto herdado ou explícito do módulo;
-- seus efeitos, `#[effect: ...]`;
-- o `#[trust: ...]` do módulo e restrições próprias do item, quando existirem;
+- seus efeitos, `#[effect(...)]`;
+- o `#[trust(...)]` do módulo e restrições próprias do item, quando existirem;
 - precondições, pós-condições e políticas verificáveis, quando especificadas;
 - origem e procedência verificável do pacote/módulo.
 
@@ -110,9 +110,9 @@ O que não está em `#[expose]` não faz parte da superfície de ataque externa:
 A declaração aparece uma vez, no topo do módulo:
 
 ```python
-#[expose: public_read, save_config, Config]
-#[cap:    fs]
-#[effect: io]
+#[expose(public_read, save_config, Config)]
+#[cap(fs)]
+#[effect(io)]
 
 ...
 ```
@@ -126,7 +126,7 @@ A declaração aparece uma vez, no topo do módulo:
 5. Um item exposto não pode exigir mais capacidades do que o envelope do módulo permite.
 6. Um item exposto não pode expor tipo interno sem também expor ou fornecer esse tipo no contrato público.
 7. Construtores, campos e métodos não atravessam automaticamente só porque o tipo foi exposto; precisam entrar no contrato declarado.
-8. `#[expose: ...]`, `#[cap: ...]`, `#[effect: ...]` e `#[trust: ...]` são verificados, não decoração inerte.
+8. `#[expose(...)]`, `#[cap(...)]`, `#[effect(...)]` e `#[trust(...)]` são verificados, não decoração inerte.
 
 ### 3.3 Exposição parcial: wrappers como porta estreita
 
@@ -135,9 +135,9 @@ Para expor uma versão mais restrita de uma operação interna mais poderosa, ex
 ```python
 # storage.pia
 
-#[cap: fs]
-#[effect: io]
-#[expose: public_read]
+#[cap(fs)]
+#[effect(io)]
+#[expose(public_read)]
 
 def public_read(path: str) -> bytes:
     if not path.startswith("public/"):
@@ -161,23 +161,23 @@ from storage import _raw_read        # erro: não exposto
 
 Um submódulo tem sua própria fronteira e sua própria lista `#[expose]`. O módulo pai expõe o submódulo ou itens selecionados conforme o contrato; nada dentro do submódulo vaza porque o pai foi exposto.
 
-### 3.5 `#[expose: all]`
+### 3.5 `#[expose(all)]`
 
-`#[expose: all]` **não** é o default e não deve ser escrito em produção.
+`#[expose(all)]` **não** é o default e não deve ser escrito em produção.
 
 Regras:
 
 ```python
-#[expose: all]
-#[confirm: dev_only]
+#[expose(all)]
+#[confirm(dev_only)]
 module storage_tests:
     ...
 ```
 
-- `#[expose: all]` só é aceito com `#[confirm: dev_only]`;
-- `#[confirm: dev_only]` é rejeitado em `build --release`;
-- projetos podem banir `all` globalmente com `#[policy: no_expose_all]`;
-- `#[expose: *]` / `#[expose: all]` não substitui migração verificada;
+- `#[expose(all)]` só é aceito com `#[confirm(dev_only)]`;
+- `#[confirm(dev_only)]` é rejeitado em `build --release`;
+- projetos podem banir `all` globalmente com `#[policy(no_expose_all)]`;
+- `#[expose(*)]` / `#[expose(all)]` não substitui migração verificada;
 - se permitido por build `--unseal`, é liberação operacional temporária, não mudança permanente de código.
 
 ### 3.6 Modo dev: liberar tudo sem virar hábito
@@ -187,7 +187,7 @@ Diretivas de build podem abrir um cofre só naquele build:
 ```bash
 build --unseal=storage      # libera storage só neste build
 build --unseal=*            # libera tudo; emite warning
-build --release             # rejeita #[confirm: dev_only], se aplicável
+build --release             # rejeita #[confirm(dev_only)], se aplicável
 ```
 
 Regras:
@@ -197,7 +197,7 @@ Regras:
 - `--unseal` emite warnings explícitos;
 - `--unseal=*` é permitido só em dev, se o projeto não banir;
 - projetos seguros podem rejeitar `--unseal=*`;
-- builds de release rejeitam `#[expose: all]`, `#[confirm: dev_only]`, `--unseal`, `--legacy-visibility`, quando proibidos pela política.
+- builds de release rejeitam `#[expose(all)]`, `#[confirm(dev_only)]`, `--unseal`, `--legacy-visibility`, quando proibidos pela política.
 
 ---
 
@@ -210,8 +210,8 @@ Pia separa **permissão estática de pedido** de **autoridade em tempo de execu�
 #### Nível módulo
 
 ```python
-#[cap: fs]             # teto absoluto: nada neste módulo pede mais que fs
-#[cap: fs, net]        # teto maior
+#[cap(fs)]             # teto absoluto: nada neste módulo pede mais que fs
+#[cap(fs, net)]        # teto maior
 ```
 
 O `#[cap]` do módulo é o envelope. Nenhuma função interna pode pedir capacidade fora desse teto.
@@ -219,11 +219,11 @@ O `#[cap]` do módulo é o envelope. Nenhuma função interna pode pedir capacid
 #### Nível função
 
 ```python
-#[cap: fs]             # explícita, precisa ser subconjunto do módulo
+#[cap(fs)]             # explícita, precisa ser subconjunto do módulo
 ```
 
 - função com `#[cap]` omitido usa o teto do módulo como **limite permitido**, não necessariamente como requisito real; o contrato registra `cap_requerida` inferida ou verificada;
-- função com `#[cap: fs]` só pode usar `fs`, desde que `fs ⊆ cap_módulo`;
+- função com `#[cap(fs)]` só pode usar `fs`, desde que `fs ⊆ cap_módulo`;
 - função exposta carrega no contrato sua necessidade real ou o teto aplicável;
 - função pura não precisa receber capacidades;
 - chamador precisa ter, no `with`, as capacidades exigidas pela função chamada.
@@ -272,10 +272,10 @@ Stdio::write(stderr, msg)
 ### 4.3 Checagem
 
 ```text
-Módulo    #[cap: fs]        cap_módulo = {fs}
+Módulo    #[cap(fs)]        cap_módulo = {fs}
 Função    omitido            limite permitido = cap_módulo;
                             cap_requerida(f) é inferida/verificada
-Função    #[cap: fs]        cap_requerida(f) = {fs};
+Função    #[cap(fs)]        cap_requerida(f) = {fs};
                             cap_requerida(f) ⊆ cap_módulo
 Chamador  with fs: Fs        cap_chamador = {fs};
                             cap_requerida(f) ⊆ cap_chamador
@@ -295,10 +295,10 @@ cap_requerida(f) ⊆ cap_chamador(caller)
 Erro: capacidade fora do envelope
   storage.pia, linha 8 — função "sync"
 
-  envelope do módulo: #[cap: fs]
-  função pede:        #[cap: net]   ← excede o teto
+  envelope do módulo: #[cap(fs)]
+  função pede:        #[cap(net)]   ← excede o teto
 
-  dica: mova "sync" para um módulo com #[cap: fs, net],
+  dica: mova "sync" para um módulo com #[cap(fs, net)],
         ou remova "net" desta função.
 ```
 
@@ -332,15 +332,15 @@ Uma capacidade `Fs` pode ser transformada em `PublicReadFs`, por exemplo:
 Um tipo de retorno diz **o que** volta. Um sistema de efeitos diz **o que mais a função faz no mundo**. Todo efeito relevante deve ser conhecido pelo compilador e pelo chamador.
 
 ```python
-#[effect: pure]
+#[effect(pure)]
 def _parse(raw: bytes) -> Config:
     ...
 
-#[effect: io]
+#[effect(io)]
 def save_config(cfg: Config) -> unit:
     ...
 
-#[effect: net]
+#[effect(net)]
 def get(url: UrlTrusted, timeout: int = 30) -> bytes:
     ...
 ```
@@ -372,16 +372,16 @@ unsafe     escape hatch inseguro
 - efeitos fluem para chamadores, salvo encapsulamento por biblioteca segura;
 - efeitos perigosos podem ser abstraídos: uma biblioteca pode expor `SafeQuery`, escondendo `UnsafeQuery` internamente;
 - quem constrói a biblioteca segura pode precisar do efeito bruto; consumidores da API segura não o carregam;
-- `#[effect: ...]` do módulo, quando usado, define envelope; função pode declarar efeitos próprios se permitido, sempre restrito ao envelope;
+- `#[effect(...)]` do módulo, quando usado, define envelope; função pode declarar efeitos próprios se permitido, sempre restrito ao envelope;
 - checks principais:
 
 ```text
 effect_real(f) ⊆ effect_módulo(m), se houver envelope
 effect_real(f) ⊆ effect_chamador(caller)
 effect_declarado(f), se explícito, não pode conter efeito proibido
-#[effect: pure] é equivalente a effect_real(f) = ∅
+#[effect(pure)] é equivalente a effect_real(f) = ∅
 ```
-- `#[cap]` exige autoridade; `#[effect]` registra consequência. Normalmente rede exige **ambos**: `#[cap: net]` e `#[effect: net]`;
+- `#[cap]` exige autoridade; `#[effect]` registra consequência. Normalmente rede exige **ambos**: `#[cap(net)]` e `#[effect(net)]`;
 - efeitos aparecem no contrato `.piai` / `.mli` gerado.
 
 ---
@@ -395,8 +395,8 @@ O que atravessa a fronteira carrega procedência. Um módulo não pode simplesme
 ```python
 # crypto.pia
 
-#[trust:  signed "release-key.pub", hash "sha256:abc…"]
-#[expose: encrypt, Key]
+#[trust(signed "release-key.pub", hash "sha256:abc…")]
+#[expose(encrypt, Key)]
 def encrypt(msg: bytes, key: Key) -> bytes:
     ...
 ```
@@ -406,7 +406,7 @@ Chamador:
 ```python
 from crypto import encrypt
 
-#[trust: require signed by "release-key.pub"]
+#[trust(require signed by "release-key.pub")]
 def login(user: User) -> Token:
     return encrypt(user.password, key)
 ```
@@ -414,27 +414,27 @@ def login(user: User) -> Token:
 ### 6.2 Formas
 
 ```python
-#[trust: signed "release-key.pub"]
-#[trust: signed "release-key.pub", hash "sha256:abc…"]
-#[trust: hash "sha256:abc…"]
-#[trust: require signed]
-#[trust: require signed by "release-key.pub"]
-#[trust: reject if unsigned]
+#[trust(signed "release-key.pub")]
+#[trust(signed "release-key.pub", hash "sha256:abc…")]
+#[trust(hash "sha256:abc…")]
+#[trust(require signed)]
+#[trust(require signed by "release-key.pub")]
+#[trust(reject if unsigned)]
 ```
 
 Projeto:
 
 ```python
-#[trust: root   "release-key.pub"]
-#[trust: allow  "github.com/acme/*"]
-#[policy: require_trusted_imports]
+#[trust(root   "release-key.pub")]
+#[trust(allow  "github.com/acme/*")]
+#[policy(require_trusted_imports)]
 ```
 
 ### 6.3 Propagação
 
 - `#[trust]` do módulo viaja junto com cada item exposto;
 - consumidor vê a procedência no contrato público;
-- caller `#[trust: require ...]` exige que a origem do item satisfaça a política;
+- caller `#[trust(require ...)]` exige que a origem do item satisfaça a política;
 - `_internal_pad`, `_raw_read`, `_format` não carregam trust nenhum externamente porque nem existem fora;
 - a superfície examinável para supply chain é exatamente `#[expose]`;
 - exceções podem ser adicionadas a allowlist, por módulo/pacote, com registro;
@@ -446,7 +446,7 @@ Projeto:
 Erro: dependência não confiável
   app.pia:5 — login
   encrypt vem de crypto (não assinado)
-  política: #[trust: require signed]
+  política: #[trust(require signed)]
   dica: adicione "crypto" à lista de exceções, ou assine o pacote.
 ```
 
@@ -459,16 +459,16 @@ Erro: dependência não confiável
 Dados podem carregar rótulo:
 
 ```python
-#[data: secret]
+#[data(secret)]
 API_KEY = Env.get("API_KEY")
 
-#[data: public]
+#[data(public)]
 VERSION = "1.0"
 ```
 
 Regras:
 
-- `#[data: secret]` não pode fluir para `print`, logs públicos, rede não autorizada, páginas públicas ou relatórios públicos;
+- `#[data(secret)]` não pode fluir para `print`, logs públicos, rede não autorizada, páginas públicas ou relatórios públicos;
 - `print` é sumidouro público e aceita só dados `public`, salvo regra explícita;
 - `secure_log` pode ser um sumidouro autorizado para `secret`, se a política permitir;
 - saídas derivadas de `secret`, como `len(API_KEY)`, permanecem `secret`, salvo regra de desclassificação específica;
@@ -536,7 +536,7 @@ set[T]?
 ### 8.2 Records
 
 ```python
-#[derive: eq, show]
+#[derive(eq, show)]
 record Config:
     host: str
     port: int = 443
@@ -545,7 +545,7 @@ record Config:
 Regras iniciais:
 
 - campos são internos até o contrato dizer o contrário;
-- `#[derive: eq, show]` gera igualdade/exibição quando permitido;
+- `#[derive(eq, show)]` gera igualdade/exibição quando permitido;
 - `show` não pode imprimir `secret` em sink público;
 - construtores e campos seguem exposição explícita;
 - valores imutáveis são preferidos; mutação exige regra linear/ownership e efeito visível.
@@ -740,8 +740,8 @@ modo dev/release
 flag --unseal
 lista de módulos liberados
 #[expose] original
-#[confirm: dev_only]
-#[policy: no_expose_all]
+#[confirm(dev_only)]
+#[policy(no_expose_all)]
 versão de trust roots
 versão de allowlist
 hash de dependências
@@ -753,17 +753,17 @@ hash de assinaturas
 ## 12. Políticas de projeto
 
 ```python
-#[policy: no_expose_all]
-#[policy: require_trusted_imports]
-#[policy: no_ambient_capabilities]
-#[policy: no_dynamic_eval]
-#[policy: no_unchecked_deserialization]
-#[policy: no_public_secret]
-#[policy: no_tenant_leak]
-#[policy: explicit_declassify]
-#[policy: explicit_unsafe]
-#[policy: explicit_migration]
-#[policy: no_expose_all_in_release]
+#[policy(no_expose_all)]
+#[policy(require_trusted_imports)]
+#[policy(no_ambient_capabilities)]
+#[policy(no_dynamic_eval)]
+#[policy(no_unchecked_deserialization)]
+#[policy(no_public_secret)]
+#[policy(no_tenant_leak)]
+#[policy(explicit_declassify)]
+#[policy(explicit_unsafe)]
+#[policy(explicit_migration)]
+#[policy(no_expose_all_in_release)]
 ```
 
 Policies são definidas no arquivo de projeto Pia **`project.pia`**. O `dune-project`, quando existir, pertence à implementação do compilador em OCaml, não ao projeto escrito em Pia.
@@ -786,8 +786,8 @@ A ferramenta:
 2. adiciona `Y` ao `#[expose]` de `X`;
 3. roda o typechecker;
 4. marca falhas não verificáveis (`getattr`, import dinâmico, reflexão, acesso interno);
-5. usa `#[expose: *] #[confirm: migration]` só como etapa explícita;
-6. rejeita `#[expose: *]` em `--release` se `no_expose_all`.
+5. usa `#[expose(*)] #[confirm(migration)]` só como etapa explícita;
+6. rejeita `#[expose(*)]` em `--release` se `no_expose_all`.
 
 ### Compatibilidade temporária
 
@@ -806,8 +806,8 @@ warning: "Y" não exposto por "X"
 ### Escape hatch explícito
 
 ```python
-#[expose: *]
-#[confirm: legacy]
+#[expose(*)]
+#[confirm(legacy)]
 module old_stuff:
     ...
 ```
@@ -837,7 +837,7 @@ Pia trata diagnósticos como parte da linguagem. Erros precisam ter:
 ```text
 Erro: exposição inválida
   crypto.pia:2
-  #[expose: encrypt, decrypt, sign]
+  #[expose(encrypt, decrypt, sign)]
                      ^^^^^^ não existe "sign" neste módulo
 
   dica: funções internas são `def _sign`? renomeie ou remova da lista.
@@ -862,12 +862,12 @@ Erro: dado secreto vazando em sumidouro
   main.pia:60 — print
 
     print(API_KEY)
-          ^^^^^^^ tem classificação [data: secret]
+          ^^^^^^^ tem classificação [data(secret)]
 
-  `print` é sumidouro público (aceita apenas [data: public])
+  `print` é sumidouro público (aceita apenas [data(public)])
 
   dica: use `secure_log(API_KEY)` se o sumidouro for autorizado,
-        ou remova #[data: secret] (não recomendado).
+        ou remova #[data(secret)] (não recomendado).
 ```
 
 ---
@@ -876,7 +876,7 @@ Erro: dado secreto vazando em sumidouro
 
 ### Faça
 
-- `#[expose: ...]` uma vez, no topo do módulo;
+- `#[expose(...)]` uma vez, no topo do módulo;
 - lista de saída centralizada;
 - verificar nomes expostos;
 - verificar capacidades e efeitos;
@@ -887,7 +887,7 @@ Erro: dado secreto vazando em sumidouro
 - usar tipos opacos para domínio e sinks perigosos;
 - separar `secret` / `public`, `trusted` / `untrusted`;
 - usar `with` para capacidades;
-- usar `#[expose: all]` só com `#[confirm: dev_only]` em dev;
+- usar `#[expose(all)]` só com `#[confirm(dev_only)]` em dev;
 - tratar `unsafe`, `unseal`, `legacy`, `migration`, `dev_only` como exceções auditáveis.
 
 ### Evite
@@ -897,8 +897,8 @@ Erro: dado secreto vazando em sumidouro
 - `_nome` como segurança por convenção;
 - expor `_raw_read` só para testar;
 - expor `_format` só para conveniência;
-- `#[expose: all]` em produção;
-- `#[expose: all]` sem `#[confirm: dev_only]`;
+- `#[expose(all)]` em produção;
+- `#[expose(all)]` sem `#[confirm(dev_only)]`;
 - capacidades soltas sem teto;
 - autoridade ambiente;
 - `print(secret)`;

@@ -1,4 +1,4 @@
-#[expose: map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique]
+#[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique)]
 
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
     match items:

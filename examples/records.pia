@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 record Config:
     host: str

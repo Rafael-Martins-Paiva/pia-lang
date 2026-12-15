@@ -38,7 +38,7 @@ module Make (P : S) = struct
           | Ast.IntLiteral raw ->
               let result = temp emitter "pattern" in
               emitf emitter "PValue %s = pia_int(%s);" result
-                (Check.render_integer_literal raw);
+                (Check_types.render_integer_literal raw);
               result
           | Ast.FloatLiteral raw ->
               let result = temp emitter "pattern" in
@@ -60,7 +60,7 @@ module Make (P : S) = struct
         success ();
         emit emitter "}"
     | Ast.ConstructorNamedPattern _ ->
-        Check.fail ~code:"E_MATCH_PATTERN"
+        Check_error.fail ~code:"E_MATCH_PATTERN"
           ~message:"named payload patterns must be checked before C generation"
           ()
     | Ast.ConstructorPattern (name, nested) ->
@@ -68,19 +68,19 @@ module Make (P : S) = struct
         let constructor =
           if name = "Some" || name = "None" || name = "Ok" || name = "Err" then
             None
-          else find_in registry.Check.constructors name
+          else find_in registry.Check_registry.constructors name
         in
         let kind =
           match name with
           | "Some" | "None" | "Ok" | "Err" -> `Enum
           | _ -> (
               match constructor with
-              | Some { Check.ctor_kind = Check.RecordConstructor; _ } -> `Record
-              | Some { Check.ctor_kind = Check.EnumConstructor; _ } -> `Enum
-              | Some { Check.ctor_kind = Check.ExceptionConstructor; _ } ->
+              | Some { Check_patterns.ctor_kind = Check_patterns.RecordConstructor; _ } -> `Record
+              | Some { Check_patterns.ctor_kind = Check_patterns.EnumConstructor; _ } -> `Enum
+              | Some { Check_patterns.ctor_kind = Check_patterns.ExceptionConstructor; _ } ->
                   `Exception
               | None ->
-                  Check.fail ~code:"E_MATCH_PATTERN_CONSTRUCTOR"
+                  Check_error.fail ~code:"E_MATCH_PATTERN_CONSTRUCTOR"
                     ~message:("unknown constructor in pattern `" ^ name ^ "`")
                     ())
         in
@@ -92,7 +92,7 @@ module Make (P : S) = struct
         in
         let expected_name =
           match (kind, constructor) with
-          | `Record, Some { Check.ctor_short_name; _ } -> ctor_short_name
+          | `Record, Some { Check_patterns.ctor_short_name; _ } -> ctor_short_name
           | _ -> short_name
         in
         let count_check =
@@ -144,7 +144,7 @@ module Make (P : S) = struct
         emit_nested 0 prefix;
         emit emitter "}"
     | Ast.RestPattern _ ->
-        Check.fail ~code:"E_MATCH_PATTERN"
+        Check_error.fail ~code:"E_MATCH_PATTERN"
           ~message:"rest pattern is only valid inside list patterns" ()
     | Ast.TuplePattern nested ->
         emitf emitter "if (%s.tag == P_TUPLE && %s.item_count == %d) {" scrut

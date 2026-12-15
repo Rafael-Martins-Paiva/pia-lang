@@ -90,7 +90,7 @@ O nome é `pia.lock` porque quem verifica é o compilador, não só a ferramenta
 ## 3. Permissões: escada de granularidade
 
 Grants são declarados **por dependência** no `pia.toml` do projeto
-consumidor. A biblioteca declara a necessidade no fonte (`#[cap: …]`,
+consumidor. A biblioteca declara a necessidade no fonte (`#[cap(…)]`,
 inferida e conferida); o projeto concede o teto. Efetivo =
 pedido ∩ concedido ∩ policy do app — qualquer camada negando, nega.
 
@@ -149,7 +149,7 @@ para a árvore de módulos locais ao arquivo.
 
 ## 5. Trust e assinatura — decisão adiada, com gatilho
 
-Hoje `#[trust: signed/hash/root/allow …]` é conferido estruturalmente,
+Hoje `#[trust(signed/hash/root/allow …)]` é conferido estruturalmente,
 sem verificação criptográfica (ver `PROFILE.md`). Para o `pion`, a ordem
 proposta é:
 

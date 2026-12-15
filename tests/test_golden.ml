@@ -31,17 +31,66 @@ let source_names directory =
   |> List.filter (fun name -> Filename.check_suffix name ".pia")
   |> List.sort String.compare
 
-let check_source temp_directory stem =
+let replace_all needle replacement haystack =
+  if needle = "" then haystack
+  else
+    let buffer = Buffer.create (String.length haystack) in
+    let needle_length = String.length needle in
+    let haystack_length = String.length haystack in
+    let rec loop start =
+      if start >= haystack_length then Buffer.contents buffer
+      else if
+        start + needle_length <= haystack_length
+        && String.sub haystack start needle_length = needle
+      then (
+        Buffer.add_string buffer replacement;
+        loop (start + needle_length))
+      else (
+        Buffer.add_char buffer haystack.[start];
+        loop (start + 1))
+    in
+    loop 0
+
+let without_trailing_newline contents =
+  match Filename.chop_suffix_opt ~suffix:"\n" contents with
+  | Some contents -> contents
+  | None -> contents
+
+let check_contract contracts_directory stem source_path contents =
+  let actual =
+    match
+      Pia.contract_source ~source_name:source_path ~contents
+        ~options:Pia.Driver.default_options ()
+    with
+    | Ok rendered -> rendered
+    | Error diagnostics -> fail stem (Pia.Diagnostic.render_all diagnostics)
+  in
+  (* The contract origin embeds the canonical source path; normalize it to
+     the repository-relative examples/ path so goldens are portable. *)
+  let actual =
+    replace_all source_path ("examples/" ^ stem ^ ".pia") actual
+  in
+  let expected =
+    without_trailing_newline
+      (read_file
+         (Filename.concat contracts_directory (stem ^ ".piai.expected")))
+  in
+  if actual <> expected then fail stem "contract mismatch"
+
+let check_source temp_directory contracts_directory stem =
   let source_path = Filename.concat temp_directory (stem ^ ".pia") in
   let contents = read_file source_path in
   check_result stem
     (Pia.check_source ~source_name:source_path ~contents
        ~options:Pia.Driver.default_options ());
+  check_contract contracts_directory stem source_path contents;
   ok stem
 
-let run_example temp_directory outputs_directory generated_c_directory stem =
+let run_example temp_directory outputs_directory generated_c_directory
+    contracts_directory stem =
   let source_path = Filename.concat temp_directory (stem ^ ".pia") in
   let contents = read_file source_path in
+  check_contract contracts_directory stem source_path contents;
   let output_path = Filename.concat temp_directory (stem ^ ".exe") in
   build_result stem
     (Pia.build_source ~source_name:source_path ~contents
@@ -94,6 +143,9 @@ let () =
   let generated_c_directory =
     Filename.concat root_directory "tests/golden/generated_c"
   in
+  let contracts_directory =
+    Filename.concat root_directory "tests/golden/contracts"
+  in
   let names = source_names examples_directory in
   let stems =
     List.filter_map
@@ -109,9 +161,11 @@ let () =
         let contents = read_file (Filename.concat examples_directory name) in
         write_file (Filename.concat temp_directory name) contents)
       names;
-    if List.mem "token" stems then check_source temp_directory "token";
+    if List.mem "token" stems then
+      check_source temp_directory contracts_directory "token";
     List.iter
-      (run_example temp_directory outputs_directory generated_c_directory)
+      (run_example temp_directory outputs_directory generated_c_directory
+         contracts_directory)
       (List.filter (fun stem -> stem <> "token") stems)
   in
   Fun.protect ~finally:(fun () -> cleanup_directory temp_directory) run;

@@ -1,5 +1,5 @@
 val verify_exposed :
-  Check.registry ->
+  Check_registry.registry ->
   string ->
   Span.t option ->
   Ast.module_ ->
@@ -8,10 +8,10 @@ val verify_exposed :
   unit
 
 val check_exposed_signature :
-  Check.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit
 
 val verify_exposed_types :
-  Check.registry -> string -> string list -> bool -> unit
+  Check_registry.registry -> string -> string list -> bool -> unit
 
 val verify_release :
   'a ->
@@ -25,4 +25,4 @@ val verify_release :
   unit
 
 val verify_exposed_signature :
-  Check.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit

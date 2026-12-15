@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 def inc(value: int) -> int:
     return value + 1

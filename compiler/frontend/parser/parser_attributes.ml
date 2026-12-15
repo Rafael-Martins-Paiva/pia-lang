@@ -1,13 +1,18 @@
 let attribute_name raw =
   let trimmed = String.trim raw in
-  match String.index_opt trimmed ':' with
+  match String.index_opt trimmed '(' with
   | None -> (String.lowercase_ascii trimmed, "")
-  | Some colon ->
+  | Some open_paren ->
       let name =
-        String.sub trimmed 0 colon |> String.trim |> String.lowercase_ascii
+        String.sub trimmed 0 open_paren |> String.trim |> String.lowercase_ascii
+      in
+      let rest =
+        String.sub trimmed (open_paren + 1) (String.length trimmed - open_paren - 1)
       in
       let payload_raw =
-        String.sub trimmed (colon + 1) (String.length trimmed - colon - 1)
+        if String.length rest > 0 && rest.[String.length rest - 1] = ')'
+        then String.sub rest 0 (String.length rest - 1)
+        else rest
       in
       (name, payload_raw)
 

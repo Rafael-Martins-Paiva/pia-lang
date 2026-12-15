@@ -156,7 +156,7 @@ let checked_kind_dictionary_keys registry checked_modules =
                     | Some source -> source
                     | None -> name
                   in
-                  if find_in registry.Check.functions source <> None then
+                  if find_in registry.Check_registry.functions source <> None then
                     Some source
                   else None
               | _ -> None
@@ -178,11 +178,11 @@ let checked_kind_dictionary_keys registry checked_modules =
       | Some source -> source
       | None -> name
     in
-    match find_in registry.Check.functions source with
+    match find_in registry.Check_registry.functions source with
     | None -> ()
     | Some func ->
         let checked_requirements =
-          Check.checked_kind_dictionary_requirements func
+          Check_traits.checked_kind_dictionary_requirements func
         in
         let checked_count = List.length checked_requirements in
         let total_count = List.length arguments in
@@ -196,7 +196,7 @@ let checked_kind_dictionary_keys registry checked_modules =
           (fun requirement (argument : Ast.argument) ->
             match argument.value with
             | Ast.Literal (Ast.StringLiteral key) ->
-                add_key requirement.Check.dictionary_trait_name key
+                add_key requirement.Check_registry.dictionary_trait_name key
             | _ -> ())
           checked_requirements checked_args
   in
@@ -204,11 +204,11 @@ let checked_kind_dictionary_keys registry checked_modules =
     (fun checked_module ->
       List.iter
         (fun checked_function ->
-          scan_block [] checked_function.Check_driver.checked_function_body)
-        checked_module.Check_driver.checked_functions;
+          scan_block [] checked_function.Checker.checked_function_body)
+        checked_module.Checker.checked_functions;
       List.iter
         (fun checked_value ->
-          scan_expression [] checked_value.Check_driver.checked_value_expression)
-        checked_module.Check_driver.checked_values)
+          scan_expression [] checked_value.Checker.checked_value_expression)
+        checked_module.Checker.checked_values)
     checked_modules;
   List.rev !keys

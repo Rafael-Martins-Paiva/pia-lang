@@ -1,4 +1,4 @@
-#[expose: is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err]
+#[expose(is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err)]
 
 def is_ok[T, E](value: result[T, E]) -> bool:
     match value:

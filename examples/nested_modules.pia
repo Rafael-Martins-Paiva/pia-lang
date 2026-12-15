@@ -1,5 +1,5 @@
 module Math:
-    #[expose: Public, inc, id, Deep]
+    #[expose(Public, inc, id, Deep)]
 
     record Public:
         value: int
@@ -11,7 +11,7 @@ module Math:
         return value
 
     module Deep:
-        #[expose: add]
+        #[expose(add)]
         def add(left: int, right: int) -> int:
             return inc(left) + right
 

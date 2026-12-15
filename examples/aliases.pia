@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 from token import Token, make, render
 

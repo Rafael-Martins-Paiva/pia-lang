@@ -1,4 +1,4 @@
-#[expose: Token, make, render]
+#[expose(Token, make, render)]
 
 opaque Token
 

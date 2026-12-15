@@ -5,10 +5,10 @@
 ## Regra central de módulos
 
 ```text
-Nada atravessa a fronteira do módulo sem um #[expose: ...] explícito.
+Nada atravessa a fronteira do módulo sem um #[expose(...)] explícito.
 ```
 
-Dentro de um módulo, tudo o que ele define pode ser usado. Fora, somente nomes listados em `#[expose]`. Nomes iniciados por `_` não mudam exposição. Módulos são arquivos `.pia`; imports usam `from storage import public_read`, `from storage import Config as C` e são verificados contra `#[expose]`. `#[expose: all]` exige `#[confirm: dev_only]`, `legacy`, ou `migration`, é rejeitado em `--release`, e pode ser bloqueado por `#[policy: no_expose_all]`. `--unseal=module|*`, somente para builds dev, abre a fronteira para aquele build sem editar o fonte; `--release` rejeita `unseal`, `legacy`, `dev_only` quando aplicável.
+Dentro de um módulo, tudo o que ele define pode ser usado. Fora, somente nomes listados em `#[expose]`. Nomes iniciados por `_` não mudam exposição. Módulos são arquivos `.pia`; imports usam `from storage import public_read`, `from storage import Config as C` e são verificados contra `#[expose]`. `#[expose(all)]` exige `#[confirm(dev_only)]`, `legacy`, ou `migration`, é rejeitado em `--release`, e pode ser bloqueado por `#[policy(no_expose_all)]`. `--unseal=module|*`, somente para builds dev, abre a fronteira para aquele build sem editar o fonte; `--release` rejeita `unseal`, `legacy`, `dev_only` quando aplicável.
 
 ## Núcleo implementado
 
@@ -33,13 +33,13 @@ Typechecker       unit bool int float str bytes list[T] tuple option[T] result[T
 Capabilities      #[cap], per-function overrides, transitive inference,
                   module envelope, caller checks, `with`, explicit subset checks;
                   verification applies when module/function/policy requires it
-Effects           #[effect: pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe],
+Effects           #[effect(pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe)],
                   transitive inference, caller checks, module envelope,
                   pure verification; verification applies when declared
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
                   module→exposed propagation, caller checks; no cryptographic verification
-Information flow  #[data: secret|public|trusted|untrusted|tenant]; secret→public
+Information flow  #[data(secret|public|trusted|untrusted|tenant)]; secret→public
                   sink checking for `print`, explicit `declassify`; secure sink `secure_log`
 Contract `.piai`  deterministic JSON schema 0.1, exposed items only, type/field/
                   constructor rendering, inferred caps/effects, trust, data, policy,
@@ -169,7 +169,7 @@ dune exec bin/main.exe -- run examples/aliases.pia
 | `aliases.pia` + `token.pia` | transparent type aliases, opaque nominal types, exposed abstract APIs, local-to-stdlib modules |
 
 ```python
-#[expose: main]
+#[expose(main)]
 
 record Config:
     host: str

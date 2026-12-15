@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 def id[T](value: T) -> T:
     return value

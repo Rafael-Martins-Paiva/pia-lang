@@ -269,16 +269,16 @@ let called_functions_in_block statements =
   in
   scan_block [] statements
 
-let check ~registry (checked_modules : Check_driver.checked_module list) =
-  let functions : (string, Check_driver.checked_function) Hashtbl.t =
+let check ~registry (checked_modules : Checker.checked_module list) =
+  let functions : (string, Checker.checked_function) Hashtbl.t =
     Hashtbl.create 64
   in
   List.iter
-    (fun (checked_module : Check_driver.checked_module) ->
+    (fun (checked_module : Checker.checked_module) ->
       List.iter
-        (fun (checked_function : Check_driver.checked_function) ->
+        (fun (checked_function : Checker.checked_function) ->
           let name =
-            checked_function.Check_driver.checked_function_info
+            checked_function.Checker.checked_function_info
               .func_qualified_name
           in
           Hashtbl.replace functions name checked_function)
@@ -289,7 +289,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
   let rec saturate () =
     let changed = ref false in
     Hashtbl.iter
-      (fun name (checked_function : Check_driver.checked_function) ->
+      (fun name (checked_function : Checker.checked_function) ->
         let own = scan_block empty checked_function.checked_function_body in
         let called_names =
           called_functions_in_block checked_function.checked_function_body
@@ -322,13 +322,13 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
   in
   saturate ();
   let module_info module_name =
-    Hashtbl.find_opt registry.Check.modules module_name
+    Hashtbl.find_opt registry.Check_registry.modules module_name
   in
-  let func_info name = Hashtbl.find_opt registry.Check.functions name in
+  let func_info name = Hashtbl.find_opt registry.Check_registry.functions name in
   let caps_checked checked_module checked_function =
-    let module_caps = checked_module.Check_driver.checked_module_caps in
+    let module_caps = checked_module.Checker.checked_module_caps in
     let function_caps =
-      checked_function.Check_driver.checked_function_info.func_caps
+      checked_function.Checker.checked_function_info.func_caps
     in
     let policies = checked_module.checked_module_policy in
     Option.is_some module_caps
@@ -336,25 +336,25 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
     || List.mem "no_ambient_capabilities" policies
   in
   let effects_checked checked_module checked_function =
-    let module_effects = checked_module.Check_driver.checked_module_effects in
+    let module_effects = checked_module.Checker.checked_module_effects in
     let function_effects =
-      checked_function.Check_driver.checked_function_info.func_effects
+      checked_function.Checker.checked_function_info.func_effects
     in
     Option.is_some module_effects || Option.is_some function_effects
   in
   let caller_caps checked_module checked_function =
-    match checked_function.Check_driver.checked_function_info.func_caps with
+    match checked_function.Checker.checked_function_info.func_caps with
     | Some caps -> caps
     | None -> (
-        match checked_module.Check_driver.checked_module_caps with
+        match checked_module.Checker.checked_module_caps with
         | Some caps -> caps
         | None -> [])
   in
   let caller_effects checked_module checked_function =
-    match checked_function.Check_driver.checked_function_info.func_effects with
+    match checked_function.Checker.checked_function_info.func_effects with
     | Some effects -> effects
     | None -> (
-        match checked_module.Check_driver.checked_module_effects with
+        match checked_module.Checker.checked_module_effects with
         | Some effects -> effects
         | None -> [])
   in
@@ -384,7 +384,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
       let module_ceiling = checked_module.checked_module_caps in
       let _ = module_ceiling in
       if not (subset called_requirements.caps allowed) then
-        Check.fail ~code:"E_CAP_MISSING_CALLER"
+        Check_error.fail ~code:"E_CAP_MISSING_CALLER"
           ~message:
             ("caller capabilities " ^ String.concat ", " allowed
            ^ " do not cover required capabilities "
@@ -393,7 +393,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
           ?span
           ~hints:
             [
-              "add `with ...`, add `#[cap: ...]`, or call a narrower exposed \
+              "add `with ...`, add `#[cap(...)]`, or call a narrower exposed \
                wrapper";
             ]
           ();
@@ -404,7 +404,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
             with_effects
         in
         if not (subset called_requirements.effects allowed) then
-          Check.fail ~code:"E_EFFECT_MISSING_CALLER"
+          Check_error.fail ~code:"E_EFFECT_MISSING_CALLER"
             ~message:
               ("caller effects " ^ String.concat ", " allowed
              ^ " do not cover required effects "
@@ -413,7 +413,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
             ?span
             ~hints:
               [
-                "declare `#[effect: ...]`, enable module envelope, or \
+                "declare `#[effect(...)]`, enable module envelope, or \
                  encapsulate in a safe wrapper";
               ]
             ())
@@ -545,12 +545,12 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
   in
   List.iter
     (fun checked_module ->
-      let module_name = checked_module.Check_driver.checked_module_name in
+      let module_name = checked_module.Checker.checked_module_name in
       let _module_info = module_info module_name in
       List.iter
         (fun checked_function ->
           let name =
-            checked_function.Check_driver.checked_function_info
+            checked_function.Checker.checked_function_info
               .func_qualified_name
           in
           let inferred_requirements = required name in
@@ -564,7 +564,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
                      (subset explicit_caps
                         (Option.value ~default:[] module_caps))
               then
-                Check.fail ~code:"E_CAP_OUTSIDE_MODULE"
+                Check_error.fail ~code:"E_CAP_OUTSIDE_MODULE"
                   ~message:
                     ("explicit function caps exceed module envelope: "
                    ^ checked_function.checked_function_info.func_short_name)
@@ -576,7 +576,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
                  (subset inferred_requirements.caps
                     (Option.value ~default:[] module_caps))
           then
-            Check.fail ~code:"E_CAP_OUTSIDE_MODULE"
+            Check_error.fail ~code:"E_CAP_OUTSIDE_MODULE"
               ~message:
                 ("required caps exceed module envelope for `"
                ^ checked_function.checked_function_info.func_short_name ^ "`")
@@ -586,7 +586,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
           | Some explicit_effects ->
               if not (subset inferred_requirements.effects explicit_effects)
               then
-                Check.fail ~code:"E_EFFECT_NOT_SUBSET"
+                Check_error.fail ~code:"E_EFFECT_NOT_SUBSET"
                   ~message:
                     ("function effects outside explicit #[effect]: required="
                     ^ String.concat ", " inferred_requirements.effects
@@ -599,14 +599,14 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
                      (subset explicit_effects
                         (Option.value ~default:[] module_effects))
               then
-                Check.fail ~code:"E_EFFECT_OUTSIDE_MODULE"
+                Check_error.fail ~code:"E_EFFECT_OUTSIDE_MODULE"
                   ~message:"explicit function effects exceed module envelope" ()
           | None -> ());
           let explicit_pure =
             checked_function.checked_function_info.func_effects = Some []
           in
           if explicit_pure && inferred_requirements.effects <> [] then
-            Check.fail ~code:"E_PURE_VIOLATION"
+            Check_error.fail ~code:"E_PURE_VIOLATION"
               ~message:
                 ("pure function `"
                ^ checked_function.checked_function_info.func_short_name
@@ -615,9 +615,9 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
               ();
           if module_effects = Some [] && inferred_requirements.effects <> []
           then
-            Check.fail ~code:"E_PURE_VIOLATION"
+            Check_error.fail ~code:"E_PURE_VIOLATION"
               ~message:
-                ("module `#[effect: pure]` forbids effects in `"
+                ("module `#[effect(pure)]` forbids effects in `"
                ^ checked_function.checked_function_info.func_short_name ^ "`")
               ();
           if
@@ -626,7 +626,7 @@ let check ~registry (checked_modules : Check_driver.checked_module list) =
                  (subset inferred_requirements.effects
                     (Option.value ~default:[] module_effects))
           then
-            Check.fail ~code:"E_EFFECT_OUTSIDE_MODULE"
+            Check_error.fail ~code:"E_EFFECT_OUTSIDE_MODULE"
               ~message:
                 ("required effects exceed module envelope for `"
                ^ checked_function.checked_function_info.func_short_name ^ "`")

@@ -1,19 +1,19 @@
 type checked_value = {
-  checked_value_info : Check.value_info;
+  checked_value_info : Check_registry.value_info;
   checked_value_expression : Ast.expression;
 }
 
-val dummy_function : string -> Check.ty -> Check.function_info
+val dummy_function : string -> Check_types.ty -> Check_registry.function_info
 
 val register_values :
-  Check.registry -> string -> Ast.module_ -> Check.aliases -> unit
+  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
 
 val check_value :
-  Check.registry ->
+  Check_registry.registry ->
   string ->
   Ast.value_decl ->
-  Check.aliases ->
+  Check_types.aliases ->
   checked_value option
 
 val check_values :
-  Check.registry -> string -> Ast.module_ -> Check.aliases -> checked_value list
+  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> checked_value list

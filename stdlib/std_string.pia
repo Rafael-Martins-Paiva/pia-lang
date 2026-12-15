@@ -1,4 +1,4 @@
-#[expose: repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join]
+#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join)]
 
 def repeat(value: str, count: int) -> str:
     let mut output = ""

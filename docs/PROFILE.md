@@ -40,28 +40,28 @@ fonte .pia
 Módulo:
 
 ```text
-#[expose: name, Type, Constructor]
-#[expose: all] / #[expose: *]   exige confirmação; rejeitado em release; policy pode banir
-#[cap: fs, stdio, ...]
-#[effect: pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe]
-#[trust: signed "key", hash "...", require signed, require signed by "key",
-         reject if unsigned, root "key", allow "pattern"]
-#[policy: no_expose_all, no_expose_all_in_release, require_trusted_imports,
+#[expose(name, Type, Constructor)]
+#[expose(all)] / #[expose(*)]   exige confirmação; rejeitado em release; policy pode banir
+#[cap(fs, stdio, ...)]
+#[effect(pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe)]
+#[trust(signed "key", hash "...", require signed, require signed by "key",
+         reject if unsigned, root "key", allow "pattern")]
+#[policy(no_expose_all, no_expose_all_in_release, require_trusted_imports,
           no_ambient_capabilities, no_dynamic_eval, no_unchecked_deserialization,
           no_public_secret, no_tenant_leak, explicit_declassify, explicit_unsafe,
-          explicit_migration]
-#[confirm: dev_only|legacy|migration]
+          explicit_migration)]
+#[confirm(dev_only|legacy|migration)]
 ```
 
 Função/item:
 
 ```text
-#[cap: ...]
-#[effect: ...]
-#[trust: ...]
-#[data: secret|public|trusted|untrusted|tenant]
-#[derive: eq|show]     verificado; não emite implementações adicionais
-#[confirm: ...]
+#[cap(...)]
+#[effect(...)]
+#[trust(...)]
+#[data(secret|public|trusted|untrusted|tenant)]
+#[derive(eq|show)]     verificado; não emite implementações adicionais
+#[confirm(...)]
 ```
 
 Atributos, clauses, nomes, capacidades, efeitos e policies desconhecidos são erros. `pure` não combina com outros efeitos. Conflitos de atributos no primeiro item podem ser desambiguados com um item inicial interno; atributos de módulo aparecem no topo.
@@ -107,7 +107,7 @@ from storage import public_read as read, Config as C
 
 ### Nested modules
 
-Sintaxe `module Name:` + body indentado; recursive nested `module`. Nomes `Inner`, `Inner.X`, `Inner.Deep`, `Inner.Deep.X`; checker keys `outer::inner`, `outer::inner::x`; generated-C namespacing; local shadowing. Acesso `Inner.inc`, `Inner.Public`, `Inner.value`, `Inner.Empty`, `Inner.Deep.inc`, construction, match, exception, `try`, type `Inner.Public`, `Inner.Deep.T`, generic functions. Scope lexical ancestors inside nested; unqualified + `Inner.X`, `Deep.X`, `Inner.Deep.X`, shadow-aware. **Exposure per module** `#[expose: X, Type, Constructor]`, `#[expose: all]`, `#[expose: *]`, `_` não altera; nested `Inner` own exposed list; parent can list `Deep`; outside only exposed. Private inside nested rejected. Constructor/type/field exposure verified. **Attributes** `#[expose]` inside `module`, or before a non-module item; don't combine duplicate `expose`. **Contract** root `.piai`; nested checked contracts + `Contract.generate`; type dependencies `inner::Type`; reproducible. 
+Sintaxe `module Name:` + body indentado; recursive nested `module`. Nomes `Inner`, `Inner.X`, `Inner.Deep`, `Inner.Deep.X`; checker keys `outer::inner`, `outer::inner::x`; generated-C namespacing; local shadowing. Acesso `Inner.inc`, `Inner.Public`, `Inner.value`, `Inner.Empty`, `Inner.Deep.inc`, construction, match, exception, `try`, type `Inner.Public`, `Inner.Deep.T`, generic functions. Scope lexical ancestors inside nested; unqualified + `Inner.X`, `Deep.X`, `Inner.Deep.X`, shadow-aware. **Exposure per module** `#[expose(X, Type, Constructor)]`, `#[expose(all)]`, `#[expose(*)]`, `_` não altera; nested `Inner` own exposed list; parent can list `Deep`; outside only exposed. Private inside nested rejected. Constructor/type/field exposure verified. **Attributes** `#[expose]` inside `module`, or before a non-module item; don't combine duplicate `expose`. **Contract** root `.piai`; nested checked contracts + `Contract.generate`; type dependencies `inner::Type`; reproducible. 
 
 **Imports:** file-based + nested `from Outer.Inner import X`, recursive `from Outer.Inner.Deep import X`, `from Outer.Inner import X as Y`, `from Outer.Inner import X, Y`, aliases. Resolution tries `Outer/Inner.pia`, then `Outer.pia` nested `Inner`, recursively; **existing file-based modules take precedence**; local modules shadow shipped; shipped stdlib `find_stdlib_module` receives raw dotted name. Cyclic + unknown + private rejected. Relative + namespaced. 
 
@@ -328,7 +328,7 @@ Builtins core (primitivas): `print`, `secure_log`, `len`, `clone`, `to_str`, `to
 
 ### Módulos
 
-`Exposed(m)` = `#[expose]`, ou itens com `expose:all/*` + confirmação, ou vazio. inside sees internal + exposed; outside exposed. `_name` não concede nem remove exposição. `#[expose]` names verificados; duplicatas. Construtores/campos conforme checker. Funções/tipos/valores/exceções. Tipo privado em assinatura pública (`E_TYPE_SIGNATURE_PRIVATE`); construtor não exposto (`E_CONSTRUCTOR_UNEXPOSED`); `E_IMPORT_UNEXPOSED`, `E_IMPORT_UNKNOWN_MODULE`, `E_IMPORT_UNKNOWN_NAME`, `E_EXPOSE_UNKNOWN`, `E_EXPOSE_DUPLICATE`. Contrato `.piai` emite fields/constructors verificados do tipo exposto. `print(secret-derived)` só rejeita flows comprovados.
+`Exposed(m)` = `#[expose]`, ou itens com `expose(all)`/`expose(*)`, + confirmação,, ou vazio. inside sees internal + exposed; outside exposed. `_name` não concede nem remove exposição. `#[expose]` names verificados; duplicatas. Construtores/campos conforme checker. Funções/tipos/valores/exceções. Tipo privado em assinatura pública (`E_TYPE_SIGNATURE_PRIVATE`); construtor não exposto (`E_CONSTRUCTOR_UNEXPOSED`); `E_IMPORT_UNEXPOSED`, `E_IMPORT_UNKNOWN_MODULE`, `E_IMPORT_UNKNOWN_NAME`, `E_EXPOSE_UNKNOWN`, `E_EXPOSE_DUPLICATE`. Contrato `.piai` emite fields/constructors verificados do tipo exposto. `print(secret-derived)` só rejeita flows comprovados.
 
 `unseal=m|*`, `legacy-visibility`; `release` rejeita `unseal`, `legacy`, `dev_only`, expose all/* quando aplicável. `no_expose_all`, `no_expose_all_in_release`. `eval`/`exec` proibidos. `no_dynamic_eval`. `unseal` não edita fonte, não cria trust, não persiste contrato release. 
 
@@ -361,7 +361,7 @@ Verificado: clauses; `signed`, `hash`, `require signed`, `require signed by key`
 
 ### IFC mínimo
 
-`secret`, `public`, `trusted`, `untrusted`, `tenant`. `#[data: secret]` value + return. `print(secret-derived)` rejeitado quando comprovado; f-strings; `declassify(value, reason="...", authority="...")`; `secure_log`. Secret/public. `trusted`/`untrusted`/`tenant` atributos verificados, fluxo completo não. Sem `Secret[T]`, `Untrusted[T]`, `TenantScoped`, `SafeHtml`, `TrustedSqlString`, `UrlTrusted`, `ShellCommand`, `FilePathSafe`, `Key`, `AuthorizationProof`, `no_public_secret`, `no_tenant_leak`, `explicit_declassify` enforcement além do listado.
+`secret`, `public`, `trusted`, `untrusted`, `tenant`. `#[data(secret)]` value + return. `print(secret-derived)` rejeitado quando comprovado; f-strings; `declassify(value, reason="...", authority="...")`; `secure_log`. Secret/public. `trusted`/`untrusted`/`tenant` atributos verificados, fluxo completo não. Sem `Secret[T]`, `Untrusted[T]`, `TenantScoped`, `SafeHtml`, `TrustedSqlString`, `UrlTrusted`, `ShellCommand`, `FilePathSafe`, `Key`, `AuthorizationProof`, `no_public_secret`, `no_tenant_leak`, `explicit_declassify` enforcement além do listado.
 
 ## Contrato `.piai`
 

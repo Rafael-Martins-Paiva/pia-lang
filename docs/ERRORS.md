@@ -95,9 +95,9 @@ use `public_read`, versão atenuada restrita a `public/`
 crie wrapper exposto em vez de expor `_raw_read`
 adicione `Y` ao #[expose] de `X`
 exponha tipo abstrato `T`, ou remova `T` da assinatura pública
-remova `#[expose: all]`; liste nomes explicitamente
-use `#[expose: all] #[confirm: dev_only]` só em dev
-remova `#[confirm: dev_only]` em `--release`
+remova `#[expose(all)]`; liste nomes explicitamente
+use `#[expose(all)] #[confirm(dev_only)]` só em dev
+remova `#[confirm(dev_only)]` em `--release`
 ```
 
 ---
@@ -195,9 +195,9 @@ Exemplo:
 ```text
 E_CAP_OUTSIDE_MODULE
   storage.pia, linha 8 — função "sync"
-  envelope do módulo: #[cap: fs]
-  função pede:        #[cap: net]   ← excede o teto
-  dica: mova "sync" para um módulo com #[cap: fs, net],
+  envelope do módulo: #[cap(fs)]
+  função pede:        #[cap(net)]   ← excede o teto
+  dica: mova "sync" para um módulo com #[cap(fs, net)],
         ou remova "net" desta função.
 ```
 
@@ -246,9 +246,9 @@ Código específico proposto:
 ```text
 E_EFFECT_PURE_COMBINATION
   crypto.pia:4
-  #[effect: pure, rng]
+  #[effect(pure, rng)]
   `pure` não pode ser combinado com `rng`.
-  dica: use #[effect: rng] em keygen; #[effect: pure] em encrypt/decrypt.
+  dica: use #[effect(rng)] em keygen; #[effect(pure)] em encrypt/decrypt.
 ```
 
 ---
@@ -284,7 +284,7 @@ Exemplo:
 E_TRUST_REQUIRE
   app.pia:5 — login
   encrypt vem de crypto (não assinado)
-  política: #[trust: require signed]
+  política: #[trust(require signed)]
   dica: adicione "crypto" à lista de exceções, ou assine o pacote.
 ```
 
@@ -335,10 +335,10 @@ Exemplo:
 E_SECRET_PUBLIC
   main.pia:60 — print
   print(API_KEY)
-        ^^^^^^^ tem classificação [data: secret]
-  `print` é sumidouro público (aceita apenas [data: public])
+        ^^^^^^^ tem classificação [data(secret)]
+  `print` é sumidouro público (aceita apenas [data(public)])
   dica: use `secure_log(API_KEY)` se o sumidouro for autorizado,
-        ou remova #[data: secret] (não recomendado).
+        ou remova #[data(secret)] (não recomendado).
 ```
 
 ---

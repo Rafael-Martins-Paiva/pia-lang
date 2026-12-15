@@ -1,4 +1,4 @@
-#[expose: main]
+#[expose(main)]
 
 exception PermissionError(str, int)
 exception Unavailable
