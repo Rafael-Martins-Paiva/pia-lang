@@ -673,6 +673,15 @@ let register_traits registry modules aliases =
                           List.map check_method_type arg_exprs ))
                       trait_method.type_param_constraint_args
                   in
+                  if
+                    List.exists
+                      (fun name -> String.starts_with ~prefix:"'" name)
+                      trait_method.type_params
+                  then
+                    Check_error.fail ~code:"E_BORROW"
+                      ~message:
+                        "trait method type parameters cannot be lifetimes"
+                      ();
                   {
                     Check_registry.trait_method_name = trait_method.name;
                     trait_method_type_params = trait_method.type_params;

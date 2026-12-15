@@ -842,7 +842,9 @@ let item_of_json ~module_name obj =
             (Ast.Function
                {
                  Ast.name;
-                 type_params = string_list obj "type_params";
+                 type_params =
+                   string_list obj "type_params"
+                   @ string_list obj "lifetime_params";
                  type_param_constraints = simple_constraints;
                  type_param_constraint_args = constraint_args;
                  params;

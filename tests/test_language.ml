@@ -2559,6 +2559,65 @@ def f['a, 'a](x: int) -> int:
 def f['a: Show](x: int) -> int:
     return x
 |pia};
+  check_ok "spawn of non-capturing thunk inside typed region"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def run['a](token: Token) -> int:
+    borrow token as 'a:
+        let _ = spawn(fn() -> unit:
+            print(0))
+        print(token.raw)
+    return token.raw
+|pia};
+  expect_error "closure stored in field escapes typed borrow" "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+record Holder:
+    job: unit -> int
+
+def run['a](token: Token) -> int:
+    let mut holder = Holder(job=fn(_u: unit) -> int: return 0)
+    borrow token as 'a:
+        holder.job = fn(_u: unit) -> int:
+            return token.raw
+    return token.raw
+|pia};
+  expect_error "spawned thunk capturing borrowed value escapes" "E_BORROW"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def run['a](token: Token) -> int:
+    borrow token as 'a:
+        let _ = spawn(fn() -> unit:
+            print(token.raw))
+    return token.raw
+|pia};
+  (match
+     Pia.contract_source ~source_name:"test.pia" ~contents:
+       {pia|
+#[expose(run)]
+
+def run['a](x: int) -> int:
+    return x
+|pia}
+       ~options:Pia.Driver.default_options ()
+   with
+  | Error _ -> check "contract renders lifetime params" false
+  | Ok rendered ->
+      check "contract renders lifetime params"
+        (string_contains rendered "\"lifetime_params\":[\"'a\"]"));
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

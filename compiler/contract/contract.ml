@@ -377,6 +377,8 @@ let function_json_of_info (checked_module : Checker.checked_module)
         | None -> "null" );
       ("type_signature", json_string type_signature);
       ("type_params", json_string_list info.func_type_params);
+      ( "lifetime_params",
+        json_string_list info.Check_registry.func_lifetime_params );
       ( "type_param_constraints",
         json_list
           (fun (name, constraints) ->

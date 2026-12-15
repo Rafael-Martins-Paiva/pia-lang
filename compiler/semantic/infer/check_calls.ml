@@ -1509,6 +1509,8 @@ and check_builtin_call_regular (ctx : Check_context.t)
           fail ~code:"E_ASYNC"
             ~message:"spawn expects a () -> unit thunk"
             ());
+      Check_context.check_no_typed_borrow_escape ctx
+        (List.hd checked_arguments).Ast.value ();
       (TInt, Ast.Call (Ast.Variable "spawn", [ List.hd checked_arguments ]))
   | "block_on" ->
       let type_ = one "block_on" in
@@ -1529,6 +1531,8 @@ and check_builtin_call_regular (ctx : Check_context.t)
               ~message:"spawn_value expects a () -> T thunk"
               ()
       in
+      Check_context.check_no_typed_borrow_escape ctx
+        (List.hd checked_arguments).Ast.value ();
       ( TNamed ("future", [ element_type ]),
         Ast.Call (Ast.Variable "spawn_value", [ List.hd checked_arguments ]) )
   | "channel" ->
@@ -1540,6 +1544,8 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let element_type = fresh_var () in
       unify (List.nth checked_types 0) (TNamed ("channel", [ element_type ]));
       unify element_type (List.nth checked_types 1);
+      Check_context.check_no_typed_borrow_escape ctx
+        (List.nth checked_arguments 1).Ast.value ();
       (TUnit, Ast.Call (Ast.Variable "send", checked_arguments))
   | "recv" ->
       let type_ = one "recv" in

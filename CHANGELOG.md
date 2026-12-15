@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lifetimes in contracts and wider escape checking: contracts
+  carry per-function `lifetime_params` (reconstructed by the
+  loader), trait methods reject lifetime parameters
+  (`E_BORROW`), and typed-borrow escapes are also rejected for
+  field/index stores and closures handed to
+  `spawn`/`spawn_value`/`send`.
 - Typed lifetimes: lifetime parameters (`'a`-style entries in
   `def`/`fn` brackets; duplicates and constraints rejected with
   `E_BORROW`) can name borrow regions (`borrow x as 'a:` must

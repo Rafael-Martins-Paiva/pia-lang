@@ -48,269 +48,6 @@ module Make (S : S) = struct
 (* Syntactic reference scans used by typed-borrow escape checking:
    a closure created inside a typed borrow region that references
    the borrowed variable must not escape the region. *)
-let opt_exists predicate = function
-  | None -> false
-  | Some value -> predicate value
-
-let rec expr_references_var name expression =
-  match expression with
-  | Ast.Variable var_name -> var_name = name
-  | Ast.Closure closure ->
-      List.exists
-        (fun (_, _, default) ->
-          opt_exists (expr_references_var name) default)
-        closure.closure_params
-      || List.exists (stmt_references_var name) closure.closure_body
-  | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
-      expr_references_var name callee
-      || List.exists
-           (fun (argument : Ast.argument) ->
-             expr_references_var name argument.Ast.value)
-           arguments
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
-  | Ast.ArrayLiteral items ->
-      List.exists (expr_references_var name) items
-  | Ast.MapLiteral entries ->
-      List.exists
-        (fun (key, value) ->
-          expr_references_var name key || expr_references_var name value)
-        entries
-  | Ast.Field (record, _) -> expr_references_var name record
-  | Ast.Binary (_, left, right) ->
-      expr_references_var name left || expr_references_var name right
-  | Ast.Unary (_, operand) -> expr_references_var name operand
-  | Ast.Conditional (condition, then_value, else_value) ->
-      expr_references_var name condition
-      || expr_references_var name then_value
-      || expr_references_var name else_value
-  | Ast.Match (scrutinee, cases) ->
-      expr_references_var name scrutinee
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists (expr_references_var name) case.Ast.guard
-             || List.exists (stmt_references_var name) case.Ast.body)
-           cases
-  | Ast.Raise value -> expr_references_var name value
-  | Ast.Try (body, cases) ->
-      List.exists (stmt_references_var name) body
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists (expr_references_var name) case.Ast.guard
-             || List.exists (stmt_references_var name) case.Ast.body)
-           cases
-  | Ast.TryFinally (body, cases, finalizer) ->
-      List.exists (stmt_references_var name) body
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists (expr_references_var name) case.Ast.guard
-             || List.exists (stmt_references_var name) case.Ast.body)
-           cases
-      || List.exists (stmt_references_var name) finalizer
-  | Ast.FString parts ->
-      List.exists
-        (function
-          | Ast.FLiteral _ -> false
-          | Ast.FExpression expression -> expr_references_var name expression)
-        parts
-  | Ast.Index (collection, index) ->
-      expr_references_var name collection || expr_references_var name index
-  | Ast.Literal _ | Ast.Constructor _ | Ast.ConstructorValue _ -> false
-
-and stmt_references_var name statement =
-  match statement with
-  | Ast.Expr expression -> expr_references_var name expression
-  | Ast.Let let_decl -> expr_references_var name let_decl.Ast.let_value
-  | Ast.Assign (_, value, _) -> expr_references_var name value
-  | Ast.FieldAssign (_, _, value, _) -> expr_references_var name value
-  | Ast.NestedFieldAssign (_, _, value, _) ->
-      expr_references_var name value
-  | Ast.IndexAssign (_, index, value, _) ->
-      expr_references_var name index || expr_references_var name value
-  | Ast.Return (value, _) ->
-      opt_exists (expr_references_var name) value
-  | Ast.If if_stmt ->
-      expr_references_var name if_stmt.Ast.condition
-      || List.exists (stmt_references_var name) if_stmt.Ast.then_body
-      || List.exists
-           (fun (condition, body) ->
-             expr_references_var name condition
-             || List.exists (stmt_references_var name) body)
-           if_stmt.Ast.elifs
-      || opt_exists
-           (List.exists (stmt_references_var name))
-           if_stmt.Ast.else_body
-  | Ast.While (condition, body, _) ->
-      expr_references_var name condition
-      || List.exists (stmt_references_var name) body
-  | Ast.For (_, collection, body, _) ->
-      expr_references_var name collection
-      || List.exists (stmt_references_var name) body
-  | Ast.With (_, body, _) -> List.exists (stmt_references_var name) body
-  | Ast.Borrow (_, _, _, body, _) ->
-      List.exists (stmt_references_var name) body
-  | Ast.SpawnScope (body, _) -> List.exists (stmt_references_var name) body
-  | Ast.Errdefer body -> List.exists (stmt_references_var name) body
-
-let rec expr_contains_escaping_closure typed_borrowed_vars expression =
-  match expression with
-  | Ast.Closure closure ->
-      List.exists
-        (fun borrowed ->
-          List.exists
-            (fun (_, _, default) ->
-              opt_exists (expr_references_var borrowed) default)
-            closure.closure_params
-          || List.exists (stmt_references_var borrowed) closure.closure_body)
-        typed_borrowed_vars
-  | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
-      expr_contains_escaping_closure typed_borrowed_vars callee
-      || List.exists
-           (fun (argument : Ast.argument) ->
-             expr_contains_escaping_closure typed_borrowed_vars
-               argument.Ast.value)
-           arguments
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
-  | Ast.ArrayLiteral items ->
-      List.exists (expr_contains_escaping_closure typed_borrowed_vars) items
-  | Ast.MapLiteral entries ->
-      List.exists
-        (fun (key, value) ->
-          expr_contains_escaping_closure typed_borrowed_vars key
-          || expr_contains_escaping_closure typed_borrowed_vars value)
-        entries
-  | Ast.Field (record, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars record
-  | Ast.Binary (_, left, right) ->
-      expr_contains_escaping_closure typed_borrowed_vars left
-      || expr_contains_escaping_closure typed_borrowed_vars right
-  | Ast.Unary (_, operand) ->
-      expr_contains_escaping_closure typed_borrowed_vars operand
-  | Ast.Conditional (condition, then_value, else_value) ->
-      expr_contains_escaping_closure typed_borrowed_vars condition
-      || expr_contains_escaping_closure typed_borrowed_vars then_value
-      || expr_contains_escaping_closure typed_borrowed_vars else_value
-  | Ast.Match (scrutinee, cases) ->
-      expr_contains_escaping_closure typed_borrowed_vars scrutinee
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists
-               (expr_contains_escaping_closure typed_borrowed_vars)
-               case.Ast.guard
-             || List.exists
-                  (stmt_contains_escaping_closure typed_borrowed_vars)
-                  case.Ast.body)
-           cases
-  | Ast.Raise value ->
-      expr_contains_escaping_closure typed_borrowed_vars value
-  | Ast.Try (body, cases) ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists
-               (expr_contains_escaping_closure typed_borrowed_vars)
-               case.Ast.guard
-             || List.exists
-                  (stmt_contains_escaping_closure typed_borrowed_vars)
-                  case.Ast.body)
-           cases
-  | Ast.TryFinally (body, cases, finalizer) ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-      || List.exists
-           (fun (case : Ast.case) ->
-             opt_exists
-               (expr_contains_escaping_closure typed_borrowed_vars)
-               case.Ast.guard
-             || List.exists
-                  (stmt_contains_escaping_closure typed_borrowed_vars)
-                  case.Ast.body)
-           cases
-      || List.exists
-           (stmt_contains_escaping_closure typed_borrowed_vars)
-           finalizer
-  | Ast.FString parts ->
-      List.exists
-        (function
-          | Ast.FLiteral _ -> false
-          | Ast.FExpression expression ->
-              expr_contains_escaping_closure typed_borrowed_vars expression)
-        parts
-  | Ast.Index (collection, index) ->
-      expr_contains_escaping_closure typed_borrowed_vars collection
-      || expr_contains_escaping_closure typed_borrowed_vars index
-  | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
-  | Ast.ConstructorValue _ ->
-      false
-
-and stmt_contains_escaping_closure typed_borrowed_vars statement =
-  match statement with
-  | Ast.Expr expression ->
-      expr_contains_escaping_closure typed_borrowed_vars expression
-  | Ast.Let let_decl ->
-      expr_contains_escaping_closure typed_borrowed_vars
-        let_decl.Ast.let_value
-  | Ast.Assign (_, value, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars value
-  | Ast.FieldAssign (_, _, value, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars value
-  | Ast.NestedFieldAssign (_, _, value, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars value
-  | Ast.IndexAssign (_, index, value, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars index
-      || expr_contains_escaping_closure typed_borrowed_vars value
-  | Ast.Return (value, _) ->
-      opt_exists
-        (expr_contains_escaping_closure typed_borrowed_vars)
-        value
-  | Ast.If if_stmt ->
-      expr_contains_escaping_closure typed_borrowed_vars if_stmt.Ast.condition
-      || List.exists
-           (stmt_contains_escaping_closure typed_borrowed_vars)
-           if_stmt.Ast.then_body
-      || List.exists
-           (fun (condition, body) ->
-             expr_contains_escaping_closure typed_borrowed_vars condition
-             || List.exists
-                  (stmt_contains_escaping_closure typed_borrowed_vars)
-                  body)
-           if_stmt.Ast.elifs
-      || opt_exists
-           (List.exists (stmt_contains_escaping_closure typed_borrowed_vars))
-           if_stmt.Ast.else_body
-  | Ast.While (condition, body, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars condition
-      || List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-  | Ast.For (_, collection, body, _) ->
-      expr_contains_escaping_closure typed_borrowed_vars collection
-      || List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-  | Ast.With (_, body, _) ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-  | Ast.Borrow (_, _, _, body, _) ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-  | Ast.SpawnScope (body, _) ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-  | Ast.Errdefer body ->
-      List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
-
-let typed_borrowed_vars (ctx : Check_context.t) =
-  List.filter_map
-    (fun (name, _, region) ->
-      match region with
-      | Some region_name when String.starts_with ~prefix:"'" region_name ->
-          Some name
-      | _ -> None)
-    ctx.borrows
-
-let check_no_typed_borrow_escape (ctx : Check_context.t) expression ?span () =
-  let borrowed = typed_borrowed_vars ctx in
-  if
-    borrowed <> []
-    && expr_contains_escaping_closure borrowed expression
-  then
-    fail ~code:"E_BORROW"
-      ~message:
-        "closure capturing a borrowed value escapes its borrow region"
-      ?span ()
-
 let rec check_variable (ctx : Check_context.t) vars name =
   match List.assoc_opt name vars with
   | Some (type_, _, _) ->
@@ -631,7 +368,7 @@ and check_statement (ctx : Check_context.t) vars
         S.check_expression ctx vars
           value
       in
-      check_no_typed_borrow_escape ctx checked_value ?span ();
+      Check_context.check_no_typed_borrow_escape ctx checked_value ?span ();
       match List.assoc_opt name vars with
       | None ->
           fail ~code:"E_TYPE_UNKNOWN"
@@ -653,6 +390,7 @@ and check_statement (ctx : Check_context.t) vars
         S.check_expression ctx vars
           value
       in
+      Check_context.check_no_typed_borrow_escape ctx checked_value ?span ();
       match List.assoc_opt name vars with
       | None ->
           fail ~code:"E_TYPE_UNKNOWN"
@@ -715,6 +453,7 @@ and check_statement (ctx : Check_context.t) vars
         S.check_expression ctx vars
           value
       in
+      Check_context.check_no_typed_borrow_escape ctx checked_value ?span ();
       match List.assoc_opt name vars with
       | None ->
           fail ~code:"E_TYPE_UNKNOWN"
@@ -756,6 +495,7 @@ and check_statement (ctx : Check_context.t) vars
         S.check_expression ctx vars
           value
       in
+      Check_context.check_no_typed_borrow_escape ctx checked_value ?span ();
       match List.assoc_opt name vars with
       | None ->
           fail ~code:"E_TYPE_UNKNOWN"
@@ -811,7 +551,7 @@ and check_statement (ctx : Check_context.t) vars
                 vars expression
             in
             unify actual_type ctx.function_info.func_return;
-            check_no_typed_borrow_escape ctx checked_expression ?span ();
+            Check_context.check_no_typed_borrow_escape ctx checked_expression ?span ();
             Some checked_expression
       in
       (Ast.Return (checked_value, span), TUnit, vars)
