@@ -100,6 +100,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Backend-context step: MIR match/try/block/statement emission
+  (`prepare_mir_cases`, `gen_mir_match_cases`, `gen_match`,
+  `gen_match_ast`, `gen_try_finally_mir`, finalizer helpers,
+  `finish_mir_block`, block-value emitters, `emit_mir_statement`)
+  moved out of `cgen.ml` into the new service functor
+  `Cgen_statements.Make`, with general MIR expression emission
+  (service cell) and pattern emission (direct delegate) injected
+  through the `S` module type. The driver delegate for block values
+  now resolves to `Statements.emit_block_value_hir`. Behavior and
+  generated C unchanged (goldens untouched); `cgen.ml` shrinks from
+  1060 to 752 lines.
 - Backend-context step: MIR call emission (`gen_mir_named_call`,
   `gen_mir_call`, `gen_mir_indirect_call`, `emit_named_call_result`,
   `render_dictionary_from_key`) moved out of `cgen.ml` into the new

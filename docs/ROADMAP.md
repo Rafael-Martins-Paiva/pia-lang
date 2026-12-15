@@ -95,9 +95,12 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    `gen_mir_indirect_call`/`emit_named_call_result`/
    `render_dictionary_from_key`) seguiu para `Cgen_calls.Make`
    (serviços: emissão geral de expressões MIR e literais via célula);
-   `cgen.ml` caiu para 1060 linhas. Resta dividir o restante do
-   cluster `gen_*` (match/try/statements/blocos de emissão MIR) em
-   functors sobre o contexto.
+   `cgen.ml` caiu para 1060 linhas. A emissão de match/try/blocos/
+   statements MIR seguiu para `Cgen_statements.Make` (serviços:
+   emissão geral de expressões via célula e pattern emission por
+   delegação direta); `cgen.ml` caiu para 752 linhas — restam a
+   emissão central de expressões MIR, closures e os dispatch emitters
+   de kinds/traits no host.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.

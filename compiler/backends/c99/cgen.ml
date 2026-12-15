@@ -29,6 +29,14 @@ module Calls = Cgen_calls.Make (struct
     Literals.literal_string emitter text
 end)
 
+module Statements = Cgen_statements.Make (struct
+  let gen_mir_expression ctx expression =
+    !gen_mir_expression_cell ctx expression
+
+  let emit_pattern emitter registry scrut pattern success =
+    Patterns.emit_pattern emitter registry scrut pattern success
+end)
+
 let rec gen_expression (ctx : Cgen_context.t) expression =
   let expression =
     Mir_erase.erase_expression_types
@@ -143,8 +151,8 @@ and gen_mir_expression (ctx : Cgen_context.t) expression =
       gen_closure ctx
         (Mir_convert.to_hir_mir_closure_decl closure)
   | Mir_types.Match (match_scrutinee, match_cases) ->
-      gen_match_ast ctx match_scrutinee
-        (prepare_mir_cases ctx match_cases)
+      Statements.gen_match_ast ctx match_scrutinee
+        (Statements.prepare_mir_cases ctx match_cases)
   | Mir_types.Try (try_body, try_cases) ->
       let result = temp ctx.emitter "try" in
       let frame = temp ctx.emitter "exn_frame" in
@@ -158,7 +166,7 @@ and gen_mir_expression (ctx : Cgen_context.t) expression =
       emitf ctx.emitter "pia_exn_top = &%s;" frame;
       emitf ctx.emitter "if (setjmp(%s.env) == 0) {" frame;
       ctx.emitter.exn_frames <- frame :: ctx.emitter.exn_frames;
-      emit_mir_block_value ctx try_body result;
+      Statements.emit_mir_block_value ctx try_body result;
       (match ctx.emitter.exn_frames with
       | _ :: rest -> ctx.emitter.exn_frames <- rest
       | [] -> ());
@@ -169,9 +177,9 @@ and gen_mir_expression (ctx : Cgen_context.t) expression =
       emitf ctx.emitter "pia_exn_top = %s.prev;" frame;
       emitf ctx.emitter "int %s = 0;" catch_done;
       ctx.emitter.exn_frames <- frame :: ctx.emitter.exn_frames;
-      gen_mir_match_cases ctx caught result
+      Statements.gen_mir_match_cases ctx caught result
         catch_done
-        (prepare_mir_cases ctx try_cases);
+        (Statements.prepare_mir_cases ctx try_cases);
       (match ctx.emitter.exn_frames with
       | _ :: rest -> ctx.emitter.exn_frames <- rest
       | [] -> ());
@@ -200,7 +208,7 @@ and gen_mir_expression (ctx : Cgen_context.t) expression =
         parts;
       result
   | Mir_types.TryFinally (try_body, try_cases, try_finalizer) ->
-      gen_try_finally_mir ctx try_body try_cases
+      Statements.gen_try_finally_mir ctx try_body try_cases
         try_finalizer
 
 and gen_mir_binary (ctx : Cgen_context.t) operator left right =
@@ -275,8 +283,8 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
   ctx.emitter.finalizers <- [];
   let result = temp ctx.emitter "closure_result" in
   emitf ctx.emitter "PValue %s = pia_unit();" result;
-  emit_mir_block_value ctx
-    (finish_mir_block ctx
+  Statements.emit_mir_block_value ctx
+    (Statements.finish_mir_block ctx
        converted.Mir_types.body)
     result;
   let rendered_body = Buffer.contents generated_body in
@@ -322,322 +330,6 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
      emitf ctx.emitter "PValue %s = pia_closure(%s, %s, %d);" result_name
        closure_name capture_array count);
   result_name
-
-and prepare_mir_cases (ctx : Cgen_context.t)
-    (cases : Mir_types.mir_case list) =
-  List.map
-    (fun case ->
-      let case = optimize_case_named ctx.emitter ctx.current_module case in
-      let guard =
-        Option.map
-          (fun guard ->
-            Mir_erase.erase_expression_types
-              (Mir_ssa.ssa_rename_expression
-                 (Mir_mono.rewrite_function_value_expression
-                    (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                    (optimize_expression_named ctx.emitter ctx.current_module
-                       (Mir_mono.rewrite_expression
-                          (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                          guard)))))
-          case.guard
-      in
-      let body =
-        Mir_erase.erase_block_types
-          (Mir_dce.eliminate_dead_code
-             (Mir_ssa.ssa_rename_block
-                (Mir_mono.rewrite_aliased_function_values
-                   (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                   (Mir_mono.rewrite_calls
-                      (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                      (optimize_block_named ctx.emitter ctx.current_module
-                         (Mir_mono.rewrite_function_values
-                            (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                            case.body))))))
-      in
-      { Cgen_match.pattern = case.pattern; guard; body; span = case.span })
-    cases
-
-and gen_mir_match_cases (ctx : Cgen_context.t) scrut result done_name
-    cases =
-  let module Match_cases_mir = Cgen_match.MakeMirGuard (struct
-    let emit = emit ctx.emitter
-    let emitf fmt = Cgen_emitter.emitf ctx.emitter fmt
-
-    let emit_pattern scrut pattern success =
-      Patterns.emit_pattern ctx.emitter ctx.registry scrut pattern success
-
-    let emit_block_value statements result =
-      emit_mir_block_value ctx statements result
-
-    let gen_expression_mir expression =
-      gen_mir_expression ctx expression
-  end) in
-  Match_cases_mir.gen_match_cases scrut result done_name cases
-
-and gen_match (ctx : Cgen_context.t) scrutinee cases =
-  let scrutinee =
-      Mir_erase.erase_expression_types
-         (Mir_ssa.ssa_rename_expression
-            (Mir_mono.rewrite_function_value_expression
-               (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-               (optimize_expression_named ctx.emitter ctx.current_module
-                  (Mir_mono.rewrite_expression
-                     (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                     (Mir_mono.lower_expression scrutinee)))))
-  in
-  let cases =
-    prepare_mir_cases ctx
-      (Mir_mono.lower_cases cases)
-  in
-  gen_match_ast ctx scrutinee cases
-
-and gen_match_ast (ctx : Cgen_context.t) scrutinee cases =
-  let module Match_gen = Cgen_match.MakeGenMatch (struct
-    let gen_expression expression =
-      gen_mir_expression ctx expression
-
-    let temp prefix = temp ctx.emitter prefix
-    let emitf fmt = emitf ctx.emitter fmt
-
-    let gen_match_cases scrut result done_name cases =
-      gen_mir_match_cases ctx scrut result done_name
-        cases
-  end) in
-  Match_gen.gen_match scrutinee cases
-
-and gen_try_finally_mir (ctx : Cgen_context.t) body cases finalizer =
-  let result = temp ctx.emitter "try_finally" in
-  let frame = temp ctx.emitter "exn_frame" in
-  let caught = temp ctx.emitter "caught" in
-  let saved_exn_frames = ctx.emitter.exn_frames in
-  let saved_finalizers = ctx.emitter.finalizers in
-  let scope = { frame; statements = finalizer } in
-  emitf ctx.emitter "PValue %s = pia_unit();" result;
-  emitf ctx.emitter "PiaExnFrame %s;" frame;
-  emitf ctx.emitter "PValue %s = pia_unit();" caught;
-  emitf ctx.emitter "%s.value = pia_unit();" frame;
-  emitf ctx.emitter "%s.prev = pia_exn_top;" frame;
-  emitf ctx.emitter "pia_exn_top = &%s;" frame;
-  emitf ctx.emitter "if (setjmp(%s.env) == 0) {" frame;
-  ctx.emitter.exn_frames <- frame :: ctx.emitter.exn_frames;
-  ctx.emitter.finalizers <- scope :: ctx.emitter.finalizers;
-  let inner =
-    gen_mir_expression ctx
-      { type_ = None; node = Mir_types.Try (body, cases) }
-  in
-  emitf ctx.emitter "%s = %s;" result inner;
-  ctx.emitter.exn_frames <-
-    (match ctx.emitter.exn_frames with _ :: rest -> rest | [] -> []);
-  ctx.emitter.finalizers <-
-    (match ctx.emitter.finalizers with _ :: rest -> rest | [] -> []);
-  emit_finalizer_block ctx scope saved_finalizers;
-  emit ctx.emitter "}";
-  emit ctx.emitter "else {";
-  emitf ctx.emitter "%s = %s.value;" caught frame;
-  emitf ctx.emitter "pia_exn_top = %s.prev;" frame;
-  ctx.emitter.exn_frames <- frame :: ctx.emitter.exn_frames;
-  ctx.emitter.finalizers <- scope :: ctx.emitter.finalizers;
-  emit_finalizer_block ctx scope saved_finalizers;
-  emitf ctx.emitter "pia_raise(%s);" caught;
-  (match ctx.emitter.exn_frames with _ :: rest -> ctx.emitter.exn_frames <- rest | [] -> ());
-  ctx.emitter.finalizers <-
-    (match ctx.emitter.finalizers with _ :: rest -> rest | [] -> []);
-  emit ctx.emitter "}";
-  ctx.emitter.exn_frames <- saved_exn_frames;
-  ctx.emitter.finalizers <- saved_finalizers;
-  result
-
-and emit_finalizer_block (ctx : Cgen_context.t) scope rest =
-  let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
-    let emitf fmt = emitf ctx.emitter fmt
-    let emit_block = emit_mir_block_ast ctx
-    let exn_frames () = ctx.emitter.exn_frames
-    let finalizers () = ctx.emitter.finalizers
-    let set_finalizers scopes = ctx.emitter.finalizers <- scopes
-  end) in
-  Finalizers.emit_finalizer_block scope rest
-
-and emit_return_restore (ctx : Cgen_context.t) =
-  let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
-    let emitf fmt = emitf ctx.emitter fmt
-    let emit_block _statements = ()
-    let exn_frames () = ctx.emitter.exn_frames
-    let finalizers () = ctx.emitter.finalizers
-    let set_finalizers scopes = ctx.emitter.finalizers <- scopes
-  end) in
-  Finalizers.emit_return_restore ()
-
-and unwind_return (ctx : Cgen_context.t) scopes =
-  let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
-    let emitf fmt = emitf ctx.emitter fmt
-    let emit_block = emit_mir_block_ast ctx
-    let exn_frames () = ctx.emitter.exn_frames
-    let finalizers () = ctx.emitter.finalizers
-    let set_finalizers finalizers = ctx.emitter.finalizers <- finalizers
-  end) in
-  Finalizers.unwind_return scopes
-
-and emit_return_cleanup (ctx : Cgen_context.t) =
-  let module Finalizers = Cgen_exceptions.MakeFinalizers (struct
-    let emitf fmt = emitf ctx.emitter fmt
-    let emit_block = emit_mir_block_ast ctx
-    let exn_frames () = ctx.emitter.exn_frames
-    let finalizers () = ctx.emitter.finalizers
-    let set_finalizers finalizers = ctx.emitter.finalizers <- finalizers
-  end) in
-  Finalizers.emit_return_cleanup ()
-
-and finish_mir_block (ctx : Cgen_context.t) statements =
-  Mir_erase.erase_block_types
-    (Mir_dce.eliminate_dead_code
-       (Mir_ssa.ssa_rename_block
-          (Mir_mono.rewrite_aliased_function_values
-             (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-             (Mir_mono.rewrite_function_values
-                (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                (Mir_mono.rewrite_calls
-                   (mono_clone_for ctx.emitter ctx.registry ctx.current_module)
-                   (optimize_block_named ctx.emitter ctx.current_module
-                      statements))))))
-
-and emit_block_value_hir (ctx : Cgen_context.t) statements result =
-  (* Function-body path: statements arrive already lowered to typed Hir by
-     the checker, so preparation skips Hir.lower (and its identity-table
-     lookup) entirely. *)
-  emit_mir_block_value ctx
-    (finish_mir_block ctx
-       (Mir_mono.lower_block statements))
-    result
-
-and emit_mir_block_ast (ctx : Cgen_context.t) statements =
-  emit ctx.emitter "{";
-  List.iter (emit_mir_statement ctx) statements;
-  emit ctx.emitter "}"
-
-and emit_mir_block_value (ctx : Cgen_context.t) statements result =
-  emit ctx.emitter "{";
-  let rec scan remaining =
-    match remaining with
-    | [] -> emitf ctx.emitter "%s = pia_unit();" result
-    | [ Mir_types.Expr expression ] ->
-        let value = gen_mir_expression ctx expression in
-        emitf ctx.emitter "%s = %s;" result value
-    | [ statement ] ->
-        emit_mir_statement ctx statement;
-        emitf ctx.emitter "%s = pia_unit();" result
-    | statement :: rest ->
-        emit_mir_statement ctx statement;
-        scan rest
-  in
-  scan statements;
-  emit ctx.emitter "}"
-
-and emit_mir_statement (ctx : Cgen_context.t) statement =
-  (* MIR statement emission; Phi (SSA join) reads the phi target cell. *)
-  match statement with
-  | Mir_types.Phi phi ->
-      let value =
-        gen_mir_expression ctx
-          { type_ = None; node = Mir_types.Variable phi.phi_target }
-      in
-      emitf ctx.emitter "(void)%s;" value
-  | Mir_types.Expr expression ->
-      let value = gen_mir_expression ctx expression in
-      emitf ctx.emitter "(void)%s;" value
-  | Mir_types.Let let_decl ->
-      let cell = local_name let_decl.Mir_types.let_name in
-      if let_decl.let_recursive then (
-        emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-        emitf ctx.emitter "*%s = pia_unit();" cell;
-        let value =
-          gen_mir_expression ctx let_decl.let_value
-        in
-        emitf ctx.emitter "*%s = %s;" cell value)
-      else
-        let value =
-          gen_mir_expression ctx let_decl.let_value
-        in
-        emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-        emitf ctx.emitter "*%s = %s;" cell value
-  | Mir_types.Assign (name, value, _) ->
-      let value_name = gen_mir_expression ctx value in
-      emitf ctx.emitter "*%s = %s;" (local_name name) value_name
-  | Mir_types.FieldAssign (name, field, value, _) ->
-      let value_name = gen_mir_expression ctx value in
-      emitf ctx.emitter "pia_field_set(*%s, %s, %s);" (local_name name)
-        (c_string field) value_name
-  | Mir_types.NestedFieldAssign (name, field_path, value, _) -> (
-      let value_name = gen_mir_expression ctx value in
-      match List.rev field_path with
-      | final_field :: reversed_parents ->
-          let rec render_record rendered remaining =
-            match remaining with
-            | [] -> rendered
-            | field :: rest ->
-                render_record
-                  (Printf.sprintf "pia_field(%s, %s)" rendered (c_string field))
-                  rest
-          in
-          let record = render_record (local_value name) (List.rev reversed_parents) in
-          emitf ctx.emitter "pia_field_set(%s, %s, %s);" record
-            (c_string final_field) value_name
-      | [] -> Check_error.fail ~code:"E_CODEGEN" ~message:"empty nested field path" ()
-      )
-  | Mir_types.IndexAssign (name, index, value, _) ->
-      let index_name = gen_mir_expression ctx index in
-      let value_name = gen_mir_expression ctx value in
-      emitf ctx.emitter "pia_index_set(*%s, %s, %s);" (local_name name) index_name value_name
-  | Mir_types.Return (value, _) -> (
-      match value with
-      | None ->
-          emit_return_cleanup ctx;
-          emit ctx.emitter "return pia_unit();"
-      | Some value ->
-          let value_name = gen_mir_expression ctx value in
-          emit_return_cleanup ctx;
-          emitf ctx.emitter "return %s;" value_name)
-  | Mir_types.If if_stmt ->
-      let rec emit_if condition then_body elifs else_body =
-        let condition_name = gen_mir_expression ctx condition in
-        emitf ctx.emitter "if (pia_truth(%s))" condition_name;
-        emit_mir_block_ast ctx then_body;
-        match elifs with
-        | [] -> (
-            match else_body with
-            | None -> ()
-            | Some body ->
-                emit ctx.emitter "else";
-                emit_mir_block_ast ctx body)
-        | (next_condition, next_body) :: rest ->
-            emit ctx.emitter "else {";
-            emit_if next_condition next_body rest else_body;
-            emit ctx.emitter "}"
-      in
-      emit_if if_stmt.Mir_types.condition if_stmt.then_body if_stmt.elifs
-        if_stmt.else_body
-  | Mir_types.While (condition, body, _) ->
-      emit ctx.emitter "for (;;) {";
-      let condition_value = gen_mir_expression ctx condition in
-      emitf ctx.emitter "if (!pia_truth(%s)) break;" condition_value;
-      List.iter (emit_mir_statement ctx) body;
-      emit ctx.emitter "}"
-  | Mir_types.For (name, iterable, body, _) ->
-      let list_name = gen_mir_expression ctx iterable in
-      let index_name = temp ctx.emitter "index" in
-      let count_name = temp ctx.emitter "count" in
-      emitf ctx.emitter "if (%s.tag != P_LIST) pia_fail(\"`for` requires list iterable\");"
-        list_name;
-      emitf ctx.emitter "size_t %s = %s.item_count;" count_name list_name;
-      emitf ctx.emitter "for (size_t %s = 0; %s < %s; %s++) {" index_name index_name
-        count_name index_name;
-      let cell = local_name name in
-      emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-      emitf ctx.emitter "*%s = %s.items[%s];" cell list_name index_name;
-      emit_mir_block_ast ctx body;
-      emit ctx.emitter "}"
-  | Mir_types.With (_, body, _) ->
-      emit_mir_block_ast ctx body
-  | Mir_types.Errdefer _ -> ()
 
 let () = gen_mir_expression_cell := gen_mir_expression
 
@@ -926,7 +618,7 @@ let emit_function_ptr_wrappers emitter registry =
 
 module Driver = Cgen_driver.Make (struct
   let emit_block_value_hir ctx statements result =
-    emit_block_value_hir ctx statements result
+    Statements.emit_block_value_hir ctx statements result
 
   let gen_expression ctx expression =
     gen_expression ctx expression
