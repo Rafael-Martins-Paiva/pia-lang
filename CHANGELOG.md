@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: the closures cluster (`check_closure`,
+  `check_recursive_closure`, `check_closure_defaults`) moved out of
+  `check.ml` into the new service functor `Check_closures.Make`, with
+  the recursive expression checker and block checker injected through
+  the `S` module type (service cells in `check.ml`, as for operators
+  and calls). Behavior and generated C unchanged (goldens untouched);
+  `check.ml` shrinks from 1491 to 1323 lines.
 - Inference-context step: the calls cluster (direct/indirect/trait-method/
   builtin call checking and argument checking: `check_call` and family,
   `check_builtin_call` family, trait type-argument helpers) moved out of
