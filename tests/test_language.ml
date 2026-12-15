@@ -2343,6 +2343,182 @@ def main() -> unit:
       if status <> 0 then prerr_endline output;
       Sys.remove artifact
 
+let test_serialization () =
+  check_ok "serialize primitives and composites typechecks"
+    {pia|
+def main() -> unit:
+    let _ = serialize(1)
+    let _ = serialize("x")
+    let _ = serialize([1, 2])
+    let _ = serialize({"a": 1})
+    let _ = serialize(set[1, 2])
+    let _ = serialize(array[1, 2])
+    let _ = serialize(Some("x"))
+    let r: result[int, str] = Ok(1)
+    let _ = serialize(r)
+|pia};
+  check_ok "deserialize into annotated option typechecks"
+    {pia|
+def main() -> unit:
+    let parsed: option[list[int]] = deserialize("[i:1,i:2]")
+|pia};
+  expect_error "secret values are not serializable" "E_SERIALIZE"
+    {pia|
+#[data(secret)]
+record Key:
+    raw: str
+
+def main() -> unit:
+    let _ = serialize(Key(raw="x"))
+|pia};
+  expect_error "linear values are not serializable" "E_SERIALIZE"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let _ = serialize(t)
+|pia};
+  expect_error "opaque values are not serializable" "E_SERIALIZE"
+    {pia|
+opaque Handle
+
+def main() -> unit:
+    let _ = serialize(Handle)
+|pia};
+  expect_error "function values are not serializable" "E_SERIALIZE"
+    {pia|
+def main() -> unit:
+    let _ = serialize(fn(x: int) -> int: x)
+|pia};
+  expect_error "serialize of type parameter is rejected" "E_SERIALIZE"
+    {pia|
+def wrap[T](value: T) -> str:
+    return serialize(value)
+|pia};
+  expect_error "deserialize into secret type is rejected" "E_SERIALIZE"
+    {pia|
+#[data(secret)]
+record Key:
+    raw: str
+
+def main() -> unit:
+    let parsed: option[Key] = deserialize("s:\"x\"")
+|pia};
+  let directory = Filename.temp_file "pia-serialization" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "serialization.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+record Point:
+    x: int
+    label: str
+
+enum Shape:
+    Dot
+    Circle(radius: int)
+
+def show_point(p: Point) -> str:
+    return to_str(p.x) + ":" + p.label
+
+def main() -> unit:
+    let p = Point(x=3, label="hi, \"there\"")
+    let text = serialize(p)
+    print(text)
+    match deserialize(text):
+        case Some(restored):
+            print(show_point(restored))
+            print(restored == p)
+        case None:
+            print("bad")
+    let values: list[int] = [1, 2, 3]
+    print(serialize(values))
+    let parsed_values: option[list[int]] = deserialize(serialize(values))
+    match parsed_values:
+        case Some(restored):
+            print(restored)
+        case None:
+            print("bad")
+    let parsed_bad: option[list[int]] = deserialize("[i:1,s:\"x\"]")
+    match parsed_bad:
+        case Some(_restored):
+            print("unsound")
+        case None:
+            print("rejected")
+    let maybe: option[str] = Some("hey")
+    print(serialize(maybe))
+    let parsed_maybe: option[option[str]] = deserialize(serialize(maybe))
+    match parsed_maybe:
+        case Some(restored):
+            print(restored)
+        case None:
+            print("bad")
+    let scores = {"ana": 10}
+    print(serialize(scores))
+    let parsed_scores: option[map[str, int]] = deserialize(serialize(scores))
+    match parsed_scores:
+        case Some(restored):
+            print(restored["ana"])
+        case None:
+            print("bad")
+    let shape: Shape = Circle(radius=5)
+    print(serialize(shape))
+    match deserialize(serialize(shape)):
+        case Some(restored):
+            print(restored == shape)
+        case None:
+            print("bad")
+    let empty_text: option[int] = deserialize("not-valid")
+    print(empty_text)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "serialization builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "serialization output"
+        (String.concat "\n"
+           [
+             "{\"$record\":\"Point\",\"x\":i:3,\"label\":s:\"hi, \\\"there\\\"\"}";
+             "3:hi, \"there\"";
+             "true";
+             "[i:1,i:2,i:3]";
+             "[1, 2, 3]";
+             "rejected";
+             "{\"$some\":s:\"hey\"}";
+             "Some(hey)";
+             "{\"$map\":[[s:\"ana\",i:10]]}";
+             "10";
+             "{\"$enum\":\"Circle\",\"args\":[i:5]}";
+             "true";
+             "None";
+             "";
+           ])
+        output;
+      check "serialization run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_core_language;
@@ -2372,6 +2548,7 @@ let () =
     test_fn_mut_params;
     test_unsafe_ffi;
     test_linear_types;
+    test_serialization;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

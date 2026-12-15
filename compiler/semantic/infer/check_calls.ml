@@ -1485,6 +1485,17 @@ and check_builtin_call_regular (ctx : Check_context.t)
       | None ->
           (TStr, Ast.Call (Ast.Variable "to_str", [ List.hd checked_arguments ]))
       )
+  | "serialize" ->
+      let type_ = one "serialize" in
+      Check_traits.check_serializable ctx.registry type_;
+      (TStr, Ast.Call (Ast.Variable "serialize", [ List.hd checked_arguments ]))
+  | "deserialize" ->
+      check_arity "deserialize" 1 arguments;
+      unify TStr (List.hd checked_types);
+      let element_type = fresh_var () in
+      ctx.pending_serializable := element_type :: !(ctx.pending_serializable);
+      ( TOption element_type,
+        Ast.Call (Ast.Variable "deserialize", [ List.hd checked_arguments ]) )
   | "to_int" ->
       let type_ = one "to_int" in
       (match prune type_ with

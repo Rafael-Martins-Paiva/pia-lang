@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Minimal safe serialization: `serialize(value) -> str` and
+  `deserialize(text) -> option[T]` over a tagged textual format
+  (primitives, collections, tuples, option/result, records and
+  enums), validated at runtime against a schema generated from
+  the static element type (malformed or mismatched input yields
+  `None`). Secret-data, linear, opaque, function, exception, and
+  unresolved generic types are rejected statically
+  (`E_SERIALIZE`); enum cases named `Some`/`None`/`Ok`/`Err` do
+  not round-trip.
 - Lexical borrow regions: `borrow x:` blocks over `#[linear]`
   variables count references inside as borrows (repeated and
   in-loop reads allowed) without consuming the single move,

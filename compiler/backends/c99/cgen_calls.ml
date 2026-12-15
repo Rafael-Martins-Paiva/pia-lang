@@ -392,6 +392,21 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_iter_items(%s);" result
         (String.concat ", " argument_names);
       result
+  | "serialize" ->
+      emitf ctx.emitter "PValue %s = pia_serialize(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "deserialize" ->
+      let schema_name =
+        if List.length argument_names > 1 then List.nth argument_names 1
+        else
+          let unit_name = temp ctx.emitter "unit" in
+          emitf ctx.emitter "PValue %s = pia_unit();" unit_name;
+          unit_name
+      in
+      emitf ctx.emitter "PValue %s = pia_deserialize_with_schema(%s, %s);" result
+        (List.nth argument_names 0) schema_name;
+      result
   | name when String.starts_with ~prefix:"__trait_dispatch_" name ->
       emitf ctx.emitter "PValue %s = %s(%s);" result (mangle name)
         (String.concat ", " argument_names);

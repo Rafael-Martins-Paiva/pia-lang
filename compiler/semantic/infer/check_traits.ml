@@ -976,6 +976,87 @@ let check_named_type_constraints registry current_function type_ =
   visit type_
 
 
+(* Serializable shapes for the safe-serialization slice: primitive,
+   list/array/set/map/tuple/option/result composites, and named
+   records/enums whose type is not opaque, not linear, and not
+   secret-data, with all field/payload and type-argument types
+   serializable. Functions, exceptions, dictionaries, type
+   variables, and unknown named types are rejected. Recursive named
+   types are accepted coinductively (visited assumed serializable). *)
+let serializable_type registry type_ =
+  let rec go visited type_ =
+    match prune type_ with
+    | TUnit | TBool | TInt | TFloat | TStr | TBytes -> true
+    | TList element | TOption element -> go visited element
+    | TNamed ("map", [ key; value ]) -> go visited key && go visited value
+    | TNamed ("set", [ element ]) | TNamed ("array", [ element ]) ->
+        go visited element
+    | TTuple items -> List.for_all (go visited) items
+    | TResult (ok, error) -> go visited ok && go visited error
+    | TNamed (name, args) ->
+        let visit_key = (name, rendered_type_args args) in
+        if List.mem visit_key visited then true
+        else
+          (match Hashtbl.find_opt registry.types name with
+          | None -> false
+          | Some info ->
+              let has_attr attribute_name =
+                List.exists
+                  (fun (attribute : Ast.attribute) ->
+                    attribute.Ast.name = attribute_name)
+                  info.type_attributes
+              in
+              let secret =
+                match
+                  List.find_opt
+                    (fun (attribute : Ast.attribute) ->
+                      attribute.Ast.name = "data")
+                    info.type_attributes
+                with
+                | Some attribute -> List.mem "secret" attribute.payload
+                | None -> false
+              in
+              if has_attr "opaque" || has_attr "linear" || secret then false
+              else
+                let visited = visit_key :: visited in
+                let replacements =
+                  List.combine info.type_params args
+                in
+                let component_tys =
+                  match info.kind with
+                  | RecordType fields ->
+                      List.map
+                        (fun field ->
+                          substitute_type replacements field.field_type)
+                        fields
+                  | EnumType cases ->
+                      List.concat_map
+                        (fun case ->
+                          List.map
+                            (substitute_type replacements)
+                            case.enum_payload)
+                        cases
+                in
+                List.for_all (go visited) component_tys
+                && List.for_all (go visited) args)
+    | _ -> false
+  in
+  go [] type_
+
+let check_serializable registry type_ =
+  if not (serializable_type registry type_) then
+    fail ~code:"E_SERIALIZE"
+      ~message:
+        ("value of type `" ^ type_name type_
+       ^ "` cannot be serialized; secret, linear, opaque, function, \
+          and exception values are not serializable")
+      ()
+
+let check_pending_serializable registry (ctx : Check_context.t) =
+  List.iter
+    (fun type_ -> check_serializable registry (prune type_))
+    !(ctx.pending_serializable)
+
 (* Expand generic associated projections (`Self::Item[args]`, stored as
    `TNamed ("Self::Item", args)`) through an associated-type map:
    assoc_name -> (gat_params, impl associated type). When no impl

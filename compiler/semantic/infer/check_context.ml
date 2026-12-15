@@ -20,6 +20,7 @@ type t = {
      exactly once by the end of the function. *)
   linear_uses : (string, int) Hashtbl.t;
   linear_bound : (string, unit) Hashtbl.t;
+  pending_serializable : Check_types.ty list ref;
 }
 
 (* Variable environment threaded separately by scope: name, (type,
@@ -37,6 +38,7 @@ let create module_name function_info aliases registry =
     borrowed_names = [];
     linear_uses = Hashtbl.create 8;
     linear_bound = Hashtbl.create 8;
+    pending_serializable = ref [];
   }
 
 let with_function_info context function_info =

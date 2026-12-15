@@ -289,3 +289,559 @@ PValue pia_to_float(PValue value) {
     pia_fail("to_float type mismatch"); return pia_unit();
 }
 
+
+/* ---- safe serialization (tagged format, schema-validated parse) ---- */
+
+static void pia_serialize_escape(PiaBuf *buffer, const char *data, size_t len) {
+    pia_buf_char(buffer, '"');
+    for (size_t index = 0; index < len; index++) {
+        unsigned char c = (unsigned char)data[index];
+        switch (c) {
+            case '"': pia_buf_add(buffer, "\\\""); break;
+            case '\\': pia_buf_add(buffer, "\\\\"); break;
+            case '\n': pia_buf_add(buffer, "\\n"); break;
+            case '\r': pia_buf_add(buffer, "\\r"); break;
+            case '\t': pia_buf_add(buffer, "\\t"); break;
+            case '\b': pia_buf_add(buffer, "\\b"); break;
+            case '\f': pia_buf_add(buffer, "\\f"); break;
+            default:
+                if (c < 0x20) {
+                    char scratch[8];
+                    snprintf(scratch, sizeof(scratch), "\\u%04x", c);
+                    pia_buf_add(buffer, scratch);
+                } else {
+                    pia_buf_char(buffer, (char)c);
+                }
+        }
+    }
+    pia_buf_char(buffer, '"');
+}
+
+static void pia_serialize_value(PiaBuf *buffer, PValue value) {
+    switch (value.tag) {
+        case P_UNIT: pia_buf_add(buffer, "u"); return;
+        case P_BOOL: pia_buf_add(buffer, value.bool_value ? "b:true" : "b:false"); return;
+        case P_INT:
+            pia_buf_add(buffer, "i:");
+            pia_buf_int(buffer, value.int_value);
+            return;
+        case P_FLOAT: {
+            if (!isfinite(value.float_value)) pia_fail("cannot serialize non-finite float");
+            char scratch[64];
+            snprintf(scratch, sizeof(scratch), "%.17g", value.float_value);
+            pia_buf_add(buffer, "f:");
+            pia_buf_add(buffer, scratch);
+            return;
+        }
+        case P_STR:
+            pia_buf_add(buffer, "s:");
+            pia_serialize_escape(buffer, value.data == NULL ? "" : value.data, value.len);
+            return;
+        case P_BYTES: {
+            static const char hex[] = "0123456789abcdef";
+            pia_buf_add(buffer, "y:\"");
+            for (size_t index = 0; index < value.len; index++) {
+                pia_buf_char(buffer, hex[(value.data[index] >> 4) & 0xf]);
+                pia_buf_char(buffer, hex[value.data[index] & 0xf]);
+            }
+            pia_buf_char(buffer, '"');
+            return;
+        }
+        case P_LIST: {
+            if (value.name != NULL && strcmp(value.name, "map") == 0) {
+                pia_buf_add(buffer, "{\"$map\":[");
+                for (size_t index = 0; index < value.item_count; index++) {
+                    if (index) pia_buf_char(buffer, ',');
+                    pia_buf_char(buffer, '[');
+                    pia_serialize_value(buffer, value.items[index].items[0]);
+                    pia_buf_char(buffer, ',');
+                    pia_serialize_value(buffer, value.items[index].items[1]);
+                    pia_buf_char(buffer, ']');
+                }
+                pia_buf_add(buffer, "]}");
+                return;
+            }
+            if (value.name != NULL && strcmp(value.name, "set") == 0) {
+                pia_buf_add(buffer, "{\"$set\":[");
+                for (size_t index = 0; index < value.item_count; index++) {
+                    if (index) pia_buf_char(buffer, ',');
+                    pia_serialize_value(buffer, value.items[index]);
+                }
+                pia_buf_add(buffer, "]}");
+                return;
+            }
+            pia_buf_char(buffer, '[');
+            for (size_t index = 0; index < value.item_count; index++) {
+                if (index) pia_buf_char(buffer, ',');
+                pia_serialize_value(buffer, value.items[index]);
+            }
+            pia_buf_char(buffer, ']');
+            return;
+        }
+        case P_TUPLE:
+            pia_buf_add(buffer, "{\"$tuple\":[");
+            for (size_t index = 0; index < value.item_count; index++) {
+                if (index) pia_buf_char(buffer, ',');
+                pia_serialize_value(buffer, value.items[index]);
+            }
+            pia_buf_add(buffer, "]}");
+            return;
+        case P_RECORD:
+            pia_buf_add(buffer, "{\"$record\":");
+            pia_serialize_escape(buffer, value.name == NULL ? "" : value.name, strlen(value.name == NULL ? "" : value.name));
+            for (size_t index = 0; index < value.item_count; index++) {
+                pia_buf_char(buffer, ',');
+                pia_serialize_escape(buffer, value.field_names[index], strlen(value.field_names[index]));
+                pia_buf_char(buffer, ':');
+                pia_serialize_value(buffer, value.items[index]);
+            }
+            pia_buf_char(buffer, '}');
+            return;
+        case P_ENUM: {
+            const char *name = value.name == NULL ? "" : value.name;
+            if (strcmp(name, "Some") == 0 && value.item_count == 1) {
+                pia_buf_add(buffer, "{\"$some\":");
+                pia_serialize_value(buffer, value.items[0]);
+                pia_buf_char(buffer, '}');
+                return;
+            }
+            if (strcmp(name, "None") == 0 && value.item_count == 0) {
+                pia_buf_add(buffer, "{\"$none\":0}");
+                return;
+            }
+            if (strcmp(name, "Ok") == 0 && value.item_count == 1) {
+                pia_buf_add(buffer, "{\"$ok\":");
+                pia_serialize_value(buffer, value.items[0]);
+                pia_buf_char(buffer, '}');
+                return;
+            }
+            if (strcmp(name, "Err") == 0 && value.item_count == 1) {
+                pia_buf_add(buffer, "{\"$err\":");
+                pia_serialize_value(buffer, value.items[0]);
+                pia_buf_char(buffer, '}');
+                return;
+            }
+            pia_buf_add(buffer, "{\"$enum\":");
+            pia_serialize_escape(buffer, name, strlen(name));
+            pia_buf_add(buffer, ",\"args\":[");
+            for (size_t index = 0; index < value.item_count; index++) {
+                if (index) pia_buf_char(buffer, ',');
+                pia_serialize_value(buffer, value.items[index]);
+            }
+            pia_buf_add(buffer, "]}");
+            return;
+        }
+        default:
+            pia_fail("value cannot be serialized");
+            return;
+    }
+}
+
+PValue pia_serialize(PValue value) {
+    PiaBuf buffer;
+    pia_buf_init(&buffer);
+    pia_serialize_value(&buffer, value);
+    return pia_str_len(buffer.data == NULL ? "" : buffer.data, buffer.len);
+}
+
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    int failed;
+} PiaSerParser;
+
+typedef struct {
+    PValue *items;
+    size_t count;
+    size_t capacity;
+} PiaSerItems;
+
+static void pia_ser_items_push(PiaSerItems *list, PValue value) {
+    if (list->count == list->capacity) {
+        size_t capacity = list->capacity == 0 ? 4 : list->capacity * 2;
+        list->items = (PValue *)pia_xrealloc(list->items, pia_checked_size_mul(sizeof(PValue), capacity));
+        list->capacity = capacity;
+    }
+    list->items[list->count++] = value;
+}
+
+static int pia_ser_expect(PiaSerParser *parser, const char *literal) {
+    size_t length = strlen(literal);
+    if (parser->pos + length > parser->len || memcmp(parser->text + parser->pos, literal, length) != 0) {
+        parser->failed = 1;
+        return 0;
+    }
+    parser->pos += length;
+    return 1;
+}
+
+static int pia_ser_expect_char(PiaSerParser *parser, char c) {
+    if (parser->pos >= parser->len || parser->text[parser->pos] != c) {
+        parser->failed = 1;
+        return 0;
+    }
+    parser->pos++;
+    return 1;
+}
+
+static int pia_ser_hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void pia_ser_utf8(PiaBuf *buffer, unsigned int codepoint) {
+    if (codepoint < 0x80) {
+        pia_buf_char(buffer, (char)codepoint);
+    } else if (codepoint < 0x800) {
+        pia_buf_char(buffer, (char)(0xc0 | (codepoint >> 6)));
+        pia_buf_char(buffer, (char)(0x80 | (codepoint & 0x3f)));
+    } else if (codepoint < 0x10000) {
+        pia_buf_char(buffer, (char)(0xe0 | (codepoint >> 12)));
+        pia_buf_char(buffer, (char)(0x80 | ((codepoint >> 6) & 0x3f)));
+        pia_buf_char(buffer, (char)(0x80 | (codepoint & 0x3f)));
+    } else {
+        pia_buf_char(buffer, (char)(0xf0 | (codepoint >> 18)));
+        pia_buf_char(buffer, (char)(0x80 | ((codepoint >> 12) & 0x3f)));
+        pia_buf_char(buffer, (char)(0x80 | ((codepoint >> 6) & 0x3f)));
+        pia_buf_char(buffer, (char)(0x80 | (codepoint & 0x3f)));
+    }
+}
+
+static int pia_ser_parse_hex4(PiaSerParser *parser, unsigned int *out) {
+    if (parser->pos + 4 > parser->len) { parser->failed = 1; return 0; }
+    unsigned int value = 0;
+    for (int index = 0; index < 4; index++) {
+        int digit = pia_ser_hex_digit(parser->text[parser->pos + index]);
+        if (digit < 0) { parser->failed = 1; return 0; }
+        value = value * 16 + (unsigned int)digit;
+    }
+    parser->pos += 4;
+    *out = value;
+    return 1;
+}
+
+/* Parses a JSON string (opening quote expected) into a fresh buffer
+   owned by caller through PiaBuf; NULL data on failure is signaled
+   by parser->failed. */
+static void pia_ser_parse_json_string(PiaSerParser *parser, PiaBuf *out) {
+    pia_buf_init(out);
+    if (!pia_ser_expect_char(parser, '"')) return;
+    while (parser->pos < parser->len) {
+        char c = parser->text[parser->pos++];
+        if (c == '"') return;
+        if (c == '\\') {
+            if (parser->pos >= parser->len) { parser->failed = 1; return; }
+            char escape = parser->text[parser->pos++];
+            switch (escape) {
+                case '"': pia_buf_char(out, '"'); break;
+                case '\\': pia_buf_char(out, '\\'); break;
+                case '/': pia_buf_char(out, '/'); break;
+                case 'b': pia_buf_char(out, '\b'); break;
+                case 'f': pia_buf_char(out, '\f'); break;
+                case 'n': pia_buf_char(out, '\n'); break;
+                case 'r': pia_buf_char(out, '\r'); break;
+                case 't': pia_buf_char(out, '\t'); break;
+                case 'u': {
+                    unsigned int codepoint = 0;
+                    if (!pia_ser_parse_hex4(parser, &codepoint)) return;
+                    if (codepoint >= 0xd800 && codepoint <= 0xdbff) {
+                        if (parser->pos + 1 >= parser->len || parser->text[parser->pos] != '\\' || parser->text[parser->pos + 1] != 'u') {
+                            parser->failed = 1;
+                            return;
+                        }
+                        parser->pos += 2;
+                        unsigned int low = 0;
+                        if (!pia_ser_parse_hex4(parser, &low)) return;
+                        if (low < 0xdc00 || low > 0xdfff) { parser->failed = 1; return; }
+                        codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + (low - 0xdc00);
+                    } else if (codepoint >= 0xdc00 && codepoint <= 0xdfff) {
+                        parser->failed = 1;
+                        return;
+                    }
+                    pia_ser_utf8(out, codepoint);
+                    break;
+                }
+                default: parser->failed = 1; return;
+            }
+        } else if ((unsigned char)c < 0x20) {
+            parser->failed = 1;
+            return;
+        } else {
+            pia_buf_char(out, c);
+        }
+    }
+    parser->failed = 1;
+}
+
+static int pia_ser_str_matches(PValue schema, const char *text) {
+    size_t length = strlen(text);
+    return schema.tag == P_STR && schema.len == length && (length == 0 || memcmp(schema.data, text, length) == 0);
+}
+
+static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema);
+
+static PValue pia_ser_parse_list_like(PiaSerParser *parser, PValue element_schema, int kind) {
+    /* kind: 0=list, 1=set ({...} wrapper already consumed by caller conventions below) */
+    PiaSerItems items;
+    memset(&items, 0, sizeof(items));
+    if (!pia_ser_expect_char(parser, '[')) return pia_unit();
+    if (parser->pos < parser->len && parser->text[parser->pos] == ']') {
+        parser->pos++;
+    } else {
+        for (;;) {
+            pia_ser_items_push(&items, pia_ser_parse_typed(parser, element_schema));
+            if (parser->failed) return pia_unit();
+            if (parser->pos < parser->len && parser->text[parser->pos] == ',') { parser->pos++; continue; }
+            break;
+        }
+        if (!pia_ser_expect_char(parser, ']')) return pia_unit();
+    }
+    if (kind == 1) return pia_set_new(items.count, items.items);
+    if (kind == 2) return pia_array_new(items.count, items.items);
+    return pia_list(items.count, items.items);
+}
+
+static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
+    if (parser->failed) return pia_unit();
+    if (schema.tag == P_STR) {
+        if (pia_ser_str_matches(schema, "unit")) {
+            if (!pia_ser_expect(parser, "u")) return pia_unit();
+            return pia_unit();
+        }
+        if (pia_ser_str_matches(schema, "bool")) {
+            if (pia_ser_expect(parser, "b:true")) return pia_bool(1);
+            parser->failed = 0;
+            if (pia_ser_expect(parser, "b:false")) return pia_bool(0);
+            return pia_unit();
+        }
+        if (pia_ser_str_matches(schema, "int")) {
+            if (!pia_ser_expect(parser, "i:")) return pia_unit();
+            int negative = 0;
+            if (parser->pos < parser->len && parser->text[parser->pos] == '-') { negative = 1; parser->pos++; }
+            if (parser->pos >= parser->len || parser->text[parser->pos] < '0' || parser->text[parser->pos] > '9') { parser->failed = 1; return pia_unit(); }
+            unsigned long long magnitude = 0;
+            while (parser->pos < parser->len && parser->text[parser->pos] >= '0' && parser->text[parser->pos] <= '9') {
+                unsigned int digit = (unsigned int)(parser->text[parser->pos] - '0');
+                if (magnitude > (18446744073709551615ULL - digit) / 10ULL) { parser->failed = 1; return pia_unit(); }
+                magnitude = magnitude * 10ULL + digit;
+                parser->pos++;
+            }
+            unsigned long long limit = negative ? 9223372036854775808ULL : 9223372036854775807ULL;
+            if (magnitude > limit) { parser->failed = 1; return pia_unit(); }
+            return pia_int(negative ? (long long)(0ULL - magnitude) : (long long)magnitude);
+        }
+        if (pia_ser_str_matches(schema, "float")) {
+            if (!pia_ser_expect(parser, "f:")) return pia_unit();
+            size_t start = parser->pos;
+            while (parser->pos < parser->len) {
+                char c = parser->text[parser->pos];
+                if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') parser->pos++;
+                else break;
+            }
+            size_t length = parser->pos - start;
+            if (length == 0) { parser->failed = 1; return pia_unit(); }
+            char *copy = (char *)pia_xmalloc(length + 1);
+            memcpy(copy, parser->text + start, length);
+            copy[length] = '\0';
+            char *end = NULL;
+            double value = strtod(copy, &end);
+            int ok = end != NULL && *end == '\0';
+            pia_gc_free(copy);
+            if (!ok || !isfinite(value)) { parser->failed = 1; return pia_unit(); }
+            return pia_float(value);
+        }
+        if (pia_ser_str_matches(schema, "str")) {
+            if (!pia_ser_expect(parser, "s:")) return pia_unit();
+            PiaBuf buffer;
+            pia_ser_parse_json_string(parser, &buffer);
+            if (parser->failed) return pia_unit();
+            return pia_str_len(buffer.data == NULL ? "" : buffer.data, buffer.len);
+        }
+        if (pia_ser_str_matches(schema, "bytes")) {
+            if (!pia_ser_expect(parser, "y:\"")) return pia_unit();
+            PiaBuf buffer;
+            pia_buf_init(&buffer);
+            int previous = -1;
+            while (parser->pos < parser->len && parser->text[parser->pos] != '"') {
+                int digit = pia_ser_hex_digit(parser->text[parser->pos++]);
+                if (digit < 0) { parser->failed = 1; return pia_unit(); }
+                if (previous < 0) previous = digit;
+                else {
+                    pia_buf_char(&buffer, (char)(previous * 16 + digit));
+                    previous = -1;
+                }
+            }
+            if (previous >= 0 || !pia_ser_expect_char(parser, '"')) { parser->failed = 1; return pia_unit(); }
+            return pia_bytes_len(buffer.data == NULL ? "" : buffer.data, buffer.len);
+        }
+        parser->failed = 1;
+        return pia_unit();
+    }
+    if (schema.tag == P_LIST && schema.item_count >= 1 && schema.items[0].tag == P_STR) {
+        PValue tag = schema.items[0];
+        if (pia_ser_str_matches(tag, "list") && schema.item_count == 2)
+            return pia_ser_parse_list_like(parser, schema.items[1], 0);
+        if (pia_ser_str_matches(tag, "array") && schema.item_count == 2)
+            return pia_ser_parse_list_like(parser, schema.items[1], 2);
+        if (pia_ser_str_matches(tag, "set") && schema.item_count == 2) {
+            if (!pia_ser_expect(parser, "{\"$set\":")) return pia_unit();
+            PValue result = pia_ser_parse_list_like(parser, schema.items[1], 1);
+            if (parser->failed) return pia_unit();
+            if (!pia_ser_expect(parser, "}")) return pia_unit();
+            return result;
+        }
+        if (pia_ser_str_matches(tag, "map") && schema.item_count == 3) {
+            if (!pia_ser_expect(parser, "{\"$map\":[")) return pia_unit();
+            PiaSerItems flat;
+            memset(&flat, 0, sizeof(flat));
+            size_t pairs = 0;
+            if (parser->pos < parser->len && parser->text[parser->pos] == ']') {
+                parser->pos++;
+            } else {
+                for (;;) {
+                    if (!pia_ser_expect_char(parser, '[')) return pia_unit();
+                    pia_ser_items_push(&flat, pia_ser_parse_typed(parser, schema.items[1]));
+                    if (parser->failed) return pia_unit();
+                    if (!pia_ser_expect_char(parser, ',')) return pia_unit();
+                    pia_ser_items_push(&flat, pia_ser_parse_typed(parser, schema.items[2]));
+                    if (parser->failed) return pia_unit();
+                    if (!pia_ser_expect_char(parser, ']')) return pia_unit();
+                    pairs++;
+                    if (parser->pos < parser->len && parser->text[parser->pos] == ',') { parser->pos++; continue; }
+                    break;
+                }
+                if (!pia_ser_expect_char(parser, ']')) return pia_unit();
+            }
+            if (!pia_ser_expect(parser, "}")) return pia_unit();
+            return pia_map_new(pairs, flat.items);
+        }
+        if (pia_ser_str_matches(tag, "tuple") && schema.item_count == 2 && schema.items[1].tag == P_LIST) {
+            if (!pia_ser_expect(parser, "{\"$tuple\":[")) return pia_unit();
+            PiaSerItems items;
+            memset(&items, 0, sizeof(items));
+            PValue schemas = schema.items[1];
+            for (size_t index = 0; index < schemas.item_count; index++) {
+                if (index && !pia_ser_expect_char(parser, ',')) return pia_unit();
+                pia_ser_items_push(&items, pia_ser_parse_typed(parser, schemas.items[index]));
+                if (parser->failed) return pia_unit();
+            }
+            if (!pia_ser_expect(parser, "]}")) return pia_unit();
+            return pia_tuple(items.count, items.items);
+        }
+        if (pia_ser_str_matches(tag, "option") && schema.item_count == 2) {
+            size_t saved = parser->pos;
+            if (pia_ser_expect(parser, "{\"$some\":")) {
+                PValue inner = pia_ser_parse_typed(parser, schema.items[1]);
+                if (parser->failed) return pia_unit();
+                if (!pia_ser_expect(parser, "}")) return pia_unit();
+                return pia_enum_new("Some", 1, &inner);
+            }
+            parser->failed = 0;
+            parser->pos = saved;
+            if (pia_ser_expect(parser, "{\"$none\":0}")) return pia_enum_new("None", 0, NULL);
+            return pia_unit();
+        }
+        if (pia_ser_str_matches(tag, "result") && schema.item_count == 3) {
+            size_t saved = parser->pos;
+            if (pia_ser_expect(parser, "{\"$ok\":")) {
+                PValue inner = pia_ser_parse_typed(parser, schema.items[1]);
+                if (parser->failed) return pia_unit();
+                if (!pia_ser_expect(parser, "}")) return pia_unit();
+                return pia_enum_new("Ok", 1, &inner);
+            }
+            parser->failed = 0;
+            parser->pos = saved;
+            if (pia_ser_expect(parser, "{\"$err\":")) {
+                PValue inner = pia_ser_parse_typed(parser, schema.items[2]);
+                if (parser->failed) return pia_unit();
+                if (!pia_ser_expect(parser, "}")) return pia_unit();
+                return pia_enum_new("Err", 1, &inner);
+            }
+            return pia_unit();
+        }
+        if (pia_ser_str_matches(tag, "record") && schema.item_count == 3 && schema.items[2].tag == P_LIST) {
+            if (!pia_ser_expect(parser, "{\"$record\":")) return pia_unit();
+            PiaBuf name;
+            pia_ser_parse_json_string(parser, &name);
+            if (parser->failed) return pia_unit();
+            PValue expected_name = schema.items[1];
+            if (expected_name.tag != P_STR || name.len != expected_name.len || (name.len && memcmp(name.data, expected_name.data, name.len) != 0)) {
+                parser->failed = 1;
+                return pia_unit();
+            }
+            PValue fields = schema.items[2];
+            char **field_names = (char **)pia_xmalloc(pia_checked_size_mul(sizeof(char *), fields.item_count == 0 ? 1 : fields.item_count));
+            PiaSerItems items;
+            memset(&items, 0, sizeof(items));
+            for (size_t index = 0; index < fields.item_count; index++) {
+                PValue field = fields.items[index];
+                if (field.tag != P_LIST || field.item_count != 2) { parser->failed = 1; return pia_unit(); }
+                if (!pia_ser_expect_char(parser, ',')) return pia_unit();
+                PiaBuf key;
+                pia_ser_parse_json_string(parser, &key);
+                if (parser->failed) return pia_unit();
+                PValue expected_key = field.items[0];
+                if (expected_key.tag != P_STR || key.len != expected_key.len || (key.len && memcmp(key.data, expected_key.data, key.len) != 0)) {
+                    parser->failed = 1;
+                    return pia_unit();
+                }
+                if (!pia_ser_expect_char(parser, ':')) return pia_unit();
+                field_names[index] = pia_copy_len(expected_key.data == NULL ? "" : expected_key.data, expected_key.len);
+                pia_ser_items_push(&items, pia_ser_parse_typed(parser, field.items[1]));
+                if (parser->failed) return pia_unit();
+            }
+            if (!pia_ser_expect(parser, "}")) return pia_unit();
+            PValue result = pia_record_new(expected_name.data, items.count, (const char **)field_names, items.items);
+            return result;
+        }
+        if (pia_ser_str_matches(tag, "enum") && schema.item_count == 2 && schema.items[1].tag == P_LIST) {
+            if (!pia_ser_expect(parser, "{\"$enum\":")) return pia_unit();
+            PiaBuf case_name;
+            pia_ser_parse_json_string(parser, &case_name);
+            if (parser->failed) return pia_unit();
+            PValue cases = schema.items[1];
+            PValue chosen;
+            int found = 0;
+            memset(&chosen, 0, sizeof(chosen));
+            for (size_t index = 0; index < cases.item_count; index++) {
+                PValue candidate = cases.items[index];
+                if (candidate.tag == P_LIST && candidate.item_count == 2 && candidate.items[0].tag == P_STR
+                    && candidate.items[0].len == case_name.len
+                    && (case_name.len == 0 || memcmp(candidate.items[0].data, case_name.data, case_name.len) == 0)) {
+                    chosen = candidate;
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found) { parser->failed = 1; return pia_unit(); }
+            if (!pia_ser_expect(parser, ",\"args\":[")) return pia_unit();
+            PValue payloads = chosen.items[1];
+            PiaSerItems items;
+            memset(&items, 0, sizeof(items));
+            for (size_t index = 0; index < payloads.item_count; index++) {
+                if (index && !pia_ser_expect_char(parser, ',')) return pia_unit();
+                pia_ser_items_push(&items, pia_ser_parse_typed(parser, payloads.items[index]));
+                if (parser->failed) return pia_unit();
+            }
+            if (!pia_ser_expect(parser, "]}")) return pia_unit();
+            return pia_enum_new(case_name.data == NULL ? "" : case_name.data, items.count, items.items);
+        }
+    }
+    parser->failed = 1;
+    return pia_unit();
+}
+
+PValue pia_deserialize_with_schema(PValue text, PValue schema) {
+    if (text.tag != P_STR) return pia_enum_new("None", 0, NULL);
+    PiaSerParser parser;
+    parser.text = text.data == NULL ? "" : text.data;
+    parser.len = text.len;
+    parser.pos = 0;
+    parser.failed = 0;
+    PValue value = pia_ser_parse_typed(&parser, schema);
+    if (parser.failed || parser.pos != parser.len) return pia_enum_new("None", 0, NULL);
+    return pia_enum_new("Some", 1, &value);
+}

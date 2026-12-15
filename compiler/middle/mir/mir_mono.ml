@@ -22,6 +22,8 @@ let call_instantiation_key callee arguments =
             "__now";
             "__random_int";
             "len";
+            "serialize";
+            "deserialize";
             "pia_iter_items";
             "to_str";
             "to_int";

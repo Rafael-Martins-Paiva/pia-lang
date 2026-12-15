@@ -34,14 +34,16 @@ let check_value registry module_name (value : Ast.value_decl) aliases =
   match Hashtbl.find_opt registry.Check_registry.values qualified_name with
   | None -> None
   | Some value_info ->
+      let ctx =
+        Check_context.create module_name
+          (dummy_function module_name value_info.value_type)
+          aliases registry
+      in
       let actual_type, checked_expression =
-        Check.check_expression
-          (Check_context.create module_name
-             (dummy_function module_name value_info.value_type)
-             aliases registry)
-          [] value.value
+        Check.check_expression ctx [] value.value
       in
       Check_types.unify value_info.value_type actual_type;
+      Check_traits.check_pending_serializable registry ctx;
       let value_info =
         { value_info with value_type = Check_types.prune value_info.value_type }
       in

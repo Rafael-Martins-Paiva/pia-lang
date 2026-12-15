@@ -108,6 +108,8 @@ void pia_field_set(PValue value, const char *field_name, PValue replacement);
 void pia_index_set(PValue collection, PValue index_value, PValue replacement);
 PValue pia_index(PValue collection, PValue index_value);
 PValue pia_to_str(PValue value);
+PValue pia_serialize(PValue value);
+PValue pia_deserialize_with_schema(PValue text, PValue schema);
 PValue pia_print(PValue value);
 PValue pia_read_file(PValue path);
 PValue pia_write_file(PValue path, PValue content);

@@ -17,6 +17,8 @@ let synthetic_builtin_type name expected =
     | "to_float" -> Some (TFun ([ TStr ], TFloat))
     | "panic" -> Some (TFun ([ TStr ], fresh_var ()))
     | "assert" -> Some (TFun ([ TBool; TStr ], TUnit))
+    | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
+    | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->
         let value = fresh_var () in
         Some (TFun ([ value ], value))
@@ -325,6 +327,315 @@ let variable_type_of_name vars registry aliases current_module name expected =
       | Some _ as derived -> derived
       | None -> None)
 
+(* Schema descriptors for deserialize[T]: nested Pia lists/strings
+   built from the (final) element type, consumed by the runtime
+   parser to validate and construct values of exactly that type. *)
+let schema_string_expr text =
+  { Hir.type_ = None; node = Hir.Literal (Ast.StringLiteral text) }
+
+let schema_list_expr items = { Hir.type_ = None; node = Hir.List items }
+
+let rec schema_hir registry type_ =
+  match prune type_ with
+  | TUnit -> schema_string_expr "unit"
+  | TBool -> schema_string_expr "bool"
+  | TInt -> schema_string_expr "int"
+  | TFloat -> schema_string_expr "float"
+  | TStr -> schema_string_expr "str"
+  | TBytes -> schema_string_expr "bytes"
+  | TList element ->
+      schema_list_expr [ schema_string_expr "list"; schema_hir registry element ]
+  | TOption element ->
+      schema_list_expr
+        [ schema_string_expr "option"; schema_hir registry element ]
+  | TResult (ok, error) ->
+      schema_list_expr
+        [
+          schema_string_expr "result";
+          schema_hir registry ok;
+          schema_hir registry error;
+        ]
+  | TTuple items ->
+      schema_list_expr
+        [
+          schema_string_expr "tuple";
+          schema_list_expr (List.map (schema_hir registry) items);
+        ]
+  | TNamed ("map", [ key; value ]) ->
+      schema_list_expr
+        [
+          schema_string_expr "map";
+          schema_hir registry key;
+          schema_hir registry value;
+        ]
+  | TNamed ("set", [ element ]) ->
+      schema_list_expr [ schema_string_expr "set"; schema_hir registry element ]
+  | TNamed ("array", [ element ]) ->
+      schema_list_expr
+        [ schema_string_expr "array"; schema_hir registry element ]
+  | TNamed (name, args) -> (
+      match Hashtbl.find_opt registry.Check_registry.types name with
+      | Some info -> (
+          let replacements =
+            List.combine info.Check_patterns.type_params args
+          in
+          let component type_ = substitute_type replacements type_ in
+          match info.Check_patterns.kind with
+          | RecordType fields ->
+              schema_list_expr
+                [
+                  schema_string_expr "record";
+                  schema_string_expr info.Check_patterns.type_short_name;
+                  schema_list_expr
+                    (List.map
+                       (fun field ->
+                         schema_list_expr
+                           [
+                             schema_string_expr field.field_name;
+                             schema_hir registry (component field.field_type);
+                           ])
+                       fields);
+                ]
+          | EnumType cases ->
+              schema_list_expr
+                [
+                  schema_string_expr "enum";
+                  schema_list_expr
+                    (List.map
+                       (fun case ->
+                         schema_list_expr
+                           [
+                             schema_string_expr case.enum_case_name;
+                             schema_list_expr
+                               (List.map
+                                  (fun payload ->
+                                    schema_hir registry (component payload))
+                                  case.enum_payload);
+                           ])
+                       cases);
+                ])
+      | None -> schema_string_expr "unknown")
+  | _ -> schema_string_expr "unknown"
+
+(* Deserialize schema fixup: schemas are materialized during typed
+   lowering, before the element type is necessarily linked (e.g. in
+   match scrutinee position). Recompute them from the final call
+   result types once the enclosing block is fully typed. *)
+let rec fixup_deserialize_expr registry (expression : Hir.expression) =
+  let node =
+    match expression.Hir.node with
+    | Hir.Literal _ | Hir.Variable _ | Hir.Constructor _
+    | Hir.ConstructorValue _ ->
+        expression.Hir.node
+    | Hir.List items ->
+        Hir.List (List.map (fixup_deserialize_expr registry) items)
+    | Hir.MapLiteral entries ->
+        Hir.MapLiteral
+          (List.map
+             (fun (k, v) ->
+               ( fixup_deserialize_expr registry k,
+                 fixup_deserialize_expr registry v ))
+             entries)
+    | Hir.SetLiteral items ->
+        Hir.SetLiteral (List.map (fixup_deserialize_expr registry) items)
+    | Hir.ArrayLiteral items ->
+        Hir.ArrayLiteral (List.map (fixup_deserialize_expr registry) items)
+    | Hir.Tuple items ->
+        Hir.Tuple (List.map (fixup_deserialize_expr registry) items)
+    | Hir.Call (callee, arguments) ->
+        let callee = fixup_deserialize_expr registry callee in
+        let arguments =
+          List.map
+            (fun (argument : Hir.argument) ->
+              {
+                argument with
+                Hir.value = fixup_deserialize_expr registry argument.Hir.value;
+              })
+            arguments
+        in
+        let arguments =
+          match callee.Hir.node with
+          | Hir.Variable "deserialize" ->
+              let element_type =
+                match expression.Hir.type_ with
+                | Some type_ -> (
+                    match prune type_ with
+                    | TOption element -> element
+                    | _ -> fresh_var ())
+                | None -> fresh_var ()
+              in
+              List.map
+                (fun (argument : Hir.argument) ->
+                  if argument.Hir.name = Some "__pia_schema" then
+                    { argument with Hir.value = schema_hir registry element_type }
+                  else argument)
+                arguments
+          | _ -> arguments
+        in
+        Hir.Call (callee, arguments)
+    | Hir.CallIndirect (callee, arguments) ->
+        Hir.CallIndirect
+          ( fixup_deserialize_expr registry callee,
+            List.map
+              (fun (argument : Hir.argument) ->
+                {
+                  argument with
+                  Hir.value =
+                    fixup_deserialize_expr registry argument.Hir.value;
+                })
+              arguments )
+    | Hir.Closure closure ->
+        Hir.Closure
+          {
+            closure with
+            Hir.closure_params =
+              List.map
+                (fun (name, type_expr, default) ->
+                  ( name,
+                    type_expr,
+                    Option.map (fixup_deserialize_expr registry) default ))
+                closure.Hir.closure_params;
+            Hir.closure_body =
+              List.map (fixup_deserialize_stmt registry) closure.Hir.closure_body;
+          }
+    | Hir.Field (record, field_name) ->
+        Hir.Field (fixup_deserialize_expr registry record, field_name)
+    | Hir.Binary (operator, left, right) ->
+        Hir.Binary
+          ( operator,
+            fixup_deserialize_expr registry left,
+            fixup_deserialize_expr registry right )
+    | Hir.Unary (operator, operand) ->
+        Hir.Unary (operator, fixup_deserialize_expr registry operand)
+    | Hir.Conditional (condition, then_value, else_value) ->
+        Hir.Conditional
+          ( fixup_deserialize_expr registry condition,
+            fixup_deserialize_expr registry then_value,
+            fixup_deserialize_expr registry else_value )
+    | Hir.Match (scrutinee, cases) ->
+        Hir.Match
+          ( fixup_deserialize_expr registry scrutinee,
+            List.map
+              (fun (case : Hir.case) ->
+                {
+                  case with
+                  Hir.guard =
+                    Option.map (fixup_deserialize_expr registry) case.Hir.guard;
+                  Hir.body =
+                    List.map (fixup_deserialize_stmt registry) case.Hir.body;
+                })
+              cases )
+    | Hir.Raise value -> Hir.Raise (fixup_deserialize_expr registry value)
+    | Hir.Try (body, cases) ->
+        Hir.Try
+          ( List.map (fixup_deserialize_stmt registry) body,
+            List.map
+              (fun (case : Hir.case) ->
+                {
+                  case with
+                  Hir.guard =
+                    Option.map (fixup_deserialize_expr registry) case.Hir.guard;
+                  Hir.body =
+                    List.map (fixup_deserialize_stmt registry) case.Hir.body;
+                })
+              cases )
+    | Hir.TryFinally (body, cases, finalizer) ->
+        Hir.TryFinally
+          ( List.map (fixup_deserialize_stmt registry) body,
+            List.map
+              (fun (case : Hir.case) ->
+                {
+                  case with
+                  Hir.guard =
+                    Option.map (fixup_deserialize_expr registry) case.Hir.guard;
+                  Hir.body =
+                    List.map (fixup_deserialize_stmt registry) case.Hir.body;
+                })
+              cases,
+            List.map (fixup_deserialize_stmt registry) finalizer )
+    | Hir.FString parts ->
+        Hir.FString
+          (List.map
+             (function
+               | Hir.FLiteral _ as part -> part
+               | Hir.FExpression expression ->
+                   Hir.FExpression (fixup_deserialize_expr registry expression))
+             parts)
+    | Hir.Index (collection, index) ->
+        Hir.Index
+          ( fixup_deserialize_expr registry collection,
+            fixup_deserialize_expr registry index )
+  in
+  { expression with Hir.node }
+
+and fixup_deserialize_stmt registry (statement : Hir.statement) =
+  match statement with
+  | Hir.Expr expression ->
+      Hir.Expr (fixup_deserialize_expr registry expression)
+  | Hir.Let let_decl ->
+      Hir.Let
+        {
+          let_decl with
+          Hir.let_value = fixup_deserialize_expr registry let_decl.Hir.let_value;
+        }
+  | Hir.Assign (name, value, span) ->
+      Hir.Assign (name, fixup_deserialize_expr registry value, span)
+  | Hir.FieldAssign (name, field_name, value, span) ->
+      Hir.FieldAssign
+        (name, field_name, fixup_deserialize_expr registry value, span)
+  | Hir.NestedFieldAssign (name, path, value, span) ->
+      Hir.NestedFieldAssign
+        (name, path, fixup_deserialize_expr registry value, span)
+  | Hir.IndexAssign (name, index, value, span) ->
+      Hir.IndexAssign
+        ( name,
+          fixup_deserialize_expr registry index,
+          fixup_deserialize_expr registry value,
+          span )
+  | Hir.Return (value, span) ->
+      Hir.Return (Option.map (fixup_deserialize_expr registry) value, span)
+  | Hir.If if_stmt ->
+      Hir.If
+        {
+          if_stmt with
+          Hir.condition = fixup_deserialize_expr registry if_stmt.Hir.condition;
+          Hir.then_body =
+            List.map (fixup_deserialize_stmt registry) if_stmt.Hir.then_body;
+          Hir.elifs =
+            List.map
+              (fun (condition, body) ->
+                ( fixup_deserialize_expr registry condition,
+                  List.map (fixup_deserialize_stmt registry) body ))
+              if_stmt.Hir.elifs;
+          Hir.else_body =
+            Option.map
+              (List.map (fixup_deserialize_stmt registry))
+              if_stmt.Hir.else_body;
+        }
+  | Hir.While (condition, body, span) ->
+      Hir.While
+        ( fixup_deserialize_expr registry condition,
+          List.map (fixup_deserialize_stmt registry) body,
+          span )
+  | Hir.For (name, collection, body, span) ->
+      Hir.For
+        ( name,
+          fixup_deserialize_expr registry collection,
+          List.map (fixup_deserialize_stmt registry) body,
+          span )
+  | Hir.With (capabilities, body, span) ->
+      Hir.With
+        (capabilities, List.map (fixup_deserialize_stmt registry) body, span)
+  | Hir.Borrow (name, body, span) ->
+      Hir.Borrow
+        (name, List.map (fixup_deserialize_stmt registry) body, span)
+  | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
+
+let fixup_deserialize_statements registry statements =
+  (match statements with
+  | [] -> []
+  | _ -> List.map (fixup_deserialize_stmt registry) statements)
+
 let rec typed_expression registry aliases current_module type_env vars
     (expected : ty) (expression : Ast.expression) : ty * Hir.expression =
   let hir type_ node = { Hir.type_ = Some type_; node } in
@@ -593,6 +904,23 @@ let rec typed_expression registry aliases current_module type_env vars
             { Hir.name = argument.Ast.name; value })
           arguments argument_pairs
       in
+      let argument_hirs =
+        match (indirect, callee) with
+        | false, Ast.Variable "deserialize" ->
+            let element_type =
+              match prune result_type with
+              | TOption element -> element
+              | _ -> fresh_var ()
+            in
+            argument_hirs
+            @ [
+                {
+                  Hir.name = Some "__pia_schema";
+                  value = schema_hir registry element_type;
+                };
+              ]
+        | _ -> argument_hirs
+      in
       let node =
         match indirect with
         | true -> Hir.CallIndirect (callee_hir, argument_hirs)
@@ -731,6 +1059,14 @@ let rec typed_expression registry aliases current_module type_env vars
       in
       let left_type, left_hir = fill_child operand_expected left in
       let right_type, right_hir = fill_child operand_expected right in
+      (match operator with
+      | Ast.Equal | Ast.NotEqual | Ast.Less | Ast.LessEqual | Ast.Greater
+      | Ast.GreaterEqual ->
+          (* Mirror the checker: comparison operands share a type.
+             This also links fresh pattern variables (e.g. from a
+             deserialize scrutinee) to the compared concrete type. *)
+          safe_unify left_type right_type
+      | _ -> ());
       let result_type =
         match operator with
         | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
@@ -1077,4 +1413,5 @@ and typed_statements registry aliases current_module type_env vars return_type
         let value_type, rest_hir = fill_from vars_for_rest rest in
         (value_type, statement_hir :: rest_hir)
   in
-  fill_from vars statements
+  let value_type, hir_statements = fill_from vars statements in
+  (value_type, fixup_deserialize_statements registry hir_statements)
