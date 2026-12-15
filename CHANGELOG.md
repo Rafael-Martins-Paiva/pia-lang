@@ -100,6 +100,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Inference-context step: the statements cluster (`check_statement`,
+  `check_block`, `check_match`, `check_variable`, builtin values)
+  moved out of `check.ml` into the new service functor
+  `Check_statements.Make`, with the recursive expression checker and
+  sibling-functor services (constructor checking, function
+  instantiation, recursive closures, field checking) injected through
+  the `S` module type and delegated directly to the already-instantiated
+  sibling functors in `check.ml`; `check_block` is re-exported from
+  `check.ml` for the closures service cell and external callers.
+  Behavior and generated C unchanged (goldens untouched); `check.ml`
+  shrinks from 859 to 348 lines, leaving only the expression dispatch
+  (`check_expression_raw`), checked-kind dispatch helpers, service
+  cells and functor instantiations.
 - Inference-context step: the constructors cluster (`check_constructor`
   and family: record/enum/exception constructors, named/mixed payloads,
   constructor values, module constructor/field targets) moved out of
