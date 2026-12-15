@@ -100,6 +100,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Source maps: `pia build` now writes a sidecar `<name>.exe.c.map.json`
+  next to the generated C, mapping generated lines to origin spans
+  (`{generated_line, file, line, column, end_line, end_column}`,
+  sorted by generated line). The emitter tracks output/auxiliary line
+  counts (including closure-body segments emitted through a temporary
+  buffer) and MIR statement emission records statement spans
+  (let/assign/return/if/while/for/with); generated C itself is
+  unchanged (goldens untouched). `pia clean` and `scripts/verify.sh`
+  remove the new artifact. Granularity is statement-level: MIR
+  expressions carry no spans, and statements eliminated by
+  optimization have no entry.
 - Separate-compilation step: new instantiations of unconstrained
   generic functions from `.piai` contract modules now link. The
   importer emits weak thunk definitions for those clones delegating

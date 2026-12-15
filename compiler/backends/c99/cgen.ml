@@ -445,11 +445,32 @@ let find_runtime_dir () =
       in
       List.find_opt has_runtime candidates
 
+let source_map_json entries =
+  let entry_json (generated_line, span) =
+    Json.Obj
+      [
+        ("generated_line", Json.Int generated_line);
+        ("file", Json.Str span.Span.file);
+        ("line", Json.Int span.Span.start_pos.line);
+        ("column", Json.Int span.Span.start_pos.column);
+        ("end_line", Json.Int span.Span.end_pos.line);
+        ("end_column", Json.Int span.Span.end_pos.column);
+      ]
+  in
+  Json.render
+    (Json.Obj
+       [
+         ("version", Json.Int 1);
+         ("entries", Json.Arr (List.map entry_json entries));
+       ])
+
 let build checked ~output_path ~object_mode ~extra_objects =
   let generated_c = output_path ^ ".c" in
   let log_path = output_path ^ ".build.log" in
-  let c_source = generate checked ~object_mode in
-  (try write_file generated_c c_source
+  let c_source, source_map = Driver.generate_with_map checked ~object_mode in
+  (try
+     write_file generated_c c_source;
+     write_file (generated_c ^ ".map.json") (source_map_json source_map)
    with Sys_error message ->
      Check_error.fail ~code:"E_BUILD"
        ~message:("cannot write generated C: " ^ message)

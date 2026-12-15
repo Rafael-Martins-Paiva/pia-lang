@@ -246,7 +246,7 @@ let emit_contract_clone_thunks emitter registry ~contract_prefixes =
           (clone_suffixes_for emitter func.Check_registry.func_qualified_name))
     functions
 
-let generate checked ~object_mode =
+let generate_with_map checked ~object_mode =
   let registry = checked.Checker.registry in
   let checked_modules = checked.modules in
   let contract_prefixes =
@@ -294,7 +294,12 @@ let generate checked ~object_mode =
         emit_module_init emitter registry
           checked_module.Checker.checked_module_name checked_module)
     checked_modules;
+  let flush_base = emitter.output_lines in
   emit emitter (Buffer.contents emitter.auxiliary);
   if not object_mode then emit_c_main emitter checked_modules;
-  Buffer.contents emitter.output
+  ( Buffer.contents emitter.output,
+    Cgen_emitter.finalize_source_map emitter ~flush_base )
+
+let generate checked ~object_mode =
+  fst (generate_with_map checked ~object_mode)
 end

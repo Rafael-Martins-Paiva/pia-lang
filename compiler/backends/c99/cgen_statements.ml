@@ -234,7 +234,24 @@ and emit_mir_block_value (ctx : Cgen_context.t) statements result =
   emit ctx.emitter "}"
 
 and emit_mir_statement (ctx : Cgen_context.t) statement =
-  (* MIR statement emission; Phi (SSA join) reads the phi target cell. *)
+  (* MIR statement emission; Phi (SSA join) reads the phi target cell.
+     Record the statement origin span before emitting so the sidecar
+     source map can attribute generated lines to source statements. *)
+  (match statement with
+  | Mir_types.Let let_decl -> let_decl.Mir_types.let_span
+  | Mir_types.Assign (_, _, span)
+  | Mir_types.FieldAssign (_, _, _, span)
+  | Mir_types.NestedFieldAssign (_, _, _, span)
+  | Mir_types.IndexAssign (_, _, _, span) ->
+      span
+  | Mir_types.Return (_, span) -> span
+  | Mir_types.If if_stmt -> if_stmt.Mir_types.if_span
+  | Mir_types.While (_, _, span)
+  | Mir_types.For (_, _, _, span)
+  | Mir_types.With (_, _, span) ->
+      span
+  | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _ -> None)
+  |> Option.iter (Cgen_emitter.record_span ctx.emitter);
   match statement with
   | Mir_types.Phi phi ->
       let value =

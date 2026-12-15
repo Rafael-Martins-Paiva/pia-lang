@@ -1623,6 +1623,87 @@ def main() -> unit:
             "hello\n[1, 2]\n(1, a)\nnested\n42\n" output;
           Sys.remove artifact)))
 
+let test_source_map () =
+  let directory = Filename.temp_file "pia-smap" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    "from std_io import print\n\ndef main() -> unit:\n    let mut total = \
+     20\n    total = total + 22\n    print(total)\n    return\n"
+  in
+  let channel = open_out_bin main_path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr channel)
+    (fun () -> output_string channel main_source);
+  match
+    Pia.build_source ~source_name:main_path ~contents:main_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "source map: build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let map_path = artifact ^ ".c.map.json" in
+      check "source map: sidecar written" (Sys.file_exists map_path);
+      let read_all path =
+        let channel = open_in_bin path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () ->
+            really_input_string channel (in_channel_length channel))
+      in
+      let c_lines = String.split_on_char '\n' (read_all (artifact ^ ".c")) in
+      let entries =
+        match Pia.Json.parse (read_all map_path) with
+        | Pia.Json.Obj fields -> (
+            match List.assoc_opt "entries" fields with
+            | Some (Pia.Json.Arr entries) -> entries
+            | _ -> [])
+        | _ -> []
+      in
+      let entry_line entry =
+        match entry with
+        | Pia.Json.Obj fields -> (
+            match List.assoc_opt "generated_line" fields with
+            | Some (Pia.Json.Int line) -> line
+            | _ -> -1)
+        | _ -> -1
+      in
+      let entry_source_line entry =
+        match entry with
+        | Pia.Json.Obj fields -> (
+            match List.assoc_opt "line" fields with
+            | Some (Pia.Json.Int line) -> line
+            | _ -> -1)
+        | _ -> -1
+      in
+      let generated_lines = List.map entry_line entries in
+      let sorted =
+        List.sort_uniq
+          (fun left right -> compare left right)
+          generated_lines
+      in
+      check "source map: entries sorted by generated line (values)"
+        (generated_lines = sorted && generated_lines <> []);
+      let line_at generated =
+        if generated >= 1 && generated <= List.length c_lines then
+          List.nth c_lines (generated - 1)
+        else ""
+      in
+      let has_entry source_line needle =
+        List.exists
+          (fun entry ->
+            entry_source_line entry = source_line
+            && String.length (line_at (entry_line entry)) > 0
+            && string_contains (line_at (entry_line entry)) needle)
+          entries
+      in
+      check "source map: let statement maps to its initializer"
+        (has_entry 4 "pia_int(20LL)");
+      check "source map: return statement maps to return"
+        (has_entry 7 "return pia_unit")
+
 let () =
   Harness.finish [
     test_rejections;
@@ -1645,4 +1726,5 @@ let () =
     test_piai_linking;
     test_piai_v2_linking;
     test_piai_generic_linking;
+    test_source_map;
   ]

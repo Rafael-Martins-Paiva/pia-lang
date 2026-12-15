@@ -263,8 +263,11 @@ dependência, `pia lsp` mínimo (diagnósticos via checker,
 sincronização full, hover textual por declaração/comentário),
 `pia doc` com seções por item a partir de comentários `#`,
 REPL persistente por acumulação de declarações, smoke de
-robustez tipo-fuzz do frontend no harness.
+robustez tipo-fuzz do frontend no harness. Source maps MIR→C:
+sidecar `<name>.exe.c.map.json` por build, com linhas geradas exatas
+por statement (buffers principal/auxiliar/segmentos de closure
+rastreados no emitter).
 Resta: pretty-printer sobre a AST, completion com assinaturas
 cross-module resolvidas e sync incremental no LSP, compilação
-incremental/cache, REPL com expressões multiline, source
-maps MIR→C e matriz de portabilidade (Windows/MSVC) no CI.
+incremental/cache, REPL com expressões multiline e matriz de
+portabilidade (Windows/MSVC) no CI.

@@ -35,7 +35,7 @@ for f in examples/*.pia; do
   dune exec bin/main.exe -- build "$f" > "$tmp/build.log" 2>&1
   # shellcheck disable=SC2086
   "$cc_bin" $strict_flags -I runtime -fsyntax-only "$generated_c"
-  rm -f "${f%.pia}.exe" "$generated_c"
+  rm -f "${f%.pia}.exe" "$generated_c" "$generated_c.map.json"
 done
 
 echo "verify: ok"

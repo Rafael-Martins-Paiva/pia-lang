@@ -7,6 +7,7 @@ _build/
 *.exe
 # Artifacts written next to sources by `pia build` (see README)
 *.exe.c
+*.exe.c.map.json
 *.build.log
 *.so
 *.dll

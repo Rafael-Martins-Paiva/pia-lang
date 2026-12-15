@@ -22,6 +22,7 @@ let run_new directory =
 let generated_artifact name =
   Filename.check_suffix name ".exe"
   || Filename.check_suffix name ".exe.c"
+  || Filename.check_suffix name ".exe.c.map.json"
   || Filename.check_suffix name ".build.log"
   || Filename.check_suffix name ".test.log"
   || Filename.check_suffix name ".piai"

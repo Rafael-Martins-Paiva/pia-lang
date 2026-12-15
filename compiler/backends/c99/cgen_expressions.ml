@@ -295,6 +295,7 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
   let saved_finalizers = ctx.emitter.finalizers in
   let generated_body = Buffer.create 1024 in
   ctx.emitter.output <- generated_body;
+  let segment_state = Cgen_emitter.begin_aux_segment ctx.emitter in
   ctx.emitter.exn_frames <- [];
   ctx.emitter.finalizers <- [];
   let result = temp ctx.emitter "closure_result" in
@@ -305,6 +306,7 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
     result;
   let rendered_body = Buffer.contents generated_body in
   ctx.emitter.output <- saved_output;
+  Cgen_emitter.end_aux_segment ctx.emitter segment_state;
   ctx.emitter.exn_frames <- saved_exn_frames;
   ctx.emitter.finalizers <- saved_finalizers;
   emitf_aux ctx.emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {" closure_name;
@@ -323,11 +325,8 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
       emitf_aux ctx.emitter "    PValue *%s = pia_captures[%d];" (local_name name)
         index)
     captures;
-  Buffer.add_string ctx.emitter.auxiliary rendered_body;
-  if
-    rendered_body = ""
-    || rendered_body.[String.length rendered_body - 1] <> '\n'
-  then Buffer.add_char ctx.emitter.auxiliary '\n';
+  let segment_id = match segment_state with segment_id, _, _ -> segment_id in
+  Cgen_emitter.append_aux_segment ctx.emitter segment_id rendered_body;
   emitf_aux ctx.emitter "    return %s;" result;
   emit_aux ctx.emitter "}";
   let result_name = temp ctx.emitter "closure" in
