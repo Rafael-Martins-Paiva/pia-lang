@@ -188,9 +188,12 @@ let register_traits registry modules aliases =
                  (fun (trait_method : Ast.trait_method_decl) ->
                    trait_method.name)
                  trait.methods);
+            let associated_type_names =
+              List.map fst trait.associated_types
+            in
             check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"associated type"
-              trait.associated_types;
-            if List.mem "Self" trait.associated_types then
+              associated_type_names;
+            if List.mem "Self" associated_type_names then
               Check_error.fail ~code:"E_TYPE_PARAM"
                 ~message:
                   "associated type `Self` conflicts with checked receiver type \
@@ -199,7 +202,7 @@ let register_traits registry modules aliases =
             if
               List.exists
                 (fun name -> List.mem name trait.type_params)
-                trait.associated_types
+                associated_type_names
             then
               Check_error.fail ~code:"E_TYPE_PARAM"
                 ~message:
@@ -232,7 +235,7 @@ let register_traits registry modules aliases =
             in
             let trait_vars = scheme_vars trait_type_params in
             let associated_names =
-              List.map (fun name -> "Self::" ^ name) trait.associated_types
+              List.map (fun name -> "Self::" ^ name) associated_type_names
             in
             let associated_vars = scheme_vars associated_names in
             let type_env =
@@ -291,7 +294,14 @@ let register_traits registry modules aliases =
                 trait_short_name = trait.name;
                 trait_type_params;
                 trait_supertraits = [];
-                trait_associated_types = trait.associated_types;
+                trait_associated_types = associated_type_names;
+                trait_associated_defaults =
+                  List.filter_map
+                    (fun (name, default_expr) ->
+                      match default_expr with
+                      | None -> None
+                      | Some type_expr -> Some (name, check_type type_expr))
+                    trait.associated_types;
                 trait_methods = methods;
               }
         | _ -> ())
@@ -321,7 +331,7 @@ let resolve_supertraits registry modules aliases =
               | None -> ()
               | Some info ->
                   let associated_names =
-                    List.map (fun name -> "Self::" ^ name)
+                    List.map (fun (name, _) -> "Self::" ^ name)
                       trait.associated_types
                   in
                   let type_env =
@@ -878,12 +888,18 @@ let expand_trait_impls registry modules =
                 (fun required ->
                   match List.assoc_opt required impl.associated_types with
                   | Some _ -> ()
-                  | None ->
-                      Check_error.fail ~code:"E_TRAIT_ASSOC_MISSING"
-                        ~message:
-                          ("missing associated type `" ^ required
-                         ^ "` for trait `" ^ trait.trait_short_name ^ "`")
-                        ())
+                  | None -> (
+                      match
+                        List.assoc_opt required
+                          trait.trait_associated_defaults
+                      with
+                      | Some _ -> ()
+                      | None ->
+                          Check_error.fail ~code:"E_TRAIT_ASSOC_MISSING"
+                            ~message:
+                              ("missing associated type `" ^ required
+                              ^ "` for trait `" ^ trait.trait_short_name ^ "`")
+                            ()))
                 trait.trait_associated_types;
               List.iter
                 (fun (name, _) ->
@@ -898,7 +914,7 @@ let expand_trait_impls registry modules =
                 [ ("Self", target_type) ]
                 @ List.combine trait.trait_type_params checked_trait_type_args
               in
-              let checked_associated_types =
+              let impl_checked_associated_types =
                 List.map
                   (fun (name, type_expr) ->
                     let checked =
@@ -908,6 +924,35 @@ let expand_trait_impls registry modules =
                     in
                     (name, Check_types.substitute_type base_replacements checked))
                   impl.associated_types
+              in
+              (* Associated types the impl omits fall back to the
+                 trait's defaults, substituted with the impl's target,
+                 trait arguments and provided associated types. *)
+              let checked_associated_types =
+                impl_checked_associated_types
+                @ List.filter_map
+                    (fun required ->
+                      if List.mem_assoc required impl.associated_types then
+                        None
+                      else
+                        match
+                          List.assoc_opt required
+                            trait.trait_associated_defaults
+                        with
+                        | None -> None
+                        | Some default_type ->
+                            let replacements =
+                              base_replacements
+                              @ List.map
+                                  (fun (name, type_) ->
+                                    ("Self::" ^ name, type_))
+                                  impl_checked_associated_types
+                            in
+                            Some
+                              ( required,
+                                Check_types.substitute_type replacements
+                                  default_type ))
+                    trait.trait_associated_types
               in
               let impl_replacements =
                 base_replacements

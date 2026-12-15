@@ -100,6 +100,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Associated type defaults: traits may declare `type Item = ...`
+  (resolved in the trait environment, including `Self` and trait
+  parameters); impls omitting the associated type synthesize it from
+  the default substituted with target/trait args/provided associated
+  types. Contracts render `associated_types:[{name,default}]` and the
+  loader reconstructs defaults (legacy string entries still accepted).
+  Also fixed the contract loader: projections (`X::Item`) in rendered
+  signatures now parse as type projections, and arg'd constraints now
+  also populate the simple constraint list (mirroring the parser), so
+  contract-only generic functions with projection types register.
 - Trait method defaults: trait methods may carry a default body
   (`def m(value: Self) -> T:` + indented block). An impl omitting the
   method synthesizes it from the default with `Self`, trait type

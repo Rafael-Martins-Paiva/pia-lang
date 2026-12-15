@@ -152,8 +152,19 @@ let rec parse_rendered_type ~module_name parser =
         | _ -> None
       in
       let base = normalize_named ~module_name segments in
+      let is_capitalized segment =
+        segment <> ""
+        && segment.[0] >= 'A'
+        && segment.[0] <= 'Z'
+      in
       let plain =
         match (segments, type_args) with
+        | [ param; associated ], None
+          when is_capitalized param && is_capitalized associated ->
+            (* `X::Item` / `Self::Item` projections render with `::`;
+               two capitalized segments cannot be a module-qualified
+               named type (those carry the lowercase module prefix). *)
+            Ast.TypeProjection (param, associated)
         | [ "unit" ], None -> Ast.Unit
         | [ "bool" ], None -> Ast.Bool
         | [ "int" ], None -> Ast.Int
@@ -554,6 +565,11 @@ let parse_constraints ~module_name obj =
                       if String.contains text '[' then
                         match parse_type_string ~module_name text with
                         | Ast.Apply (trait_name, args) ->
+                            (* Mirror the parser: arg'd constraints also
+                               appear in the simple name list (projection
+                               parameter discovery reads that list). *)
+                            simple :=
+                              (param, [ trait_name ]) :: !simple;
                             with_args :=
                               (param, trait_name, args) :: !with_args
                         | Ast.Named trait_name ->
@@ -931,7 +947,27 @@ let trait_items_of_json ~module_name obj =
                       parse_type_string ~module_name text)
                     entries);
             attributes = [];
-            associated_types = string_list obj "associated_types";
+            associated_types =
+              (match get_list_opt obj "associated_types" with
+              | None -> []
+              | Some entries ->
+                  List.filter_map
+                    (fun entry ->
+                      match Json.as_string entry with
+                      | Some name -> Some (name, None)
+                      | None -> (
+                          match get_string_opt entry "name" with
+                          | None -> None
+                          | Some name -> (
+                              match Json.get "default" entry with
+                              | Some (Json.Str type_text) ->
+                                  Some
+                                    ( name,
+                                      Some
+                                        (parse_type_string ~module_name
+                                           type_text) )
+                              | _ -> Some (name, None))))
+                    entries);
             methods =
               List.map
                 (fun (name, params, return_text, default_body) ->

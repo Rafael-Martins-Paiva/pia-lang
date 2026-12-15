@@ -248,7 +248,9 @@ negativos) antes de ser declarado implementado:
    import; sem regra de órfão), defaults de métodos de trait (corpo
    default no trait, sintetizado no impl com substituição
    Self/params/associados; contrato codifica o subconjunto
-   reconstruível de statements), GATs e defaults de associados,
+   reconstruível de statements), defaults de associados (`type Item =
+   T`/`= Self`, sintetizados no impl omitente; contrato renderiza
+   `{name,default}`), GATs,
    métodos genéricos, `where` em `fn`/records — isolados em
    `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e

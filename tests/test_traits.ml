@@ -1667,6 +1667,128 @@ impl Greeter for int:
             && string_contains rendered "hello from default"
             && string_contains rendered "\"has_default_body\":false"))
 
+let test_associated_type_defaults () =
+  let directory = Filename.temp_file "pia-assoc-defaults" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let run_program label source_name source expected =
+    match
+      Pia.build_source ~source_name ~contents:source
+        ~options:Pia.Driver.default_options ()
+    with
+    | Error diagnostics ->
+        check label false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+    | Ok artifact ->
+        let log_path = artifact ^ ".test.log" in
+        let status =
+          Sys.command
+            (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+            ^ " 2>&1")
+        in
+        let output = read_text log_path in
+        check_string label expected output;
+        check (label ^ " runs") (status = 0);
+        Sys.remove artifact
+  in
+  let source_name = Filename.concat directory "main.pia" in
+  run_program "associated defaults dispatch output" source_name
+    {pia|from std_io import print
+
+
+trait Container[T]:
+    type Item = T
+    def first(value: Self) -> Self::Item
+
+trait Box:
+    type Content = Self
+    def get(value: Self) -> Self::Content
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return value[0]
+
+impl Box for int:
+    def get(value: int) -> int:
+        return value + 1
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+
+def get_box[X](input: X) -> X::Content where X: Box:
+    return get(input)
+
+def main() -> unit:
+    print(first_item([7, 8]))
+    print(first([9]))
+    print(get_box(41))
+    print(get(1))
+|pia}
+    "7\n9\n42\n2\n";
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(Container, first_item)]
+
+trait Container[T]:
+    type Item = T
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    def first(value: list[int]) -> int:
+        return value[0]
+
+def first_item[X](input: X) -> X::Item where X: Container[int]:
+    return first(input)
+|pia}
+  in
+  write_text dep_path dep_source;
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  (match
+     Pia.build_source ~source_name:dep_path ~contents:dep_source
+       ~options:object_options ()
+   with
+  | Error diagnostics ->
+      check "associated defaults contract object builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok _artifact -> (
+      write_text (Filename.concat directory "dep.piai")
+        (match
+           Pia.contract_source ~source_name:dep_path ~contents:dep_source
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok rendered -> rendered
+        | Error _ -> "");
+      Sys.remove dep_path;
+      let main_path = Filename.concat directory "main2.pia" in
+      let main_source =
+        {pia|
+#[expose(main)]
+from std_io import print
+from dep import first_item
+
+def main() -> unit:
+    print(first_item([5, 6]))
+|pia}
+      in
+      write_text main_path main_source;
+      run_program "associated defaults contract output" main_path main_source
+        "5\n"))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1680,4 +1802,5 @@ let () =
     test_supertraits;
     test_trait_coherence;
     test_trait_method_defaults;
+    test_associated_type_defaults;
   ]

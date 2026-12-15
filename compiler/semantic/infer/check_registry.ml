@@ -139,6 +139,7 @@ type trait_info = {
   trait_type_params : string list;
   trait_supertraits : (string * ty list) list;
   trait_associated_types : string list;
+  trait_associated_defaults : (string * ty) list;
   trait_methods : trait_method_info list;
 }
 

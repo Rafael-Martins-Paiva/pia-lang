@@ -805,7 +805,22 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
                   json_string_list (List.map checked_type_name super_args) );
               ])
           trait.trait_supertraits );
-      ("associated_types", json_string_list trait.trait_associated_types);
+      ( "associated_types",
+        json_list
+          (fun name ->
+            json_object
+              [
+                ("name", json_string name);
+                ( "default",
+                  match
+                    List.assoc_opt name
+                      trait.Check_registry.trait_associated_defaults
+                  with
+                  | Some default_type ->
+                      json_string (checked_type_name default_type)
+                  | None -> "null" );
+              ])
+          trait.trait_associated_types );
       ( "methods",
         json_list (trait_method_json checked_module) trait.trait_methods );
       ("implementations", json_list (fun value -> value) impls);

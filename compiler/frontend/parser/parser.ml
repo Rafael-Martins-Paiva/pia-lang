@@ -893,9 +893,18 @@ let parse_trait_item state attributes span =
     else if check_eof state then
       (List.rev associated_types, List.rev accumulated)
     else if match_keyword state "type" then (
-      let associated_type = expect_type_ident state "associated type name" in
-      expect_newline state;
-      members (associated_type :: associated_types) accumulated)
+      let associated_name = expect_type_ident state "associated type name" in
+      let associated_default =
+        if match_op state "=" then (
+          let default_type = Types.parse_type state in
+          expect_newline state;
+          Some default_type)
+        else (
+          expect_newline state;
+          None)
+      in
+      members ((associated_name, associated_default) :: associated_types)
+        accumulated)
     else members associated_types (parse_trait_method state :: accumulated)
   in
   let associated_types, methods = members [] [] in

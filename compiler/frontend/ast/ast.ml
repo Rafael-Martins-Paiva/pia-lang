@@ -186,7 +186,7 @@ type trait_decl = {
   type_params : ident list;
   supertraits : type_expr list;
   attributes : attribute list;
-  associated_types : ident list;
+  associated_types : (ident * type_expr option) list;
   methods : trait_method_decl list;
   span : Span.t option;
 }
