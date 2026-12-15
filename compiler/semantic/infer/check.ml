@@ -1,7 +1,6 @@
 open Check_registry
 open Check_resolve
 open Check_traits
-open Check_synthetic
 
 let rec check_expression current_module current_function aliases registry vars
     expression =
@@ -9,10 +8,10 @@ let rec check_expression current_module current_function aliases registry vars
     check_expression_raw current_module current_function aliases registry vars
       expression
   in
-  Check_types.record_expression_type checked_expression type_;
-  ignore
-    (fill_synthetic_types registry aliases current_module
-       (func_type_param_env current_function) vars type_ checked_expression);
+  (* No expression-type table is recorded here: typed Hir for checked
+     bodies is built structurally by Check_synthetic.typed_* after the
+     whole function/value has been checked (see check_function.ml and
+     check_values.ml), when all checker links are final. *)
   (type_, checked_expression)
 
 and check_expression_raw current_module current_function aliases registry vars
@@ -1396,10 +1395,6 @@ and check_function_call current_module current_function aliases registry vars
             type_args
         in
         let callee = Ast.Variable original_func.func_qualified_name in
-        Check_types.record_expression_type callee
-          (TFun
-             ( List.map (fun param -> param.param_type) func.func_params,
-               func.func_return ));
         ( func.func_return,
           Ast.Call (callee, checked_arguments @ dictionary_arguments) )
 

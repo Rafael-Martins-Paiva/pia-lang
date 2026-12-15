@@ -162,10 +162,9 @@ def main() -> unit:
       match probe with
       | None -> check "typed HIR propagation finds probe function" false
       | Some probe_function -> (
-          let ast_body =
-            probe_function.Pia__Checker.checked_function_body
+          let hir_body =
+            probe_function.Pia__Checker.checked_function_body_hir
           in
-          let hir_body = List.map Hir.lower_statement ast_body in
           let mir_body = Pia__Mir_mono.lower_block hir_body in
           let hir_closure_type =
             match hir_body with
@@ -320,9 +319,8 @@ def main() -> unit:
               | Some generic_function -> (
                   let generic_mir_body =
                     Pia__Mir_mono.lower_block
-                      (List.map Hir.lower_statement
-                         generic_function
-                           .Pia__Checker.checked_function_body)
+                      generic_function
+                        .Pia__Checker.checked_function_body_hir
                   in
                   check_string
                     "generic monomorphization keys from typed MIR calls"
@@ -407,50 +405,47 @@ def main() -> unit:
                         (clone_status = 0)))))
 
 let test_synthetic_type_coverage () =
-  let module Ast = Pia__Ast in
-  let rec count_missing_expression (expression : Ast.expression) =
+  let module Hir = Pia__Hir in
+  let rec count_missing_expression (expression : Hir.expression) =
     let kind =
-      match expression with
-      | Ast.Literal _ -> "Literal"
-      | Ast.Variable name -> "Variable:" ^ name
-      | Ast.Constructor name -> "Constructor:" ^ name
-      | Ast.ConstructorValue _ -> "ConstructorValue"
-      | Ast.List _ -> "List"
-      | Ast.Tuple _ -> "Tuple"
-      | Ast.Call _ -> "Call"
-      | Ast.CallIndirect _ -> "CallIndirect"
-      | Ast.Closure _ -> "Closure"
-      | Ast.Field _ -> "Field"
-      | Ast.Binary _ -> "Binary"
-      | Ast.Unary _ -> "Unary"
-      | Ast.Conditional _ -> "Conditional"
-      | Ast.Match _ -> "Match"
-      | Ast.Raise _ -> "Raise"
-      | Ast.Try _ -> "Try"
-      | Ast.TryFinally _ -> "TryFinally"
-      | Ast.FString _ -> "FString"
-      | Ast.Index _ -> "Index"
+      match expression.Hir.node with
+      | Hir.Literal _ -> "Literal"
+      | Hir.Variable name -> "Variable:" ^ name
+      | Hir.Constructor name -> "Constructor:" ^ name
+      | Hir.ConstructorValue _ -> "ConstructorValue"
+      | Hir.List _ -> "List"
+      | Hir.Tuple _ -> "Tuple"
+      | Hir.Call _ -> "Call"
+      | Hir.CallIndirect _ -> "CallIndirect"
+      | Hir.Closure _ -> "Closure"
+      | Hir.Field _ -> "Field"
+      | Hir.Binary _ -> "Binary"
+      | Hir.Unary _ -> "Unary"
+      | Hir.Conditional _ -> "Conditional"
+      | Hir.Match _ -> "Match"
+      | Hir.Raise _ -> "Raise"
+      | Hir.Try _ -> "Try"
+      | Hir.TryFinally _ -> "TryFinally"
+      | Hir.FString _ -> "FString"
+      | Hir.Index _ -> "Index"
     in
-    let self =
-      if Pia__Check_types.expression_type expression = None then [ kind ]
-      else []
-    in
+    let self = if expression.Hir.type_ = None then [ kind ] else [] in
     let children =
-      match expression with
-      | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
-      | Ast.ConstructorValue _ ->
+      match expression.Hir.node with
+      | Hir.Literal _ | Hir.Variable _ | Hir.Constructor _
+      | Hir.ConstructorValue _ ->
           []
-      | Ast.List items | Ast.Tuple items ->
+      | Hir.List items | Hir.Tuple items ->
           List.fold_left
             (fun total item -> total @ count_missing_expression item)
             [] items
-      | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
+      | Hir.Call (callee, arguments) | Hir.CallIndirect (callee, arguments) ->
           count_missing_expression callee
           @ List.fold_left
-              (fun total (argument : Ast.argument) ->
-                total @ count_missing_expression argument.value)
+              (fun total (argument : Hir.argument) ->
+                total @ count_missing_expression argument.Hir.value)
               [] arguments
-      | Ast.Closure closure ->
+      | Hir.Closure closure ->
           List.fold_left
             (fun total (_, _, default) ->
               total
@@ -458,85 +453,85 @@ let test_synthetic_type_coverage () =
               match default with
               | None -> []
               | Some default -> count_missing_expression default)
-            [] closure.closure_params
-          @ count_missing_block closure.closure_body
-      | Ast.Field (record, _) -> count_missing_expression record
-      | Ast.Binary (_, left, right) ->
+            [] closure.Hir.closure_params
+          @ count_missing_block closure.Hir.closure_body
+      | Hir.Field (record, _) -> count_missing_expression record
+      | Hir.Binary (_, left, right) ->
           count_missing_expression left @ count_missing_expression right
-      | Ast.Unary (_, operand) -> count_missing_expression operand
-      | Ast.Conditional (condition, then_value, else_value) ->
+      | Hir.Unary (_, operand) -> count_missing_expression operand
+      | Hir.Conditional (condition, then_value, else_value) ->
           count_missing_expression condition
           @ count_missing_expression then_value
           @ count_missing_expression else_value
-      | Ast.Match (scrutinee, cases) ->
+      | Hir.Match (scrutinee, cases) ->
           count_missing_expression scrutinee
           @ List.fold_left
               (fun total case -> total @ count_missing_case case)
               [] cases
-      | Ast.Raise value -> count_missing_expression value
-      | Ast.Try (body, cases) ->
+      | Hir.Raise value -> count_missing_expression value
+      | Hir.Try (body, cases) ->
           count_missing_block body
           @ List.fold_left
               (fun total case -> total @ count_missing_case case)
               [] cases
-      | Ast.TryFinally (body, cases, finalizer) ->
+      | Hir.TryFinally (body, cases, finalizer) ->
           count_missing_block body
           @ List.fold_left
               (fun total case -> total @ count_missing_case case)
               [] cases
           @ count_missing_block finalizer
-      | Ast.FString parts ->
+      | Hir.FString parts ->
           List.fold_left
             (fun total part ->
               total
               @
               match part with
-              | Ast.FLiteral _ -> []
-              | Ast.FExpression expression ->
+              | Hir.FLiteral _ -> []
+              | Hir.FExpression expression ->
                   count_missing_expression expression)
             [] parts
-      | Ast.Index (collection, index) ->
+      | Hir.Index (collection, index) ->
           count_missing_expression collection @ count_missing_expression index
     in
     self @ children
-  and count_missing_case (case : Ast.case) =
-    (match case.guard with
+  and count_missing_case (case : Hir.case) =
+    (match case.Hir.guard with
     | None -> []
     | Some guard -> count_missing_expression guard)
-    @ count_missing_block case.body
-  and count_missing_statement (statement : Ast.statement) =
+    @ count_missing_block case.Hir.body
+  and count_missing_statement (statement : Hir.statement) =
     match statement with
-    | Ast.Expr expression -> count_missing_expression expression
-    | Ast.Let let_decl -> count_missing_expression let_decl.let_value
-    | Ast.Assign (_, value, _)
-    | Ast.FieldAssign (_, _, value, _)
-    | Ast.NestedFieldAssign (_, _, value, _) ->
+    | Hir.Expr expression -> count_missing_expression expression
+    | Hir.Let let_decl -> count_missing_expression let_decl.Hir.let_value
+    | Hir.Assign (_, value, _)
+    | Hir.FieldAssign (_, _, value, _)
+    | Hir.NestedFieldAssign (_, _, value, _) ->
         count_missing_expression value
-    | Ast.IndexAssign (_, index, value, _) ->
+    | Hir.IndexAssign (_, index, value, _) ->
         count_missing_expression index @ count_missing_expression value
-    | Ast.Return (value, _) -> (
+    | Hir.Return (value, _) -> (
         match value with
         | None -> []
         | Some value -> count_missing_expression value)
-    | Ast.If if_stmt -> (
-        count_missing_expression if_stmt.condition
-        @ count_missing_block if_stmt.then_body
+    | Hir.If if_stmt -> (
+        count_missing_expression if_stmt.Hir.condition
+        @ count_missing_block if_stmt.Hir.then_body
         @ List.fold_left
             (fun total (condition, body) ->
               total
               @ count_missing_expression condition
               @ count_missing_block body)
-            [] if_stmt.elifs
+            [] if_stmt.Hir.elifs
         @
-        match if_stmt.else_body with
+        match if_stmt.Hir.else_body with
         | None -> []
         | Some body -> count_missing_block body)
-    | Ast.While (condition, body, _) ->
+    | Hir.While (condition, body, _) ->
         count_missing_expression condition @ count_missing_block body
-    | Ast.For (_, collection, body, _) ->
+    | Hir.For (_, collection, body, _) ->
         count_missing_expression collection @ count_missing_block body
-    | Ast.With (_, body, _) -> count_missing_block body
-    | Ast.Errdefer body -> count_missing_block body
+    | Hir.With (_, body, _) -> count_missing_block body
+    | Hir.Errdefer body -> count_missing_block body
   and count_missing_block statements =
     List.fold_left
       (fun total statement -> total @ count_missing_statement statement)
@@ -609,7 +604,7 @@ def main() -> unit:
     with Pia__Check_error.Check_error _ -> None
   in
   match checked with
-  | None -> check "synthetic type coverage source checks" false
+  | None -> check "typed Hir type coverage source checks" false
   | Some checked_result ->
       let missing =
         List.fold_left
@@ -619,20 +614,20 @@ def main() -> unit:
                 (fun total (func : Pia__Checker.checked_function) ->
                   total
                   @ count_missing_block
-                      func.Pia__Checker.checked_function_body)
+                      func.Pia__Checker.checked_function_body_hir)
                 [] module_.Pia__Checker.checked_functions
             @ List.fold_left
                 (fun total (value : Pia__Checker.checked_value) ->
                   total
                   @ count_missing_expression
-                      value.Pia__Checker.checked_value_expression)
+                      value.Pia__Checker.checked_value_hir)
                 [] module_.Pia__Checker.checked_values)
           [] checked_result.Pia__Checker.modules
       in
-      check_string "checker synthetic expression type coverage" "0"
+      check_string "typed Hir expression type coverage" "0"
         (match missing with [] -> "0" | labels -> String.concat "," labels)
 
-let test_expression_type_reentrancy () =
+let test_typed_hir_interleaved_isolation () =
   let module Hir = Pia__Hir in
   let options =
     {
@@ -694,10 +689,7 @@ def main() -> unit:
         match probe with
         | None -> "<missing>"
         | Some probe_function -> (
-            match
-              List.map Hir.lower_statement
-                probe_function.Pia__Checker.checked_function_body
-            with
+            match probe_function.Pia__Checker.checked_function_body_hir with
             | Hir.Let let_decl :: _ -> (
                 match let_decl.Hir.let_value.Hir.type_ with
                 | Some ty ->
@@ -707,12 +699,12 @@ def main() -> unit:
   in
   let checked_a = check source_a in
   let checked_b = check source_b in
-  (* Lower both only after both compilations: the second compilation must
-     not clear the first one's recorded expression types. *)
-  check_string "expression types survive interleaved compilation (first)"
+  (* Both checked results retain their typed Hir after the second
+     compilation: each compilation's types stay separate. *)
+  check_string "typed Hir survives interleaved compilation (first)"
     "(amount: int) -> int"
     (closure_type_of checked_a);
-  check_string "expression types survive interleaved compilation (second)"
+  check_string "typed Hir survives interleaved compilation (second)"
     "(amount: str) -> str"
     (closure_type_of checked_b)
 
@@ -883,7 +875,7 @@ let () =
     test_check_types;
     test_typed_hir_propagation;
     test_synthetic_type_coverage;
-    test_expression_type_reentrancy;
+    test_typed_hir_interleaved_isolation;
     test_complex_monomorphization;
     test_runtime_extraction;
     test_ast;

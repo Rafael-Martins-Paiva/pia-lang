@@ -1,8 +1,8 @@
 type checked_function = {
   checked_function_info : Check_registry.function_info;
   checked_function_body : Ast.statement list;
-  (* Typed lowering of the body, computed here while the expression-type
-     table is warm so codegen function emission never re-consults it. *)
+  (* Typed lowering of the body, built structurally by the synthetic
+     typed lowering after checking, when all checker links are final. *)
   checked_function_body_hir : Hir.statement list;
 }
 
@@ -104,5 +104,9 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
     checked_function_info =
       { checked_func_info with func_params = checked_params };
     checked_function_body = checked_body;
-    checked_function_body_hir = List.map Hir.lower_statement checked_body;
+    checked_function_body_hir =
+      snd
+        (Check_synthetic.typed_statements registry aliases module_name
+           (Check_resolve.func_type_param_env func_info) initial_vars
+           func_info.func_return checked_body);
   }

@@ -102,7 +102,10 @@ let rec lower expression =
     | Ast.FString parts -> FString (List.map lower_fstring_part parts)
     | Ast.Index (collection, index) -> Index (lower collection, lower index)
   in
-  { type_ = Check_types.expression_type expression; node }
+  (* Unchecked lowering carries no types: typed Hir for checked programs
+     is built structurally by Check_synthetic.typed_*; this entry point
+     is for plain Ast (tests, roundtrips) and never consults a table. *)
+  { type_ = None; node }
 
 and lower_argument argument =
   { name = argument.Ast.name; value = lower argument.Ast.value }

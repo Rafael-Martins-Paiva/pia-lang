@@ -85,6 +85,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table retirement: the synthetic pass now builds typed `Hir`
+  structurally (`Check_synthetic.typed_expression`/`typed_statements`
+  return `(ty * Hir.expression)` / `(ty * Hir.statement list)` with the
+  derived type on every node) and the two production lowering sites
+  (`checked_function_body_hir`, `checked_value_hir`) consume it after
+  checking, when all checker links are final. `Hir.lower` no longer
+  reads the identity table (unchecked lowering carries `type_ = None`;
+  `lower_with_type` unchanged), the checker no longer records into the
+  table during checking, and the table API (`begin/record/expression_type/
+  clear_expression_types`, frames, loader hook) is removed from
+  `Check_types`. List/tuple node types resolve fresh expected components
+  against filled children so nested generic instantiations keep concrete
+  monomorphization keys. Generated C unchanged.
 - Identity-table step: the synthetic-fill pass no longer reads the
   expression-type table at all. `Call`/`CallIndirect` results derive from
   a structurally instantiated callee type (locals, scheme-instantiated

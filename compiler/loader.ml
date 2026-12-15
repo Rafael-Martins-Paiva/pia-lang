@@ -275,7 +275,6 @@ let rec check_source ~source_name ~contents ~options =
 
 and check_modules modules ~options =
   Check_session.begin_compilation ~unseal:options.Check_session.unseal;
-  Check_types.begin_expression_types ();
   let registry = Check_registry.registry () in
   let sources =
     Checker.expand_nested_modules

@@ -190,55 +190,6 @@ let instantiate type_params type_args type_ =
 
 let fresh_type_args type_params = List.map (fun _ -> fresh_var ()) type_params
 
-module Expression_identity = Hashtbl.Make (struct
-  type t = Ast.expression
-
-  let equal left right = left == right
-  let hash = Hashtbl.hash
-end)
-
-(* Expression types are stored in a stack of per-compilation frames so an
-   interleaved or nested compilation cannot clear or shadow the records of
-   an outer one whose Hir lowering may happen later. Lookup searches frames
-   newest-first; recording goes to the current (newest) frame. *)
-let expression_type_frames : ty Expression_identity.t list ref = ref []
-let with_expression_type_lock f = f ()
-(* No threading library is linked: frames isolate interleaved/nested
-   compilations on one thread; concurrent-domain compilation would need
-   per-domain frames. *)
-
-let current_expression_frame () =
-  match !expression_type_frames with
-  | frame :: _ -> frame
-  | [] ->
-      let frame = Expression_identity.create 256 in
-      expression_type_frames := [ frame ];
-      frame
-
-let begin_expression_types () =
-  with_expression_type_lock (fun () ->
-      expression_type_frames :=
-        Expression_identity.create 256 :: !expression_type_frames)
-
-let record_expression_type expression type_ =
-  with_expression_type_lock (fun () ->
-      Expression_identity.replace (current_expression_frame ()) expression type_)
-
-let expression_type expression =
-  with_expression_type_lock (fun () ->
-      let rec search = function
-        | [] -> None
-        | frame :: rest -> (
-            try Some (Expression_identity.find frame expression)
-            with Not_found -> search rest)
-      in
-      search !expression_type_frames)
-
-let clear_expression_types () =
-  (* Legacy entry point: clears only the current frame. *)
-  with_expression_type_lock (fun () ->
-      Expression_identity.clear (current_expression_frame ()))
-
 (* Name-resolution environment: imported/member alias tables. Formerly
    the Env facade module; it is part of the type checker's state. *)
 type aliases = {

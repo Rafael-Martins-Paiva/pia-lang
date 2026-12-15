@@ -28,10 +28,6 @@ val substitute_type : (string * ty) list -> ty -> ty
 val replacements : 'a list -> 'b list -> ('a * 'b) list
 val instantiate : string list -> ty list -> ty -> ty
 val fresh_type_args : 'a list -> ty list
-val begin_expression_types : unit -> unit
-val record_expression_type : Ast.expression -> ty -> unit
-val expression_type : Ast.expression -> ty option
-val clear_expression_types : unit -> unit
 
 type aliases = {
   names : (string, string) Hashtbl.t;

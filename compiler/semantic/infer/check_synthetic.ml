@@ -310,8 +310,9 @@ let variable_type_of_name vars registry aliases current_module name expected =
       | Some _ as derived -> derived
       | None -> None)
 
-let rec fill_synthetic_types registry aliases current_module type_env vars
-    (expected : ty) (expression : Ast.expression) : ty =
+let rec typed_expression registry aliases current_module type_env vars
+    (expected : ty) (expression : Ast.expression) : ty * Hir.expression =
+  let hir type_ node = { Hir.type_ = Some type_; node } in
   let variable_type () =
     match expression with
     | Ast.Variable name ->
@@ -331,35 +332,27 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
   in
   let type_ =
     match local_literal_type expression with
-    | Some literal_type ->
-        Check_types.record_expression_type expression literal_type;
-        literal_type
+    | Some literal_type -> literal_type
     | None -> (
     match variable_type () with
-    | Some derived_type ->
-        Check_types.record_expression_type expression derived_type;
-        derived_type
+    | Some derived_type -> derived_type
     | None -> (
     match constructor_type () with
-    | Some derived_type ->
-        Check_types.record_expression_type expression derived_type;
-        derived_type
+    | Some derived_type -> derived_type
     | None -> (
     match expression with
     | Ast.List _ | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
     | Ast.Conditional _ | Ast.Index _ | Ast.Field _ | Ast.Call _
     | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
     | Ast.Try _ | Ast.TryFinally _ ->
-        (* Derived from already-filled children (callee instantiation for
+        (* Derived from already-typed children (callee instantiation for
            calls, annotations and body for closures, case body types for
-           match/try) in the arms below; no node consults the identity
-           table any more. The fresh placeholder is never recorded: each
-           arm records its derived type before returning it. *)
+           match/try) in the arms below. *)
         fresh_var ()
     | _ -> expected)))
   in
   let fill_child child_expected child =
-    fill_synthetic_types registry aliases current_module type_env vars
+    typed_expression registry aliases current_module type_env vars
       child_expected child
   in
   let combine_types primary secondary =
@@ -371,28 +364,37 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
     | _ -> primary
   in
   match expression with
-  | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
-    ->
-      type_
+  | Ast.Literal value -> (type_, hir type_ (Hir.Literal value))
+  | Ast.Variable name -> (type_, hir type_ (Hir.Variable name))
+  | Ast.Constructor name -> (type_, hir type_ (Hir.Constructor name))
+  | Ast.ConstructorValue name ->
+      (type_, hir type_ (Hir.ConstructorValue name))
   | Ast.List items ->
       let element_expected =
         match prune expected with TList element -> element | _ -> fresh_var ()
       in
-      let child_types = List.map (fill_child element_expected) items in
+      let child_pairs = List.map (fill_child element_expected) items in
+      let child_types = List.map fst child_pairs in
       let list_type =
         match prune expected with
-        | TList element -> TList element
+        | TList element ->
+            (* Element expected may be a fresh instantiation variable not
+               yet linked to the filled children; resolve it against the
+               first child's type so Hir carries the concrete element. *)
+            TList
+              (match child_types with
+              | [] -> element
+              | first :: _ -> resolve_expected element first)
         | _ ->
             TList
               (match child_types with [] -> fresh_var () | first :: _ -> first)
       in
-      Check_types.record_expression_type expression list_type;
-      list_type
+      (list_type, hir list_type (Hir.List (List.map snd child_pairs)))
   | Ast.Tuple items ->
       let expected_items =
         match prune expected with TTuple elements -> elements | _ -> []
       in
-      let child_types =
+      let child_pairs =
         List.mapi
           (fun index item ->
             let item_expected =
@@ -402,21 +404,26 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
             fill_child item_expected item)
           items
       in
+      let child_types = List.map fst child_pairs in
       let tuple_type =
         match prune expected with
+        | TTuple elements when List.length elements = List.length child_types ->
+            TTuple (List.map2 resolve_expected elements child_types)
         | TTuple _ -> expected
         | _ -> TTuple child_types
       in
-      Check_types.record_expression_type expression tuple_type;
-      tuple_type
+      (tuple_type, hir tuple_type (Hir.Tuple (List.map snd child_pairs)))
   | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
+      let indirect =
+        match expression with Ast.CallIndirect _ -> true | _ -> false
+      in
       (* The callee type is instantiated structurally (locals, registered
          functions with fresh scheme variables, builtins, constructors).
-         Arguments are filled first; their types are then safely unified
+         Arguments are typed first; their types are then safely unified
          with the instantiated parameter types (checked arguments arrive
          in parameter order), so a generic instantiation's return type is
-         recovered without the identity table. Fresh components left in
-         the return type are resolved against the expected type. *)
+         recovered structurally. Fresh components left in the return type
+         are resolved against the expected type. *)
       let callee_type_opt =
         instantiated_callee_type vars registry aliases current_module type_env
           (fresh_var ()) callee
@@ -429,7 +436,7 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
               Some return_type )
         | _ -> ([], None)
       in
-      let argument_types =
+      let argument_pairs =
         List.mapi
           (fun index (argument : Ast.argument) ->
             let argument_expected =
@@ -439,6 +446,7 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
             fill_child argument_expected argument.value)
           arguments
       in
+      let argument_types = List.map fst argument_pairs in
       let rec unify_pairs = function
         | param :: params, argument :: arguments ->
             safe_unify param argument;
@@ -448,16 +456,16 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
       (match instantiated_return with
       | Some _ -> unify_pairs (param_types, argument_types)
       | None -> ());
-      (* Fill the callee before finalizing the result: closure callees
+      (* Type the callee before finalizing the result: closure callees
          (checker forwarding closures have no return annotation) only
-         reveal their return type after their body is filled, and the
-         filled callee type is returned by fill_child. *)
+         reveal their return type after their body is typed, and the
+         typed callee type is returned by fill_child. *)
       let callee_expected =
         match callee_type_opt with
         | Some callee_type -> callee_type
         | None -> TFun (argument_types, expected)
       in
-      let callee_filled_type = fill_child callee_expected callee in
+      let callee_filled_type, callee_hir = fill_child callee_expected callee in
       let result_type =
         match instantiated_return with
         | Some return_type -> (
@@ -472,13 +480,23 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
                 resolve_expected expected (prune return_type)
             | _ -> expected)
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      let argument_hirs =
+        List.map2
+          (fun (argument : Ast.argument) (_, value) ->
+            { Hir.name = argument.Ast.name; value })
+          arguments argument_pairs
+      in
+      let node =
+        match indirect with
+        | true -> Hir.CallIndirect (callee_hir, argument_hirs)
+        | false -> Hir.Call (callee_hir, argument_hirs)
+      in
+      (result_type, hir result_type node)
   | Ast.Closure closure ->
       (* Closure types derive from the declared parameter annotations
          (resolved in the enclosing function's type-parameter environment,
          threaded as type_env) and, when no return annotation is present,
-         from the filled body value type. *)
+         from the typed body value type. *)
       let resolve type_expr =
         resolve_declared_type current_module aliases registry type_env type_expr
       in
@@ -490,30 +508,31 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
         | Some type_expr -> resolve type_expr
         | None -> fresh_var ()
       in
-      List.iteri
-        (fun index (_, _, default) ->
-          match default with
-          | None -> ()
-          | Some default ->
-              let default_expected =
-                Option.value ~default:(fresh_var ())
-                  (List.nth_opt param_types index)
-              in
-              let _ =
-                fill_synthetic_types registry aliases current_module type_env
-                  vars default_expected default
-              in
-              ())
-        closure.closure_params;
+      let default_hirs =
+        List.mapi
+          (fun index (_, _, default) ->
+            match default with
+            | None -> None
+            | Some default ->
+                let default_expected =
+                  Option.value ~default:(fresh_var ())
+                    (List.nth_opt param_types index)
+                in
+                Some
+                  (snd
+                     (typed_expression registry aliases current_module type_env
+                        vars default_expected default)))
+          closure.closure_params
+      in
       let body_vars =
         List.map2
           (fun (name, _, _) param_type -> (name, (param_type, false, None)))
           closure.closure_params param_types
         @ vars
       in
-      let body_value =
-        fill_synthetic_statements registry aliases current_module type_env
-          body_vars return_expected closure.closure_body
+      let body_value, body_hir =
+        typed_statements registry aliases current_module type_env body_vars
+          return_expected closure.closure_body
       in
       let body_produces_value =
         match List.rev closure.closure_body with
@@ -534,23 +553,35 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
               closure.closure_params param_types,
             prune derived_return )
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      let hir_params =
+        List.map2
+          (fun (name, type_expr, _) default_hir ->
+            (name, type_expr, default_hir))
+          closure.closure_params default_hirs
+      in
+      ( result_type,
+        hir result_type
+          (Hir.Closure
+             {
+               Hir.closure_params = hir_params;
+               closure_return = closure.closure_return;
+               closure_body = body_hir;
+               closure_captures = closure.closure_captures;
+             }) )
   | Ast.Field (record, field_name) ->
-      let record_type = fill_child (fresh_var ()) record in
+      let record_type, record_hir = fill_child (fresh_var ()) record in
       let result_type =
         match record_field_type registry record_type field_name with
         | Some field_type -> field_type
         | None -> expected
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      (result_type, hir result_type (Hir.Field (record_hir, field_name)))
   | Ast.Binary (operator, left, right) ->
       let operand_expected =
         match operator with Ast.And | Ast.Or -> TBool | _ -> fresh_var ()
       in
-      let left_type = fill_child operand_expected left in
-      let right_type = fill_child operand_expected right in
+      let left_type, left_hir = fill_child operand_expected left in
+      let right_type, right_hir = fill_child operand_expected right in
       let result_type =
         match operator with
         | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
@@ -560,63 +591,65 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
         | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide ->
             combine_types left_type right_type
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      ( result_type,
+        hir result_type (Hir.Binary (operator, left_hir, right_hir)) )
   | Ast.Unary (operator, operand) ->
       let operand_expected =
         match operator with Ast.Not -> TBool | _ -> fresh_var ()
       in
-      let operand_type = fill_child operand_expected operand in
+      let operand_type, operand_hir = fill_child operand_expected operand in
       let result_type =
         match operator with
         | Ast.Not -> TBool
         | Ast.Negate -> combine_types operand_type expected
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      (result_type, hir result_type (Hir.Unary (operator, operand_hir)))
   | Ast.Conditional (condition, then_value, else_value) ->
-      let _ = fill_child TBool condition in
-      let then_type = fill_child expected then_value in
-      let else_type = fill_child expected else_value in
+      let _, condition_hir = fill_child TBool condition in
+      let then_type, then_hir = fill_child expected then_value in
+      let else_type, else_hir = fill_child expected else_value in
       let result_type = combine_types then_type else_type in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      ( result_type,
+        hir result_type
+          (Hir.Conditional (condition_hir, then_hir, else_hir)) )
   | Ast.Match (scrutinee, cases) ->
-      let scrutinee_type = fill_child (fresh_var ()) scrutinee in
+      let scrutinee_type, scrutinee_hir = fill_child (fresh_var ()) scrutinee in
       let result_var = fresh_var () in
-      let case_types =
+      let case_pairs =
         List.map
-          (fill_synthetic_case registry aliases current_module type_env vars
+          (typed_case registry aliases current_module type_env vars
              scrutinee_type result_var)
           cases
       in
+      let case_types = List.map fst case_pairs in
       let result_type =
         List.fold_left
           (fun acc case_type -> resolve_expected acc case_type)
           expected case_types
       in
       safe_unify result_var result_type;
-      Check_types.record_expression_type expression result_type;
-      result_type
+      ( result_type,
+        hir result_type
+          (Hir.Match (scrutinee_hir, List.map snd case_pairs)) )
   | Ast.Raise value ->
-      let _ = fill_child (fresh_var ()) value in
-      Check_types.record_expression_type expression expected;
-      expected
+      let _, value_hir = fill_child (fresh_var ()) value in
+      (expected, hir expected (Hir.Raise value_hir))
   | Ast.Try (body, cases) ->
       let result_var = fresh_var () in
-      let body_value =
-        fill_synthetic_statements registry aliases current_module type_env
-          vars result_var body
+      let body_value, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          result_var body
       in
       let body_produces_value =
         match List.rev body with Ast.Expr _ :: _ -> true | _ -> false
       in
-      let case_types =
+      let case_pairs =
         List.map
-          (fill_synthetic_case registry aliases current_module type_env vars
+          (typed_case registry aliases current_module type_env vars
              (TNamed ("exn", [])) result_var)
           cases
       in
+      let case_types = List.map fst case_pairs in
       let seeds =
         if body_produces_value then body_value :: case_types else case_types
       in
@@ -626,23 +659,24 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
           expected seeds
       in
       safe_unify result_var result_type;
-      Check_types.record_expression_type expression result_type;
-      result_type
+      ( result_type,
+        hir result_type (Hir.Try (body_hir, List.map snd case_pairs)) )
   | Ast.TryFinally (body, cases, finalizer) ->
       let result_var = fresh_var () in
-      let body_value =
-        fill_synthetic_statements registry aliases current_module type_env
-          vars result_var body
+      let body_value, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          result_var body
       in
       let body_produces_value =
         match List.rev body with Ast.Expr _ :: _ -> true | _ -> false
       in
-      let case_types =
+      let case_pairs =
         List.map
-          (fill_synthetic_case registry aliases current_module type_env vars
+          (typed_case registry aliases current_module type_env vars
              (TNamed ("exn", [])) result_var)
           cases
       in
+      let case_types = List.map fst case_pairs in
       let seeds =
         if body_produces_value then body_value :: case_types else case_types
       in
@@ -652,24 +686,30 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
           expected seeds
       in
       safe_unify result_var result_type;
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           vars (fresh_var ()) finalizer);
-      Check_types.record_expression_type expression result_type;
-      result_type
+      let _, finalizer_hir =
+        typed_statements registry aliases current_module type_env vars
+          (fresh_var ()) finalizer
+      in
+      ( result_type,
+        hir result_type
+          (Hir.TryFinally
+             (body_hir, List.map snd case_pairs, finalizer_hir)) )
   | Ast.FString parts ->
-      List.iter
-        (fun part ->
-          match part with
-          | Ast.FLiteral _ -> ()
-          | Ast.FExpression expression ->
-              let _ = fill_child (fresh_var ()) expression in
-              ())
-        parts;
-      type_
+      let part_hirs =
+        List.map
+          (fun part ->
+            match part with
+            | Ast.FLiteral value -> Hir.FLiteral value
+            | Ast.FExpression expression ->
+                Hir.FExpression (snd (fill_child (fresh_var ()) expression)))
+          parts
+      in
+      (type_, hir type_ (Hir.FString part_hirs))
   | Ast.Index (collection, index) ->
-      let collection_type = fill_child (fresh_var ()) collection in
-      let _ = fill_child TInt index in
+      let collection_type, collection_hir =
+        fill_child (fresh_var ()) collection
+      in
+      let _, index_hir = fill_child TInt index in
       let result_type =
         match prune collection_type with
         | TList element -> element
@@ -677,11 +717,11 @@ let rec fill_synthetic_types registry aliases current_module type_env vars
         | TBytes -> TInt
         | _ -> expected
       in
-      Check_types.record_expression_type expression result_type;
-      result_type
+      ( result_type,
+        hir result_type (Hir.Index (collection_hir, index_hir)) )
 
-and fill_synthetic_case registry aliases current_module type_env vars
-    scrutinee_type return_type (case : Ast.case) : ty =
+and typed_case registry aliases current_module type_env vars scrutinee_type
+    return_type (case : Ast.case) : ty * Hir.case =
   let pattern_vars =
     try
       fst
@@ -691,29 +731,43 @@ and fill_synthetic_case registry aliases current_module type_env vars
     | Check_error.Check_error _ | Check_error.Errors _ -> []
   in
   let case_vars = pattern_vars @ vars in
-  (match case.guard with
-  | None -> ()
-  | Some guard ->
-      ignore
-        (fill_synthetic_types registry aliases current_module type_env
-           case_vars TBool guard));
-  fill_synthetic_statements registry aliases current_module type_env case_vars
-    return_type case.body
+  let guard_hir =
+    Option.map
+      (fun guard ->
+        snd
+          (typed_expression registry aliases current_module type_env case_vars
+             TBool guard))
+      case.guard
+  in
+  let body_value, body_hir =
+    typed_statements registry aliases current_module type_env case_vars
+      return_type case.body
+  in
+  ( body_value,
+    {
+      Hir.pattern = case.pattern;
+      guard = guard_hir;
+      body = body_hir;
+      span = case.span;
+    } )
 
-(* Statement fills return the statement's value type (only `Expr`
-   statements produce one; blocks take the last statement's value, or
-   unit) together with the variable environment for the rest of the
-   block, mirroring check_block's threading of locals, loop variables
-   and pattern variables. *)
-and fill_synthetic_statement registry aliases current_module type_env vars
-    return_type (statement : Ast.statement) : ty * _ =
+(* Typed statement lowering returns the statement's value type (only
+   `Expr` statements produce one; blocks take the last statement's value,
+   or unit), the typed Hir statement, and the variable environment for
+   the rest of the block, mirroring check_block's threading of locals,
+   loop variables and pattern variables. *)
+and typed_statement registry aliases current_module type_env vars return_type
+    (statement : Ast.statement) : ty * Hir.statement * _ =
   let fill_value_with vars expected value =
-    fill_synthetic_types registry aliases current_module type_env vars expected
+    typed_expression registry aliases current_module type_env vars expected
       value
   in
   match statement with
   | Ast.Expr expression ->
-      (fill_value_with vars (fresh_var ()) expression, vars)
+      let value_type, expr_hir =
+        fill_value_with vars (fresh_var ()) expression
+      in
+      (value_type, Hir.Expr expr_hir, vars)
   | Ast.Let let_decl ->
       let annotation =
         Option.map
@@ -727,7 +781,7 @@ and fill_synthetic_statement registry aliases current_module type_env vars
           :: vars
         else vars
       in
-      let value_type =
+      let value_type, value_hir =
         fill_value_with recursive_vars
           (Option.value ~default:(fresh_var ()) annotation)
           let_decl.let_value
@@ -738,49 +792,83 @@ and fill_synthetic_statement registry aliases current_module type_env vars
         | None -> value_type
       in
       ( TUnit,
+        Hir.Let
+          {
+            Hir.let_name = let_decl.let_name;
+            let_type = let_decl.let_type;
+            let_value = value_hir;
+            let_mutable = let_decl.let_mutable;
+            let_recursive = let_decl.let_recursive;
+            let_span = let_decl.let_span;
+          },
         (let_decl.let_name, (bound_type, let_decl.let_mutable, None)) :: vars )
-  | Ast.Assign (_, value, _)
-  | Ast.FieldAssign (_, _, value, _)
-  | Ast.NestedFieldAssign (_, _, value, _) ->
-      ignore (fill_value_with vars (fresh_var ()) value);
-      (TUnit, vars)
-  | Ast.IndexAssign (_, index, value, _) ->
-      ignore (fill_value_with vars TInt index);
-      ignore (fill_value_with vars (fresh_var ()) value);
-      (TUnit, vars)
-  | Ast.Return (value, _) -> (
-      match value with
-      | None -> (TUnit, vars)
-      | Some value ->
-          ignore (fill_value_with vars return_type value);
-          (TUnit, vars))
+  | Ast.Assign (name, value, span) ->
+      let _, value_hir = fill_value_with vars (fresh_var ()) value in
+      (TUnit, Hir.Assign (name, value_hir, span), vars)
+  | Ast.FieldAssign (name, field, value, span) ->
+      let _, value_hir = fill_value_with vars (fresh_var ()) value in
+      (TUnit, Hir.FieldAssign (name, field, value_hir, span), vars)
+  | Ast.NestedFieldAssign (name, field_path, value, span) ->
+      let _, value_hir = fill_value_with vars (fresh_var ()) value in
+      (TUnit, Hir.NestedFieldAssign (name, field_path, value_hir, span), vars)
+  | Ast.IndexAssign (name, index, value, span) ->
+      let _, index_hir = fill_value_with vars TInt index in
+      let _, value_hir = fill_value_with vars (fresh_var ()) value in
+      (TUnit, Hir.IndexAssign (name, index_hir, value_hir, span), vars)
+  | Ast.Return (value, span) ->
+      ( TUnit,
+        Hir.Return
+          ( Option.map
+              (fun value -> snd (fill_value_with vars return_type value))
+              value,
+            span ),
+        vars )
   | Ast.If if_stmt ->
-      ignore (fill_value_with vars TBool if_stmt.condition);
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           vars return_type if_stmt.then_body);
-      List.iter
-        (fun (condition, body) ->
-          ignore (fill_value_with vars TBool condition);
-          ignore
-            (fill_synthetic_statements registry aliases current_module type_env
-               vars return_type body))
-        if_stmt.elifs;
-      (match if_stmt.else_body with
-      | None -> ()
-      | Some body ->
-          ignore
-            (fill_synthetic_statements registry aliases current_module type_env
-               vars return_type body));
-      (TUnit, vars)
-  | Ast.While (condition, body, _) ->
-      ignore (fill_value_with vars TBool condition);
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           vars return_type body);
-      (TUnit, vars)
-  | Ast.For (name, collection, body, _) ->
-      let collection_type = fill_value_with vars (fresh_var ()) collection in
+      let _, condition_hir = fill_value_with vars TBool if_stmt.condition in
+      let _, then_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type if_stmt.then_body
+      in
+      let elif_pairs =
+        List.map
+          (fun (condition, body) ->
+            let _, condition_hir = fill_value_with vars TBool condition in
+            let _, body_hir =
+              typed_statements registry aliases current_module type_env vars
+                return_type body
+            in
+            (condition_hir, body_hir))
+        if_stmt.elifs
+      in
+      let else_hir =
+        Option.map
+          (fun body ->
+            snd
+              (typed_statements registry aliases current_module type_env vars
+                 return_type body))
+          if_stmt.else_body
+      in
+      ( TUnit,
+        Hir.If
+          {
+            Hir.condition = condition_hir;
+            then_body = then_hir;
+            elifs = elif_pairs;
+            else_body = else_hir;
+            if_span = if_stmt.if_span;
+          },
+        vars )
+  | Ast.While (condition, body, span) ->
+      let _, condition_hir = fill_value_with vars TBool condition in
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type body
+      in
+      (TUnit, Hir.While (condition_hir, body_hir, span), vars)
+  | Ast.For (name, collection, body, span) ->
+      let collection_type, collection_hir =
+        fill_value_with vars (fresh_var ()) collection
+      in
       let element_type =
         match prune collection_type with
         | TList element -> element
@@ -788,43 +876,50 @@ and fill_synthetic_statement registry aliases current_module type_env vars
         | TBytes -> TInt
         | _ -> fresh_var ()
       in
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           ((name, (element_type, false, None)) :: vars) return_type body);
-      (TUnit, vars)
-  | Ast.With (_, body, _) ->
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           vars return_type body);
-      (TUnit, vars)
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env
+          ((name, (element_type, false, None)) :: vars) return_type body
+      in
+      (TUnit, Hir.For (name, collection_hir, body_hir, span), vars)
+  | Ast.With (capabilities, body, span) ->
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type body
+      in
+      (TUnit, Hir.With (capabilities, body_hir, span), vars)
   | Ast.Errdefer body ->
-      ignore
-        (fill_synthetic_statements registry aliases current_module type_env
-           vars return_type body);
-      (TUnit, vars)
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type body
+      in
+      (TUnit, Hir.Errdefer body_hir, vars)
 
-and fill_synthetic_statements registry aliases current_module type_env vars
-    return_type statements : ty =
+and typed_statements registry aliases current_module type_env vars return_type
+    statements : ty * Hir.statement list =
   let rec fill_from vars = function
-    | [] -> TUnit
+    | [] -> (TUnit, [])
     | [ Ast.Expr expression ] ->
         (* The block's value comes from its last expression statement, so
-           that statement is filled with the block's expected value type
+           that statement is typed with the block's expected value type
            (the enclosing return/result variable), mirroring how the
            checker unifies the last statement type with the block type. *)
-        fill_synthetic_types registry aliases current_module type_env vars
-          return_type expression
-    | [ statement ] -> (
-        ignore
-          (fill_synthetic_statement registry aliases current_module type_env
-             vars return_type statement);
-        TUnit)
-    | statement :: rest ->
-        let _, vars_for_rest =
-          fill_synthetic_statement registry aliases current_module type_env
-            vars return_type statement
+        let value_type, expr_hir =
+          typed_expression registry aliases current_module type_env vars
+            return_type expression
         in
-        fill_from vars_for_rest rest
+        (value_type, [ Hir.Expr expr_hir ])
+    | [ statement ] ->
+        let _, statement_hir, _ =
+          typed_statement registry aliases current_module type_env vars
+            return_type statement
+        in
+        (TUnit, [ statement_hir ])
+    | statement :: rest ->
+        let _, statement_hir, vars_for_rest =
+          typed_statement registry aliases current_module type_env vars
+            return_type statement
+        in
+        let value_type, rest_hir = fill_from vars_for_rest rest in
+        (value_type, statement_hir :: rest_hir)
   in
   fill_from vars statements
-

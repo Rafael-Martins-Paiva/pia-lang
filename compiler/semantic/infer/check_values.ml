@@ -1,8 +1,8 @@
 type checked_value = {
   checked_value_info : Check_registry.value_info;
   checked_value_expression : Ast.expression;
-  (* Typed lowering of the checked expression, computed here while the
-     expression-type table is warm so codegen never re-consults it. *)
+  (* Typed lowering of the checked expression, built structurally by
+     the synthetic typed lowering after checking. *)
   checked_value_hir : Hir.expression;
 }
 
@@ -47,7 +47,10 @@ let check_value registry module_name (value : Ast.value_decl) aliases =
         {
           checked_value_info = value_info;
           checked_value_expression = checked_expression;
-          checked_value_hir = Hir.lower checked_expression;
+          checked_value_hir =
+            snd
+              (Check_synthetic.typed_expression registry aliases module_name
+                 [] [] value_info.value_type checked_expression);
         }
 
 let check_values registry module_name (module_ : Ast.module_) aliases =

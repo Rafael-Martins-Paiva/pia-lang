@@ -138,10 +138,16 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    preenchido com o tipo-valor esperado); `Raise` registra o tipo
    esperado. O fill agora threads variáveis por statements (`Let`,
    loop vars, pattern vars via `Patterns.check_pattern`), espelhando o
-   escopo do checker. Resta aposentar a tabela no `Hir.lower` genérico
-   (os dois call sites de produção, `checked_function_body_hir` e
-   `checked_value_hir`, passam a baixar com tipos derivados estruturais
-   em vez de ler registros).
+   escopo do checker. A tabela por identidade física foi aposentada:
+   o pass sintético constrói Hir tipado estruturalmente
+   (`typed_expression`/`typed_statements` retornam `(ty * Hir)` com o
+   tipo derivado em cada nó), os call sites de produção
+   (`checked_function_body_hir`/`checked_value_hir`) consomem esse Hir
+   após o checking completo, `Hir.lower` não lê mais a tabela
+   (`type_ = None` para Ast não-checado) e a API da tabela foi removida
+   de `Check_types`/loader. Resta o contexto único de inferência
+   (dividir `check_expression_raw` e o cluster `gen_*`) e o pipeline
+   real com resultados tipados por estágio.
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com
