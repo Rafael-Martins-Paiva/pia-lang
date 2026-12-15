@@ -2384,6 +2384,107 @@ def main() -> unit:
     print(loud)
     print(take(t))
 |pia};
+  check_ok "mut borrow allows assignment to immutable binding"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow mut t as writing:
+        t = Token(raw=2)
+        t.raw = 3
+        print(t.raw)
+    print(take(t))
+|pia};
+  check_ok "shared borrow inside mut borrow typechecks"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let u = Token(raw=10)
+    borrow mut u:
+        borrow u:
+            print(u.raw)
+        u.raw = 11
+    print(take(u))
+|pia};
+  expect_error "assignment inside shared borrow is rejected" "E_MUTABILITY"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow t:
+        t = Token(raw=2)
+|pia};
+  expect_error "double mut borrow is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow mut t:
+        borrow mut t:
+            unit
+|pia};
+  expect_error "mut borrow inside shared borrow is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow t:
+        borrow mut t:
+            unit
+|pia};
+  expect_error "borrow after move is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let _ = take(t)
+    borrow t:
+        let _ = t.raw
+|pia};
+  expect_error "duplicate borrow region name is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let u = Token(raw=2)
+    borrow t as region:
+        borrow u as region:
+            unit
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

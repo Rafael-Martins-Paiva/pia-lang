@@ -316,9 +316,11 @@ and inline_named_statement bound named current_module = function
             inline_named_block bound named current_module body,
             span ),
         bound )
-  | Borrow (name, body, span) ->
+  | Borrow (name, mutable_, region, body, span) ->
       ( Borrow
           ( name,
+            mutable_,
+            region,
             inline_named_block bound named current_module body,
             span ),
         bound )

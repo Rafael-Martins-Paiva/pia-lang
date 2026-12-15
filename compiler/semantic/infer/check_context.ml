@@ -6,6 +6,8 @@
    that lets the recursive core later split into service-based modules
    (functors over this context) instead of one giant mutually recursive
    group threaded by four loose arguments. *)
+type borrow_mode = Shared | Mut
+
 type t = {
   module_name : string;
   function_info : Check_registry.function_info;
@@ -13,7 +15,7 @@ type t = {
   registry : Check_registry.registry;
   unsafe_depth : int;
   in_loop : bool;
-  borrowed_names : string list;
+  borrows : (string * borrow_mode * string option) list;
   (* Flow-sensitive linear ownership tracking for the function
      currently being checked (shared with nested closure bodies):
      a stack of scope frames, each a list of (name, count) binding
@@ -38,7 +40,7 @@ let create module_name function_info aliases registry =
     registry;
     unsafe_depth = 0;
     in_loop = false;
-    borrowed_names = [];
+    borrows = [];
     linear_frames = ref [];
     pending_serializable = ref [];
     spawn_scopes = ref [];
@@ -60,6 +62,18 @@ let is_linear_type registry type_ =
 
 let linear_fail message =
   Check_error.fail ~code:"E_LINEAR" ~message ()
+
+(* Innermost borrow mode for a variable, if any. *)
+let innermost_borrow_mode ctx name =
+  let rec search = function
+    | [] -> None
+    | (candidate, mode, _) :: rest ->
+        if candidate = name then Some mode else search rest
+  in
+  search ctx.borrows
+
+let is_mut_borrowed ctx name =
+  innermost_borrow_mode ctx name = Some Mut
 
 let linear_snapshot ctx = !(ctx.linear_frames)
 
@@ -130,6 +144,9 @@ let linear_find frames name =
   in
   search frames
 
+let linear_binding_count ctx name =
+  linear_find !(ctx.linear_frames) name
+
 let linear_set_count frames name count =
   let rec search = function
     | [] -> frames
@@ -154,7 +171,7 @@ let linear_bind ctx name type_ =
     | frame :: rest -> ctx.linear_frames := ((name, 0) :: frame) :: rest
 
 let linear_use ctx name type_ =
-  if List.mem name ctx.borrowed_names then ()
+  if List.exists (fun (candidate, _, _) -> candidate = name) ctx.borrows then ()
   else if is_linear_type ctx.registry type_ then begin
     if ctx.in_loop then
       linear_fail

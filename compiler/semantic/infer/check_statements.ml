@@ -364,7 +364,7 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (target_type, mutable_, _) ->
-          if not mutable_ then
+          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
@@ -385,7 +385,7 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (record_type, mutable_, _) -> (
-          if not mutable_ then
+          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
@@ -447,7 +447,7 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (record_type, mutable_, _) -> (
-          if not mutable_ then
+          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
@@ -488,7 +488,7 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (collection_type, mutable_, _) -> (
-          if not mutable_ then
+          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
@@ -672,20 +672,60 @@ and check_statement (ctx : Check_context.t) vars
         check_block ctx vars body
       in
       (Ast.With (capabilities, checked_body, span), TUnit, vars)
-  | Ast.Borrow (name, body, span) -> (
+  | Ast.Borrow (name, mutable_, region, body, span) -> (
       match List.assoc_opt name vars with
       | None ->
           fail ~code:"E_LINEAR"
             ~message:("cannot borrow unknown variable `" ^ name ^ "`")
             ?span ()
       | Some _ ->
+          (match Check_context.linear_binding_count ctx name with
+          | Some 1 ->
+              fail ~code:"E_LINEAR"
+                ~message:
+                  ("cannot borrow linear value `" ^ name
+                 ^ "` after it was moved")
+                ?span ()
+          | Some count when count < 0 ->
+              fail ~code:"E_LINEAR"
+                ~message:
+                  ("cannot borrow linear value `" ^ name
+                 ^ "` moved on some paths only")
+                ?span ()
+          | _ -> ());
+          let mode =
+            if mutable_ then Check_context.Mut else Check_context.Shared
+          in
+          if
+            mutable_
+            && Check_context.innermost_borrow_mode ctx name <> None
+          then
+            fail ~code:"E_LINEAR"
+              ~message:
+                ("linear value `" ^ name
+               ^ "` is already borrowed; cannot mutably borrow it again")
+              ?span ();
+          (match region with
+          | Some region_name
+            when List.exists
+                   (fun (_, _, active) -> active = Some region_name)
+                   ctx.borrows ->
+              fail ~code:"E_LINEAR"
+                ~message:("duplicate borrow region name `" ^ region_name ^ "`")
+                ?span ()
+          | _ -> ());
           let ctx =
-            { ctx with borrowed_names = name :: ctx.borrowed_names }
+            {
+              ctx with
+              borrows = (name, mode, region) :: ctx.borrows;
+            }
           in
           let _, checked_body =
             check_block ctx vars body
           in
-          (Ast.Borrow (name, checked_body, span), TUnit, vars))
+          ( Ast.Borrow (name, mutable_, region, checked_body, span),
+            TUnit,
+            vars ))
   | Ast.SpawnScope (body, span) ->
       let outer_scopes = !(ctx.spawn_scopes) in
       ctx.spawn_scopes := [] :: outer_scopes;

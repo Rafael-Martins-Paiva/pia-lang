@@ -746,10 +746,16 @@ and parse_statement state =
     let body = parse_block state in
     Ast.With (caps, body, Some span))
   else if match_keyword state "borrow" then (
+    let mutable_ = match_keyword state "mut" in
     let name = expect_ident state "borrowed variable" in
+    let region =
+      if match_keyword state "as" then
+        Some (expect_ident state "borrow region name")
+      else None
+    in
     expect_op state ":";
     let body = parse_block state in
-    Ast.Borrow (name, body, Some span))
+    Ast.Borrow (name, mutable_, region, body, Some span))
   else if match_keyword state "spawn_scope" then (
     expect_op state ":";
     let body = parse_block state in

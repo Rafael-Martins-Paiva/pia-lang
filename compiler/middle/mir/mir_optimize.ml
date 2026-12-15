@@ -119,7 +119,7 @@ and inline_statement_size = function
       + List.fold_left
           (fun total statement -> total + inline_statement_size statement)
           0 body
-  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       List.fold_left
         (fun total statement -> total + inline_statement_size statement)
@@ -388,9 +388,9 @@ and inline_subst_statement subs = function
       match inline_subst_block subs body with
       | Some body -> Some (With (capabilities, body, span))
       | None -> None)
-  | Borrow (name, body, span) -> (
+  | Borrow (name, mutable_, region, body, span) -> (
       match inline_subst_block subs body with
-      | Some body -> Some (Borrow (name, body, span))
+      | Some body -> Some (Borrow (name, mutable_, region, body, span))
       | None -> None)
   | SpawnScope (body, span) -> (
       match inline_subst_block subs body with
@@ -468,7 +468,7 @@ and inline_statement_has_return = function
       | Some body -> inline_block_has_return body)
   | While (condition, body, _) ->
       inline_expression_has_return condition || inline_block_has_return body
-  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       inline_block_has_return body
   | For (_, collection, body, _) ->
@@ -742,8 +742,8 @@ and optimize_statement_with_env env inline_env = function
       ( With (capabilities, optimize_block_only env inline_env body, span),
         env,
         inline_env )
-  | Borrow (name, body, span) ->
-      ( Borrow (name, optimize_block_only env inline_env body, span),
+  | Borrow (name, mutable_, region, body, span) ->
+      ( Borrow (name, mutable_, region, optimize_block_only env inline_env body, span),
         env,
         inline_env )
   | SpawnScope (body, span) ->

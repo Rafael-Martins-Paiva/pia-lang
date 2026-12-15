@@ -540,7 +540,7 @@ let test_synthetic_type_coverage () =
         count_missing_expression condition @ count_missing_block body
     | Hir.For (_, collection, body, _) ->
         count_missing_expression collection @ count_missing_block body
-    | Hir.With (_, body, _) | Hir.Borrow (_, body, _)
+    | Hir.With (_, body, _) | Hir.Borrow (_, _, _, body, _)
     | Hir.SpawnScope (body, _) ->
         count_missing_block body
     | Hir.Errdefer body -> count_missing_block body

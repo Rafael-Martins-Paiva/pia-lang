@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Named and mutable borrows: `borrow mut x as nome:` regions
+  allow assignment to `x` and its fields inside the region even
+  for immutable bindings, without consuming the move. Mut
+  borrows cannot nest inside any active borrow of the same
+  variable, shared borrows may nest inside mut borrows, active
+  region names must be unique, and borrowing a moved or partial
+  linear value is rejected (`E_LINEAR`).
 - Flow-sensitive linear tracking: `#[linear]` bindings are now
   tracked per binding in scope frames (pushed/popped by blocks),
   with path joins for `if`/`match`/conditionals/`and`-`or`

@@ -57,7 +57,7 @@ and statement =
   | While of expression * statement list * Span.t option
   | For of Ast.ident * expression * statement list * Span.t option
   | With of (Ast.ident * Ast.type_expr) list * statement list * Span.t option
-  | Borrow of Ast.ident * statement list * Span.t option
+  | Borrow of Ast.ident * bool * Ast.ident option * statement list * Span.t option
   | SpawnScope of statement list * Span.t option
   | Errdefer of statement list
 

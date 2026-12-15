@@ -1220,8 +1220,8 @@ let substitute_trait_exprs replacements =
               capabilities,
             List.map go_stmt body,
             span )
-    | Ast.Borrow (name, body, span) ->
-        Ast.Borrow (name, List.map go_stmt body, span)
+    | Ast.Borrow (name, mutable_, region, body, span) ->
+        Ast.Borrow (name, mutable_, region, List.map go_stmt body, span)
     | Ast.SpawnScope (body, span) ->
         Ast.SpawnScope (List.map go_stmt body, span)
     | Ast.Errdefer body -> Ast.Errdefer (List.map go_stmt body)

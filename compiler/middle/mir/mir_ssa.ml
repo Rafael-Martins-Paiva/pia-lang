@@ -101,7 +101,7 @@ and collect_closure_captures_statement = function
       collect_closure_captures_expression collection
       @ collect_closure_captures_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, body, _) | SpawnScope (body, _)
+  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       collect_closure_captures_block body
 
@@ -283,7 +283,7 @@ and scoped_assign_targets_statement bound = function
       match if_stmt.else_body with
       | None -> []
       | Some body -> scoped_assign_targets_block bound body)
-  | While (_, body, _) | With (_, body, _) | Borrow (_, body, _)
+  | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
   | SpawnScope (body, _) | Errdefer body ->
       scoped_assign_targets_block bound body
   | For (name, collection, body, _) ->
@@ -1061,9 +1061,9 @@ and ssa_rename_statement_list ctx = function
   | With (capabilities, body, span) ->
       let shared = { ctx with ssa_versioning = false } in
       ([ With (capabilities, ssa_rename_block_only shared body, span) ], ctx)
-  | Borrow (name, body, span) ->
+  | Borrow (name, mutable_, region, body, span) ->
       let shared = { ctx with ssa_versioning = false } in
-      ([ Borrow (name, ssa_rename_block_only shared body, span) ], ctx)
+      ([ Borrow (name, mutable_, region, ssa_rename_block_only shared body, span) ], ctx)
   | SpawnScope (body, span) ->
       let shared = { ctx with ssa_versioning = false } in
       ([ SpawnScope (ssa_rename_block_only shared body, span) ], ctx)

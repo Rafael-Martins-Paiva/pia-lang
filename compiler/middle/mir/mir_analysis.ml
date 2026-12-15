@@ -120,7 +120,7 @@ and free_statement bound = function
   | For (name, collection, body, _) ->
       (free_expression bound collection @ free_block (name :: bound) body, bound)
   | With (_, body, _) -> (free_block bound body, bound)
-  | Borrow (name, body, _) ->
+  | Borrow (name, _, _, body, _) ->
       ( (if List.mem name bound then [] else [ name ])
         @ free_block bound body,
         bound )
@@ -209,7 +209,7 @@ and bound_names_statement = function
       match if_stmt.else_body with
       | None -> []
       | Some body -> bound_names_block body)
-  | While (_, body, _) | With (_, body, _) | Borrow (_, body, _)
+  | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
   | SpawnScope (body, _) | Errdefer body ->
       bound_names_block body
   | For (name, _, body, _) -> name :: bound_names_block body

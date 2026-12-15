@@ -131,8 +131,8 @@ and of_hir_statement = function
           span )
   | Hir.With (capabilities, body, span) ->
       With (capabilities, List.map of_hir_statement body, span)
-  | Hir.Borrow (name, body, span) ->
-      Borrow (name, List.map of_hir_statement body, span)
+  | Hir.Borrow (name, mutable_, region, body, span) ->
+      Borrow (name, mutable_, region, List.map of_hir_statement body, span)
   | Hir.SpawnScope (body, span) ->
       SpawnScope (List.map of_hir_statement body, span)
   | Hir.Errdefer body -> Errdefer (List.map of_hir_statement body)
@@ -271,8 +271,8 @@ and to_hir_mir_statement = function
           span )
   | With (capabilities, body, span) ->
       Hir.With (capabilities, List.map to_hir_mir_statement body, span)
-  | Borrow (name, body, span) ->
-      Hir.Borrow (name, List.map to_hir_mir_statement body, span)
+  | Borrow (name, mutable_, region, body, span) ->
+      Hir.Borrow (name, mutable_, region, List.map to_hir_mir_statement body, span)
   | SpawnScope (body, span) ->
       Hir.SpawnScope (List.map to_hir_mir_statement body, span)
   | Phi phi -> Hir.Expr { type_ = None; node = Hir.Variable phi.phi_target }

@@ -642,9 +642,13 @@ and fixup_deserialize_stmt registry (statement : Hir.statement) =
   | Hir.With (capabilities, body, span) ->
       Hir.With
         (capabilities, List.map (fixup_deserialize_stmt registry) body, span)
-  | Hir.Borrow (name, body, span) ->
+  | Hir.Borrow (name, mutable_, region, body, span) ->
       Hir.Borrow
-        (name, List.map (fixup_deserialize_stmt registry) body, span)
+        ( name,
+          mutable_,
+          region,
+          List.map (fixup_deserialize_stmt registry) body,
+          span )
   | Hir.SpawnScope (body, span) ->
       Hir.SpawnScope (List.map (fixup_deserialize_stmt registry) body, span)
   | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
@@ -1390,12 +1394,12 @@ and typed_statement registry aliases current_module type_env vars return_type
           return_type body
       in
       (TUnit, Hir.With (capabilities, body_hir, span), vars)
-  | Ast.Borrow (name, body, span) ->
+  | Ast.Borrow (name, mutable_, region, body, span) ->
       let _, body_hir =
         typed_statements registry aliases current_module type_env vars
           return_type body
       in
-      (TUnit, Hir.Borrow (name, body_hir, span), vars)
+      (TUnit, Hir.Borrow (name, mutable_, region, body_hir, span), vars)
   | Ast.SpawnScope (body, span) ->
       let _, body_hir =
         typed_statements registry aliases current_module type_env vars

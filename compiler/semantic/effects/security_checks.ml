@@ -161,7 +161,7 @@ and scan_statement requirements statement =
   | Ast.For (_, iterable, body, _) ->
       let requirements = scan_expression requirements iterable in
       scan_block requirements body
-  | Ast.With (_, body, _) | Ast.Borrow (_, body, _)
+  | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
   | Ast.SpawnScope (body, _) ->
       scan_block requirements body
   | Ast.Errdefer body -> scan_block requirements body
@@ -293,7 +293,7 @@ let called_functions_in_block statements =
         | Ast.For (_, iterable, body, _) ->
             let accumulated = scan_expression accumulated iterable in
             scan_block accumulated body
-        | Ast.With (_, body, _) | Ast.Borrow (_, body, _)
+        | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
         | Ast.SpawnScope (body, _) ->
             scan_block accumulated body
         | Ast.Errdefer body -> scan_block accumulated body)
@@ -629,7 +629,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         check_block checked_module checked_function
           (merge_unique with_caps local)
           body
-    | Ast.Borrow (_, body, _) | Ast.SpawnScope (body, _) ->
+    | Ast.Borrow (_, _, _, body, _) | Ast.SpawnScope (body, _) ->
         check_block checked_module checked_function with_caps body
     | Ast.Errdefer body ->
         check_block checked_module checked_function with_caps body

@@ -140,8 +140,8 @@ and eliminate_dead_code_statement = function
           span )
   | With (capabilities, body, span) ->
       With (capabilities, eliminate_dead_code_block body, span)
-  | Borrow (name, body, span) ->
-      Borrow (name, eliminate_dead_code_block body, span)
+  | Borrow (name, mutable_, region, body, span) ->
+      Borrow (name, mutable_, region, eliminate_dead_code_block body, span)
   | SpawnScope (body, span) ->
       SpawnScope (eliminate_dead_code_block body, span)
   | Phi phi -> Phi phi

@@ -281,7 +281,7 @@ negativos) antes de ser declarado implementado:
    resta paralelismo real após
    auditoria de thread-safety do GC.
 6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); serialização segura mínima implementada (`serialize`/`deserialize[T]` com schema, rejeitando secret/linear/opaque/funções).
-7. Ownership: fatia `#[linear]` + regiões `borrow x:` + tracking flow-sensitive por binding (frames de escopo, joins de `if`/`match`/condicional/`and`-`or`, drop-check por bloco) implementadas; resta borrow checking com regiões nomeadas e acessos `&mut`-style.
+7. Ownership: fatia `#[linear]` + regiões `borrow x:` + tracking flow-sensitive por binding (frames de escopo, joins de `if`/`match`/condicional/`and`-`or`, drop-check por bloco) implementadas; borrow nomeado e `&mut`-style (`borrow mut x as nome:`) implementados; resta paralelismo real (abaixo) e regiões com lifetimes tipados.
 
 ## Tooling
 
