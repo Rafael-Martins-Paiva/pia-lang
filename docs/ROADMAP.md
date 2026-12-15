@@ -86,8 +86,13 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    para `Check_statements.Make` (serviços: checker recursivo +
    delegados diretos aos functors irmãos; `check_block` re-exportado
    pelo host); `check.ml` caiu para 348 linhas — restam só o dispatch
-   de expressões, dispatch de kinds, células e instanciações. Resta
-   o cluster `gen_*` do backend.
+   de expressões, dispatch de kinds, células e instanciações. No
+   backend, `Cgen_context.t` (emitter/registry/módulo) foi threaded
+   pelo cluster `gen_*` e o driver por-função/módulo/programa
+   (`emit_function_named`…`generate`) foi extraído para
+   `Cgen_driver.Make`; `cgen.ml` caiu de 1577 para 1373 linhas. Resta
+   dividir o restante do cluster `gen_*` (calls/match/statements de
+   emissão MIR) em functors sobre o contexto.
 2. **IR tipado** — tipo da expressão dentro do nó, aposentar a
    tabela por identidade física de `Check_types` e os roundtrips
    HIR↔AST; `Cgen` consome MIR, não o registry.
@@ -172,9 +177,11 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    após o checking completo, `Hir.lower` não lê mais a tabela
    (`type_ = None` para Ast não-checado) e a API da tabela foi removida
    de `Check_types`/loader. O contexto único de inferência foi
-   introduzido (ver item 1); resta dividir `check_expression_raw` e
-   o cluster `gen_*` em módulos-functor sobre ele e o pipeline real
-   com resultados tipados por estágio.
+   introduzido (ver item 1), assim como o contexto de emissão do
+   backend e a extração do driver (`Cgen_driver.Make`); resta dividir
+   `check_expression_raw` e o restante do cluster `gen_*` em
+   módulos-functor sobre esses contextos e o pipeline real com
+   resultados tipados por estágio.
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

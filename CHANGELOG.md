@@ -100,6 +100,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Backend-context step: a single `Cgen_context.t` record (emitter,
+  registry, current module) is now threaded through the C99 generation
+  cluster (`gen_mir_expression` and family, match/try emission, block
+  and statement emission) instead of three loose arguments, and the
+  per-function/per-module/whole-program driver (`emit_function_named`
+  through `generate`) moved out of `cgen.ml` into the new service
+  functor `Cgen_driver.Make` with block/expression generation and the
+  dispatch emitters injected through the `S` module type;
+  `let generate = Driver.generate` preserves the public entry point.
+  Behavior and generated C unchanged (goldens untouched); `cgen.ml`
+  shrinks from 1577 to 1373 lines.
 - Inference-context step: the statements cluster (`check_statement`,
   `check_block`, `check_match`, `check_variable`, builtin values)
   moved out of `check.ml` into the new service functor
