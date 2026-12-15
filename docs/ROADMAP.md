@@ -112,15 +112,14 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    aposentar a tabela por identidade física de `Check_types` no
    checker (`Hir.lower` genérico anexa `type_` via
    `expression_type` nos pontos de attach do checker; a síntese
-   ainda lê a tabela no lookup genérico fora do escopo threaded
-   (statements internos e binders novos, onde o `vars` threaded
-   é vazio por segurança) e no fallback de callee
-   genérica/indireta — literais, f-strings e comparações/lógica
-   (tipos determinísticos), variáveis locais via `vars`
-   threaded (checadas primeiro, como no checker), callees
-   não-genéricas de registry/builtins, variáveis qualificadas,
-   `List`/`Tuple` e argumentos de chamada (derivados dos filhos
-   já preenchidos pelo retorno do fill) já derivam seus tipos sem
+   agora só lê a tabela no lookup genérico do topo do fill para
+   construtos ainda não derivados — literais, f-strings e
+   comparações/lógica (tipos determinísticos), variáveis locais
+   via `vars` threaded (checadas primeiro, como no checker),
+   variáveis qualificadas, callees não-genéricas de
+   registry/builtins, `List`/`Tuple`, argumentos de chamada e o
+   fallback de callee genérica/indireta (reconstruído de
+   `TFun (argument_types, type_)`) já derivam seus tipos sem
    consultar a tabela).
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.

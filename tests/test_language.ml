@@ -1263,6 +1263,28 @@ def main() -> unit:
     unit
 |pia}
 
+let test_generic_indirect_callee_fill () =
+  check_ok "generic and indirect callees derive types without table fallback"
+    {pia|
+def apply[T](value: T, transform: T -> T) -> T:
+    return transform(value)
+
+def add_one(value: int) -> int:
+    return value + 1
+
+def make_adder(amount: int) -> int -> int:
+    return fn(value: int): value + amount
+
+def main() -> unit:
+    let values = [1, 2]
+    let doubled = apply(1 + 2, fn(item: int): item * 2)
+    let adder = make_adder(doubled)
+    let via_call = make_adder(1)(len(values))
+    let picked = (add_one if len(values) > 0 else adder)(via_call)
+    let text = apply("a", fn(part: str): part + "!")
+    unit
+|pia}
+
 let test_bare_assert_statement () =
   check_ok "bare assert statement in case body"
     {pia|
@@ -1311,4 +1333,5 @@ let () =
     test_deterministic_types_synthetic_fill;
     test_list_tuple_types_from_children;
     test_call_arguments_from_filled_children;
+    test_generic_indirect_callee_fill;
   ]

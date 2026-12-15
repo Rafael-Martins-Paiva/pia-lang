@@ -85,6 +85,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table step: the synthetic-fill call arm no longer reads
+  `Check_types.expression_type` for generic or indirect callees; their
+  expected function type is reconstructed from the already-filled argument
+  types and the checked call result type. The only remaining
+  `expression_type` read inside `check_synthetic` is the generic top-level
+  lookup for constructs without structural derivation.
 - Identity-table step: call arguments in the synthetic-fill pass now get
   their types from the already-filled child expressions instead of
   `Check_types.expression_type` lookups; the callee fallback only reads the

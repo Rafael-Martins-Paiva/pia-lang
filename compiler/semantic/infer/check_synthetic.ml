@@ -256,11 +256,7 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
               callee_name (fresh_var ())
         | _ -> None
       in
-      let callee_type_opt =
-        match synthetic_callee with
-        | Some callee_type -> Some callee_type
-        | None -> Check_types.expression_type callee
-      in
+      let callee_type_opt = synthetic_callee in
       let param_types =
         match Option.map prune callee_type_opt with
         | Some (TFun (params, _)) -> params
@@ -269,7 +265,10 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
         | _ -> []
       in
       (* Fill each argument first: the returned child type replaces the
-         identity-table read that used to build `recorded_arg_types`. *)
+         identity-table read that used to build `recorded_arg_types`.
+         Generic and indirect callees also avoid an `expression_type`
+         fallback: their expected function type is rebuilt from the
+         filled argument types and the checked call result type. *)
       let argument_types =
         List.mapi
           (fun index (argument : Ast.argument) ->
@@ -281,7 +280,9 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
           arguments
       in
       let callee_expected =
-        Option.value ~default:(TFun (argument_types, type_)) callee_type_opt
+        match callee_type_opt with
+        | Some callee_type -> callee_type
+        | None -> TFun (argument_types, type_)
       in
       let _ = fill_child callee_expected callee in
       type_
