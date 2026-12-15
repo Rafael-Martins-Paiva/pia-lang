@@ -1304,6 +1304,46 @@ def main() -> unit:
     unit
 |pia}
 
+let test_field_constructor_types_from_children () =
+  check_ok
+    "field and constructor types derive from filled children without table"
+    {pia|
+record Box[T]:
+    value: T
+
+enum Choice:
+    Empty
+    Full(item: int, label: str)
+
+def unwrap(box: Box[str]) -> str:
+    return box.value
+
+def main() -> unit:
+    let numbers = Box(41)
+    let text = unwrap(Box("ok"))
+    let first = numbers.value + 1
+    let choice = Full(item=first, label=text)
+    let maybe = Some(first)
+    let result = Ok(text)
+    match choice:
+        case Empty:
+            unit
+        case Full(item=value, label=name):
+            let combined = value + len(name)
+            unit
+    match maybe:
+        case Some(value):
+            unit
+        case None:
+            unit
+    match result:
+        case Ok(value):
+            unit
+        case Err(message):
+            unit
+    unit
+|pia}
+
 let test_bare_assert_statement () =
   check_ok "bare assert statement in case body"
     {pia|
@@ -1354,4 +1394,5 @@ let () =
     test_call_arguments_from_filled_children;
     test_generic_indirect_callee_fill;
     test_composite_types_from_children;
+    test_field_constructor_types_from_children;
   ]

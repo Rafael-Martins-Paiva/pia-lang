@@ -121,7 +121,11 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    fallback de callee genérica/indireta (reconstruído de
    `TFun (argument_types, type_)`), aritmética binária/unária,
    `Conditional` e `Index` (tipos derivados dos filhos já
-   preenchidos) já derivam seus tipos sem consultar a tabela).
+   preenchidos), `Field` (campo resolvido no tipo do registro
+   filho com substituição dos parâmetros genéricos) e
+   construtores `Constructor`/`ConstructorValue` (via
+   `synthetic_constructor_type`) já derivam seus tipos sem
+   consultar a tabela).
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

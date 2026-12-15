@@ -85,6 +85,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table step: `Field` expressions now resolve their field type
+  from the filled record type (substituting generic record parameters) and
+  `Constructor`/`ConstructorValue` nodes derive their constructor type via
+  `synthetic_constructor_type` without top-level `expression_type` lookups.
 - Identity-table step: binary arithmetic, unary negation, `Conditional`
   and `Index` expressions now derive their types in the synthetic-fill pass
   from already-filled children (operand/branch/collection types) instead of

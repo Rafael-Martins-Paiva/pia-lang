@@ -135,6 +135,27 @@ let local_literal_type = function
    mirroring check_variable, so shadowing is safe), everything else from
    the registry. Function results are converted back to the plain TFun
    shape the checker records. *)
+(* Field type derived from the filled record type: record type parameters
+   are substituted with the concrete arguments carried by `TNamed`. *)
+let record_field_type registry record_type field_name =
+  match prune record_type with
+  | TNamed (type_name, type_args) -> (
+      match find_in registry.types type_name with
+      | Some { kind = RecordType fields; type_params; _ } -> (
+          match
+            List.find_opt
+              (fun (field : field_info) -> field.field_name = field_name)
+              fields
+          with
+          | Some field ->
+              Some
+                (substitute_type
+                   (replacements type_params type_args)
+                   field.field_type)
+          | None -> None)
+      | _ -> None)
+  | _ -> None
+
 let variable_type_of_name vars registry aliases current_module name expected =
   match List.assoc_opt name vars with
   | Some (type_, _, _) -> Some type_
@@ -170,6 +191,17 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
         variable_type_of_name vars registry aliases current_module name expected
     | _ -> None
   in
+  let constructor_type () =
+    match expression with
+    | Ast.Constructor name | Ast.ConstructorValue name -> (
+        match
+          synthetic_constructor_type registry aliases current_module name
+            expected
+        with
+        | Some _ as derived -> derived
+        | None -> Some expected)
+    | _ -> None
+  in
   let type_ =
     match local_literal_type expression with
     | Some literal_type ->
@@ -181,9 +213,14 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
         Check_types.record_expression_type expression derived_type;
         derived_type
     | None -> (
+    match constructor_type () with
+    | Some derived_type ->
+        Check_types.record_expression_type expression derived_type;
+        derived_type
+    | None -> (
     match expression with
     | Ast.List _ | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
-    | Ast.Conditional _ | Ast.Index _ ->
+    | Ast.Conditional _ | Ast.Index _ | Ast.Field _ ->
         (* Derived from already-filled children in the arms below; these
            nodes never consult the identity table. *)
         fresh_var ()
@@ -200,7 +237,7 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
            keys are derived from the callee name and argument types. *)
         if not skip_generic_callee then
           Check_types.record_expression_type expression filled;
-        filled)))
+        filled))))
   in
   let fill_child child_expected child =
     fill_synthetic_types registry aliases current_module vars child_expected child
@@ -327,9 +364,15 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
       fill_synthetic_statements registry aliases current_module return_type
         closure.closure_body;
       type_
-  | Ast.Field (record, _) ->
-      let _ = fill_child (fresh_var ()) record in
-      type_
+  | Ast.Field (record, field_name) ->
+      let record_type = fill_child (fresh_var ()) record in
+      let result_type =
+        match record_field_type registry record_type field_name with
+        | Some field_type -> field_type
+        | None -> expected
+      in
+      Check_types.record_expression_type expression result_type;
+      result_type
   | Ast.Binary (operator, left, right) ->
       let operand_expected =
         match operator with Ast.And | Ast.Or -> TBool | _ -> fresh_var ()
