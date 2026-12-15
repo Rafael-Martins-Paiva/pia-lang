@@ -248,7 +248,7 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
   | Mir_types.If if_stmt -> if_stmt.Mir_types.if_span
   | Mir_types.While (_, _, span)
   | Mir_types.For (_, _, _, span)
-  | Mir_types.With (_, _, span) ->
+  | Mir_types.With (_, _, span) | Mir_types.Borrow (_, _, span) ->
       span
   | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _ -> None)
   |> Option.iter (Cgen_emitter.record_span ctx.emitter);
@@ -354,7 +354,7 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       emitf ctx.emitter "*%s = %s.items[%s];" cell iterated_name index_name;
       emit_mir_block_ast ctx body;
       emit ctx.emitter "}"
-  | Mir_types.With (_, body, _) ->
+  | Mir_types.With (_, body, _) | Mir_types.Borrow (_, body, _) ->
       emit_mir_block_ast ctx body
   | Mir_types.Errdefer _ -> ()
 end

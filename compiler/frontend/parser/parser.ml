@@ -745,6 +745,11 @@ and parse_statement state =
     expect_op state ":";
     let body = parse_block state in
     Ast.With (caps, body, Some span))
+  else if match_keyword state "borrow" then (
+    let name = expect_ident state "borrowed variable" in
+    expect_op state ":";
+    let body = parse_block state in
+    Ast.Borrow (name, body, Some span))
   else if match_keyword state "match" then
     Ast.Expr (parse_match_after_keyword state)
   else if match_keyword state "errdefer" then (

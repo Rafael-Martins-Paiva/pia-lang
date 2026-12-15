@@ -13,6 +13,7 @@ type t = {
   registry : Check_registry.registry;
   unsafe_depth : int;
   in_loop : bool;
+  borrowed_names : string list;
   (* Linear ownership tracking, by variable name, for the function
      currently being checked (shared with nested closure bodies):
      uses counts moves of each binding; bound names must be consumed
@@ -33,6 +34,7 @@ let create module_name function_info aliases registry =
     registry;
     unsafe_depth = 0;
     in_loop = false;
+    borrowed_names = [];
     linear_uses = Hashtbl.create 8;
     linear_bound = Hashtbl.create 8;
   }
@@ -70,7 +72,8 @@ let linear_bind ctx name type_ =
   end
 
 let linear_use ctx name type_ =
-  if is_linear_type ctx.registry type_ then begin
+  if List.mem name ctx.borrowed_names then ()
+  else if is_linear_type ctx.registry type_ then begin
     if ctx.in_loop then
       linear_fail
         ("linear value `" ^ name

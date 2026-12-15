@@ -277,7 +277,7 @@ negativos) antes de ser declarado implementado:
 5. Async/spawn: só após IR tipado + GC + RFC do modelo
    (handlers vs concorrência estruturada) — ADR 0003.
 6. `unsafe`/FFI: fatia mínima implementada (`extern def` + bloco `with unsafe: Unsafe:` + handles `opaque`, contratos com `extern`); resta serialização segura com fronteira explícita.
-7. Ownership: fatia `#[linear]` implementada (uso único lexical por nome no checker, empréstimos observacionais, drop-check no fim da função); resta borrow checking com regiões e análise de fluxo.
+7. Ownership: fatia `#[linear]` + regiões `borrow x:` lexicais implementadas (uso único por nome, empréstimos observacionais e de bloco, drop-check no fim da função); resta borrow checking com regiões nomeadas/análise de fluxo e `\&mut`-style access.
 
 ## Tooling
 

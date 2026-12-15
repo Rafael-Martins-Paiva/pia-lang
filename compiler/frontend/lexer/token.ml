@@ -43,6 +43,7 @@ let keywords =
     "pure";
     "unsafe";
     "extern";
+    "borrow";
     "let";
     "mut";
     "rec";

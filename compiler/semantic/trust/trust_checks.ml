@@ -233,7 +233,7 @@ and scan_block registry (checked_module : Checker.checked_module)
       | Ast.For (_, iterable, body, _) ->
           scan_expression registry checked_module checked_function iterable;
           scan_block registry checked_module checked_function body
-      | Ast.With (_, body, _) ->
+      | Ast.With (_, body, _) | Ast.Borrow (_, body, _) ->
           scan_block registry checked_module checked_function body
       | Ast.Errdefer body ->
           scan_block registry checked_module checked_function body)

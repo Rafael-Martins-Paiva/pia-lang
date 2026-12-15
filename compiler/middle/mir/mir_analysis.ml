@@ -120,6 +120,10 @@ and free_statement bound = function
   | For (name, collection, body, _) ->
       (free_expression bound collection @ free_block (name :: bound) body, bound)
   | With (_, body, _) -> (free_block bound body, bound)
+  | Borrow (name, body, _) ->
+      ( (if List.mem name bound then [] else [ name ])
+        @ free_block bound body,
+        bound )
   | Phi phi ->
       ( List.filter
           (fun name -> not (List.mem name bound))
@@ -204,7 +208,8 @@ and bound_names_statement = function
       match if_stmt.else_body with
       | None -> []
       | Some body -> bound_names_block body)
-  | While (_, body, _) | With (_, body, _) | Errdefer body ->
+  | While (_, body, _) | With (_, body, _) | Borrow (_, body, _)
+  | Errdefer body ->
       bound_names_block body
   | For (name, _, body, _) -> name :: bound_names_block body
   | Phi _ -> []

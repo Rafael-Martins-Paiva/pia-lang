@@ -1036,6 +1036,12 @@ and typed_statement registry aliases current_module type_env vars return_type
           return_type body
       in
       (TUnit, Hir.With (capabilities, body_hir, span), vars)
+  | Ast.Borrow (name, body, span) ->
+      let _, body_hir =
+        typed_statements registry aliases current_module type_env vars
+          return_type body
+      in
+      (TUnit, Hir.Borrow (name, body_hir, span), vars)
   | Ast.Errdefer body ->
       let _, body_hir =
         typed_statements registry aliases current_module type_env vars

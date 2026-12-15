@@ -119,7 +119,7 @@ and inline_statement_size = function
       + List.fold_left
           (fun total statement -> total + inline_statement_size statement)
           0 body
-  | With (_, body, _) | Errdefer body ->
+  | With (_, body, _) | Borrow (_, body, _) | Errdefer body ->
       List.fold_left
         (fun total statement -> total + inline_statement_size statement)
         0 body
@@ -387,6 +387,10 @@ and inline_subst_statement subs = function
       match inline_subst_block subs body with
       | Some body -> Some (With (capabilities, body, span))
       | None -> None)
+  | Borrow (name, body, span) -> (
+      match inline_subst_block subs body with
+      | Some body -> Some (Borrow (name, body, span))
+      | None -> None)
   | Phi _ -> None
   | Errdefer body -> (
       match inline_subst_block subs body with
@@ -459,7 +463,8 @@ and inline_statement_has_return = function
       | Some body -> inline_block_has_return body)
   | While (condition, body, _) ->
       inline_expression_has_return condition || inline_block_has_return body
-  | With (_, body, _) | Errdefer body -> inline_block_has_return body
+  | With (_, body, _) | Borrow (_, body, _) | Errdefer body ->
+      inline_block_has_return body
   | For (_, collection, body, _) ->
       inline_expression_has_return collection || inline_block_has_return body
   | Phi _ -> false
@@ -729,6 +734,10 @@ and optimize_statement_with_env env inline_env = function
         inline_env )
   | With (capabilities, body, span) ->
       ( With (capabilities, optimize_block_only env inline_env body, span),
+        env,
+        inline_env )
+  | Borrow (name, body, span) ->
+      ( Borrow (name, optimize_block_only env inline_env body, span),
         env,
         inline_env )
   | Phi phi -> (Phi phi, env, inline_env)

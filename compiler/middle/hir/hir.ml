@@ -57,6 +57,7 @@ and statement =
   | While of expression * statement list * Span.t option
   | For of Ast.ident * expression * statement list * Span.t option
   | With of (Ast.ident * Ast.type_expr) list * statement list * Span.t option
+  | Borrow of Ast.ident * statement list * Span.t option
   | Errdefer of statement list
 
 and let_decl = {
@@ -189,6 +190,8 @@ and lower_statement = function
       For (name, lower collection, List.map lower_statement body, span)
   | Ast.With (capabilities, body, span) ->
       With (capabilities, List.map lower_statement body, span)
+  | Ast.Borrow (name, body, span) ->
+      Borrow (name, List.map lower_statement body, span)
   | Ast.Errdefer body -> Errdefer (List.map lower_statement body)
 
 let lower_with_type type_ expression =
@@ -310,6 +313,8 @@ and to_ast_statement = function
       Ast.For (name, to_ast collection, List.map to_ast_statement body, span)
   | With (capabilities, body, span) ->
       Ast.With (capabilities, List.map to_ast_statement body, span)
+  | Borrow (name, body, span) ->
+      Ast.Borrow (name, List.map to_ast_statement body, span)
   | Errdefer body -> Ast.Errdefer (List.map to_ast_statement body)
 
 let roundtrip expression = to_ast (lower expression)

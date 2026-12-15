@@ -620,6 +620,20 @@ and check_statement (ctx : Check_context.t) vars
         check_block ctx vars body
       in
       (Ast.With (capabilities, checked_body, span), TUnit, vars)
+  | Ast.Borrow (name, body, span) -> (
+      match List.assoc_opt name vars with
+      | None ->
+          fail ~code:"E_LINEAR"
+            ~message:("cannot borrow unknown variable `" ^ name ^ "`")
+            ?span ()
+      | Some _ ->
+          let ctx =
+            { ctx with borrowed_names = name :: ctx.borrowed_names }
+          in
+          let _, checked_body =
+            check_block ctx vars body
+          in
+          (Ast.Borrow (name, checked_body, span), TUnit, vars))
   | Ast.Errdefer _ ->
       fail ~code:"E_TYPE_MISMATCH"
         ~message:"`errdefer` is only valid as a block statement" ()

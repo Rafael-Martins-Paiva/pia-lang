@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lexical borrow regions: `borrow x:` blocks over `#[linear]`
+  variables count references inside as borrows (repeated and
+  in-loop reads allowed) without consuming the single move,
+  which must still happen exactly once outside (borrow-only
+  values are dropped-unused errors; borrowing an unknown name
+  is `E_LINEAR`). Codegen emits the block body only.
 - Minimal ownership slice (`#[linear]`): records/enums/opaque types
   marked `#[linear]` have their variables (parameters, `let`s,
   pattern bindings) tracked by name in the checker: exactly one

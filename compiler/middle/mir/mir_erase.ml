@@ -117,6 +117,8 @@ and erase_statement_types = function
           span )
   | With (capabilities, body, span) ->
       With (capabilities, List.map erase_statement_types body, span)
+  | Borrow (name, body, span) ->
+      Borrow (name, List.map erase_statement_types body, span)
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (List.map erase_statement_types body)
 

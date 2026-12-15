@@ -113,6 +113,7 @@ and statement =
   | While of expression * statement list * Span.t option
   | For of ident * expression * statement list * Span.t option
   | With of (ident * type_expr) list * statement list * Span.t option
+  | Borrow of ident * statement list * Span.t option
   | Errdefer of statement list
 
 and let_decl = {

@@ -2224,6 +2224,61 @@ def main() -> unit:
 def f() -> unit:
     unit
 |pia};
+  check_ok "borrow region allows repeated linear reads"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=7)
+    borrow t:
+        print(t.raw)
+        print(t.raw + 1)
+    print(t.raw)
+|pia};
+  check_ok "borrow region allows linear reads in loops"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let mut n = 0
+    let v = Token(raw=5)
+    borrow v:
+        while n < 3:
+            print(v.raw)
+            n = n + 1
+    print(v.raw)
+|pia};
+  expect_error "borrow of unknown variable is rejected" "E_LINEAR"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    borrow missing:
+        unit
+|pia};
+  expect_error "borrowed-only linear value is never used" "E_LINEAR"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow t:
+        print(t.raw)
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

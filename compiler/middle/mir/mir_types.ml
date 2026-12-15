@@ -65,6 +65,7 @@ and mir_statement =
   | For of Ast.ident * mir_expression * mir_statement list * Span.t option
   | With of
       (Ast.ident * Ast.type_expr) list * mir_statement list * Span.t option
+  | Borrow of Ast.ident * mir_statement list * Span.t option
   | Errdefer of mir_statement list
 
 and mir_let_decl = {
