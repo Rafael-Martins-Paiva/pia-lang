@@ -512,113 +512,197 @@ module Make (R : S) = struct
                     Ast.ConstructorPattern
                       (ctor.ctor_qualified_name, List.map snd checked) )))
 
+  (* Pattern-matrix usefulness (Maranget): a query vector is useful
+     with respect to a matrix when some value matches the query but no
+     matrix row. Exhaustiveness is "wildcard not useful"; a case is
+     redundant when none of its root patterns is useful against the
+     earlier unguarded matrix. This gives union coverage (a value
+     covered only by several earlier cases together) and scalar
+     coverage (int/str/float literals without a wildcard are not
+     exhaustive), beyond single-pattern subsumption. *)
+
+  and expand_row row =
+    match row with
+    | [] -> [ [] ]
+    | pattern :: rest ->
+        List.concat_map
+          (fun alternative ->
+            List.map (fun rest_row -> alternative :: rest_row) (expand_row rest))
+          (Check_pattern_util.expand_or_pattern pattern)
+
+  and expand_rows rows = List.concat_map expand_row rows
+
+  and signature_of_type registry type_ =
+    match prune type_ with
+    | TUnit -> [ ("unit", []) ]
+    | TBool -> [ ("true", []); ("false", []) ]
+    | TOption element -> [ ("Some", [ element ]); ("None", []) ]
+    | TResult (ok, error) -> [ ("Ok", [ ok ]); ("Err", [ error ]) ]
+    | TList element -> [ ("[]", []); ("Cons", [ element; TList element ]) ]
+    | TTuple items -> [ ("tuple", items) ]
+    | TNamed (type_name, type_args) -> (
+        match R.find_type_opt registry type_name with
+        | None -> []
+        | Some type_info ->
+            let substitution =
+              replacements type_info.type_params type_args
+            in
+            (match type_info.kind with
+             | RecordType fields ->
+                 [
+                   ( type_info.type_short_name,
+                     List.map
+                       (fun field ->
+                         substitute_type substitution field.field_type)
+                       fields );
+                 ]
+             | EnumType cases ->
+                 List.map
+                   (fun case ->
+                     ( case.enum_case_name,
+                       List.map
+                         (substitute_type substitution)
+                         case.enum_payload ))
+                   cases))
+    | _ -> []
+
+  and head_kind pattern =
+    match pattern with
+    | Ast.AnyPattern | Ast.VariablePattern _ | Ast.RestPattern _ ->
+        `Wildcard
+    | Ast.ConstructorPattern (name, args) ->
+        `Constructor (constructor_short name, args)
+    | Ast.ConstructorNamedPattern (name, fields) ->
+        `Constructor (constructor_short name, List.map snd fields)
+    | Ast.LiteralPattern literal -> `Literal literal
+    | Ast.TuplePattern items -> `Tuple items
+    | Ast.ListPattern items ->
+        head_kind (Check_pattern_util.list_pattern_to_cons items)
+    | Ast.OrPattern _ -> `Wildcard (* rows are or-expanded before use *)
+
+  and literal_constructor = function
+    | Ast.BoolLiteral true -> Some "true"
+    | Ast.BoolLiteral false -> Some "false"
+    | Ast.UnitLiteral -> Some "unit"
+    | _ -> None
+
+  and specialize_rows rows ctor_name payload_types =
+    List.filter_map
+      (fun row ->
+        match row with
+        | [] -> None
+        | head :: rest -> (
+            match head_kind head with
+            | `Wildcard ->
+                Some
+                  (List.map (fun _ -> Ast.AnyPattern) payload_types @ rest)
+            | `Constructor (name, args) when name = ctor_name ->
+                Some (args @ rest)
+            | `Literal literal
+              when literal_constructor literal = Some ctor_name ->
+                Some rest
+            | `Tuple items when ctor_name = "tuple" -> Some (items @ rest)
+            | _ -> None))
+      rows
+
+  and specialize_literal_rows rows literal =
+    List.filter_map
+      (fun row ->
+        match row with
+        | [] -> None
+        | head :: rest -> (
+            match head_kind head with
+            | `Wildcard -> Some rest
+            | `Literal actual when actual = literal -> Some rest
+            | _ -> None))
+      rows
+
+  and default_rows rows =
+    List.filter_map
+      (fun row ->
+        match row with
+        | [] -> None
+        | head :: rest -> (
+            match head_kind head with `Wildcard -> Some rest | _ -> None))
+      rows
+
+  and useful registry rows types vector =
+    match (types, vector) with
+    | [], [] -> rows = []
+    | _, [] | [], _ -> rows = []
+    | type_ :: rest_types, pattern :: rest_vector -> (
+        match pattern with
+        | Ast.OrPattern (left, right) ->
+            useful registry rows types (left :: rest_vector)
+            || useful registry rows types (right :: rest_vector)
+        | Ast.AnyPattern | Ast.VariablePattern _ | Ast.RestPattern _ ->
+            let signature = signature_of_type registry type_ in
+            let has_constructor name =
+              List.exists
+                (fun row ->
+                  match row with
+                  | [] -> false
+                  | head :: _ -> (
+                      match head_kind head with
+                      | `Constructor (actual, _) -> actual = name
+                      | `Literal literal ->
+                          literal_constructor literal = Some name
+                      | `Tuple _ -> name = "tuple"
+                      | `Wildcard -> false))
+                rows
+            in
+            let complete =
+              signature <> []
+              && List.for_all (fun (name, _) -> has_constructor name) signature
+            in
+            if complete then
+              List.exists
+                (fun (name, payload_types) ->
+                  useful registry
+                    (specialize_rows rows name payload_types)
+                    (payload_types @ rest_types)
+                    (List.map (fun _ -> Ast.AnyPattern) payload_types
+                    @ rest_vector))
+                signature
+            else useful registry (default_rows rows) rest_types rest_vector
+        | Ast.ConstructorPattern (name, args) ->
+            let short_name = constructor_short name in
+            let payload_types =
+              match List.assoc_opt short_name (signature_of_type registry type_) with
+              | Some payload_types -> payload_types
+              | None -> List.map (fun _ -> fresh_var ()) args
+            in
+            useful registry
+              (specialize_rows rows short_name payload_types)
+              (payload_types @ rest_types) (args @ rest_vector)
+        | Ast.ConstructorNamedPattern (name, fields) ->
+            useful registry rows types
+              (Ast.ConstructorPattern (name, List.map snd fields)
+              :: rest_vector)
+        | Ast.TuplePattern items ->
+            let payload_types =
+              match prune type_ with
+              | TTuple items -> items
+              | _ -> List.map (fun _ -> fresh_var ()) items
+            in
+            useful registry
+              (specialize_rows rows "tuple" payload_types)
+              (payload_types @ rest_types) (items @ rest_vector)
+        | Ast.ListPattern items ->
+            useful registry rows types
+              (Check_pattern_util.list_pattern_to_cons items :: rest_vector)
+        | Ast.LiteralPattern literal ->
+            useful registry (specialize_literal_rows rows literal) rest_types
+              rest_vector)
+
   and vector_exhaustive registry types rows =
     match types with
     | [] -> true
-    | type_ :: rest_types -> (
-        let type_ = prune type_ in
-        if rows = [] then false
-        else
-          let first_column = List.map List.hd rows in
-          let rest_rows = List.map List.tl rows in
-          let has_wildcard =
-            List.exists
-              (fun pattern ->
-                match pattern with
-                | Ast.AnyPattern | Ast.VariablePattern _ -> true
-                | _ -> false)
-              first_column
-          in
-          if has_wildcard then vector_exhaustive registry rest_types rest_rows
-          else
-            let matching_rows matcher =
-              List.filter_map
-                (fun row ->
-                  if matcher (List.hd row) then Some (List.tl row) else None)
-                rows
-            in
-            let check_scalar matcher =
-              let matching = matching_rows matcher in
-              matching <> [] && vector_exhaustive registry rest_types matching
-            in
-            let check_constructors_in source_rows constructors =
-              List.for_all
-                (fun (name, payload_types) ->
-                  let constructor_rows =
-                    List.filter_map
-                      (fun row ->
-                        match List.hd row with
-                        | Ast.ConstructorPattern (actual, nested)
-                          when constructor_short actual = name ->
-                            Some (nested @ List.tl row)
-                        | _ -> None)
-                      source_rows
-                  in
-                  constructor_rows <> []
-                  && vector_exhaustive registry
-                       (payload_types @ rest_types)
-                       constructor_rows)
-                constructors
-            in
-            let check_constructors constructors =
-              check_constructors_in rows constructors
-            in
-            match type_ with
-            | TUnit ->
-                check_scalar (fun pattern ->
-                    pattern = Ast.LiteralPattern Ast.UnitLiteral)
-            | TBool ->
-                check_scalar (fun pattern ->
-                    pattern = Ast.LiteralPattern (Ast.BoolLiteral true))
-                && check_scalar (fun pattern ->
-                       pattern = Ast.LiteralPattern (Ast.BoolLiteral false))
-            | TOption element ->
-                check_constructors [ ("Some", [ element ]); ("None", []) ]
-            | TResult (ok, error) ->
-                check_constructors [ ("Ok", [ ok ]); ("Err", [ error ]) ]
-            | TNamed (type_name, type_args) -> (
-                match R.find_type_opt registry type_name with
-                | None -> true
-                | Some type_info -> (
-                    let substitution =
-                      replacements type_info.type_params type_args
-                    in
-                    match type_info.kind with
-                    | RecordType fields ->
-                        check_constructors
-                          [
-                            ( type_info.type_short_name,
-                              List.map
-                                (fun field ->
-                                  substitute_type substitution field.field_type)
-                                fields );
-                          ]
-                    | EnumType cases ->
-                        check_constructors
-                          (List.map
-                             (fun case ->
-                               ( case.enum_case_name,
-                                 List.map
-                                   (substitute_type substitution)
-                                   case.enum_payload ))
-                             cases)))
-            | TList element ->
-                let list_rows =
-                  List.map
-                    (fun row ->
-                      match List.hd row with
-                      | Ast.ListPattern items ->
-                          Check_pattern_util.list_pattern_to_cons items
-                          :: List.tl row
-                      | _ -> row)
-                    rows
-                in
-                let check_list_constructors constructors =
-                  check_constructors_in list_rows constructors
-                in
-                check_list_constructors
-                  [ ("[]", []); ("Cons", [ element; TList element ]) ]
-            | _ -> true)
+    | first :: _ when prune first = TError -> true
+    | _ ->
+        not
+          (useful registry (expand_rows rows) types
+             (List.map (fun _ -> Ast.AnyPattern) types))
 
   and check_exhaustiveness_basic registry scrutinee_type (cases : Ast.case list)
       =
@@ -733,53 +817,19 @@ module Make (R : S) = struct
                     non_exhaustive (String.concat ", " missing)))
       | _ -> ()
 
-  and pattern_subsumes earlier later =
-    (* Sound structural subsumption: true only when every value matching
-       `later` also matches `earlier`. Incomplete (no union coverage), so
-       it never warns on a reachable case. *)
-    match (earlier, later) with
-    | Ast.AnyPattern, _ | Ast.VariablePattern _, _ | Ast.RestPattern _, _ ->
-        true
-    | Ast.OrPattern (left, right), _ ->
-        pattern_subsumes left later || pattern_subsumes right later
-    | _, Ast.OrPattern (left, right) ->
-        pattern_subsumes earlier left && pattern_subsumes earlier right
-    | Ast.LiteralPattern left, Ast.LiteralPattern right -> left = right
-    | Ast.ConstructorPattern (left_name, left_args),
-      Ast.ConstructorPattern (right_name, right_args) ->
-        constructor_short left_name = constructor_short right_name
-        && List.length left_args = List.length right_args
-        && List.for_all2 pattern_subsumes left_args right_args
-    | Ast.ConstructorNamedPattern (left_name, left_fields),
-      Ast.ConstructorNamedPattern (right_name, right_fields) ->
-        constructor_short left_name = constructor_short right_name
-        && List.for_all
-             (fun (field, left_pattern) ->
-               match List.assoc_opt field right_fields with
-               | Some right_pattern -> pattern_subsumes left_pattern right_pattern
-               | None -> false)
-             left_fields
-        && List.for_all
-             (fun (field, _) -> List.mem_assoc field left_fields)
-             right_fields
-    | Ast.TuplePattern left_items, Ast.TuplePattern right_items ->
-        List.length left_items = List.length right_items
-        && List.for_all2 pattern_subsumes left_items right_items
-    | Ast.ListPattern left_items, Ast.ListPattern right_items ->
-        pattern_subsumes
-          (Check_pattern_util.list_pattern_to_cons left_items)
-          (Check_pattern_util.list_pattern_to_cons right_items)
-    | _ -> false
-
-  and warn_redundant_cases cases =
-    let rec scan earlier_patterns = function
+  and warn_redundant_cases registry scrutinee_type cases =
+    let rec scan earlier_rows = function
       | [] -> ()
       | (case : Ast.case) :: rest ->
-          if
-            List.exists
-              (fun pattern -> pattern_subsumes pattern case.pattern)
-              earlier_patterns
-          then
+          let redundant =
+            List.for_all
+              (fun root ->
+                not
+                  (useful registry earlier_rows [ scrutinee_type ]
+                     [ root ]))
+              (Check_pattern_util.pattern_roots case.pattern)
+          in
+          if redundant && earlier_rows <> [] then
             Check_session.warnings :=
               Diagnostic.warning ~code:"E_MATCH_REDUNDANT_CASE"
                 ~message:
@@ -788,17 +838,20 @@ module Make (R : S) = struct
                 ~hints:[ "remove this case or narrow the earlier pattern" ]
                 ()
               :: !Check_session.warnings;
-          let earlier_patterns =
+          let earlier_rows =
             if case.guard = None then
-              earlier_patterns @ Check_pattern_util.pattern_roots case.pattern
-            else earlier_patterns
+              earlier_rows
+              @ List.map
+                  (fun root -> [ root ])
+                  (Check_pattern_util.expand_or_pattern case.pattern)
+            else earlier_rows
           in
-          scan earlier_patterns rest
+          scan earlier_rows rest
     in
     scan [] cases
 
   and check_exhaustiveness registry scrutinee_type (cases : Ast.case list) =
-    warn_redundant_cases cases;
+    warn_redundant_cases registry scrutinee_type cases;
     let patterns =
       List.concat_map
         (fun (case : Ast.case) ->

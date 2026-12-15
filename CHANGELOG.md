@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Full pattern exhaustiveness (Maranget usefulness over the pattern
+  matrix): exhaustiveness is now "wildcard not useful" and redundant
+  cases are proven against the union of earlier unguarded cases, so
+  `true`+`false` covers a later `_`, `Some(true)`+`Some(false)` covers
+  `Some(_)`, and nested payload unions warn. Scalar matches without a
+  wildcard (`int`/`str` literals only) and incomplete tuple
+  combinations are now `E_MATCH_NON_EXHAUSTIVE` instead of being
+  silently accepted; nested or-patterns are expanded in the matrix.
+  `vector_exhaustive` keeps its signature on top of the same algorithm.
 - Source maps: `pia build` now writes a sidecar `<name>.exe.c.map.json`
   next to the generated C, mapping generated lines to origin spans
   (`{generated_line, file, line, column, end_line, end_column}`,

@@ -238,9 +238,11 @@ C99/runtime, contrato, `PROFILE.md` e goldens (positivos e
 negativos) antes de ser declarado implementado:
 
 1. Exaustividade completa de padrões + avisos de caso inalcançável.
-   Avisos existem via subsunção estrutural conservadora
-   (`E_MATCH_REDUNDANT_CASE`, sem falsos positivos); cobertura por
-   união de casos e escalares fora dos tipos provados ainda pendem.
+   Feito: utilidade de matrizes (Maranget) sobre os patterns checados
+   — exaustividade é "wildcard não-útil" e redundância é "nenhum root
+   do case é útil" contra os cases não-guardados anteriores; cobre
+   união de casos, escalares sem wildcard (não-exaustivos), tuplas por
+   combinações e or-patterns aninhados.
 2. Traits completos: supertraits/implicações, coerência/órfão,
    GATs e defaults de associados, métodos genéricos, `where` em
    `fn`/records — isolados em `Check_traits`.

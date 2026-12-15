@@ -1076,6 +1076,111 @@ def f(x: option[int]) -> int:
 
 
 
+let test_full_pattern_exhaustiveness () =
+  expect_warning "bool union covers later wildcard"
+    "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: bool) -> int:
+    match x:
+        case true:
+            return 1
+        case false:
+            return 0
+        case _:
+            return 2
+|pia};
+  expect_warning "option union covers later wildcard"
+    "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: option[int]) -> int:
+    match x:
+        case Some(_):
+            return 1
+        case None:
+            return 0
+        case _:
+            return 2
+|pia};
+  expect_warning "int literal union covers later or-case"
+    "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: int) -> int:
+    match x:
+        case 0:
+            return 0
+        case 1:
+            return 1
+        case 0 | 1:
+            return 2
+        case _:
+            return 3
+|pia};
+  expect_warning "nested payload union covers later constructor"
+    "E_MATCH_REDUNDANT_CASE"
+    {pia|
+def f(x: option[bool]) -> int:
+    match x:
+        case Some(true):
+            return 1
+        case Some(false):
+            return 2
+        case Some(_):
+            return 3
+        case None:
+            return 0
+|pia};
+  expect_no_warnings "partial scalar coverage is reachable"
+    {pia|
+def f(x: int) -> int:
+    match x:
+        case 0:
+            return 0
+        case 1:
+            return 1
+        case _:
+            return 2
+|pia};
+  expect_error "int literals without wildcard are non-exhaustive"
+    "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def f(x: int) -> int:
+    match x:
+        case 0:
+            return 0
+        case 1:
+            return 1
+|pia};
+  expect_error "str literal without wildcard is non-exhaustive"
+    "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def f(x: str) -> int:
+    match x:
+        case "a":
+            return 1
+|pia};
+  expect_error "tuple missing one combination is non-exhaustive"
+    "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def f(x: (bool, bool)) -> int:
+    match x:
+        case (true, true):
+            return 1
+        case (true, false):
+            return 2
+        case (false, true):
+            return 3
+|pia};
+  expect_error "nested payload literal gap is non-exhaustive"
+    "E_MATCH_NON_EXHAUSTIVE"
+    {pia|
+def f(x: option[int]) -> int:
+    match x:
+        case Some(0):
+            return 0
+        case None:
+            return 1
+|pia}
+
 let test_frontend_robustness () =
   (* Token-soup fuzz smoke: the lexer/parser/checker must always return a
      result (Ok or diagnostics), never raise an uncaught exception. *)
@@ -1426,6 +1531,7 @@ let () =
     test_errdefer;
     test_finally;
     test_redundant_cases;
+    test_full_pattern_exhaustiveness;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;
