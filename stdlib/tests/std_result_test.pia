@@ -1,0 +1,23 @@
+from std_result import is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err
+
+def increment(value: int) -> int:
+    return value + 1
+
+def render_error(value: str) -> str:
+    return value + "!"
+
+def main() -> unit:
+    assert is_ok(Ok(1)) == true
+    assert is_ok(Err("x")) == false
+    assert is_err(Ok(1)) == false
+    assert is_err(Err("x")) == true
+    assert unwrap_or(Ok(1), 2) == 1
+    assert unwrap_or(Err("x"), 2) == 2
+    assert map(increment, Ok(1)) == Ok(2)
+    assert map_err(render_error, Err("x")) == Err("x!")
+    assert flatten(Ok(Ok(1))) == Ok(1)
+    assert flatten(Ok(Err("x"))) == Err("x")
+    assert ok(Ok(1)) == Some(1)
+    assert ok(Err("x")) == None
+    assert err(Err("x")) == Some("x")
+    assert err(Ok(1)) == None

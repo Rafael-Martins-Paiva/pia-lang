@@ -71,7 +71,7 @@ pia/
 ├── README.md
 ├── bin/
 │   └── main.ml                 # entrada da CLI; chama Driver
-├── lib/
+├── compiler/
 │   ├── pia.ml                  # API pública do compilador
 │   ├── pia.mli
 │   ├── span.ml                 # arquivo, linha, coluna, offsets, trecho
@@ -521,7 +521,7 @@ Regras:
 (lang dune 3.0)
 ```
 ```text
-# lib/dune (futuro; não criado aqui)
+# compiler/dune
 (library
   (name pia))
 ```
@@ -532,7 +532,7 @@ Regras:
   (libraries pia))
 ```
 ```text
-# test/dune (futuro; não criado aqui)
+# tests/dune
 (test
   (name pia_tests)
   (libraries pia))
@@ -823,4 +823,4 @@ Fase inicial válida:
 
 ## 12. Estado atual deste repositório
 
-Existem `dune-project`, `bin/main.ml`, `lib/*.ml`, `lib/*.mli`, `test/test_pia.ml`, `docs/`, `examples/`, `.gitignore`. O perfil implementado inclui lexer, parser, AST, typechecker, `#[expose]`, `#[cap]`, `#[effect]`, `#[trust]`, `#[data]` no perfil verificado, `.piai`, backend C99 + runtime, CLI `check`/`contract`/`build`/`run`, testes. **Não** existem `.mli` gerado a partir de Pia, backend Wasm/LLVM, pacote publicado, macros, generics amplos, concorrência, ownership/linearidade completa, IFC completo nem verificação criptográfica de trust; `[advanced]`/`[planned]` em `FEATURES.md`. Ver [`PROFILE.md`](PROFILE.md).
+Existem `dune-project`, `bin/main.ml`, `compiler/**.ml`, `compiler/**.mli`, `tests/test_pia.ml`, `tests/test_golden.ml`, `docs/`, `examples/`, `.gitignore`. O perfil implementado inclui lexer, parser, AST, typechecker, `#[expose]`, `#[cap]`, `#[effect]`, `#[trust]`, `#[data]` no perfil verificado, `.piai`, backend C99 + runtime, CLI `check`/`contract`/`build`/`run`, testes. **Não** existem `.mli` gerado a partir de Pia, backend Wasm/LLVM, pacote publicado, macros, generics amplos, concorrência, ownership/linearidade completa, IFC completo nem verificação criptográfica de trust; `[advanced]`/`[planned]` em `FEATURES.md`. Ver [`PROFILE.md`](PROFILE.md) + [`ARCHITECTURE_REVIEW.md`](ARCHITECTURE_REVIEW.md).

@@ -1,0 +1,4 @@
+(install
+ (package pia)
+ (section share)
+ (files pia_runtime.c pia_runtime.h))

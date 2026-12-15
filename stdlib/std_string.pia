@@ -1,4 +1,4 @@
-#[expose: repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote]
+#[expose: repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join]
 
 def repeat(value: str, count: int) -> str:
     let mut output = ""
@@ -54,6 +54,199 @@ def slice(value: str, start: int, stop: int) -> str:
     let mut index = lower
     while index < upper:
         output = output + value[index]
+        index = index + 1
+    return output
+
+def _is_space(character: str) -> bool:
+    return character == " " or character == "\t" or character == "\n" or character == "\r" or character == "\x0b" or character == "\x0c"
+
+def _matches_at(value: str, offset: int, needle: str) -> bool:
+    if offset < 0 or offset + len(needle) > len(value):
+        return false
+    let mut index = 0
+    while index < len(needle):
+        if value[offset + index] != needle[index]:
+            return false
+        index = index + 1
+    return true
+
+def trim(value: str) -> str:
+    let mut start = 0
+    let mut stop = len(value)
+    while start < stop and _is_space(value[start]):
+        start = start + 1
+    while stop > start and _is_space(value[stop - 1]):
+        stop = stop - 1
+    return slice(value, start, stop)
+
+def starts_with(value: str, prefix: str) -> bool:
+    return _matches_at(value, 0, prefix)
+
+def ends_with(value: str, suffix: str) -> bool:
+    return _matches_at(value, len(value) - len(suffix), suffix)
+
+def lower(value: str) -> str:
+    let mut output = ""
+    let mut index = 0
+    while index < len(value):
+        let character = value[index]
+        match character:
+            case "A":
+                output = output + "a"
+            case "B":
+                output = output + "b"
+            case "C":
+                output = output + "c"
+            case "D":
+                output = output + "d"
+            case "E":
+                output = output + "e"
+            case "F":
+                output = output + "f"
+            case "G":
+                output = output + "g"
+            case "H":
+                output = output + "h"
+            case "I":
+                output = output + "i"
+            case "J":
+                output = output + "j"
+            case "K":
+                output = output + "k"
+            case "L":
+                output = output + "l"
+            case "M":
+                output = output + "m"
+            case "N":
+                output = output + "n"
+            case "O":
+                output = output + "o"
+            case "P":
+                output = output + "p"
+            case "Q":
+                output = output + "q"
+            case "R":
+                output = output + "r"
+            case "S":
+                output = output + "s"
+            case "T":
+                output = output + "t"
+            case "U":
+                output = output + "u"
+            case "V":
+                output = output + "v"
+            case "W":
+                output = output + "w"
+            case "X":
+                output = output + "x"
+            case "Y":
+                output = output + "y"
+            case "Z":
+                output = output + "z"
+            case _:
+                output = output + character
+        index = index + 1
+    return output
+
+def upper(value: str) -> str:
+    let mut output = ""
+    let mut index = 0
+    while index < len(value):
+        let character = value[index]
+        match character:
+            case "a":
+                output = output + "A"
+            case "b":
+                output = output + "B"
+            case "c":
+                output = output + "C"
+            case "d":
+                output = output + "D"
+            case "e":
+                output = output + "E"
+            case "f":
+                output = output + "F"
+            case "g":
+                output = output + "G"
+            case "h":
+                output = output + "H"
+            case "i":
+                output = output + "I"
+            case "j":
+                output = output + "J"
+            case "k":
+                output = output + "K"
+            case "l":
+                output = output + "L"
+            case "m":
+                output = output + "M"
+            case "n":
+                output = output + "N"
+            case "o":
+                output = output + "O"
+            case "p":
+                output = output + "P"
+            case "q":
+                output = output + "Q"
+            case "r":
+                output = output + "R"
+            case "s":
+                output = output + "S"
+            case "t":
+                output = output + "T"
+            case "u":
+                output = output + "U"
+            case "v":
+                output = output + "V"
+            case "w":
+                output = output + "W"
+            case "x":
+                output = output + "X"
+            case "y":
+                output = output + "Y"
+            case "z":
+                output = output + "Z"
+            case _:
+                output = output + character
+        index = index + 1
+    return output
+
+def replace(value: str, before: str, after: str) -> str:
+    if len(before) == 0:
+        panic("replace separator must not be empty")
+    let mut output = ""
+    let mut offset = 0
+    while offset < len(value):
+        if _matches_at(value, offset, before):
+            output = output + after
+            offset = offset + len(before)
+        else:
+            output = output + value[offset]
+            offset = offset + 1
+    return output
+
+def split(value: str, separator: str) -> list[str]:
+    if len(separator) == 0:
+        panic("split separator must not be empty")
+    let mut parts: list[str] = []
+    let mut start = 0
+    let mut offset = 0
+    while offset < len(value):
+        if _matches_at(value, offset, separator):
+            parts = parts + [slice(value, start, offset)]
+            offset = offset + len(separator)
+            start = offset
+        else:
+            offset = offset + 1
+    return parts + [slice(value, start, len(value))]
+
+def join(values: list[str], separator: str) -> str:
+    let mut output = ""
+    let mut index = 0
+    while index < len(values):
+        if index > 0:
+            output = output + separator
+        output = output + values[index]
         index = index + 1
     return output
 

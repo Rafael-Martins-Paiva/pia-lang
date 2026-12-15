@@ -1,0 +1,20 @@
+from std_math import abs, min, max, clamp, sign, pow, factorial, gcd, is_even, is_odd, sum_squares
+
+def main() -> unit:
+    assert abs(-4) == 4
+    assert abs(4) == 4
+    assert min(2, 7) == 2
+    assert max(2, 7) == 7
+    assert clamp(9, 1, 5) == 5
+    assert clamp(-1, 1, 5) == 1
+    assert clamp(3, 1, 5) == 3
+    assert sign(-4) == -1
+    assert sign(0) == 0
+    assert sign(4) == 1
+    assert pow(2, 5) == 32
+    assert factorial(5) == 120
+    assert gcd(18, 24) == 6
+    assert is_even(4) == true
+    assert is_even(5) == false
+    assert is_odd(5) == true
+    assert sum_squares([1, 2, 3]) == 14

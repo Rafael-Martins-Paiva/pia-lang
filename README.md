@@ -53,7 +53,7 @@ CLI               check / contract / build / run / test / fmt / doc / new / clea
                   explain / repl / watch / version / help
 ```
 
-Built-in functions in this profile: `print`, `secure_log`, `len`, `clone`, `to_str`, `to_int`, `to_float`, `panic`, `assert`, `starts_with`, `ends_with`, `trim`, `lower`, `upper`, `replace`, `split`, `join`, `declassify`. First-class checked top-level functions + `fn` closures, shared lexical cells, nested/returned closures + indirect calls are supported. Option constructors `Some`, `None`; result constructors `Ok`, `Err`. Memory is reclaimed conservatively at process exit; checked code has no exposed raw pointers, unchecked indexing, or null dereference.
+Built-in functions in this profile are core primitives only: `print`, `secure_log`, `len`, `clone`, `to_str`, `to_int`, `to_float`, `panic`, `assert`, `declassify`. String algorithms (`trim`, `lower`, `upper`, `starts_with`, `ends_with`, `replace`, `split`, `join`) are library functions in `std_string` — see [`docs/CORE.md`](docs/CORE.md) for the minimal-core boundary and [`docs/PACKAGES.md`](docs/PACKAGES.md) for the future `pion` package manager specification. First-class checked top-level functions + `fn` closures, shared lexical cells, nested/returned closures + indirect calls are supported. Option constructors `Some`, `None`; result constructors `Ok`, `Err`. Memory is reclaimed conservatively at process exit; checked code has no exposed raw pointers, unchecked indexing, or null dereference.
 
 ## Shipped Pia libraries
 
@@ -73,7 +73,7 @@ def main() -> unit:
     print(pad_left("7", 3, "0"))
 ```
 
-Modules include `std_list`, `std_string`, `std_math`, `std_option`, `std_result`. See `stdlib/README.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
+Modules include `std_list`, `std_string`, `std_path`, `std_math`, `std_option`, `std_result`. See `stdlib/README.md` and `docs/CORE.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
 
 **Checked typeclasses + traits:** `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked `where`; checked-kind runtime dictionary dispatch `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked user-defined `trait`, `trait Container[T]`, `impl`, `impl Container[int] for list[int]`, `Self`, methods + `where X: Container[int]`; partial checked associated types `type Item`, `Self::Item`, `X::Item`, `type Item = ...` in impls; generated-C + contract; runtime dictionary dispatch + inference for `X: Container[T]` type-param type args; first-class aliases + alias chains + shadowing + per-call dictionary inference. Full typeclass + `where` features remain reserved.
 
@@ -165,6 +165,7 @@ dune exec bin/main.exe -- run examples/aliases.pia
 | `nested_modules.pia` | recursive `module`, `Inner.X`, `Inner.Deep`, type + constructor namespaces, per-module exposure |
 | `mutation.pia` | mutable list elements, field assignment, nested record fields |
 | `stdlib.pia` | shipped `std_list`, `std_math`, `std_option`, `std_result`, `std_string` |
+| `path.pia` | shipped `std_path` lexical path library |
 | `aliases.pia` + `token.pia` | transparent type aliases, opaque nominal types, exposed abstract APIs, local-to-stdlib modules |
 
 ```python
@@ -191,7 +192,7 @@ A avaliação arquitetural completa, pontos fortes + problemas, comparação com
 - results/options instead of `null`; pattern matching with checked exhaustiveness;
 - structured `Diagnostic`, stable `E_...` codes, notes and hints.
 
-For implementation, see `lib/lexer.ml`, `lib/parser.ml`, `lib/check.ml`, `lib/check_driver.ml`, `lib/security_checks.ml`, `lib/trust_checks.ml`, `lib/contract.ml`, `lib/cgen.ml`, `lib/c_runtime.ml`, and `lib/driver.ml`.
+For implementation, see `compiler/frontend/lexer/lexer.ml`, `compiler/frontend/parser/parser.ml`, `compiler/semantic/infer/check.ml`, `compiler/check_driver.ml`, `compiler/semantic/effects/security_checks.ml`, `compiler/semantic/trust/trust_checks.ml`, `compiler/contract/contract.ml`, `compiler/backends/c99/cgen.ml`, `compiler/backends/c99/c_runtime.ml`, and `compiler/driver.ml`.
 
 ## Code comment policy
 

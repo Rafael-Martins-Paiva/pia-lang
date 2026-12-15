@@ -1,0 +1,115 @@
+#ifndef PIA_RUNTIME_H
+#define PIA_RUNTIME_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <limits.h>
+#include <errno.h>
+#include <math.h>
+#include <setjmp.h>
+
+typedef enum { P_UNIT, P_BOOL, P_INT, P_FLOAT, P_STR, P_BYTES, P_LIST, P_TUPLE, P_RECORD, P_ENUM, P_EXCEPTION, P_FUNCTION, P_DICTIONARY } PiaTag;
+
+typedef struct PValue PValue;
+typedef PValue (*PFn)(PValue *, void *);
+typedef struct PiaDict PiaDict;
+
+struct PiaDict {
+    char *key;
+    char *rendered_type_args;
+    char **concrete_dispatch_targets;
+    size_t concrete_dispatch_count;
+    char **associated_type_names;
+    char **associated_type_mappings;
+    size_t associated_type_count;
+    PiaDict **nested;
+    size_t nested_count;
+};
+
+struct PValue {
+    PiaTag tag;
+    int bool_value;
+    long long int_value;
+    double float_value;
+    char *data;
+    size_t len;
+    PValue *items;
+    size_t item_count;
+    char *name;
+    char **field_names;
+    PFn function_value;
+    void *function_env;
+    PiaDict *dictionary_value;
+};
+
+typedef struct PiaExnFrame PiaExnFrame;
+struct PiaExnFrame {
+    jmp_buf env;
+    PiaExnFrame *prev;
+    volatile PValue value;
+};
+
+extern PiaExnFrame *pia_exn_top;
+
+void pia_fail(const char *message);
+void pia_fail2(const char *message, const char *detail);
+PValue pia_function(PFn fn);
+PValue pia_closure(PFn fn, PValue **captures, size_t count);
+PValue pia_indirect_call(PValue fn, PValue *args);
+PValue pia_unit(void);
+PValue *pia_alloc(void);
+PValue pia_bool(int value);
+PValue pia_int(long long value);
+PValue pia_float(double value);
+PValue pia_str_len(const char *data, size_t len);
+PValue pia_str(const char *data);
+PValue pia_bytes_len(const char *data, size_t len);
+PValue pia_list(size_t count, PValue *items);
+PValue pia_list_rest(PValue value, size_t start);
+PValue pia_tuple(size_t count, PValue *items);
+PValue pia_record_new(const char *name, size_t count, const char **field_names, PValue *items);
+PValue pia_enum_new(const char *name, size_t count, PValue *items);
+PValue pia_exception_new(const char *name, size_t count, PValue *items);
+PValue pia_clone(PValue value);
+int pia_truth(PValue value);
+PValue pia_neg(PValue value);
+PValue pia_add(PValue left, PValue right);
+PValue pia_arith(PValue left, PValue right, int operation);
+int pia_equal(PValue left, PValue right);
+int pia_compare(PValue left, PValue right);
+PValue pia_field(PValue value, const char *field_name);
+void pia_field_set(PValue value, const char *field_name, PValue replacement);
+void pia_index_set(PValue collection, PValue index_value, PValue replacement);
+PValue pia_index(PValue collection, PValue index_value);
+PValue pia_to_str(PValue value);
+PValue pia_print(PValue value);
+PValue pia_secure_log(PValue value);
+PValue pia_len_value(PValue value);
+PValue pia_trim(PValue value);
+PValue pia_lower(PValue value);
+PValue pia_upper(PValue value);
+PValue pia_ends_with(PValue value, PValue suffix);
+PValue pia_replace(PValue value, PValue before, PValue after);
+PValue pia_split(PValue value, PValue separator);
+PValue pia_join(PValue values, PValue separator);
+PValue pia_starts_with(PValue value, PValue prefix);
+PValue pia_in(PValue needle, PValue haystack);
+PValue pia_to_int(PValue value);
+PValue pia_to_float(PValue value);
+PValue pia_panic(PValue message);
+PValue pia_assert(PValue condition, PValue message);
+PValue pia_declassify(PValue value, PValue reason, PValue authority);
+PValue pia_raise(PValue value);
+PValue pia_dictionary_from_dispatch_name(const char *dispatch_name);
+void pia_dictionary_set_key(PValue dictionary, const char *key);
+void pia_dictionary_add_target(PValue dictionary, const char *target);
+void pia_dictionary_set_rendered_type_args(PValue dictionary, const char *rendered_type_args);
+void pia_dictionary_add_associated_type(PValue dictionary, const char *name, const char *type);
+void pia_dictionary_add_nested(PValue dictionary, PValue nested);
+int pia_dictionary_has_target(PValue dictionary, const char *target);
+int pia_dictionary_key_is(PValue dictionary, const char *key);
+int pia_dictionary_rendered_type_args_is(PValue dictionary, const char *rendered_type_args);
+
+#endif

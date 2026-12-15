@@ -1,0 +1,28 @@
+(test
+ (name test_pia)
+ (modules test_pia)
+ (libraries pia))
+
+(test
+ (name test_golden)
+ (modules test_golden)
+ (libraries pia unix)
+ (deps
+  (source_tree ../examples)
+  (source_tree golden)))
+
+(test
+ (name test_hir)
+ (modules test_hir)
+ (libraries pia))
+
+(test
+ (name test_mir)
+ (modules test_mir)
+ (libraries pia))
+
+(test
+ (name test_stdlib)
+ (modules test_stdlib)
+ (deps
+  (source_tree ../stdlib)))

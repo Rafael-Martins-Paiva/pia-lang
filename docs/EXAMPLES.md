@@ -403,6 +403,7 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/functions.pia`: first-class functions + indirect calls + reassignment.
 - `examples/mutation.pia`: list element + field + nested field assignment.
 - `examples/stdlib.pia`: libraries `std_list`, `std_math`, `std_option`, `std_result`, `std_string`.
+- `examples/path.pia`: library `std_path` (lexical paths, pure Pia source).
 - `examples/aliases.pia`, `examples/token.pia`: `type` aliases + `opaque` + exposure.
 
 Run every example except library-only `token.pia`, which needs no `main`, with `pia run <file>`. `pia check examples/token.pia` verifies the opaque type + exposed wrappers. `stdlib/` contains implementações Pia independentes do compiler core; ver `stdlib/README.md`.

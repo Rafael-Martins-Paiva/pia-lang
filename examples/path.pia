@@ -1,0 +1,11 @@
+#[expose: main]
+
+from std_path import join, basename, extension, normalize, is_within
+
+def main() -> unit:
+    let data_dir = normalize(join("app", "data/../output"))
+    let report = join(data_dir, "report.txt")
+    print(report)
+    print(basename(report))
+    print(extension(report))
+    print(is_within("app/output", report))

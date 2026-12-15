@@ -1,0 +1,24 @@
+from std_option import is_some, is_none, unwrap_or, map, filter, flatten, or_else
+
+def increment(value: int) -> int:
+    return value + 1
+
+def is_even(value: int) -> bool:
+    return value % 2 == 0
+
+def main() -> unit:
+    assert is_some(Some(1)) == true
+    assert is_some(None) == false
+    assert is_none(Some(1)) == false
+    assert is_none(None) == true
+    assert unwrap_or(Some(1), 2) == 1
+    assert unwrap_or(None, 2) == 2
+    assert map(increment, Some(1)) == Some(2)
+    assert map(increment, None) == None
+    assert filter(is_even, Some(2)) == Some(2)
+    assert filter(is_even, Some(3)) == None
+    assert flatten(Some(Some(1))) == Some(1)
+    assert flatten(Some(None)) == None
+    assert flatten(None) == None
+    assert or_else(Some(1), Some(2)) == Some(1)
+    assert or_else(None, Some(2)) == Some(2)

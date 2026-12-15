@@ -1,0 +1,252 @@
+type ident = string
+type attribute = { name : ident; payload : string list; span : Span.t option }
+
+type type_expr =
+  | Unit
+  | Bool
+  | Int
+  | Float
+  | Str
+  | Bytes
+  | Named of ident
+  | TypeProjection of ident * ident
+  | Apply of ident * type_expr list
+  | ListOf of type_expr
+  | OptionOf of type_expr
+  | ResultOf of type_expr * type_expr
+  | TupleOf of type_expr list
+  | FunctionOf of type_expr list * type_expr
+
+type literal =
+  | BoolLiteral of bool
+  | IntLiteral of string
+  | FloatLiteral of string
+  | StringLiteral of string
+  | BytesLiteral of string
+  | UnitLiteral
+
+type pattern =
+  | AnyPattern
+  | VariablePattern of ident
+  | LiteralPattern of literal
+  | ConstructorPattern of ident * pattern list
+  | ConstructorNamedPattern of ident * (ident * pattern) list
+  | TuplePattern of pattern list
+  | ListPattern of pattern list
+  | RestPattern of ident
+  | OrPattern of pattern * pattern
+
+and fstring_part = FLiteral of string | FExpression of expression
+
+and closure_decl = {
+  closure_params : (ident * type_expr * expression option) list;
+  closure_return : type_expr option;
+  closure_body : statement list;
+  closure_captures : ident list;
+}
+
+and expression =
+  | Literal of literal
+  | Variable of ident
+  | Constructor of ident
+  | ConstructorValue of ident
+  | List of expression list
+  | Tuple of expression list
+  | Call of expression * argument list
+  | CallIndirect of expression * argument list
+  | Closure of closure_decl
+  | Field of expression * ident
+  | Binary of binary_op * expression * expression
+  | Unary of unary_op * expression
+  | Conditional of expression * expression * expression
+  | Match of expression * case list
+  | Raise of expression
+  | Try of statement list * case list
+  | TryFinally of statement list * case list * statement list
+  | FString of fstring_part list
+  | Index of expression * expression
+
+and argument = { name : ident option; value : expression }
+
+and binary_op =
+  | Add
+  | Subtract
+  | Multiply
+  | Divide
+  | Modulo
+  | Equal
+  | NotEqual
+  | Less
+  | LessEqual
+  | Greater
+  | GreaterEqual
+  | And
+  | Or
+  | In
+
+and unary_op = Negate | Not
+
+and case = {
+  pattern : pattern;
+  guard : expression option;
+  body : statement list;
+  span : Span.t option;
+}
+
+and statement =
+  | Expr of expression
+  | Let of let_decl
+  | Assign of ident * expression * Span.t option
+  | FieldAssign of ident * ident * expression * Span.t option
+  | NestedFieldAssign of ident * ident list * expression * Span.t option
+  | IndexAssign of ident * expression * expression * Span.t option
+  | Return of expression option * Span.t option
+  | If of if_stmt
+  | While of expression * statement list * Span.t option
+  | For of ident * expression * statement list * Span.t option
+  | With of (ident * type_expr) list * statement list * Span.t option
+  | Errdefer of statement list
+
+and let_decl = {
+  let_name : ident;
+  let_type : type_expr option;
+  let_value : expression;
+  let_mutable : bool;
+  let_recursive : bool;
+  let_span : Span.t option;
+}
+
+and if_stmt = {
+  condition : expression;
+  then_body : statement list;
+  elifs : (expression * statement list) list;
+  else_body : statement list option;
+  if_span : Span.t option;
+}
+
+type field = {
+  name : ident;
+  type_expr : type_expr;
+  default : expression option;
+  span : Span.t option;
+}
+
+type parameter = {
+  name : ident;
+  type_expr : type_expr;
+  default : expression option;
+  span : Span.t option;
+}
+
+type function_decl = {
+  name : ident;
+  type_params : ident list;
+  type_param_constraints : (ident * ident list) list;
+  type_param_constraint_args : (ident * ident * type_expr list) list;
+  params : parameter list;
+  return_type : type_expr option;
+  attributes : attribute list;
+  body : statement list;
+  span : Span.t option;
+}
+
+type record_decl = {
+  name : ident;
+  type_params : ident list;
+  attributes : attribute list;
+  fields : field list;
+  span : Span.t option;
+}
+
+type enum_case = {
+  name : ident;
+  payload : type_expr list;
+  payload_names : ident list;
+  span : Span.t option;
+}
+
+type enum_decl = {
+  name : ident;
+  type_params : ident list;
+  attributes : attribute list;
+  cases : enum_case list;
+  span : Span.t option;
+}
+
+type trait_method_decl = {
+  name : ident;
+  params : parameter list;
+  return_type : type_expr option;
+  span : Span.t option;
+}
+
+type trait_decl = {
+  name : ident;
+  type_params : ident list;
+  attributes : attribute list;
+  associated_types : ident list;
+  methods : trait_method_decl list;
+  span : Span.t option;
+}
+
+type trait_impl_decl = {
+  trait_name : ident;
+  trait_type_args : type_expr list;
+  target : type_expr;
+  attributes : attribute list;
+  associated_types : (ident * type_expr) list;
+  methods : function_decl list;
+  span : Span.t option;
+}
+
+type value_decl = {
+  name : ident;
+  type_expr : type_expr option;
+  value : expression;
+  attributes : attribute list;
+  span : Span.t option;
+}
+
+type exception_decl = {
+  name : ident;
+  type_params : ident list;
+  payload : type_expr list;
+  payload_names : ident list;
+  attributes : attribute list;
+  span : Span.t option;
+}
+
+type import_decl = {
+  module_name : ident;
+  name : ident;
+  alias : ident option;
+  span : Span.t option;
+}
+
+type type_alias_decl = {
+  name : ident;
+  type_params : ident list;
+  target : type_expr;
+  attributes : attribute list;
+  span : Span.t option;
+}
+
+type item =
+  | Function of function_decl
+  | Record of record_decl
+  | Enum of enum_decl
+  | Opaque of record_decl
+  | Value of value_decl
+  | Exception of exception_decl
+  | TypeAlias of type_alias_decl
+  | Trait of trait_decl
+  | TraitImpl of trait_impl_decl
+  | Import of import_decl
+  | Submodule of module_
+
+and module_ = {
+  name : ident option;
+  attributes : attribute list;
+  items : item list;
+  span : Span.t option;
+}

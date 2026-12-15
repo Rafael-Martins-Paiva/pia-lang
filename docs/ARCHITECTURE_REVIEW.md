@@ -12,7 +12,7 @@ lexer → parser → AST → checker → checked output → backend C99 → runt
 
 faz sentido. Pia já tem APIs `Pia`, `Driver`, `Pia_driver`, `Contract`, `Diagnostic`, `Span`, exposure, módulos incluindo nested modules, contratos `.piai`, CLI, testes e packaging. Novas funcionalidades podem ser implementadas como **libraries Pia** no `stdlib/`, sem inflar o compiler core.
 
-O problema principal não é usar C99. O problema é a implementação estar **concentrada em módulos grandes**, sem IR intermediário, otimização, recovery, GC, ownership ou tooling. Os testes provam correção no **perfil documentado**, não soundness formal nem escalabilidade production-scale.
+O problema principal não é usar C99. O problema é a implementação estar **concentrada em módulos grandes**, com HIR/MIR checked-AST mirror + no-op, mas sem lowering semântico, otimização, recovery, GC, ownership ou tooling. Os testes provam correção no **perfil documentado**, não soundness formal nem escalabilidade production-scale.
 
 ---
 
@@ -22,35 +22,35 @@ O problema principal não é usar C99. O problema é a implementação estar **c
 Pia source
   │
   ▼
-lib/lexer.ml              tokens, escapes, f-strings, indentação, attributes
+compiler/frontend/lexer/lexer.ml   tokens, escapes, f-strings, indentação, attributes
   │
   ▼
-lib/parser.ml             recursive-descent parser + AST construction
+compiler/frontend/parser/parser.ml   recursive-descent parser + AST construction
   │
   ▼
-lib/ast.ml / ast.mli      syntax + checked expressions + modules + patterns
+compiler/frontend/ast/ast.ml / ast.mli   syntax + checked expressions + modules + patterns
   │
   ▼
-lib/check_driver.ml       registration, modules, exposure, scheme checking
+compiler/semantic/check_driver.ml   registration, modules, exposure, scheme checking
   │
   ▼
-lib/check.ml              typechecker + inference + patterns + builtins + calls
+compiler/semantic/infer/check.ml   typechecker + inference + patterns + builtins + calls
   │
   ├──────────────┐
   │              ▼
-  │       lib/security_checks.ml   caps + effects + called-function inference
-  │       lib/trust_checks.ml      trust checks
+  │       compiler/semantic/effects/security_checks.ml   caps + effects + called-function inference
+  │       compiler/semantic/trust/trust_checks.ml      trust checks
   │
   ▼
 checked AST + registry
   │
-  ├──────────────► lib/contract.ml   deterministic `.piai` JSON
+  ├──────────────► compiler/contract/contract.ml   deterministic `.piai` JSON
   │
   ▼
-lib/cgen.ml               checked AST → C99
+compiler/backends/c99/cgen.ml               checked AST → C99
   │
   ▼
-lib/c_runtime.ml          embedded tagged `PValue` runtime + checked operations
+compiler/backends/c99/c_runtime.ml          embedded tagged `PValue` runtime + checked operations
   │
   ▼
 cc -std=c99 ...           native executable
@@ -59,9 +59,9 @@ cc -std=c99 ...           native executable
 Orquestração e API:
 
 ```text
-lib/driver.ml
-lib/pia_driver.ml         source loading, dependencies, module registration
-lib/pia.ml                check_source / contract_source / build_source
+compiler/driver.ml
+compiler/pia_driver.ml         source loading, dependencies, module registration
+compiler/pia.ml                check_source / contract_source / build_source
 bin/main.ml               check / contract / build / run / version / help
 ```
 
@@ -92,7 +92,8 @@ Features básicas de documentação + verificação:
 docs/PROFILE.md             perfil realmente implementado vs reservado
 docs/                       referência ampla + docs específicos
 examples/                   programas executáveis
-test/test_pia.ml            regression suite
+tests/test_pia.ml             regression suite
+tests/test_golden.ml          examples checked + output + generated-C golden tests
 ```
 
 ---
@@ -102,14 +103,14 @@ test/test_pia.ml            regression suite
 Medições da revisão:
 
 ```text
-lib/check.ml       1.841 linhas
-lib/check_driver     640 linhas
-lib/cgen             915 linhas
-lib/parser           916 linhas
-lib/c_runtime        705 linhas
-test/test_pia      1.358 linhas
+compiler/semantic/infer/check.ml       1.841 linhas
+compiler/semantic/check_driver     640 linhas
+compiler/backends/c99/cgen             915 linhas
+compiler/frontend/parser/parser           916 linhas
+compiler/backends/c99/c_runtime        705 linhas
+tests/test_pia      1.358 linhas
 
-total observado   9.232 linhas em lib + lib.mli + bin + test
+total observado   9.232 linhas em compiler + bin + tests
 ```
 
 Contagem verificada no checkpoint da revisão. O total não deve ser usado como métrica de qualidade; ele demonstra concentração. Módulos devem ser divididos por responsabilidade, não por tamanho arbitrário.
@@ -118,9 +119,9 @@ Contagem verificada no checkpoint da revisão. O total não deve ser usado como 
 
 Primeiro incremento estrutural sem mudança semântica:
 
-- `lib/check_error.ml`: `Check_error`, `error`, `current_span`, `fail`, preservando constructor + named args + span + notes + hints.
-- `lib/check_types.ml`: `ty`, `tyvar`, constructors `TUnit`, `TBool`, `TInt`, `TFloat`, `TStr`, `TBytes`, `TList`, `TTuple`, `TOption`, `TResult`, `TNamed`, `TFun`, `TVar`, `TError`, `fresh_var`, `fresh_named_var`, `prune`, `occurs`, `unify`, `type_mismatch`, `type_name`.
-- `lib/check.ml`: type reexports + aliases preservando `Check.*`, incluindo `Check.Check_error`, `Check.fail`, `Check.TVar`, `Check.TList`, `Check.TFun`, `Check.unify`, `Check.prune`, `Check.type_name`, `Check.fresh_var`, `Check.render_integer_literal` paths restantes.
+- `compiler/semantic/check_error.ml`: `Check_error`, `error`, `current_span`, `fail`, preservando constructor + named args + span + notes + hints.
+- `compiler/semantic/core/check_types.ml`: `ty`, `tyvar`, constructors `TUnit`, `TBool`, `TInt`, `TFloat`, `TStr`, `TBytes`, `TList`, `TTuple`, `TOption`, `TResult`, `TNamed`, `TFun`, `TVar`, `TError`, `fresh_var`, `fresh_named_var`, `prune`, `occurs`, `unify`, `type_mismatch`, `type_name`.
+- `compiler/semantic/infer/check.ml`: type reexports + aliases preservando `Check.*`, incluindo `Check.Check_error`, `Check.fail`, `Check.TVar`, `Check.TList`, `Check.TFun`, `Check.unify`, `Check.prune`, `Check.type_name`, `Check.fresh_var`, `Check.render_integer_literal` paths restantes.
 - No generated-C + contract + checker semantic change; generated C + `.piai` snapshots byte-identical + output igual; exceptions + diagnósticos preservados.
 - Regression tests novos para `Check_types`, incluindo inference isolated + interleaved + occurs + rendering + rejected recursive type + public constructors.
 - Checks **133 → 138**, failures **0**. Não reivindicar checker reentrant; `Check_types` inference independente testada, global checker spans + unseal + registry permanecem.
@@ -128,28 +129,43 @@ Primeiro incremento estrutural sem mudança semântica:
 
 ### Incrementos estruturais adicionais sem mudança semântica
 
-- `lib/check_attributes.ml`: attributes + caps + effects + trust + policy + confirmation + derive + `trust_clause`; reexports `Check.*`.
-- `lib/check_literal.ml`: literal validation + integer/float rendering + checked literal conversion; `Check.render_integer_literal` + outros `Check.*` paths preservados.
-- `lib/check_patterns.ml`: complete pattern checking + exhaustiveness; `Check_patterns.Make` recebe constructor/type lookup + exposure + type args injetados; reexports `Check.*`.
-- `lib/check_pattern_util.ml`: expansion de or-patterns + `cartesian` + `list_to_or` + conversões de list pattern + pattern roots + constructor naming + arity.
-- `lib/check_types.ml`: `substitute_type` + `replacements` + `instantiate` + `fresh_type_args`.
-- `lib/check_driver_pure.ml`: `collect_defined_names` + `render_type` + `checked_type_name` + `checked_type_to_ast`.
-- `lib/check_modules.ml`: recursive nested-module expansion + nested name qualification + own/nested item partitioning; `Check_driver.expand_nested_modules` reexported; checking orchestration permanecem `Check_driver`.
-- `lib/check_registration.ml`: `register_module_shell` + `register_type_shells` + `register_functions` + `register_values`; shared scheme + constraint + attribute + exposure helpers; `Check_driver.*` reexports.
-- `lib/check_exposure.ml`: `verify_exposed` + `check_exposed_signature` (+ `verify_exposed_signature` alias) + `verify_exposed_types` + `verify_release`; `Check_driver.*` re-exports + APIs.
-- `lib/check_function.ml`: `check_function`, `has_return`, `checked_function`; parameter defaults + scan-order + checked block + return inference + scheme-var checks + registry updates; `Check_driver.*` re-exports.
-- `lib/check_imports.ml`: `register_import`; target/alias resolution + name existence + exposure + unseal/legacy + diagnostic + `aliases.Check.names` + `aliases.Check.type_names`; `Check_driver.register_import` re-export.
-- `lib/check_values.ml`: `checked_value`, `register_values`, `check_value`, `check_values`, `dummy_function`; value expression checking + type unification + `Check.prune` + registry replacement + source filtering; `Check_driver.*` re-exports.
-- `lib/cgen_names.ml`: identifier mangling + generated names + C string/byte escaping + number cleanup + constructor keys; emission permanece `Cgen`.
-- `lib/cgen_literals.ml`: `literal_string` + `gen_literal`, unit + bool + integer + float + string + bytes rendering; injected `temp` + `emit`; `Cgen` re-exports; literal order + generated C unchanged.
-- `lib/cgen_patterns.ml`: complete recursive `emit_pattern`; literal/constructor/record/enum/exception/list/rest/tuple/or + nested matching + generated bindings + guard callbacks; injected `temp` + `emit` + `literal_string`; `Cgen.emit_pattern` re-export; output + evaluation + diagnostic behavior unchanged.
-- `lib/parser_attributes.ml`: attribute name + payload splitting; parsing permanece `Parser`.
-- `lib/parser_types.ml`: recursive type parsing + type args + type params + constraints + `where` + trait type params; injected token/state ops; `Parser` re-exports + aliases; expression-default `parse_params` permanece `Parser`.
+- `compiler/semantic/check_attributes.ml`: attributes + caps + effects + trust + policy + confirmation + derive + `trust_clause`; reexports `Check.*`.
+- `compiler/semantic/types/check_literal.ml`: literal validation + integer/float rendering + checked literal conversion; `Check.render_integer_literal` + outros `Check.*` paths preservados.
+- `compiler/semantic/patterns/check_patterns.ml`: complete pattern checking + exhaustiveness; `Check_patterns.Make` recebe constructor/type lookup + exposure + type args injetados; reexports `Check.*`.
+- `compiler/semantic/patterns/check_pattern_util.ml`: expansion de or-patterns + `cartesian` + `list_to_or` + conversões de list pattern + pattern roots + constructor naming + arity.
+- `compiler/semantic/core/check_types.ml`: `substitute_type` + `replacements` + `instantiate` + `fresh_type_args`.
+- `compiler/semantic/check_driver_pure.ml`: `collect_defined_names` + `render_type` + `checked_type_name` + `checked_type_to_ast`.
+- `compiler/semantic/modules/check_modules.ml`: recursive nested-module expansion + nested name qualification + own/nested item partitioning; `Check_driver.expand_nested_modules` reexported; checking orchestration permanecem `Check_driver`.
+- `compiler/semantic/resolve/check_registration.ml`: `register_module_shell` + `register_type_shells` + `register_functions` + `register_values`; shared scheme + constraint + attribute + exposure helpers; `Check_driver.*` reexports.
+- `compiler/semantic/exposure/check_exposure.ml`: `verify_exposed` + `check_exposed_signature` (+ `verify_exposed_signature` alias) + `verify_exposed_types` + `verify_release`; `Check_driver.*` re-exports + APIs.
+- `compiler/semantic/infer/check_function.ml`: `check_function`, `has_return`, `checked_function`; parameter defaults + scan-order + checked block + return inference + scheme-var checks + registry updates; `Check_driver.*` re-exports.
+- `compiler/semantic/resolve/check_imports.ml`: `register_import`; target/alias resolution + name existence + exposure + unseal/legacy + diagnostic + `aliases.Check.names` + `aliases.Check.type_names`; `Check_driver.register_import` re-export.
+- `compiler/semantic/infer/check_values.ml`: `checked_value`, `register_values`, `check_value`, `check_values`, `dummy_function`; value expression checking + type unification + `Check.prune` + registry replacement + source filtering; `Check_driver.*` re-exports.
+- `compiler/backends/c99/cgen_names.ml`: identifier mangling + generated names + C string/byte escaping + number cleanup + constructor keys; emission permanece `Cgen`.
+- `compiler/backends/c99/cgen_literals.ml`: `literal_string` + `gen_literal`, unit + bool + integer + float + string + bytes rendering; injected `temp` + `emit`; `Cgen` re-exports; literal order + generated C unchanged.
+- `compiler/backends/c99/cgen_patterns.ml`: complete recursive `emit_pattern`; literal/constructor/record/enum/exception/list/rest/tuple/or + nested matching + generated bindings + guard callbacks; injected `temp` + `emit` + `literal_string`; `Cgen.emit_pattern` re-export; output + evaluation + diagnostic behavior unchanged.
+- `compiler/backends/c99/cgen_checked_kinds.ml`: checked-kind dictionary key discovery; recursive pattern-bound names + expression/block scanning + function alias tracking + checked-call argument selection; `Cgen.pattern_bound_names`, `Cgen.drop_checked`, `Cgen.checked_kind_dictionary_keys` re-exports; generated dispatch unchanged.
+- `compiler/backends/c99/cgen_match.ml`: `Cgen_match.Make.gen_match_cases`; OR-pattern expansion + synthetic cases + guards + evaluation order + `emit_block_value` + `done_name` + generated temporary propagation + `pia_truth`; injected `emit` + `emitf` + `emit_pattern` + `emit_block_value` + `gen_expression`; `Cgen.gen_match_cases` re-export + API preserved.
+- `compiler/backends/c99/cgen_match.ml`: `Cgen_match.MakeGenMatch.gen_match`; scrutinee evaluation + `match` / `done` temporaries + result initialization + done flag + `pia_unit` + `pia_fail("non-exhaustive match")` + `pia_truth` match checks + emitted order; injected `gen_expression` + `temp` + `emitf` + `gen_match_cases`; `Cgen.gen_match` re-export + API preserved.
+- `compiler/backends/c99/cgen_exceptions.ml`: `Cgen_exceptions.Make.gen_try_finally` + `finalizer_scope`; `setjmp` + `pia_exn_top` + `PiaExnFrame` + exception value/restoration + normal + exceptional paths + `emit_finalizer_block` + `pia_raise` + `pia_unit` + saved `exn_frames` + `finalizers` + restoration + scope + generated `try_finally` / `exn_frame` / `caught` temporaries + emitted order; injected `emit` + `emitf` + `gen_match_cases` + `emit_block_value` + `emit_finalizer_block` + `emit_return_restore` + `unwind_return` + `emit_return_cleanup` + `temp` + `gen_expression` + emitter state; `Cgen.gen_try_finally` re-export + API preserved.
+- `compiler/backends/c99/cgen_exceptions.ml`: `Cgen_exceptions.MakeFinalizers`; `emit_finalizer_block` + `emit_return_restore` + `unwind_return` + `emit_return_cleanup`; `pia_exn_top` restoration + `pia_exn_top = <scope.frame>.prev` + `pia_exn_top = <outermost>.prev`; finalizer `rest` + saved `finalizers` + `emit_block` + recursive unwind + `emit_return_restore`; `Cgen.emit_finalizer_block`, `Cgen.emit_return_restore`, `Cgen.unwind_return`, `Cgen.emit_return_cleanup` re-exports + APIs.
+- `compiler/frontend/parser/parser_attributes.ml`: attribute name + payload splitting; parsing permanece `Parser`.
+- `compiler/frontend/parser/parser_types.ml`: recursive type parsing + type args + type params + constraints + `where` + trait type params; injected token/state ops; `Parser` re-exports + aliases; expression-default `parse_params` permanece `Parser`.
+- `tests/test_golden.ml`: checked + output golden tests para todos `examples/*.pia`; `token.pia` checked sem `main`; generated-C snapshots para `hello` + `nested_modules` + `generic` + `matching` + `mutation`; fixtures `tests/golden/`; generated artifacts confined a temp.
+- `.mli`: interfaces para todos os módulos `.ml`; poda parcial de superfície pública legada concluída (aliases duplicados Mir, exports `*_ast`/bloco do Cgen sem uso externo, re-exports `Pia.Ast/Hir/Mir/Check_types`), preservando APIs ainda usadas por bin/testes; build + generated-C + contract + output snapshots + testes byte-identical nos caminhos preservados. Poda adicional de exports internos restantes não reivindicada.
+- `compiler/semantic/core/`: `Check_types`, type scheme substitution + replacements + instantiation + `fresh_type_args`, aliases `Env`, façade `Subst`; `Check_types` movido de `semantic/types`; `Check.*`, `Check_types.*`, `Subst.*`, `Env.*` reexports/aliases preservados; generated C + `.piai` + output igual.
+- `compiler/middle/hir/`: `Hir` checked-AST mirror HIR expression + statement + case + closure + recursive lowering + `type_` + `roundtrip*`; `Cgen` verifies + consumes `Hir`. **Não reivindicar** semantic checked HIR lowering.
+- `compiler/middle/mir/`: dedicated `mir_expression`/`mir_statement`/`mir_case`/`mir_closure_decl` types (not Hir aliases) with checked `Hir ↔ Mir` conversions (`of_hir_*`/`to_hir_mir_*`), `lower_to_mir_*` lowering entry points, and internal transformations (`lower_mir_*`, ANF/hoist/normalize, free-variable analysis) operating directly on `mir_*` types, with checker-inferred types propagated into Hir/MIR `type_` via a physical-identity table in `Check_types` isolated per compilation by a stack of frames (`Check_types.begin_expression_types` pushed by the driver instead of clearing a single global, lookup newest-first across retained frames so interleaved compilations keep their types, verified by an interleaved-checks structural test; concurrent-domain compilation still shares the mutable frames), with a fill-only post-pass in the `check_expression` wrapper completing types for synthetic checker nodes (constructor/function/value callees via the registry, builtin signatures, and parent-context reconstruction for partial-application/dictionary nodes; generic function callees deliberately keep no synthetic function type so monomorphization keys stay name-and-argument based, and builtin callees are excluded from monomorphization keys), verified by a coverage walk asserting zero untyped expression nodes in checked bodies; `Hir.to_ast` registers each fresh Ast node's Hir type in the same table so later `Hir.lower` round-trips (match guard emission, nested expression emission) recover propagated types instead of losing them at the Ast boundary, with a structural roundtrip-preservation test; `Mir` recursive `Hir → Mir → Hir` expression + statement + case + closure + block; `evaluation_order`; short-circuit `and` → `conditional(left, right, false)` + `or` → `conditional(left, true, right)` rewriting; `elif` chains → nested `if`/`else` preserving condition order; `for` → `let list/index` + `while (index < len(list))` + item bind + increment desugaring with nested-loop temp uniqueness; statement-level ANF evaluation-order normalization binding non-leaf call arguments/binary operands/index operands (named/constructor callees preserved; complex callees bound + converted to indirect calls); general type erasure (`Mir.erase_*_types` over dedicated MIR types, applied in `convert_closure` and Cgen emission boundaries) + monomorphization keys (`Mir.monomorphization_keys`) with specialized per-instantiation clones for unconstrained generic functions (collected from typed MIR calls and from typed function-value references via `Mir.call_instantiations`/`Mir.function_value_instantiations`, including complex argument instantiations — ANF temp variables now carry the hoisted expression's type so non-leaf arguments (lists/tuples/records/calls) keep concrete types for collection, type extraction crosses `TFun`/`TFunNamed` shapes and recurses through list/tuple/option/result/named/function types, and clone suffixes are structural (`list__int`, `tuple__int__str`, `fun__…__ret__…`) while preserving simple `int`/`str` suffixes — direct calls rewritten via `Mir.rewrite_*` and function values via `Mir.rewrite_function_values`, which only rewrites `Variable`s carrying a concrete function type and leaves direct callees untouched, clone prototypes/definitions emitted by `Cgen` with function-pointer prototypes/wrappers emitted only for clones actually referenced as values, original erased body preserved for untyped/indirect uses); public-interface pruning of legacy surfaces (duplicate `Mir.to_hir*`/`lower_to_mir_*`/`roundtrip_*` aliases removed, dead Cgen compat exports `*_ast`/`emit_block*` unexported from `cgen.mli`, `Pia.Ast/Hir/Mir/Check_types` re-exports removed with tests migrated to `Pia__*` internals); minimal optimization pass (`Mir.optimize_*`: overflow-safe constant folding for int arithmetic/comparisons/bool/unary/conditional literals — overflowing ops stay runtime-checked — plus copy propagation of immutable literal lets, invalidated by assignment/shadowing and not crossing closure bodies, plus bounded inlining of small let-bound closures (`Mir.optimize_*` inline environment: non-recursive closures with no captures, ≤4 params, single `return`/`expr` body of ≤16 nodes, distinct params; direct positional calls with pure arguments are substituted respecting pattern/closure shadowing, and refused when the body contains assignments/`Phi`/nested closures or binds variables referenced by arguments; assignment to the closure variable invalidates the candidate; bodies containing nested `return` statements are refused in both closure and named inlining since they would return from the caller, plus bounded inlining of top-level named functions (`Mir.inline_named_*` + `Mir.single_return_inline`: non-generic functions without parameter defaults from `checked_functions`, ≤4 params, single `return`/`expr` body ≤16 nodes with free variables ⊆ params and no nested returns; Cgen collects the table into the emitter and applies the pass after `Mir.optimize_*` in expression/block/case emission, resolving callees by short same-module or dotted/qualified names and suppressing inlining when the name is locally bound/shadowed; imported short-name calls and generic functions are not inlined, preserving monomorphization clones; `nested_modules` golden snapshot regenerated for the inlined `Math.inc` call, outputs unchanged) followed by SSA renaming with materialized branch/loop joins + versioned assigns (`Mir.ssa_rename_*`: single-assignment versioning of block lets and of assigns to non-captured let-bound variables — assigns become fresh-version lets, captured/recursive variables keep the shared cell; `if`/match/try joins predeclare a join cell initialized from the reaching version, each branch appends a copy of its final version into the join and a `Mir.Phi` records `then`/`elif`/`else`|`case`|`try`/`finalizer` inputs, lowered by `Cgen` as cell reads; `while` loop-head phis predeclare the phi cell before the loop with `entry`/`loop` inputs and a back-edge copy at the end of the body; try bodies keep shared assigns so values assigned before a raise stay visible to the handling case; match/try nested inside larger expressions materialize joins via expression threading (`Mir.ssa_rename_expression_env` returns prelude statements + phi statements + rewritten expression + post context, threaded in evaluation order through binary/call/list/tuple/index/field/fstring operands, `let`/`assign`/`return` values, `if`/`while` conditions, `for` collections and match scrutinees, with statement handlers splicing prelude before and phis after the enclosing statement; conditional arms with versionable assigns are rewritten to a synthetic bool `match` (`true`/`false` cases whose bodies are the arm blocks, so nested preludes execute only on the taken path, with `then`/`else` phi inputs; conditionals without versionable arm assigns stay conditional with shared arms; case guards are threaded sequentially across cases (a failed guard's assigns fall through to later cases via the guard-after context with pattern bindings restored, the body starts from the guard-after context, and match/try handlers now include guard assigns in their candidate/bound analysis; guards whose threading produces joins are wrapped in a single-block `Try` with no cases so join lets and copies execute during guard evaluation — Cgen re-raises uncaught exceptions from the empty-case try, preserving guard exception semantics; closure defaults get the same try-wrap when their threading produces joins, materializing the default evaluation internally); block-value trailing expressions are bound to a temp let before join copies and trailing phi reads are moved before the value expression so match/try/conditional values are preserved under Cgen's last-statement block-value convention) and dead-code elimination (`Mir.eliminate_dead_code`: pure dead exprs/lets via reverse liveness over MIR free variables, truncation after `return`/`raise`, last pure expr of a block kept), applied in `convert_closure` and Cgen emission boundaries; dedicated `Mir.converted_closure` representation (type-erased params: names + lowered defaults; lowered body; explicit `environment`) built by `Mir.convert_closure` via free-variable analysis, with optional `mono_resolver` rewrites (direct calls + function values) applied to body and defaults before erasure so typed generic values inside closures still resolve to clones at emission, where types would otherwise be lost at the Ast round-trip (used vars ∩ checker captures ∪ used dictionary captures, respecting param/let/pattern/`for` shadowing and nested closures), consumed directly by `Cgen.emit_converted_closure` with emitter dictionary params; matching OR-pattern expansion shared with matching + exception + finalizer cases; evaluation-order + matching + closure + exception + finalizer tests; `Cgen.emit_block_value` routes block values through `Mir.lower_block`; `Cgen` routes through `Mir`; generated-C snapshots updated where ANF `let`s or unused-capture pruning appear (`generic`, `matching`, `mutation`, `nested_modules`), `.piai` + output unchanged; C99 runtime extracted to `runtime/pia_runtime.c/.h`, generated programs emit only `#include "pia_runtime.h"` + program code and link the runtime located via `PIA_RUNTIME_DIR`/repo/exe/share roots (`Cgen.find_runtime_dir`), installed to `share/pia` via `runtime/dune`. **Não reivindicar** full desugaring + full evaluation-order rewriting + semantic MIR/SSA + optimization além de folding/copy-prop mínimos.
+- **Driver inventory:** `Pia` API pública; `Driver` check/contract/build; `Pia_driver` source loading + dependencies + checked modules + trust/security checks; `Pipeline` genérica `named/run` testada + `Driver.pipeline = Phase.all` reservada, não conectada ao pipeline real; `Check_driver_pure` helpers puros reutilizados + `Check_driver` reexports; `Check_driver` vs `Check_driver_pure` não removidos. No rename `Pia_driver`/`Driver` sem migration + alias + snapshot.
+- **Contract + effects inventory:** `compiler/contract/` corresponde à recomendação `compiler/contract`, não `semantic/contract`; `semantic/effects/` corresponde ao `effects` recomendado e atualmente contém `Security_checks`, não efeitos algébricos. No renames adicionais sem requisito + references + testes.
+- `stdlib/tests/`: Pia test suites for `std_list`, `std_string`, `std_math`, `std_option`, `std_result`; shipped stdlib + shadowing + installed discovery testes permanecem no checker; no cache; `tests/test_stdlib` + `pia test`.
+- `.github/workflows/ci.yml`: Ubuntu + macOS; OCaml 4.14 + 5.2; gcc + clang; build + `dune test --force` + golden + stdlib + examples; ASan + UBSan sanitizer smoke; `CC` honored by `Cgen`.
+- `bench/compile_time.ml`: `check`, `contract`, `build`, `run`, generated-C size + contract size + heap; `hello.pia`.
 - Checks **466**, failures **0**; generated C + `.piai` + output igual; generated C + contract snapshots byte-identical nos checkpoints automatizados + checks de reproducibility.
 - Verificação deste incremento: `dune build` + `dune test --force`; comparações `cmp` byte-for-byte de generated C + contract para `examples/hello.pia`, `examples/nested_modules.pia`, `examples/generic.pia`, `examples/matching.pia`, `examples/mutation.pia`; `pia run examples/hello.pia`.
 - ASan + UBSan para `examples/hello.pia`, `examples/nested_modules.pia`, `examples/generic.pia`, `examples/matching.pia`, `examples/mutation.pia` com `detect_leaks=0`: sem diagnósticos runtime. Não reivindicar leak checking.
 - `cc -std=c99 -Wall -Wextra -Werror -pedantic` para generated C de `examples/hello.pia` **não** passa: warnings pré-existentes `P_DICTIONARY`, unused generated dispatch params + runtime helpers; permanece gap §4.5, não marcar verificado.
-- Não reivindicar conclusão de Typed HIR/MIR + optimization + runtime extraction + GC/ownership + test matrix + packaging; permanecem recomendações §4 + §6 + §7.
+- Não reivindicar conclusão de semantic checked HIR + full MIR/SSA + optimization + runtime extraction + GC/ownership + test matrix + packaging; permanecem recomendações §4 + §6 + §7.
 
 ---
 
@@ -201,6 +217,10 @@ Primeiro incremento estrutural sem mudança semântica:
 ```text
 dune test --force
 CHECKS=466
+GOLDEN_EXAMPLES=12
+HIR_CHECKS=11
+MIR_CHECKS=75
+STDLIB_SUITES=5
 FAILURES=0
 all tests passed
 ```
@@ -231,7 +251,7 @@ Política de comments preservada: comments explicam **por quê**, nunca **o quê
 
 ## 4. Problemas + lacunas
 
-### 4.1. `lib/check.ml` é grande demais
+### 4.1. `compiler/semantic/infer/check.ml` é grande demais
 
 Um único módulo contém, em conjunto com `check_driver`, responsabilidades que merecem separação:
 
@@ -269,26 +289,27 @@ diagnostic_render.ml
 
 `check_driver` deve registrar e orquestrar, não repetir responsabilidades. `check` deve permanecer typechecking, não ser central registry + generated rewriting + module logic + policy logic sem limites.
 
-### 4.2. Checked AST → C sem HIR/MIR
+### 4.2. Checked AST → checked HIR → evaluation-order-normalized MIR → C; sem semantic HIR/MIR
 
-Checked AST → C é aceitável para bootstrap, mas limita evolução. Falta:
+Checked AST + registry produz checked output; `compiler/middle/hir/` adiciona `Hir` full checked-AST mirror HIR: expressions + statements + recursive cases + closure + FString + exception + finalizers; `type_` + `lower` + `lower_with_type` + `lower_statement` + `lower_case` + `lower_closure` + `to_ast*` + `roundtrip*`. `compiler/middle/mir/` adiciona `Mir` recursive lowering `Hir → Mir → Hir`, preservando matching + closure + exception + finalizer; short-circuit `and`/`or` evaluation-order rewriting; `elif` chains → nested `if`/`else`; `for` desugaring para `while` indexado; ANF statement-level para argumentos/operandos call/binary/index em ordem-fonte; closure conversion com representação dedicada `Mir.converted_closure` (params type-erased, environment explícito via free-variable analysis, consumido por `Cgen.emit_converted_closure`); matching OR-pattern expansion; `Mir.evaluation_order`; tipos dedicados `mir_expression`/`mir_statement` com conversões checadas `Hir ↔ Mir` e transformações internas (`lower_mir_*`, ANF/hoist, free-variable analysis) operando diretamente sobre os tipos MIR; testes dedicados. `Cgen` consume `Hir.expression` + `Hir.statement`; `gen_expression`, `gen_match`, `gen_closure`, `emit_statement`, `emit_block`, matching + closure roteiam `Hir.lower*` + `Mir.lower*`; `*_ast` conversions permanecem; public compatibility APIs `gen_expression_ast`, `gen_match_ast`, `gen_closure_ast`, `emit_statement_ast`, `emit_block_ast`; generated-C + `.piai` + output + evaluation-order + exception + finalizer + reproducibility + sanitizer tested. Tipos inferidos pelo checker são propagados para HIR/MIR via tabela em `Check_types` indexada por identidade física da expressão checked (registrada no wrapper de `check_expression`, limpa por compilação em `Pia_driver.check_modules`, consumida por `Hir.lower`; nós sintéticos gerados pelo checker podem não ter registro). Falta:
 
 ```text
-Typed HIR
-  → desugaring
-  → evaluation-order normalization
-  → closure conversion
-  → monomorphization ou type erasure checked
-  → MIR / SSA
-  → optimization
+Checked AST + registry
+  → semantic checked HIR lowering
+  → full desugaring
+  → full evaluation-order normalization
+  → isolamento entre domínios OCaml concorrentes do registro de tipos por expressão (frames atuais são sequenciais/aninhados, não thread-safe)
+  → clones para usos indiretos sem tipo concreto propagado (hoje: clones por instanciação para calls diretas — incluindo argumentos complexos aninhados — e referências de valor tipadas, incluindo corpos/defaults de closure via rewrites pré-erase em `convert_closure` e guards via tipos preservados no round-trip `Hir.to_ast`, de funções genéricas sem constraints, corpo original preservado)
+  → semantic MIR / SSA
+  → optimization além de folding/copy-prop/DCE/SSA+inlining limitado (inlining de corpos maiores/com assigns, de genéricas e de chamadas importadas por nome curto)
   → backend
 ```
 
-Sem camada intermediária, recursos como matching, evaluation order, shared cells, exception restoration, generated C correctness e generated OR expansion são distribuídos entre checker + `Cgen` + runtime. Novo backend exigiria reimplementar traversal + checks + emission. Otimização + diagnósticos source-level + source maps são mais difíceis.
+Matching, evaluation order, shared cells, exception restoration, generated C correctness e generated OR expansion permanecem distribuídos entre checker + `Cgen` + runtime; HIR preserva estrutura e MIR normaliza short-circuit `and`/`or`, `elif`, `for` e OR-patterns, mas não normaliza semântica completa. Novo backend exigiria reimplementar traversal + checks + emission. Otimização + diagnósticos source-level + source maps são mais difíceis.
 
-### 4.3. Runtime C dentro de string OCaml + runtime por executável
+### 4.3. Runtime C extraído; linkagem por executável
 
-Atualmente `C_runtime.source` emite runtime + programa em cada generated `.exe.c`. Melhor:
+Extraído: `runtime/pia_runtime.c` + `runtime/pia_runtime.h` (instalados via `runtime/dune` em `share/pia`); programas gerados emitem só `#include "pia_runtime.h"` + programa e são compilados linkando o runtime localizado por `PIA_RUNTIME_DIR`/raízes repo/exe/share (`Cgen.find_runtime_dir`, também via `Driver.compile_c` delegando a `Cgen.build`). Snapshots golden agora são program-only.
 
 ```text
 runtime/pia_runtime.c
@@ -409,14 +430,24 @@ source maps
 pia explain autofix + full diagnostic recovery
 ```
 
-Tests atualmente são checks em `test_pia.ml` + custom `check`, não suíte modular:
+Tests atualmente combinam checks custom em `test_pia.ml`, snapshots `.piai`, generated-C + output já exercitados e `test_golden.ml`:
+
+```text
+tests/test_pia.ml       466 checks + custom `check`
+tests/test_golden.ml   12 examples checked
+                       11 runnable examples + exact output snapshots
+                       `token.pia` checked only; no `main`
+                       generated-C snapshots for hello + nested_modules + generic + matching + mutation
+tests/golden/outputs   output fixtures for all runnable examples
+tests/golden/generated_c generated-C fixtures
+```
+
+Ainda não há suíte modular completa:
 
 ```text
 unit/
 integration/
-generated_c/
 sanitizer/
-snapshot/
 property/
 contract/
 modules/

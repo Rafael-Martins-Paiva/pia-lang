@@ -1,0 +1,17 @@
+type requirements = { caps : string list; effects : string list }
+
+val empty : requirements
+val merge_unique : String.t list -> String.t list -> String.t list
+val add_cap : requirements -> String.t -> requirements
+val add_effect : requirements -> String.t -> requirements
+val subset : 'a list -> 'a list -> bool
+val scan_expression : requirements -> Ast.expression -> requirements
+val scan_call : requirements -> Ast.expression -> requirements
+val scan_block : requirements -> Ast.statement list -> requirements
+val scan_statement : requirements -> Ast.statement -> requirements
+val called_functions_in_block : Ast.statement list -> Ast.ident list
+
+val check :
+  registry:Check.registry ->
+  Check_driver.checked_module list ->
+  (Ast.ident, requirements) Hashtbl.t

@@ -1,0 +1,102 @@
+#[expose: join, basename, dirname, extension, is_absolute, normalize, is_within]
+
+from std_string import slice, split, starts_with, ends_with, join as join_parts
+
+def is_absolute(path: str) -> bool:
+    return starts_with(path, "/")
+
+def join(base: str, part: str) -> str:
+    if part == "":
+        return base
+    if is_absolute(part):
+        return part
+    if base == "":
+        return part
+    if ends_with(base, "/"):
+        return base + part
+    return base + "/" + part
+
+def _last_slash(path: str) -> int:
+    let mut found = -1
+    let mut index = len(path) - 1
+    while index >= 0:
+        if found < 0 and path[index] == "/":
+            found = index
+        index = index - 1
+    return found
+
+def basename(path: str) -> str:
+    if path == "":
+        return ""
+    let slash = _last_slash(path)
+    if slash < 0:
+        return path
+    return slice(path, slash + 1, len(path))
+
+def dirname(path: str) -> str:
+    if path == "":
+        return "."
+    let slash = _last_slash(path)
+    if slash < 0:
+        return "."
+    if slash == 0:
+        return "/"
+    return slice(path, 0, slash)
+
+def extension(path: str) -> str:
+    let slash = _last_slash(path)
+    let mut start = 0
+    if slash >= 0:
+        start = slash + 1
+    let mut index = len(path) - 1
+    while index >= start:
+        if path[index] == ".":
+            if index == start:
+                return ""
+            return slice(path, index + 1, len(path))
+        index = index - 1
+    return ""
+
+def _drop_last(items: list[str]) -> list[str]:
+    let mut output: list[str] = []
+    let mut index = 0
+    while index < len(items) - 1:
+        output = output + [items[index]]
+        index = index + 1
+    return output
+
+def normalize(path: str) -> str:
+    if path == "":
+        return "."
+    let absolute = is_absolute(path)
+    let parts = split(path, "/")
+    let mut kept: list[str] = []
+    let mut index = 0
+    while index < len(parts):
+        let part = parts[index]
+        if part != "" and part != ".":
+            if part == "..":
+                if len(kept) > 0 and kept[len(kept) - 1] != "..":
+                    kept = _drop_last(kept)
+                elif not absolute:
+                    kept = kept + [".."]
+            else:
+                kept = kept + [part]
+        index = index + 1
+    let joined = join_parts(kept, "/")
+    if absolute:
+        return "/" + joined
+    if joined == "":
+        return "."
+    return joined
+
+def is_within(root: str, path: str) -> bool:
+    let clean_root = normalize(root)
+    let clean_path = normalize(path)
+    if clean_root == clean_path:
+        return true
+    if clean_root == ".":
+        return not is_absolute(clean_path)
+    if clean_root == "/":
+        return is_absolute(clean_path)
+    return starts_with(clean_path, clean_root + "/")

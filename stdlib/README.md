@@ -25,7 +25,8 @@ def main() -> unit:
 | Module | Contents |
 | --- | --- |
 | `std_list` | checked generic map/filter/reverse/append/flatten/any/every/find/take/drop/zip/contains/unique; `int` range/sum/product/max_value/min_value; string utilities in `std_string` are separate |
-| `std_string` | repeat/pad_left/pad_right/center/truncate/slice/capitalize/lines/words/is_empty/word_count/quote |
+| `std_string` | repeat/pad_left/pad_right/center/truncate/slice/capitalize/lines/words/is_empty/word_count/quote/trim/lower/upper/starts_with/ends_with/replace/split/join |
+| `std_path` | lexical paths over `std_string`: join/basename/dirname/extension/is_absolute/normalize/is_within (`normalize`/`is_within` are lexical only — no symlink/IO resolution) |
 | `std_math` | abs/min/max/clamp/sign/pow/factorial/gcd/is_even/is_odd/sum_squares |
 | `std_option` | checked generic `option[T]` is_some/is_none/unwrap_or/map/filter/flatten/or_else |
 | `std_result` | checked generic `result[T,E]` is_ok/is_err/unwrap_or/map/map_err/flatten/ok/err |

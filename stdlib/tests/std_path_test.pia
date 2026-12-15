@@ -1,0 +1,34 @@
+from std_path import join, basename, dirname, extension, is_absolute, normalize, is_within
+
+def main() -> unit:
+    assert join("data", "out") == "data/out"
+    assert join("data/", "out") == "data/out"
+    assert join("data", "/etc") == "/etc"
+    assert join("", "out") == "out"
+    assert basename("a/b/c.txt") == "c.txt"
+    assert basename("c.txt") == "c.txt"
+    assert basename("/a") == "a"
+    assert basename("") == ""
+    assert dirname("a/b/c.txt") == "a/b"
+    assert dirname("c.txt") == "."
+    assert dirname("/c.txt") == "/"
+    assert extension("a/b.tar.gz") == "gz"
+    assert extension("README") == ""
+    assert extension(".gitignore") == ""
+    assert extension("a.b/c") == ""
+    assert is_absolute("/x")
+    assert not is_absolute("x")
+    assert normalize("a//b/./c/../d") == "a/b/d"
+    assert normalize("../a") == "../a"
+    assert normalize("/../a") == "/a"
+    assert normalize("a/../../b") == "../b"
+    assert normalize("") == "."
+    assert normalize("/") == "/"
+    assert normalize("./a") == "a"
+    assert is_within("data", "data/out/x")
+    assert is_within("data", "data")
+    assert not is_within("data", "data2/x")
+    assert not is_within("data", "data/../etc")
+    assert is_within("/srv", "/srv/app")
+    assert is_within(".", "a/b")
+    assert not is_within(".", "/etc")

@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: OCaml ${{ matrix.ocaml }} + ${{ matrix.cc }} + ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        ocaml: [4.14.x, 5.2.x]
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ${{ matrix.ocaml }}
+      - name: Install Clang on Ubuntu
+        if: matrix.os == 'ubuntu-latest' && matrix.cc == 'clang'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+      - name: Build
+        run: dune build
+      - name: Full test suite + golden + stdlib
+        run: dune test --force
+      - name: All examples
+        run: dune exec tests/test_golden.exe
+      - name: Benchmark smoke
+        run: dune exec bench/compile_time.exe
+      - name: Diff hygiene
+        run: git diff --check
+
+  sanitizer:
+    name: ASan + UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 4.14.x
+      - name: Install Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+      - name: Sanitizer smoke on generated C
+        run: |
+          mkdir -p /tmp/pia-sanitizer
+          for example in hello nested_modules generic matching mutation; do
+            clang -x c -std=c99 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -I runtime -o "/tmp/pia-sanitizer/$example" "tests/golden/generated_c/$example.exe.c.expected" runtime/pia_runtime.c -lm
+            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "/tmp/pia-sanitizer/$example"
+          done

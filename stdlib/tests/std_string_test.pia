@@ -1,0 +1,33 @@
+from std_string import repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join
+
+def main() -> unit:
+    assert repeat("ab", 3) == "ababab"
+    assert pad_left("7", 3, "0") == "007"
+    assert pad_right("7", 3, "0") == "700"
+    assert center("x", 3, ".") == ".x."
+    assert truncate("hello", 4, "...") == "h..."
+    assert slice("hello", 1, 4) == "ell"
+    assert capitalize("hello") == "Hello"
+    assert lines("a\nb\n") == ["a", "b"]
+    assert words("one  two\nthree") == ["one", "two", "three"]
+    assert is_empty("") == true
+    assert is_empty("x") == false
+    assert word_count("one  two\nthree") == 3
+    assert quote("hello") == "\"hello\""
+    assert trim("  hello \n") == "hello"
+    assert trim("\x0b\x0chi\t") == "hi"
+    assert lower("AbC!") == "abc!"
+    assert upper("aBc!") == "ABC!"
+    assert starts_with("hello", "he")
+    assert starts_with("hello", "")
+    assert not starts_with("hello", "lo")
+    assert ends_with("hello", "lo")
+    assert ends_with("hello", "")
+    assert not ends_with("hello", "he")
+    assert replace("a,b,c", ",", "::") == "a::b::c"
+    assert replace("aaaa", "aa", "b") == "bb"
+    assert split("a,b,,c", ",") == ["a", "b", "", "c"]
+    assert split("", ",") == [""]
+    assert len(split("a,b,", ",")) == 3
+    assert join(["a", "b", "c"], " | ") == "a | b | c"
+    assert join([], ",") == ""

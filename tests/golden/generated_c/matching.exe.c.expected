@@ -1,0 +1,258 @@
+#include "pia_runtime.h"
+PValue pia_ctor_matching__Circle(PValue a0, PValue a1, PValue a2);
+PValue pia_ctor_matching__Circle(PValue a0, PValue a1, PValue a2) {
+PValue items[3] = { a0, a1, a2 };
+return pia_enum_new("Circle", 3, items);
+}
+PValue pia_ctor_matching__Empty(void);
+PValue pia_ctor_matching__Empty(void) {
+return pia_enum_new("Empty", 0, NULL);
+}
+PValue pia_ctor_matching__Point(PValue a0, PValue a1);
+PValue pia_ctor_matching__Point(PValue a0, PValue a1) {
+PValue items[2] = { a0, a1 };
+return pia_enum_new("Point", 2, items);
+}
+PValue pia_fn_matching__inspect(PValue a0);
+PValue pia_fnptr_matching__inspect(PValue *pia_args, void *pia_env);
+PValue pia_fn_matching__main(void);
+PValue pia_fnptr_matching__main(PValue *pia_args, void *pia_env);
+PValue __trait_dispatch_Ordered_less(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Ordered_less(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Ordered_less_equal(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Ordered_less_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Ordered_greater(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Ordered_greater(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Ordered_greater_equal(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Ordered_greater_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Eq_equal(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Eq_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Eq_not_equal(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Eq_not_equal(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Num_add(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Num_add(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Num_subtract(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Num_subtract(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Num_multiply(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Num_multiply(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Num_divide(PValue a0, PValue a1, PValue pia_dict_key);
+PValue __trait_dispatch_Num_divide(PValue a0, PValue a1, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Num_negate(PValue a0, PValue pia_dict_key);
+PValue __trait_dispatch_Num_negate(PValue a0, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Show_to_str(PValue a0, PValue pia_dict_key);
+PValue __trait_dispatch_Show_to_str(PValue a0, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key);
+PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key) {
+pia_fail("no checked trait implementation");
+return pia_unit();
+}
+PValue pia_fnptr_matching__inspect(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    return pia_fn_matching__inspect(pia_args[0]);
+}
+PValue pia_fnptr_matching__main(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    (void)pia_args;
+    return pia_fn_matching__main();
+}
+void pia_init_matching(void);
+PValue pia_fn_matching__inspect(PValue pia_var_shape_arg) {
+PValue *pia_var_shape = pia_alloc();
+*pia_var_shape = pia_var_shape_arg;
+PValue pia_t0_result = pia_unit();
+{
+PValue pia_t1_var = (*pia_var_shape);
+PValue pia_t2_match = pia_unit();
+int pia_t3_done = 0;
+if (!pia_t3_done) {
+if (pia_t1_var.tag == P_ENUM && strcmp(pia_t1_var.name, "Empty") == 0) {
+{
+PValue pia_t4_literal = pia_str_len("empty", 5);
+return pia_t4_literal;
+pia_t2_match = pia_unit();
+}
+pia_t3_done = 1;
+}
+}
+if (!pia_t3_done) {
+if (pia_t1_var.tag == P_ENUM && strcmp(pia_t1_var.name, "Point") == 0 && pia_t1_var.item_count == 2) {
+PValue *pia_var_x = pia_alloc();
+*pia_var_x = pia_t1_var.items[0];
+PValue *pia_var_y = pia_alloc();
+*pia_var_y = pia_t1_var.items[1];
+PValue pia_t5_var = (*pia_var_x);
+PValue pia_t6_var = (*pia_var_y);
+PValue pia_t7_binary = pia_bool(pia_equal(pia_t5_var, pia_t6_var));
+if (pia_truth(pia_t7_binary)) {
+{
+PValue pia_t8_literal = pia_str_len("on diagonal", 11);
+return pia_t8_literal;
+pia_t2_match = pia_unit();
+}
+pia_t3_done = 1;
+}
+}
+}
+if (!pia_t3_done) {
+if (pia_t1_var.tag == P_ENUM && strcmp(pia_t1_var.name, "Circle") == 0 && pia_t1_var.item_count == 3) {
+PValue *pia_var_x = pia_alloc();
+*pia_var_x = pia_t1_var.items[0];
+PValue *pia_var_y = pia_alloc();
+*pia_var_y = pia_t1_var.items[1];
+PValue pia_t9_var = (*pia_var_x);
+PValue pia_t10_var = (*pia_var_y);
+PValue pia_t11_binary = pia_bool(pia_equal(pia_t9_var, pia_t10_var));
+if (pia_truth(pia_t11_binary)) {
+{
+PValue pia_t12_literal = pia_str_len("on diagonal", 11);
+return pia_t12_literal;
+pia_t2_match = pia_unit();
+}
+pia_t3_done = 1;
+}
+}
+}
+if (!pia_t3_done) {
+if (pia_t1_var.tag == P_ENUM && strcmp(pia_t1_var.name, "Point") == 0 && pia_t1_var.item_count == 2) {
+PValue *pia_var_x = pia_alloc();
+*pia_var_x = pia_t1_var.items[0];
+PValue *pia_var_y = pia_alloc();
+*pia_var_y = pia_t1_var.items[1];
+{
+PValue pia_t13_var = (*pia_var_x);
+PValue pia_t14_call = pia_to_str(pia_t13_var);
+PValue *pia_var__mir_ssa_1__mir_ssa_1__mir_ssa_1__mir_eval_1 = pia_alloc();
+*pia_var__mir_ssa_1__mir_ssa_1__mir_ssa_1__mir_eval_1 = pia_t14_call;
+PValue pia_t15_literal = pia_str_len("point at ", 9);
+PValue pia_t16_var = (*pia_var__mir_ssa_1__mir_ssa_1__mir_ssa_1__mir_eval_1);
+PValue pia_t17_binary = pia_add(pia_t15_literal, pia_t16_var);
+PValue *pia_var__mir_ssa_2__mir_ssa_2__mir_ssa_2__mir_eval_2 = pia_alloc();
+*pia_var__mir_ssa_2__mir_ssa_2__mir_ssa_2__mir_eval_2 = pia_t17_binary;
+PValue pia_t18_var = (*pia_var__mir_ssa_2__mir_ssa_2__mir_ssa_2__mir_eval_2);
+PValue pia_t19_literal = pia_str_len(",", 1);
+PValue pia_t20_binary = pia_add(pia_t18_var, pia_t19_literal);
+PValue *pia_var__mir_ssa_3__mir_ssa_3__mir_ssa_3__mir_eval_3 = pia_alloc();
+*pia_var__mir_ssa_3__mir_ssa_3__mir_ssa_3__mir_eval_3 = pia_t20_binary;
+PValue pia_t21_var = (*pia_var_y);
+PValue pia_t22_call = pia_to_str(pia_t21_var);
+PValue *pia_var__mir_ssa_4__mir_ssa_4__mir_ssa_4__mir_eval_4 = pia_alloc();
+*pia_var__mir_ssa_4__mir_ssa_4__mir_ssa_4__mir_eval_4 = pia_t22_call;
+PValue pia_t23_var = (*pia_var__mir_ssa_3__mir_ssa_3__mir_ssa_3__mir_eval_3);
+PValue pia_t24_var = (*pia_var__mir_ssa_4__mir_ssa_4__mir_ssa_4__mir_eval_4);
+PValue pia_t25_binary = pia_add(pia_t23_var, pia_t24_var);
+return pia_t25_binary;
+pia_t2_match = pia_unit();
+}
+pia_t3_done = 1;
+}
+}
+if (!pia_t3_done) {
+if (pia_t1_var.tag == P_ENUM && strcmp(pia_t1_var.name, "Circle") == 0 && pia_t1_var.item_count == 3) {
+PValue *pia_var_radius = pia_alloc();
+*pia_var_radius = pia_t1_var.items[2];
+{
+PValue pia_t26_var = (*pia_var_radius);
+PValue pia_t27_call = pia_to_str(pia_t26_var);
+PValue *pia_var__mir_ssa_1__mir_ssa_5__mir_ssa_5__mir_eval_5 = pia_alloc();
+*pia_var__mir_ssa_1__mir_ssa_5__mir_ssa_5__mir_eval_5 = pia_t27_call;
+PValue pia_t28_literal = pia_str_len("circle radius ", 14);
+PValue pia_t29_var = (*pia_var__mir_ssa_1__mir_ssa_5__mir_ssa_5__mir_eval_5);
+PValue pia_t30_binary = pia_add(pia_t28_literal, pia_t29_var);
+return pia_t30_binary;
+pia_t2_match = pia_unit();
+}
+pia_t3_done = 1;
+}
+}
+if (!pia_t3_done) pia_fail("non-exhaustive match");
+pia_t0_result = pia_t2_match;
+}
+return pia_t0_result;
+}
+PValue pia_fn_matching__main(void) {
+PValue pia_t31_result = pia_unit();
+{
+PValue pia_t32_literal = pia_int(1LL);
+PValue pia_t33_literal = pia_int(1LL);
+PValue pia_t34_call = pia_ctor_matching__Point(pia_t32_literal, pia_t33_literal);
+PValue *pia_var__mir_ssa_1__mir_eval_1 = pia_alloc();
+*pia_var__mir_ssa_1__mir_eval_1 = pia_t34_call;
+PValue pia_t35_var = (*pia_var__mir_ssa_1__mir_eval_1);
+PValue pia_t36_call = pia_fn_matching__inspect(pia_t35_var);
+PValue *pia_var__mir_ssa_2__mir_eval_2 = pia_alloc();
+*pia_var__mir_ssa_2__mir_eval_2 = pia_t36_call;
+PValue pia_t37_var = (*pia_var__mir_ssa_2__mir_eval_2);
+PValue pia_t38_call = pia_print(pia_t37_var);
+PValue pia_t39_literal = pia_int(1LL);
+PValue pia_t40_literal = pia_int(2LL);
+PValue pia_t41_call = pia_ctor_matching__Point(pia_t39_literal, pia_t40_literal);
+PValue *pia_var__mir_ssa_3__mir_eval_3 = pia_alloc();
+*pia_var__mir_ssa_3__mir_eval_3 = pia_t41_call;
+PValue pia_t42_var = (*pia_var__mir_ssa_3__mir_eval_3);
+PValue pia_t43_call = pia_fn_matching__inspect(pia_t42_var);
+PValue *pia_var__mir_ssa_4__mir_eval_4 = pia_alloc();
+*pia_var__mir_ssa_4__mir_eval_4 = pia_t43_call;
+PValue pia_t44_var = (*pia_var__mir_ssa_4__mir_eval_4);
+PValue pia_t45_call = pia_print(pia_t44_var);
+PValue pia_t46_literal = pia_int(3LL);
+PValue pia_t47_literal = pia_int(4LL);
+PValue pia_t48_literal = pia_int(5LL);
+PValue pia_t49_call = pia_ctor_matching__Circle(pia_t46_literal, pia_t47_literal, pia_t48_literal);
+PValue *pia_var__mir_ssa_5__mir_eval_5 = pia_alloc();
+*pia_var__mir_ssa_5__mir_eval_5 = pia_t49_call;
+PValue pia_t50_var = (*pia_var__mir_ssa_5__mir_eval_5);
+PValue pia_t51_call = pia_fn_matching__inspect(pia_t50_var);
+PValue *pia_var__mir_ssa_6__mir_eval_6 = pia_alloc();
+*pia_var__mir_ssa_6__mir_eval_6 = pia_t51_call;
+PValue pia_t52_var = (*pia_var__mir_ssa_6__mir_eval_6);
+PValue pia_t53_call = pia_print(pia_t52_var);
+pia_t31_result = pia_t53_call;
+}
+return pia_t31_result;
+}
+void pia_init_matching(void);
+void pia_init_matching(void) {
+}
+
+int main(int argc, char **argv) {
+pia_init_matching();
+(void)argc; (void)argv;
+pia_fn_matching__main();
+return 0;
+}
