@@ -98,3 +98,23 @@ Resta como risco documentado: escritas concorrentes às mesmas
 células capturadas são corridas do programa (não do runtime);
 `exit()` por erro fatal com workers vivos pode correr com o
 handler de saída do GC — programas devem juntar via escopo/await.
+
+## Adendo 2 — coleta stop-the-world com safepoints
+
+A supressão de coleta com workers ativos (adendo anterior) fazia
+a memória crescer sem limite durante fases paralelas longas. A
+coleta agora é **stop-the-world**, só na thread principal:
+
+- threads registram suas ranges de stack (`pia_gc_register_worker`,
+  via `pthread_getattr_np`) e flusham registradores via `setjmp`
+  ao estacionar;
+- com um pedido de coleta, workers estacionam em safepoints
+  (entrada de `pia_xmalloc`/`pia_xrealloc`); joins e condvars
+  marcam o slot como `blocked` (stacks estáticas escaneáveis);
+  o registry opera sob o mutex do GC com marcação `blocked`
+  durante os locks;
+- o coletor espera todos os workers estacionados/bloqueados,
+  escaneia raízes + stacks/registradores dos workers, varre e
+  retoma. Worker sem alocação pode atrasar a coleta (limitação
+  documentada); erro fatal com workers vivos segue terminando o
+  processo.

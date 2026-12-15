@@ -279,7 +279,7 @@ negativos) antes de ser declarado implementado:
    `spawn_value`/`await` (futures com valores), `spawn_scope:`
    (join estruturado), canais não-bloqueantes e açúcar
    `async def`; paralelismo real implementado após auditoria do
-   GC (mutex + coleta suprimida com workers ativos + exn
+   GC (mutex + coleta stop-the-world com safepoints + exn
    thread-local), com fallback cooperativo via
    `PIA_COOPERATIVE=1`; recv bloqueante integrado ao scheduler
    (`recv_blocking`/`close`, condvar no paralelo e drenagem no

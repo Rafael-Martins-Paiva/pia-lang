@@ -14,6 +14,13 @@ PValue pia_make(PiaTag tag);
    the task runtime; the collector defers while nonzero because it
    can only scan the main thread's stack. */
 extern int pia_gc_workers_active;
+/* Stop-the-world worker registry: spawned threads register their
+   stack ranges so the collector can park them at safepoints and
+   scan their stacks while they are parked or blocked. */
+void pia_gc_register_worker(void);
+void pia_gc_unregister_worker(void);
+void pia_gc_worker_blocked(int blocked);
+void pia_gc_safepoint(void);
 size_t pia_len(PValue value);
 
 typedef struct {

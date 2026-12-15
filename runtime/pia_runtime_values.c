@@ -64,8 +64,10 @@ static int pia_cooperative(void) {
 static void *pia_task_thread(void *argument) {
     size_t id = (size_t)(uintptr_t)argument;
     pia_current_task = id;
+    pia_gc_register_worker();
     pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
     __atomic_store_n(&pia_tasks[id].done, 1, __ATOMIC_RELEASE);
+    pia_gc_unregister_worker();
     return NULL;
 }
 
@@ -78,7 +80,9 @@ static void pia_join_task(size_t index) {
     PiaTask *task = &pia_tasks[index];
     if (task->started && !task->joined) {
         if (pia_current_task == index) pia_fail("task cannot await itself");
+        pia_gc_worker_blocked(1);
         pthread_join(task->thread, NULL);
+        pia_gc_worker_blocked(0);
         task->joined = 1;
         __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
     }
@@ -291,7 +295,9 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
             pia_run_task_inline(next);
             pthread_mutex_lock(&pia_channel_lock);
         } else {
+            pia_gc_worker_blocked(1);
             pthread_cond_wait(&channel->has_item, &pia_channel_lock);
+            pia_gc_worker_blocked(0);
         }
     }
 }

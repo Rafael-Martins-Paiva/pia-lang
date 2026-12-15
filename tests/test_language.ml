@@ -3232,6 +3232,54 @@ def main() -> unit:
       run_with "" "parallel";
       run_with "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
+  let press_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let churn = fn() -> int:
+        let mut total = 0
+        let mut i = 0
+        while i < 3000:
+            let text = to_str(i) + ":" + to_str(i * 7) + to_str([i, i + 1, i + 2])
+            total = total + len(text)
+            i = i + 1
+        return total
+    let a = spawn_value(churn)
+    let b = spawn_value(churn)
+    let mut main_total = 0
+    let mut j = 0
+    while j < 3000:
+        let text = to_str(j) + to_str([j])
+        main_total = main_total + len(text)
+        j = j + 1
+    print(await(a) + await(b) + main_total > 0)
+    print(await(a) == await(b))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:press_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "gc pressure builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "gc pressure output" (String.concat "\n" [ "true"; "true"; "" ]) output;
+      check "gc pressure run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
   let blk_source =
     {pia|from std_io import print
 

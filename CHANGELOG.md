@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Stop-the-world GC collection with worker safepoints: spawned
+  threads register their stack ranges and park at allocation
+  safepoints (or are scanned as blocked inside joins/condvars and
+  registry locks) so the main thread can collect while workers
+  are active, instead of deferring collection until all workers
+  join. Workers that never allocate can delay collection.
 - Lifetimes in contracts and wider escape checking: contracts
   carry per-function `lifetime_params` (reconstructed by the
   loader), trait methods reject lifetime parameters
