@@ -58,3 +58,36 @@ Restava escolher o modelo. Alternativas consideradas:
   `async def` e blocking recv ficam para fatias seguintes.
 - Paralelismo real só depois de auditoria de thread-safety do GC
   (raízes por thread) e do cadeado de exceções.
+
+## Adendo — paralelismo real (auditoria de GC/exceções)
+
+Auditoria prévia à execução em threads:
+
+- **GC**: registry global sem lock, coleta disparada por qualquer
+  thread em `pia_xmalloc`, e scan conservador apenas da stack da
+  thread principal (`pia_gc_stack_bottom` único). Coletar com
+  workers vivos perderia referências só em stacks de workers.
+- **Exceções**: `pia_exn_top` global — um `raise`/`longjmp` de uma
+  thread pularia para o frame de outra (UB). `pia_fail` chama
+  `exit()`, que rodaria o handler `atexit` do GC com threads vivas.
+
+Decisões implementadas:
+
+1. Registry/freelist do GC sob um mutex global; coleta é
+   **suprimida enquanto houver workers ativos** (`pia_gc_workers_active`),
+   retomando após os joins — sem coletor concorrente nem scans
+   parciais. Alocações durante a fase paralela só crescem.
+2. `pia_exn_top` virou `_Thread_local`: cada thread tem sua cadeia
+   de handlers; `raise` sem handler na thread é erro fatal do
+   processo (como na principal).
+3. `spawn`/`spawn_value` sobem threads reais por padrão
+   (`-pthread`, joined por `await`/`block_on`/saída de escopo);
+   `PIA_COOPERATIVE=1` restaura a execução cooperativa em FIFO da
+   fatia original. Auto-await (`pia_current_task`) é detectado.
+4. Tabela de tarefas e canais são protegidos por mutexes próprios
+   (ordem de locks: tarefa/canal → GC; nunca o inverso).
+
+Resta como risco documentado: escritas concorrentes às mesmas
+células capturadas são corridas do programa (não do runtime);
+`exit()` por erro fatal com workers vivos pode correr com o
+handler de saída do GC — programas devem juntar via escopo/await.

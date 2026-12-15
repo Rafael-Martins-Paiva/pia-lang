@@ -1,5 +1,6 @@
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <pthread.h>
 
 PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
 
@@ -20,18 +21,25 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
     return fn.function_value(args, fn.function_env);
 }
 
-/* Cooperative structured spawn (ADR 0004): tasks are queued by
-   pia_spawn/pia_spawn_value and run on this thread, in FIFO order,
-   by pia_block_on, pia_await, and spawn-scope exit. The table is
-   process-global, single-threaded by design, and registered as a
-   GC root so queued thunks and completed results stay reachable.
-   Futures with values and structured scopes extend the original
-   unit slice; task results are retained for the process lifetime. */
+/* Structured spawn (ADR 0004 + parallel addendum): tasks are
+   queued by pia_spawn/pia_spawn_value start immediately on worker
+   threads by default; PIA_COOPERATIVE=1 forces the original
+   cooperative mode (run inline on block_on/await/scope exit).
+   Awaiting joins the task's thread; in cooperative mode awaiting
+   runs pending tasks FIFO through the target id. The task table
+   is a fixed, GC-rooted array shared across threads; enqueue and
+   channel operations are serialized by mutexes, and the GC
+   defers collection while workers are active (its stack scan
+   covers only the main thread). */
 typedef struct {
     PValue thunk;
     PValue result;
+    pthread_t thread;
+    int started;
+    int joined;
     int done;
 } PiaTask;
+
 
 #define PIA_MAX_TASKS 1024
 #define PIA_MAX_SCOPES 64
@@ -39,31 +47,81 @@ typedef struct {
 static PiaTask pia_tasks[PIA_MAX_TASKS];
 static size_t pia_task_count = 0;
 static int pia_tasks_rooted = 0;
-static size_t pia_scope_marks[PIA_MAX_SCOPES];
-static int pia_scope_depth = 0;
+static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
+static int pia_cooperative_mode = -1;
+static __thread size_t pia_current_task = (size_t)-1;
+static __thread size_t pia_scope_marks[PIA_MAX_SCOPES];
+static __thread int pia_scope_depth = 0;
 
-static void pia_run_task(size_t index) {
+static int pia_cooperative(void) {
+    if (pia_cooperative_mode < 0) {
+        const char *env = getenv("PIA_COOPERATIVE");
+        pia_cooperative_mode = (env != NULL && env[0] == '1') ? 1 : 0;
+    }
+    return pia_cooperative_mode;
+}
+
+static void *pia_task_thread(void *argument) {
+    size_t id = (size_t)(uintptr_t)argument;
+    pia_current_task = id;
+    pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
+    __atomic_store_n(&pia_tasks[id].done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void pia_run_task_inline(size_t index) {
     pia_tasks[index].done = 1;
     pia_tasks[index].result = pia_indirect_call(pia_tasks[index].thunk, NULL);
 }
 
+static void pia_join_task(size_t index) {
+    PiaTask *task = &pia_tasks[index];
+    if (task->started && !task->joined) {
+        if (pia_current_task == index) pia_fail("task cannot await itself");
+        pthread_join(task->thread, NULL);
+        task->joined = 1;
+        __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
+    }
+}
+
+static void pia_run_or_join(size_t index) {
+    if (pia_tasks[index].started) {
+        pia_join_task(index);
+    } else if (!pia_tasks[index].done) {
+        pia_run_task_inline(index);
+    }
+}
+
 static void pia_run_through(size_t target) {
     for (size_t index = 0; index <= target && index < pia_task_count; index++) {
-        if (!pia_tasks[index].done) pia_run_task(index);
+        pia_run_or_join(index);
     }
 }
 
 static PValue pia_enqueue(PValue thunk) {
     if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
+    pthread_mutex_lock(&pia_task_lock);
     if (!pia_tasks_rooted) {
         pia_gc_register_root(pia_tasks, sizeof(pia_tasks));
         pia_tasks_rooted = 1;
     }
     if (pia_task_count >= PIA_MAX_TASKS) pia_fail("task capacity exceeded");
     size_t id = pia_task_count++;
-    pia_tasks[id].thunk = thunk;
-    pia_tasks[id].result = pia_unit();
-    pia_tasks[id].done = 0;
+    PiaTask *task = &pia_tasks[id];
+    task->thunk = thunk;
+    task->result = pia_unit();
+    task->started = 0;
+    task->joined = 0;
+    task->done = 0;
+    if (!pia_cooperative()) {
+        __atomic_add_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
+        if (pthread_create(&task->thread, NULL, pia_task_thread, (void *)(uintptr_t)id) == 0) {
+            task->started = 1;
+        } else {
+            __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
+        }
+    }
+    pthread_mutex_unlock(&pia_task_lock);
     return pia_int((long long)id);
 }
 
@@ -84,14 +142,26 @@ static size_t pia_task_id_checked(PValue task_id, const char *operation) {
 
 PValue pia_block_on(PValue task_id) {
     size_t target = pia_task_id_checked(task_id, "block_on");
-    if (pia_tasks[target].done) pia_fail("task already completed");
-    pia_run_through(target);
+    PiaTask *task = &pia_tasks[target];
+    if (task->started) {
+        if (task->joined) pia_fail("task already completed");
+        pia_join_task(target);
+    } else if (task->done) {
+        pia_fail("task already completed");
+    } else {
+        pia_run_through(target);
+    }
     return pia_unit();
 }
 
 PValue pia_await(PValue future_id) {
     size_t target = pia_task_id_checked(future_id, "await");
-    pia_run_through(target);
+    PiaTask *task = &pia_tasks[target];
+    if (task->started) {
+        pia_join_task(target);
+    } else if (!task->done) {
+        pia_run_through(target);
+    }
     return pia_tasks[target].result;
 }
 
@@ -114,6 +184,7 @@ typedef struct {
 #define PIA_MAX_CHANNELS 256
 
 static PiaChannel pia_channels[PIA_MAX_CHANNELS];
+static pthread_mutex_t pia_channel_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t pia_channel_count = 0;
 static int pia_channels_rooted = 0;
 
@@ -139,6 +210,7 @@ PValue pia_channel_new(void) {
 }
 
 PValue pia_channel_send(PValue channel_id, PValue value) {
+    pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "send");
     PiaChannel *channel = &pia_channels[id];
     if (channel->count == channel->capacity) {
@@ -155,18 +227,24 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
         }
     }
     channel->items[channel->count++] = value;
+    pthread_mutex_unlock(&pia_channel_lock);
     return pia_unit();
 }
 
 PValue pia_channel_recv(PValue channel_id) {
+    pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "recv");
     PiaChannel *channel = &pia_channels[id];
-    if (channel->head >= channel->count) return pia_enum_new("None", 0, NULL);
+    if (channel->head >= channel->count) {
+        pthread_mutex_unlock(&pia_channel_lock);
+        return pia_enum_new("None", 0, NULL);
+    }
     PValue value = channel->items[channel->head++];
     if (channel->head == channel->count) {
         channel->head = 0;
         channel->count = 0;
     }
+    pthread_mutex_unlock(&pia_channel_lock);
     return pia_enum_new("Some", 1, &value);
 }
 
@@ -174,7 +252,7 @@ void pia_scope_exit(void) {
     if (pia_scope_depth <= 0) pia_fail("spawn scope exit without enter");
     size_t start = pia_scope_marks[--pia_scope_depth];
     for (size_t index = start; index < pia_task_count; index++) {
-        if (!pia_tasks[index].done) pia_run_task(index);
+        pia_run_or_join(index);
     }
 }
 

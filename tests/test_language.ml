@@ -2819,8 +2819,8 @@ def main() -> unit:
     let first = spawn(fn() -> unit:
         total = total + 10)
     let second = spawn(add_one)
-    print(total)
     block_on(second)
+    block_on(first)
     print(total)
     print(first)
     print(second)
@@ -2854,7 +2854,7 @@ def main() -> unit:
           (fun () -> really_input_string channel (in_channel_length channel))
       in
       check_string "async spawn output"
-        (String.concat "\n" [ "0"; "11"; "0"; "1"; "42"; "1"; "16"; "" ])
+        (String.concat "\n" [ "11"; "0"; "1"; "42"; "1"; "16"; "" ])
         output;
       check "async spawn run" (status = 0);
       if status <> 0 then prerr_endline output;
@@ -2940,6 +2940,77 @@ def main() -> unit:
         output;
       check "channels run" (status = 0);
       if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  let par_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut a = 0
+    let mut b = 0
+    let work_a = fn() -> int:
+        a = 40
+        return 2
+    let work_b = fn() -> int:
+        b = 5
+        return 3
+    let fa = spawn_value(work_a)
+    let fb = spawn_value(work_b)
+    print(await(fa) + await(fb))
+    print(a + b)
+    let ch: channel[int] = channel()
+    let send10 = fn() -> int:
+        send(ch, 10)
+        return 0
+    let send32 = fn() -> int:
+        send(ch, 32)
+        return 0
+    let p1 = spawn_value(send10)
+    let p2 = spawn_value(send32)
+    let _ = await(p1)
+    let _ = await(p2)
+    let mut sum = 0
+    match recv(ch):
+        case Some(v):
+            sum = sum + v
+        case None:
+            print("bad")
+    match recv(ch):
+        case Some(v):
+            sum = sum + v
+        case None:
+            print("bad")
+    print(sum)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:par_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "parallel spawn builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_with env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("parallel spawn output (" ^ name ^ ")")
+          (String.concat "\n" [ "5"; "45"; "42"; "" ]) output;
+        check ("parallel spawn run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_with "" "parallel";
+      run_with "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact
 
 let () =

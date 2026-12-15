@@ -10,6 +10,10 @@ size_t pia_checked_size_mul(size_t left, size_t right);
 char *pia_copy_len(const char *data, size_t len);
 char *pia_copy(const char *data);
 PValue pia_make(PiaTag tag);
+/* Number of spawned worker threads currently running, maintained by
+   the task runtime; the collector defers while nonzero because it
+   can only scan the main thread's stack. */
+extern int pia_gc_workers_active;
 size_t pia_len(PValue value);
 
 typedef struct {

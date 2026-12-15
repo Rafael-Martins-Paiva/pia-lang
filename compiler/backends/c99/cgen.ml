@@ -725,7 +725,7 @@ let build checked ~output_path ~object_mode ~extra_objects =
         (shell_quote generated_c) (shell_quote output_path)
         (shell_quote log_path)
     else
-      Printf.sprintf "%s -std=c99 -O2 -I%s -o %s %s %s %s %s %s %s %s -lm 2>%s"
+      Printf.sprintf "%s -std=c99 -O2 -I%s -o %s %s %s %s %s %s %s %s -lm -pthread 2>%s"
         (shell_quote c_compiler) (shell_quote runtime_dir)
         (shell_quote output_path) (shell_quote generated_c)
         (shell_quote runtime_c) (shell_quote runtime_gc_c)

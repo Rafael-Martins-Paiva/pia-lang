@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Real parallelism for spawn (ADR 0004 addendum): after a GC and
+  exception-frame audit, `spawn`/`spawn_value` now run on worker
+  threads by default (`-pthread`): the GC registry is mutex
+  guarded with collection deferred while workers are active,
+  `pia_exn_top` is thread-local, and task/channel tables are
+  mutex protected. `PIA_COOPERATIVE=1` restores the cooperative
+  FIFO execution on the main thread. Awaiting a task from itself
+  is a runtime error.
 - Named and mutable borrows: `borrow mut x as nome:` regions
   allow assignment to `x` and its fields inside the region even
   for immutable bindings, without consuming the move. Mut

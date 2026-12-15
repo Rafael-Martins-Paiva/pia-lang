@@ -1,5 +1,6 @@
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <pthread.h>
 
 size_t pia_checked_size_add(size_t left, size_t right) {
     if (left > SIZE_MAX - right) pia_fail("allocation size overflow");
@@ -52,13 +53,15 @@ static size_t pia_gc_live_bytes = 0;
 static size_t pia_gc_since_collect = 0;
 static int pia_gc_collecting = 0;
 static int pia_gc_initialized = 0;
+static pthread_mutex_t pia_gc_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t pia_gc_once = PTHREAD_ONCE_INIT;
+int pia_gc_workers_active = 0;
 static volatile char *pia_gc_stack_bottom = NULL;
 #define PIA_GC_COLLECT_BYTES ((size_t)4 * 1024 * 1024)
 
 static void pia_gc_free_all_at_exit(void);
 
-static void pia_gc_ensure_init(void) {
-    if (pia_gc_initialized) return;
+static void pia_gc_init_once(void) {
     pia_gc_initialized = 1;
     volatile char marker = 0;
     pia_gc_stack_bottom = &marker;
@@ -66,10 +69,15 @@ static void pia_gc_ensure_init(void) {
     if (atexit(pia_gc_free_all_at_exit) != 0) pia_fail("cannot register gc exit handler");
 }
 
+static void pia_gc_ensure_init(void) {
+    pthread_once(&pia_gc_once, pia_gc_init_once);
+}
+
 void pia_gc_init(void) { pia_gc_ensure_init(); }
 
 void pia_gc_register_root(void *slot, size_t size) {
     pia_gc_ensure_init();
+    pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_root_count == pia_gc_root_capacity) {
         size_t next_capacity = pia_gc_root_capacity == 0 ? 16 : pia_gc_root_capacity * 2;
         PiaGcRoot *grown = (PiaGcRoot *)realloc(pia_gc_roots, next_capacity * sizeof(PiaGcRoot));
@@ -80,6 +88,7 @@ void pia_gc_register_root(void *slot, size_t size) {
     pia_gc_roots[pia_gc_root_count].slot = slot;
     pia_gc_roots[pia_gc_root_count].size = size;
     pia_gc_root_count++;
+    pthread_mutex_unlock(&pia_gc_lock);
 }
 
 static PiaGcHeader *pia_gc_header_of(void *base) {
@@ -100,6 +109,13 @@ static void pia_gc_register(void *base, size_t size) {
     pia_gc_header_of(base)->index = pia_gc_count;
     pia_gc_count++;
     pia_gc_live_bytes += size;
+    pia_gc_since_collect += size;
+}
+
+static void pia_gc_register_locked(void *base, size_t size) {
+    pthread_mutex_lock(&pia_gc_lock);
+    pia_gc_register(base, size);
+    pthread_mutex_unlock(&pia_gc_lock);
 }
 
 static void pia_gc_unregister_index(size_t index) {
@@ -115,8 +131,10 @@ static void pia_gc_unregister_index(size_t index) {
 
 void pia_gc_free(void *memory) {
     if (memory == NULL) return;
+    pthread_mutex_lock(&pia_gc_lock);
     PiaGcHeader *header = pia_gc_header_of(memory);
     pia_gc_unregister_index(header->index);
+    pthread_mutex_unlock(&pia_gc_lock);
 }
 
 static int pia_gc_compare_blocks(const void *left, const void *right) {
@@ -163,7 +181,12 @@ static void pia_gc_mark_from_words(const char *start, size_t length, size_t **qu
 }
 
 static void pia_gc_collect(void) {
-    if (pia_gc_collecting || pia_gc_count == 0) return;
+    if (__atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0) return;
+    pthread_mutex_lock(&pia_gc_lock);
+    if (pia_gc_collecting || pia_gc_count == 0) {
+        pthread_mutex_unlock(&pia_gc_lock);
+        return;
+    }
     pia_gc_collecting = 1;
     qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
     size_t index = 0;
@@ -211,10 +234,15 @@ static void pia_gc_collect(void) {
     }
     pia_gc_since_collect = 0;
     pia_gc_collecting = 0;
+    pthread_mutex_unlock(&pia_gc_lock);
 }
 
 static void pia_gc_free_all_at_exit(void) {
-    if (pia_gc_collecting) return;
+    pthread_mutex_lock(&pia_gc_lock);
+    if (pia_gc_collecting) {
+        pthread_mutex_unlock(&pia_gc_lock);
+        return;
+    }
     pia_gc_collecting = 1;
     while (pia_gc_count > 0) pia_gc_unregister_index(pia_gc_count - 1);
     free(pia_gc_blocks);
@@ -226,6 +254,7 @@ static void pia_gc_free_all_at_exit(void) {
     pia_gc_root_capacity = 0;
     pia_gc_live_bytes = 0;
     pia_gc_collecting = 0;
+    pthread_mutex_unlock(&pia_gc_lock);
 }
 
 void *pia_xmalloc(size_t size) {
@@ -237,9 +266,9 @@ void *pia_xmalloc(size_t size) {
     header->size = requested;
     header->index = 0;
     void *memory = (void *)(header + 1);
-    pia_gc_register(memory, requested);
-    pia_gc_since_collect += requested;
-    if (!pia_gc_collecting && pia_gc_since_collect > PIA_GC_COLLECT_BYTES) {
+    pia_gc_register_locked(memory, requested);
+    if (!__atomic_load_n(&pia_gc_collecting, __ATOMIC_ACQUIRE)
+        && __atomic_load_n(&pia_gc_since_collect, __ATOMIC_ACQUIRE) > PIA_GC_COLLECT_BYTES) {
         pia_gc_header_of(memory)->index = pia_gc_header_of(memory)->index;
         pia_gc_collect();
         /* Collection sorts and may have moved registry entries, but the
@@ -261,8 +290,7 @@ void *pia_xrealloc(void *pointer, size_t size) {
     header->size = requested;
     header->index = 0;
     void *memory = (void *)(header + 1);
-    pia_gc_register(memory, requested);
-    pia_gc_since_collect += requested;
+    pia_gc_register_locked(memory, requested);
     memcpy(memory, pointer, old_size < requested ? old_size : requested);
     pia_gc_free(pointer);
     return memory;

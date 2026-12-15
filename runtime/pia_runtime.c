@@ -172,7 +172,7 @@ PValue pia_assert(PValue condition, PValue message) {
 
 PValue pia_declassify(PValue value, PValue reason, PValue authority) { (void)reason; (void)authority; return value; }
 
-PiaExnFrame *pia_exn_top = NULL;
+__thread PiaExnFrame *pia_exn_top = NULL;
 
 PValue pia_raise(PValue value) {
     if (pia_exn_top != NULL) {

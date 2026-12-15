@@ -61,7 +61,7 @@ struct PiaExnFrame {
     volatile PValue value;
 };
 
-extern PiaExnFrame *pia_exn_top;
+extern __thread PiaExnFrame *pia_exn_top;
 
 void pia_gc_init(void);
 void pia_gc_register_root(void *slot, size_t size);
