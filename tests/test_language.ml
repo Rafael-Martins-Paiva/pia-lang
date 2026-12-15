@@ -1585,6 +1585,69 @@ def main() -> unit:
     let later = pick(1)
 |pia}
 
+let test_list_comprehensions () =
+  check_ok "comprehension over literal list typechecks"
+    {pia|
+def main() -> unit:
+    let doubled = [x * 2 for x in [1, 2, 3]]
+    let evens = [x for x in [1, 2, 3, 4] if x % 2 == 0]
+    let labels = [s + "!" for s in ["a", "b"]]
+    let nested = [[y for y in [x, x + 1]] for x in [1, 5]]
+    let empty = [x for x in []]
+|pia};
+  expect_error "comprehension element type mismatch rejected"
+    "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let values: list[str] = [x + 1 for x in [1, 2]]
+|pia};
+  let directory = Filename.temp_file "pia-comprehensions" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "comprehensions.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    print([x * 2 for x in [1, 2, 3]])
+    print([x for x in [1, 2, 3, 4] if x % 2 == 0])
+    let base = 100
+    print([x + base for x in [1, 2] if x != 1])
+    print([s + "!" for s in ["a", "b"]])
+    print([[y for y in [x, x + 1]] for x in [1, 5]])
+    print([x for x in []])
+    let values = [x + 1 for x in [1, 2, 3] if x != 2]
+    print(values)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "list comprehensions build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "list comprehensions output"
+        (String.concat "\n"
+           [ "[2, 4, 6]"; "[2, 4]"; "[102]"; "[a!, b!]"; "[[1, 2], [5, 6]]"; "[]"; "[2, 4]"; "" ])
+        output;
+      check "list comprehensions run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_core_language;
@@ -1608,6 +1671,7 @@ let () =
     test_redundant_cases;
     test_full_pattern_exhaustiveness;
     test_generic_closures;
+    test_list_comprehensions;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

@@ -119,6 +119,7 @@ Imports são relativos ao arquivo; módulos são arquivos `.pia` ou nested modul
 1 1_000 1.5 1e3 true false unit
 "str" b"bytes" f"x={x}"
 [a, b] (a, b) ()
+[expr for item in xs]  [expr for item in xs if cond]   # comprehensions: single variable, optional filter; desugared to an immediately-invoked closure accumulating into a synthetic list (collection parsed at or-level: parenthesize conditional collections)
 x.field x[index] f(x, named=x) x.method(args)
 x + y  x - y  x * y  x / y  x % y
 -x  not x

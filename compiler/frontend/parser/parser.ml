@@ -371,18 +371,84 @@ and parse_expression_string source =
   expression
 
 and parse_list_literal state =
-  let rec loop accumulated =
-    skip_newlines state;
-    if match_op state "]" then List.rev accumulated
+  (* List comprehensions desugar to an immediately-invoked closure
+     accumulating into a synthetic mutable list; the optional filter
+     becomes an `if` around the append. The collection is parsed at
+     or-level so a trailing filter `if` is not read as a conditional
+     (parenthesize conditional collections). *)
+  let opening_span = current_span state in
+  if match_op state "]" then Ast.List []
+  else
+    let first = parse_expression state in
+    if match_keyword state "for" then (
+      let item = expect_ident state "comprehension variable" in
+      expect_keyword state "in";
+      let collection = parse_or state in
+      let condition =
+        if match_keyword state "if" then Some (parse_expression state)
+        else None
+      in
+      expect_op state "]";
+      let acc_name =
+        "__comprehension_out_" ^ string_of_int opening_span.start_pos.offset
+      in
+      let append_statement =
+        Ast.Assign
+          ( acc_name,
+            Ast.Binary
+              (Ast.Add, Ast.Variable acc_name, Ast.List [ first ]),
+            None )
+      in
+      let loop_body =
+        match condition with
+        | None -> [ append_statement ]
+        | Some condition ->
+            [
+              Ast.If
+                {
+                  Ast.condition;
+                  then_body = [ append_statement ];
+                  elifs = [];
+                  else_body = None;
+                  if_span = None;
+                };
+            ]
+      in
+      Ast.Call
+        ( Ast.Closure
+            {
+              Ast.closure_type_params = [];
+              closure_type_param_constraints = [];
+              closure_type_param_constraint_args = [];
+              closure_params = [];
+              closure_return = None;
+              closure_body =
+                Ast.Let
+                  {
+                    Ast.let_name = acc_name;
+                    let_type = None;
+                    let_value = Ast.List [];
+                    let_mutable = true;
+                    let_recursive = false;
+                    let_span = None;
+                  }
+                :: Ast.For (item, collection, loop_body, None)
+                :: [ Ast.Return (Some (Ast.Variable acc_name), None) ];
+              closure_captures = [];
+            },
+          [] ))
     else
-      let item = parse_expression state in
-      let accumulated = item :: accumulated in
-      if match_op state "," then loop accumulated
-      else (
-        expect_op state "]";
-        List.rev accumulated)
-  in
-  if match_op state "]" then Ast.List [] else Ast.List (loop [])
+      let rec loop accumulated =
+        skip_newlines state;
+        if match_op state "]" then List.rev accumulated
+        else if match_op state "," then
+          let item = parse_expression state in
+          loop (item :: accumulated)
+        else (
+          expect_op state "]";
+          List.rev accumulated)
+      in
+      Ast.List (loop [ first ])
 
 and parse_closure state =
   let type_params_with_constraints =

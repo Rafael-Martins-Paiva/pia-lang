@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- List comprehensions: `[expr for item in xs if cond]` (single
+  variable, optional filter) desugar in the parser to an
+  immediately-invoked closure accumulating into a synthetic mutable
+  list, so checking, MIR and codegen are unchanged. Collections are
+  parsed at or-level (parenthesize conditional collections).
 - Constraint `+` chaining: `[T: Ordered + Eq]` and
   `where T: Show + Ordered` parse as sugar for repeated constraints
   in both bracket and `where` forms (including trait-method and
