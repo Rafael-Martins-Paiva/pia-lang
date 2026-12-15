@@ -777,6 +777,9 @@ and check_trait_method_call (ctx : Check_context.t)
             @ List.combine trait.trait_type_params trait_type_args
             @ associated_type_replacements ctx trait
                 trait_method.trait_method_name first_type trait_type_args
+            @ List.map
+                (fun type_param -> (type_param, fresh_var ()))
+                trait_method.trait_method_type_params
           in
           let first_required_type =
             substitute_type replacements first_param_type

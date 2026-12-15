@@ -845,6 +845,18 @@ let parse_trait_method state =
   let span = current_span state in
   expect_keyword state "def";
   let name = expect_ident state "trait method name" in
+  let type_params_with_constraints =
+    Types.parse_type_params_with_constraints state
+  in
+  if
+    List.exists
+      (fun (_, constraints) -> constraints <> [])
+      type_params_with_constraints
+  then
+    fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
+      ~message:"trait method type parameters cannot have constraints"
+      (current_span state);
+  let type_params = List.map fst type_params_with_constraints in
   expect_op state "(";
   let params = parse_params state in
   List.iter
@@ -863,7 +875,7 @@ let parse_trait_method state =
       expect_newline state;
       None)
   in
-  { Ast.name; params; return_type; default_body; span = Some span }
+  { Ast.name; type_params; params; return_type; default_body; span = Some span }
 
 let parse_trait_type_params = Types.parse_trait_type_params
 let _ = parse_trait_type_params

@@ -1789,6 +1789,100 @@ def main() -> unit:
       run_program "associated defaults contract output" main_path main_source
         "5\n"))
 
+let test_generic_trait_methods () =
+  expect_error "generic method type parameters must match the trait"
+    "E_TRAIT_METHOD"
+    {pia|
+trait Converter:
+    def convert[U](value: Self, src: U) -> U
+
+impl Converter for int:
+    def convert[V](value: int, src: int) -> int:
+        return src
+|pia};
+  let directory = Filename.temp_file "pia-generic-methods" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "generic_methods.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+trait Converter:
+    def convert[U](value: Self, src: U) -> U
+    def describe(value: Self) -> str
+
+impl Converter for int:
+    def convert[U](value: int, src: U) -> U:
+        return src
+    def describe(value: int) -> str:
+        return "int"
+
+trait Echo:
+    def echo[T](value: Self, item: T) -> T:
+        return item
+    def label(value: Self) -> str
+
+impl Echo for str:
+    def label(value: str) -> str:
+        return "echoer"
+
+def main() -> unit:
+    print(convert(1, "hello"))
+    print(convert(1, 42))
+    print(convert(1, [1, 2]))
+    print(describe(1))
+    print(echo("x", 42))
+    print(echo("x", "hi"))
+    print(label("x"))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "generic trait methods build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "generic trait methods output"
+        (String.concat "\n"
+           [ "hello"; "42"; "[1, 2]"; "int"; "42"; "hi"; "echoer"; "" ])
+        output;
+      check "generic trait methods run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+      (match
+         Pia.contract_source ~source_name ~contents:
+           {pia|
+#[expose(Converter)]
+
+trait Converter:
+    def convert[U](value: Self, src: U) -> U
+
+impl Converter for int:
+    def convert[U](value: int, src: U) -> U:
+        return src
+|pia}
+           ~options:Pia.Driver.default_options ()
+       with
+      | Error _ -> check "generic method contract renders type params" false
+      | Ok rendered ->
+          check "generic method contract renders type params"
+            (string_contains rendered
+               "\"name\":\"convert\",\"type_params\":[\"U\"]"))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1803,4 +1897,5 @@ let () =
     test_trait_coherence;
     test_trait_method_defaults;
     test_associated_type_defaults;
+    test_generic_trait_methods;
   ]

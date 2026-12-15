@@ -250,9 +250,10 @@ negativos) antes de ser declarado implementado:
    Self/params/associados; contrato codifica o subconjunto
    reconstruível de statements), defaults de associados (`type Item =
    T`/`= Self`, sintetizados no impl omitente; contrato renderiza
-   `{name,default}`), GATs,
-   métodos genéricos, `where` em `fn`/records — isolados em
-   `Check_traits`.
+   `{name,default}`), métodos genéricos de trait (`def m[U](...)`
+   com dispatch por instanciação via função erased; params casam por
+   nome, sem constraints ainda), GATs, `where` em `fn`/records —
+   isolados em `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
    tipos-sink (`SafeHtml`, `TrustedSqlString`, `ShellCommand`…)
    como tipos stdlib + fluxo IFC como lattice no IR; grants e

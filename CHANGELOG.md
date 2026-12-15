@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Generic trait methods: trait methods may declare type parameters
+  (`def convert[U](value: Self, src: U) -> U`); impls must match them
+  by name, calls infer fresh per-call type variables (no cross-call
+  linking), and dispatch forwards to the erased generic impl function
+  for each instantiation. Method type parameters cannot carry
+  constraints yet. Contracts render method `type_params` and the
+  loader reconstructs them (including on synthesized impl methods and
+  defaults).
 - Associated type defaults: traits may declare `type Item = ...`
   (resolved in the trait environment, including `Self` and trait
   parameters); impls omitting the associated type synthesize it from

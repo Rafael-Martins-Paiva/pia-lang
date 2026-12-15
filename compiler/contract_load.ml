@@ -920,7 +920,12 @@ let trait_items_of_json ~module_name obj =
                           block_of_json ~module_name items
                       | _ -> None
                     in
-                    Some (name, params, return_text, default_body))
+                    Some
+                      ( name,
+                        string_list meth "type_params",
+                        params,
+                        return_text,
+                        default_body ))
               methods
       in
       let trait_decl =
@@ -970,9 +975,10 @@ let trait_items_of_json ~module_name obj =
                     entries);
             methods =
               List.map
-                (fun (name, params, return_text, default_body) ->
+                (fun (name, method_type_params, params, return_text, default_body) ->
                   {
                     Ast.name;
+                    type_params = method_type_params;
                     params =
                       List.map
                         (fun (param_name, type_text) ->
@@ -1050,15 +1056,15 @@ let trait_items_of_json ~module_name obj =
                             (fun method_name ->
                               match
                                 List.find_opt
-                                  (fun (name, _, _, _) -> name = method_name)
+                                  (fun (name, _, _, _, _) -> name = method_name)
                                   raw_methods
                               with
                               | None -> None
-                              | Some (_, params, return_text, _) ->
+                              | Some (_, method_type_params, params, return_text, _) ->
                                   Some
                                     {
                                       Ast.name = method_name;
-                                      type_params = [];
+                                      type_params = method_type_params;
                                       type_param_constraints = [];
                                       type_param_constraint_args = [];
                                       params =

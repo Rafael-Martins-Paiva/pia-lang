@@ -253,6 +253,35 @@ let register_traits registry modules aliases =
             let methods =
               List.map
                 (fun (trait_method : Ast.trait_method_decl) ->
+                  check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
+                    trait_method.type_params;
+                  if
+                    List.exists
+                      (fun type_param ->
+                        type_param = "Self"
+                        || List.mem type_param trait_type_params
+                        || List.mem ("Self::" ^ type_param) associated_names)
+                      trait_method.type_params
+                  then
+                    Check_error.fail ~code:"E_TYPE_PARAM"
+                      ~message:
+                        "trait method type parameter conflicts with trait                          type parameters, `Self` or associated types"
+                      ();
+                  let method_env =
+                    scheme_env trait_method.type_params
+                      (scheme_vars trait_method.type_params)
+                    @ type_env
+                  in
+                  let check_method_type type_expr =
+                    Check_resolve.check_type_known_with_params module_name
+                      aliases registry
+                      (("Self" :: trait_type_params)
+                      @ associated_names
+                      @ trait_method.type_params)
+                      type_expr;
+                    Check_resolve.type_of_with_params module_name aliases
+                      registry method_env type_expr
+                  in
                   check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"parameter"
                     (List.map
                        (fun (param : Ast.parameter) -> param.name)
@@ -275,15 +304,16 @@ let register_traits registry modules aliases =
                             ()));
                   {
                     Check_registry.trait_method_name = trait_method.name;
+                    trait_method_type_params = trait_method.type_params;
                     trait_method_params =
                       List.map
                         (fun (param : Ast.parameter) ->
-                          (param.name, check_type param.type_expr))
+                          (param.name, check_method_type param.type_expr))
                         trait_method.params;
                     trait_method_return =
                       (match trait_method.return_type with
                       | None -> Check_types.TUnit
-                      | Some type_expr -> check_type type_expr);
+                      | Some type_expr -> check_method_type type_expr);
                     trait_method_default = trait_method.default_body;
                   })
                 trait.methods
@@ -811,10 +841,6 @@ let expand_trait_impls registry modules =
                     (fun name -> "Self::" ^ name)
                     trait.trait_associated_types
               in
-              let check_method_type type_expr =
-                checked_associated_type module_name aliases registry
-                  method_type_params type_expr
-              in
               Check_resolve.check_type_known module_name aliases registry impl.target;
               let target_type =
                 Check_resolve.type_of module_name aliases registry impl.target
@@ -1007,7 +1033,8 @@ let expand_trait_impls registry modules =
                             in
                             {
                               Ast.name = trait_method.trait_method_name;
-                              type_params = [];
+                              type_params =
+                                trait_method.trait_method_type_params;
                               type_param_constraints = [];
                               type_param_constraint_args = [];
                               params =
@@ -1031,12 +1058,19 @@ let expand_trait_impls registry modules =
                             })
                   in
                   if
-                    implemented.type_params <> []
-                    || implemented.type_param_constraints <> []
+                    implemented.type_params
+                    <> trait_method.trait_method_type_params
                   then
                     Check_error.fail ~code:"E_TRAIT_METHOD"
                       ~message:
-                        "implementation methods cannot declare type parameters"
+                        ("implementation method `"
+                        ^ implemented.name
+                        ^ "` type parameters must match the trait method                            type parameters")
+                      ();
+                  if implemented.type_param_constraints <> [] then
+                    Check_error.fail ~code:"E_TRAIT_METHOD"
+                      ~message:
+                        "implementation methods cannot declare type                          parameter constraints"
                       ();
                   if implemented.type_param_constraint_args <> [] then
                     Check_error.fail ~code:"E_TRAIT_METHOD"
@@ -1061,6 +1095,12 @@ let expand_trait_impls registry modules =
                         ("implementation method `" ^ implemented.name
                        ^ "` has wrong arity")
                       ();
+                  let check_method_type type_expr =
+                    checked_associated_type module_name aliases registry
+                      (method_type_params
+                      @ trait_method.trait_method_type_params)
+                      type_expr
+                  in
                   let expected_params =
                     List.map
                       (fun (_, type_) ->
@@ -1130,7 +1170,7 @@ let expand_trait_impls registry modules =
                     {
                       implemented with
                       name = generated_short_name;
-                      type_params = [];
+                      type_params = trait_method.trait_method_type_params;
                       type_param_constraints = [];
                       type_param_constraint_args = [];
                       params = generated_params;
