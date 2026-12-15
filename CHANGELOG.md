@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Mutable closure parameters: `fn(mut n: T)` declares assignable
+  parameters (optional defaults allowed), including in recursive
+  `let rec` and generic `fn[T]` closures; captured mutable params
+  stay assignable from inner closures through the shared cell.
+  Plain parameters remain immutable (`E_MUTABILITY`), assignment
+  types are checked, and top-level `def` parameters are unaffected.
 - Native `map`/`set`/`array` collection types: `map[K, V]`, `set[T]`,
   `array[T]` as built-in named types with literals (`{"k": v}`/`{}`,
   `set[a, b]`/`set[]`, `array[1, 2]`/`array[]`), insertion-ordered

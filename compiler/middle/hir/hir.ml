@@ -39,6 +39,7 @@ and closure_decl = {
   closure_type_constraints : (Ast.ident * Ast.ident list) list;
   closure_type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
   closure_params : (Ast.ident * Ast.type_expr * expression option) list;
+  closure_mutable_params : Ast.ident list;
   closure_return : Ast.type_expr option;
   closure_body : statement list;
   closure_captures : Ast.ident list;
@@ -138,6 +139,7 @@ and lower_closure (closure : Ast.closure_decl) =
       List.map
         (fun (name, type_, default) -> (name, type_, Option.map lower default))
         closure.closure_params;
+    closure_mutable_params = closure.closure_mutable_params;
     closure_return = closure.closure_return;
     closure_body = List.map lower_statement closure.closure_body;
     closure_captures = closure.closure_captures;
@@ -263,6 +265,7 @@ and to_ast_closure (closure : closure_decl) =
       List.map
         (fun (name, type_, default) -> (name, type_, Option.map to_ast default))
         closure.closure_params;
+    Ast.closure_mutable_params = closure.closure_mutable_params;
     closure_return = closure.closure_return;
     closure_body = List.map to_ast_statement closure.closure_body;
     closure_captures = closure.closure_captures;

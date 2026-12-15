@@ -29,6 +29,7 @@ let closure : Ast.closure_decl =
   Ast.closure_type_param_constraints = [];
   Ast.closure_type_param_constraint_args = [];
     closure_params = [ ("x", Ast.Int, Some (Ast.Literal (Ast.IntLiteral "1"))) ];
+    closure_mutable_params = [];
     closure_return = Some Ast.Int;
     closure_body = [ Ast.Return (Some (Ast.Variable "x"), None) ];
     closure_captures = [];
@@ -435,6 +436,7 @@ let () =
                    Ast.Variable "seed",
                    Ast.Literal (Ast.BoolLiteral true) )) );
         ];
+      closure_mutable_params = [];
       closure_return = Some Ast.Int;
       closure_body =
         [
@@ -474,6 +476,7 @@ let () =
       Ast.closure_type_param_constraints = [];
       Ast.closure_type_param_constraint_args = [];
       closure_params = [ ("x", Ast.Int, None) ];
+      closure_mutable_params = [];
       closure_return = Some Ast.Int;
       closure_body =
         [
@@ -497,6 +500,7 @@ let () =
                     Ast.closure_type_param_constraints = [];
                     Ast.closure_type_param_constraint_args = [];
                     closure_params = [ ("y", Ast.Int, None) ];
+                    closure_mutable_params = [];
                     closure_return = Some Ast.Int;
                     closure_body =
                       [
@@ -558,6 +562,7 @@ let () =
           ("value", Ast.Named "T", Some (Ast.Variable "seed"));
           ("items", Ast.ListOf (Ast.Named "T"), None);
         ];
+      closure_mutable_params = [];
       closure_return = Some (Ast.Named "T");
       closure_body =
         [
@@ -766,6 +771,7 @@ let () =
       closure_type_constraint_args = [];
       closure_params =
         [ ("x", Ast.Int, None); ("f", Ast.Unit, Some typed_identity) ];
+        closure_mutable_params = [];
       closure_return = Some Ast.Int;
       closure_body =
         [
@@ -1049,6 +1055,7 @@ let () =
                      Ast.closure_type_param_constraints = [];
                      Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
+                     closure_mutable_params = [];
                      closure_return = Some Ast.Int;
                      closure_body =
                        [ Ast.Return (Some (Ast.Variable "x"), None) ];
@@ -1099,6 +1106,7 @@ let () =
         Ast.closure_type_param_constraints = [];
         Ast.closure_type_param_constraint_args = [];
         closure_params = List.map (fun name -> (name, Ast.Int, None)) params;
+        closure_mutable_params = [];
         closure_return = Some Ast.Int;
         closure_body = body;
         closure_captures = captures;
@@ -1432,6 +1440,7 @@ let () =
                      Ast.closure_type_param_constraints = [];
                      Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
+                     closure_mutable_params = [];
                      closure_return = None;
                      closure_body =
                        [ Ast.Return (Some (Ast.Variable "x"), None) ];
@@ -1528,6 +1537,7 @@ let () =
                      Ast.closure_type_param_constraints = [];
                      Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
+                     closure_mutable_params = [];
                      closure_return = None;
                      closure_body =
                        [ Ast.Return (Some (Ast.Variable "x"), None) ];
@@ -1823,6 +1833,7 @@ let () =
                      Ast.closure_type_param_constraints = [];
                      Ast.closure_type_param_constraint_args = [];
                      closure_params = [];
+                     closure_mutable_params = [];
                      closure_return = None;
                      closure_body =
                        [ Ast.Return (Some (Ast.Variable "x"), None) ];
@@ -2720,6 +2731,7 @@ let () =
                                    ] ),
                                Ast.Variable "x" )) );
                     ];
+                  closure_mutable_params = [];
                   closure_return = Some Ast.Int;
                   closure_body = [ Ast.Return (Some (Ast.Variable "p"), None) ];
                   closure_captures = [];

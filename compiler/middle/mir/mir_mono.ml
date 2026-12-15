@@ -1227,6 +1227,7 @@ let to_hir_converted_closure (converted : converted_closure) : Hir.closure_decl
     Hir.closure_type_params = converted.type_params;
     closure_type_constraints = converted.type_constraints;
     closure_type_constraint_args = converted.type_constraint_args;
+    Hir.closure_mutable_params = [];
     Hir.closure_params =
       List.map
         (fun param ->

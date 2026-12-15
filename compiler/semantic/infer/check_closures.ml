@@ -99,6 +99,20 @@ and check_recursive_closure (ctx : Check_context.t)
         reject_duplicates (param_name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
+  List.iter
+    (fun mutable_name ->
+      if
+        not
+          (List.exists
+             (fun (name, _, _) -> name = mutable_name)
+             closure.closure_params)
+      then
+        fail ~code:"E_TYPE_PARAM"
+          ~message:
+            ("mutable closure parameter `" ^ mutable_name
+             ^ "` is not a closure parameter")
+          ())
+    closure.closure_mutable_params;
   let generic_vars = scheme_vars closure.closure_type_params in
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
@@ -166,7 +180,7 @@ and check_recursive_closure (ctx : Check_context.t)
         ( name,
           ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
               type_expr,
-            false ) ))
+            List.mem name closure.closure_mutable_params ) ))
       closure.closure_params
   in
   check_closure_defaults ctx vars
@@ -201,7 +215,7 @@ and check_recursive_closure (ctx : Check_context.t)
   in
   let checked_vars =
     List.map
-      (fun (name, (type_, _)) -> (name, (type_, false, None)))
+      (fun (name, (type_, mutable_)) -> (name, (type_, mutable_, None)))
       checked_params
   in
   let recursive_vars =
@@ -256,6 +270,20 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
         reject_duplicates (name :: seen) rest
   in
   reject_duplicates [] closure.closure_params;
+  List.iter
+    (fun mutable_name ->
+      if
+        not
+          (List.exists
+             (fun (name, _, _) -> name = mutable_name)
+             closure.closure_params)
+      then
+        fail ~code:"E_TYPE_PARAM"
+          ~message:
+            ("mutable closure parameter `" ^ mutable_name
+             ^ "` is not a closure parameter")
+          ())
+    closure.closure_mutable_params;
   let generic_vars = scheme_vars closure.closure_type_params in
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
@@ -323,7 +351,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
         ( name,
           ( type_of_with_params ctx.module_name ctx.aliases ctx.registry type_param_env
               type_expr,
-            false ) ))
+            List.mem name closure.closure_mutable_params ) ))
       closure.closure_params
   in
   check_closure_defaults ctx vars
@@ -355,7 +383,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
   in
   let checked_vars =
     List.map
-      (fun (name, (type_, _)) -> (name, (type_, false, None)))
+      (fun (name, (type_, mutable_)) -> (name, (type_, mutable_, None)))
       checked_params
   in
   let inner_vars = checked_vars @ vars in

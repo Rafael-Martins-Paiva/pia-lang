@@ -712,6 +712,7 @@ let rec typed_expression registry aliases current_module type_env vars
                Hir.closure_type_constraints = hir_constraints;
                Hir.closure_type_constraint_args = hir_constraint_args;
                Hir.closure_params = hir_params;
+               Hir.closure_mutable_params = closure.closure_mutable_params;
                closure_return = closure.closure_return;
                closure_body = body_hir;
                closure_captures = closure.closure_captures;

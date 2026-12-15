@@ -1924,6 +1924,102 @@ def total(m: map[str, int]) -> int:
           check "native map type renders in contract"
             (string_contains rendered "map[str, int]"))
 
+let test_fn_mut_params () =
+  check_ok "fn mut param assignment typechecks"
+    {pia|
+def main() -> unit:
+    let f = fn(mut n: int) -> int:
+        n = n + 1
+        return n
+|pia};
+  check_ok "fn mut param with default and generic typechecks"
+    {pia|
+def main() -> unit:
+    let g = fn[T: Show](mut v: T = "x") -> T:
+        return v
+|pia};
+  expect_error "fn plain param assignment is rejected" "E_MUTABILITY"
+    {pia|
+def main() -> unit:
+    let f = fn(n: int) -> int:
+        n = n + 1
+        return n
+|pia};
+  expect_error "fn mut param assignment type is checked" "E_TYPE_MISMATCH"
+    {pia|
+def main() -> unit:
+    let f = fn(mut n: int) -> int:
+        n = "s"
+        return n
+|pia};
+  let directory = Filename.temp_file "pia-fn-mut" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "fnmut.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let counter = fn(mut n: int) -> int:
+        n = n + 1
+        n = n * 10
+        return n
+    print(counter(4))
+    let acc = fn(mut total: int, step: int) -> int:
+        total = total + step
+        return total
+    print(acc(10, 5))
+    let with_default = fn(mut n: int = 3) -> int:
+        n = n + 1
+        return n
+    print(with_default())
+    print(with_default(10))
+    let make_inner = fn(mut outer: int) -> (int -> int):
+        return fn(x: int) -> int:
+            outer = outer + x
+            return outer
+    let inner = make_inner(100)
+    print(inner(1))
+    print(inner(2))
+    let rec countdown = fn(mut n: int) -> int:
+        if n <= 0:
+            return 0
+        n = n - 1
+        return countdown(n) + 1
+    print(countdown(3))
+    let generic = fn[U: Show](mut v: U) -> U:
+        return v
+    print(generic("static"))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "fn mut params build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "fn mut params output"
+        (String.concat "\n"
+           [ "50"; "15"; "4"; "11"; "101"; "103"; "3"; "static"; "" ])
+        output;
+      check "fn mut params run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_core_language;
@@ -1950,6 +2046,7 @@ let () =
     test_list_comprehensions;
     test_derived_types;
     test_native_collections;
+    test_fn_mut_params;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

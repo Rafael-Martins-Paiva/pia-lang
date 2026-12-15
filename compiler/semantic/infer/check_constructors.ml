@@ -39,6 +39,7 @@ let rec check_constructor_value (ctx : Check_context.t) name =
         closure_type_param_constraints = [];
         closure_type_param_constraint_args = [];
         closure_params = params;
+        closure_mutable_params = [];
         closure_return = None;
         closure_body = [ Ast.Expr (call args) ];
         closure_captures = [];

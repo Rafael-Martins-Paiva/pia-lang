@@ -39,6 +39,7 @@ and closure_decl = {
   closure_type_constraints : (Ast.ident * Ast.ident list) list;
   closure_type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
   closure_params : (Ast.ident * Ast.type_expr * expression option) list;
+  closure_mutable_params : Ast.ident list;
   closure_return : Ast.type_expr option;
   closure_body : statement list;
   closure_captures : Ast.ident list;

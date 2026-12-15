@@ -462,6 +462,7 @@ and parse_list_literal state =
               closure_type_param_constraints = [];
               closure_type_param_constraint_args = [];
               closure_params = [];
+              closure_mutable_params = [];
               closure_return = None;
               closure_body =
                 Ast.Let
@@ -521,9 +522,11 @@ and parse_closure state =
       nonempty_constraints
   in
   expect_op state "(";
-  let rec params accumulated =
-    if match_op state ")" then List.rev accumulated
+  let rec params accumulated accumulated_mutable =
+    if match_op state ")" then
+      (List.rev accumulated, List.rev accumulated_mutable)
     else
+      let mutable_ = match_keyword state "mut" in
       let name = expect_ident state "closure parameter name" in
       expect_op state ":";
       let type_expr = Types.parse_type state in
@@ -531,16 +534,19 @@ and parse_closure state =
         if match_op state "=" then Some (parse_expression state) else None
       in
       let accumulated = (name, type_expr, default) :: accumulated in
-      if match_op state "," then params accumulated
+      let accumulated_mutable =
+        if mutable_ then name :: accumulated_mutable else accumulated_mutable
+      in
+      if match_op state "," then params accumulated accumulated_mutable
       else (
         expect_op state ")";
-        List.rev accumulated)
+        (List.rev accumulated, List.rev accumulated_mutable))
   in
-  let params =
+  let params, closure_mutable_params =
     if check_op state ")" then (
       ignore (advance state);
-      [])
-    else params []
+      ([], []))
+    else params [] []
   in
   let return_type =
     if match_op state "->" then Some (Types.parse_type state) else None
@@ -557,6 +563,7 @@ and parse_closure state =
       closure_type_param_constraints;
       closure_type_param_constraint_args;
       closure_params = params;
+      closure_mutable_params;
       closure_return = return_type;
       closure_body = body;
       closure_captures = [];

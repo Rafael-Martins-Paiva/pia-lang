@@ -419,6 +419,7 @@ and check_named_indirect_call (ctx : Check_context.t)
         Ast.closure_type_param_constraints = [];
         Ast.closure_type_param_constraint_args = [];
         Ast.closure_params = [];
+        Ast.closure_mutable_params = [];
         closure_return = None;
         closure_body = saved_lets @ [ Ast.Expr output_expression ];
         closure_captures = captures;
@@ -474,6 +475,7 @@ and check_named_indirect_call (ctx : Check_context.t)
           Ast.closure_type_param_constraint_args = [];
           Ast.closure_params =
             List.map (fun name -> (name, Ast.Unit, None)) rest_names;
+          Ast.closure_mutable_params = [];
           closure_return = None;
           closure_body = [ Ast.Expr call ];
           closure_captures =
@@ -675,6 +677,7 @@ and check_indirect_call_plain_inner (ctx : Check_context.t)
             Ast.closure_type_param_constraint_args = [];
             Ast.closure_params =
               List.map (fun name -> (name, Ast.Unit, None)) rest_names;
+            Ast.closure_mutable_params = [];
             closure_return = None;
             closure_body = [ Ast.Expr call ];
             closure_captures = saved_names @ List.map fst vars;
@@ -686,6 +689,7 @@ and check_indirect_call_plain_inner (ctx : Check_context.t)
             Ast.closure_type_param_constraints = [];
             Ast.closure_type_param_constraint_args = [];
             Ast.closure_params = [];
+            Ast.closure_mutable_params = [];
             closure_return = None;
             closure_body =
               saved_lets @ [ Ast.Expr (Ast.Closure returned_closure) ];
@@ -1132,6 +1136,7 @@ and check_function_call (ctx : Check_context.t) vars
             Ast.closure_type_param_constraint_args = [];
             Ast.closure_params =
               List.map (fun name -> (name, Ast.Unit, None)) forward_names;
+            Ast.closure_mutable_params = [];
             closure_return = None;
             closure_body =
               [

@@ -80,6 +80,7 @@ and of_hir_closure_decl (closure : Hir.closure_decl) : mir_closure_decl =
         (fun (name, type_, default) ->
           (name, type_, Option.map of_hir_expression default))
         closure.Hir.closure_params;
+    closure_mutable_params = closure.Hir.closure_mutable_params;
     closure_return = closure.Hir.closure_return;
     closure_body = List.map of_hir_statement closure.Hir.closure_body;
     closure_captures = closure.Hir.closure_captures;
@@ -209,6 +210,7 @@ and to_hir_mir_closure_decl (closure : mir_closure_decl) : Hir.closure_decl =
         (fun (name, type_, default) ->
           (name, type_, Option.map to_hir_mir_expression default))
         closure.closure_params;
+    Hir.closure_mutable_params = closure.closure_mutable_params;
     closure_return = closure.closure_return;
     closure_body = List.map to_hir_mir_statement closure.closure_body;
     closure_captures = closure.closure_captures;

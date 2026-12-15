@@ -99,6 +99,7 @@ and check_builtin_value name =
           closure_type_param_constraints = [];
           closure_type_param_constraint_args = [];
           closure_params = List.map (fun name -> (name, Ast.Unit, None)) names;
+          closure_mutable_params = [];
           closure_return = None;
           closure_body = [ Ast.Expr (call args) ];
           closure_captures = [];

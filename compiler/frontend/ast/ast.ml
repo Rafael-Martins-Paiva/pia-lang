@@ -44,6 +44,7 @@ and closure_decl = {
   closure_type_param_constraint_args :
     (ident * ident * type_expr list) list;
   closure_params : (ident * type_expr * expression option) list;
+  closure_mutable_params : ident list;
   closure_return : type_expr option;
   closure_body : statement list;
   closure_captures : ident list;
