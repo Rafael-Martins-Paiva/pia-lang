@@ -24,6 +24,8 @@ let call_instantiation_key callee arguments =
             "len";
             "serialize";
             "deserialize";
+            "spawn";
+            "block_on";
             "pia_iter_items";
             "to_str";
             "to_int";

@@ -2519,6 +2519,96 @@ def main() -> unit:
       if status <> 0 then prerr_endline output;
       Sys.remove artifact
 
+let test_async_spawn_slice () =
+  check_ok "spawn and block_on typecheck"
+    {pia|
+def main() -> unit:
+    let id = spawn(fn() -> unit: unit)
+    block_on(id)
+|pia};
+  expect_error "spawn with non-unit thunk is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    let _ = spawn(fn(x: int) -> int: x)
+|pia};
+  expect_error "spawn with generic thunk is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    let _ = spawn(fn[T]() -> unit: unit)
+|pia};
+  expect_error "spawn inside pure function is rejected" "E_PURE_VIOLATION"
+    {pia|
+#[effect(pure)]
+def f() -> unit:
+    let _ = spawn(fn() -> unit: unit)
+|pia};
+  let directory = Filename.temp_file "pia-async-spawn" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "spawn.pia" in
+  let source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let mut total = 0
+    let add_one = fn() -> unit:
+        total = total + 1
+    let first = spawn(fn() -> unit:
+        total = total + 10)
+    let second = spawn(add_one)
+    print(total)
+    block_on(second)
+    print(total)
+    print(first)
+    print(second)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "async spawn builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "async spawn output"
+        (String.concat "\n" [ "0"; "11"; "0"; "1"; "" ])
+        output;
+      check "async spawn run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  let bad_source =
+    {pia|
+def main() -> unit:
+    block_on(3)
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:bad_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "async spawn unknown id builds then fails at runtime" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let status =
+        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+      in
+      check "async spawn unknown id fails at runtime" (status <> 0);
+      Sys.remove artifact
+
 let () =
   Harness.finish [
     test_core_language;
@@ -2549,6 +2639,7 @@ let () =
     test_unsafe_ffi;
     test_linear_types;
     test_serialization;
+    test_async_spawn_slice;
     test_bare_assert_statement;
     test_multi_error_recovery;
     test_frontend_robustness;

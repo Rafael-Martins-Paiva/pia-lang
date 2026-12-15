@@ -1496,6 +1496,23 @@ and check_builtin_call_regular (ctx : Check_context.t)
       ctx.pending_serializable := element_type :: !(ctx.pending_serializable);
       ( TOption element_type,
         Ast.Call (Ast.Variable "deserialize", [ List.hd checked_arguments ]) )
+  | "spawn" ->
+      let type_ = one "spawn" in
+      (match prune type_ with
+      | TFun ([], TUnit) | TFunNamed ([], TUnit) -> ()
+      | TFunGeneric _ ->
+          fail ~code:"E_ASYNC"
+            ~message:"spawn does not accept generic thunks"
+            ()
+      | _ ->
+          fail ~code:"E_ASYNC"
+            ~message:"spawn expects a () -> unit thunk"
+            ());
+      (TInt, Ast.Call (Ast.Variable "spawn", [ List.hd checked_arguments ]))
+  | "block_on" ->
+      let type_ = one "block_on" in
+      unify type_ TInt;
+      (TUnit, Ast.Call (Ast.Variable "block_on", [ List.hd checked_arguments ]))
   | "to_int" ->
       let type_ = one "to_int" in
       (match prune type_ with

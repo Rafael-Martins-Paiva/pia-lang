@@ -20,6 +20,45 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
     return fn.function_value(args, fn.function_env);
 }
 
+/* Cooperative structured spawn (ADR 0004): tasks are queued by
+   pia_spawn and run on this thread, in FIFO order, by pia_block_on.
+   The table is process-global and single-threaded by design. */
+typedef struct {
+    PValue thunk;
+    int done;
+} PiaTask;
+
+static PiaTask *pia_tasks = NULL;
+static size_t pia_task_count = 0;
+static size_t pia_task_capacity = 0;
+
+PValue pia_spawn(PValue thunk) {
+    if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
+    if (pia_task_count == pia_task_capacity) {
+        size_t capacity = pia_task_capacity == 0 ? 8 : pia_task_capacity * 2;
+        pia_tasks = (PiaTask *)pia_xrealloc(pia_tasks, pia_checked_size_mul(sizeof(PiaTask), capacity));
+        pia_task_capacity = capacity;
+    }
+    size_t id = pia_task_count++;
+    pia_tasks[id].thunk = thunk;
+    pia_tasks[id].done = 0;
+    return pia_int((long long)id);
+}
+
+PValue pia_block_on(PValue task_id) {
+    if (task_id.tag != P_INT) pia_fail("block_on requires an int task id");
+    if (task_id.int_value < 0 || (unsigned long long)task_id.int_value >= (unsigned long long)pia_task_count)
+        pia_fail("unknown task id");
+    size_t target = (size_t)task_id.int_value;
+    if (pia_tasks[target].done) pia_fail("task already completed");
+    for (size_t index = 0; index <= target; index++) {
+        if (pia_tasks[index].done) continue;
+        pia_tasks[index].done = 1;
+        pia_indirect_call(pia_tasks[index].thunk, NULL);
+    }
+    return pia_unit();
+}
+
 PValue pia_unit(void) { return pia_make(P_UNIT); }
 
 PValue *pia_alloc(void) { PValue *cell = (PValue *)pia_xmalloc(sizeof(PValue)); *cell = pia_make(P_UNIT); return cell; }

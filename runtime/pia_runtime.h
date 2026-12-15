@@ -73,6 +73,8 @@ void pia_fail2(const char *message, const char *detail);
 PValue pia_function(PFn fn);
 PValue pia_closure(PFn fn, PValue **captures, size_t count);
 PValue pia_indirect_call(PValue fn, PValue *args);
+PValue pia_spawn(PValue thunk);
+PValue pia_block_on(PValue task_id);
 PValue pia_unit(void);
 PValue *pia_alloc(void);
 PValue pia_bool(int value);

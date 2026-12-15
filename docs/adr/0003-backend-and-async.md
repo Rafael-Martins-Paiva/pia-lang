@@ -1,6 +1,7 @@
 # ADR 0003 — Backend C99 único; async adiado até o IR semântico
 
-Status: aceito.
+Status: aceito; o item async foi supersedido pelo ADR 0004
+   (pré-condições cumpridas: IR tipado + GC, modelo escolhido).
 
 ## Contexto
 

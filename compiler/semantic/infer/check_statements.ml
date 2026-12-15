@@ -132,6 +132,9 @@ and check_builtin_value name =
   | "panic" ->
       checked_closure [ TStr ] (fresh_var ()) (fun args -> call name args)
   | "assert" -> checked_closure [ TBool ] TUnit (fun args -> call name args)
+  | "spawn" ->
+      checked_closure [ TFun ([], TUnit) ] TInt (fun args -> call name args)
+  | "block_on" -> checked_closure [ TInt ] TUnit (fun args -> call name args)
   | "declassify" ->
       let value_type = fresh_var () in
       checked_closure [ value_type ] value_type (fun args -> call name args)
@@ -140,7 +143,7 @@ and check_builtin_value name =
 
 and builtin_function = function
   | "__print" | "__secure_log" | "len" | "to_str" | "to_int" | "to_float" | "panic"
-  | "assert" | "declassify" ->
+  | "assert" | "declassify" | "spawn" | "block_on" ->
       true
   | _ -> false
 

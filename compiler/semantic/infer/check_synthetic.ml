@@ -17,6 +17,8 @@ let synthetic_builtin_type name expected =
     | "to_float" -> Some (TFun ([ TStr ], TFloat))
     | "panic" -> Some (TFun ([ TStr ], fresh_var ()))
     | "assert" -> Some (TFun ([ TBool; TStr ], TUnit))
+    | "spawn" -> Some (TFun ([ TFun ([], TUnit) ], TInt))
+    | "block_on" -> Some (TFun ([ TInt ], TUnit))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->

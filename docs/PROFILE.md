@@ -355,7 +355,7 @@ EffectFun(f), if explicit, restricts
 pure = ∅
 ```
 
-Checking ativo quando módulo/função `#[effect]`. `std_io.print`/`secure_log`/`read_line` (via primitivas): `stdio`; `std_fs`: `fs`; `std_env`: `env`; `std_time`: `time`; `std_rng`: `rng`; `panic`/`assert`: `fail`. Transitive inference. Não há runtime effect handler; async/spawn não executam.
+Checking ativo quando módulo/função `#[effect]`. `std_io.print`/`secure_log`/`read_line` (via primitivas): `stdio`; `std_fs`: `fs`; `std_env`: `env`; `std_time`: `time`; `std_rng`: `rng`; `panic`/`assert`: `fail`. Transitive inference. Runtime cooperativo existe para spawn (ADR 0004): builtins `spawn(thunk) -> int`/`block_on(id)` executam em FIFO na thread principal; não há runtime de handlers de efeito nem preempção.
 
 ### Trust
 

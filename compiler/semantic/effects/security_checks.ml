@@ -117,6 +117,9 @@ and scan_call requirements callee =
       | "__random_int" ->
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng"
+      | "spawn" | "block_on" ->
+          add_effect requirements "spawn" |> fun requirements ->
+          add_cap requirements "spawn"
       | "panic" -> add_effect requirements "fail"
       | "assert" -> add_effect requirements "fail"
       | _ -> if String.contains name ':' then requirements else requirements)
@@ -422,6 +425,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ] }
     | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
+    | "spawn" | "block_on" -> { caps = [ "spawn" ]; effects = [ "spawn" ] }
     | "panic" | "assert" -> { caps = []; effects = [ "fail" ] }
     | _ -> empty
   in
@@ -505,6 +509,8 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "__random_int";
                 "panic";
                 "assert";
+                "spawn";
+                "block_on";
               ] ->
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects:[] ~called_name:name ~span:None ()

@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Cooperative structured spawn (ADR 0004): `spawn(thunk) -> int`
+  enqueues a `() -> unit` closure and `block_on(id)` runs pending
+  tasks FIFO through that id on the main thread (unknown/completed
+  ids fail at runtime). Spawn/block_on infer the `spawn`
+  cap/effect; non-unit and generic thunks are rejected
+  (`E_ASYNC`). No values, cancellation, or preemption yet.
 - Minimal safe serialization: `serialize(value) -> str` and
   `deserialize(text) -> option[T]` over a tagged textual format
   (primitives, collections, tuples, option/result, records and

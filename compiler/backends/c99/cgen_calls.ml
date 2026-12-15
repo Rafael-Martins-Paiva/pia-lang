@@ -392,6 +392,14 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_iter_items(%s);" result
         (String.concat ", " argument_names);
       result
+  | "spawn" ->
+      emitf ctx.emitter "PValue %s = pia_spawn(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "block_on" ->
+      emitf ctx.emitter "PValue %s = pia_block_on(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "serialize" ->
       emitf ctx.emitter "PValue %s = pia_serialize(%s);" result
         (String.concat ", " argument_names);
