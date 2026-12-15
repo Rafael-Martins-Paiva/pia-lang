@@ -10,6 +10,7 @@ module type S = sig
   val match_indent : state -> bool
   val expect_op : state -> string -> unit
   val expect_type_ident : state -> string -> string
+  val expect_ident : state -> string -> string
   val skip_newlines : state -> unit
   val get_position : state -> int
   val set_position : state -> int -> unit

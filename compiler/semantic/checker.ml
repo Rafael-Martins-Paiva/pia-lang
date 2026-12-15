@@ -439,6 +439,7 @@ let validate_type_param_constraints registry modules =
                   func_secret_return = false;
                   func_exposed = false;
                   func_extern = None;
+                  func_lifetime_params = [];
                 }
               in
               let field_tys =

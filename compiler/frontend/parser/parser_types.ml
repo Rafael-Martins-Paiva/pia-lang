@@ -10,6 +10,7 @@ module type S = sig
   val match_indent : state -> bool
   val expect_op : state -> string -> unit
   val expect_type_ident : state -> string -> string
+  val expect_ident : state -> string -> string
   val skip_newlines : state -> unit
   val get_position : state -> int
   val set_position : state -> int -> unit
@@ -25,6 +26,7 @@ module Make (P : S) = struct
   let match_indent = P.match_indent
   let expect_op = P.expect_op
   let expect_type_ident = P.expect_type_ident
+  let expect_ident = P.expect_ident
   let skip_newlines = P.skip_newlines
   let get_position = P.get_position
   let set_position = P.set_position
@@ -140,7 +142,11 @@ module Make (P : S) = struct
       if match_op state "]" then []
       else
         let rec params accumulated =
-          let name = expect_type_ident state "type parameter" in
+          let name =
+            if match_op state "'" then
+              "'" ^ expect_ident state "lifetime parameter"
+            else expect_type_ident state "type parameter"
+          in
           let constraints =
             if match_op state ":" then
               let rec chain accumulated =

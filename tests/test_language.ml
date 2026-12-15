@@ -2485,6 +2485,80 @@ def main() -> unit:
         borrow u as region:
             unit
 |pia};
+  check_ok "typed lifetime borrow regions typecheck"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def read_twice['a](token: Token) -> int:
+    borrow token as 'a:
+        print(token.raw)
+    return token.raw
+
+def mutate['a](token: Token) -> int:
+    borrow mut token as 'a:
+        token.raw = token.raw + 1
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=5)
+    print(read_twice(t))
+    print(mutate(Token(raw=7)))
+|pia};
+  check_ok "closure capturing borrowed value called inside region"
+    {pia|
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def run['a](token: Token) -> int:
+    borrow token as 'a:
+        let read = fn() -> int:
+            return token.raw
+        print(read())
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=9)
+    print(run(t))
+|pia};
+  expect_error "unknown lifetime in borrow region is rejected" "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f(token: Token) -> int:
+    borrow token as 'zzz:
+        return token.raw
+|pia};
+  expect_error "closure escaping typed borrow region is rejected"
+    "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def make['a](token: Token):
+    borrow token as 'a:
+        return fn() -> int:
+            return token.raw
+|pia};
+  expect_error "duplicate lifetime parameter is rejected" "E_BORROW"
+    {pia|
+def f['a, 'a](x: int) -> int:
+    return x
+|pia};
+  expect_error "lifetime parameter with constraint is rejected" "E_BORROW"
+    {pia|
+def f['a: Show](x: int) -> int:
+    return x
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

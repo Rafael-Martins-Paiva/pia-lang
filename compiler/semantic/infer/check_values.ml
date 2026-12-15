@@ -24,6 +24,7 @@ let dummy_function module_name return_type =
     func_secret_return = false;
     func_exposed = false;
     func_extern = None;
+    func_lifetime_params = [];
   }
 
 let register_values registry module_name (module_ : Ast.module_) aliases =

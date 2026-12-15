@@ -247,6 +247,28 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
       match item with
       | Ast.Function func ->
           check_item_attributes func.attributes;
+          (* Lifetime parameters ('a-style entries in the bracket
+             list) are not type parameters: partition them out
+             before scheme/registration machinery sees the decl. *)
+          let lifetime_params, type_params =
+            List.partition
+              (fun name -> String.starts_with ~prefix:"'" name)
+              func.type_params
+          in
+          check_duplicate_names ~code:"E_BORROW" ~kind:"lifetime parameter"
+            lifetime_params;
+          if
+            List.exists
+              (fun (param, _) -> String.starts_with ~prefix:"'" param)
+              func.type_param_constraints
+            || List.exists
+                 (fun (param, _, _) -> String.starts_with ~prefix:"'" param)
+                 func.type_param_constraint_args
+          then
+            Check_error.fail ~code:"E_BORROW"
+              ~message:"lifetime parameters cannot have constraints"
+              ();
+          let func = { func with Ast.type_params } in
           if Check_attributes.attribute "linear" func.attributes <> None then
             Check_error.fail ~code:"E_LINEAR"
               ~message:"#[linear] is only valid on record, enum, and opaque types"
@@ -473,6 +495,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 (not (String.starts_with ~prefix:"__trait_" func.name))
                 && (exposed_all || List.mem func.name exposed_names);
               func_extern;
+              func_lifetime_params = lifetime_params;
             }
           in
           Hashtbl.replace registry.Check_registry.functions qualified_name

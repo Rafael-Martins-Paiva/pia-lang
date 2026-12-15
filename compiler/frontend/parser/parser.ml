@@ -152,6 +152,7 @@ module Types = Parser_types.Make (struct
   let match_indent = match_indent
   let expect_op = expect_op
   let expect_type_ident = expect_type_ident
+  let expect_ident = expect_ident
   let skip_newlines = skip_newlines
   let get_position state = state.position
   let set_position state position = state.position <- position
@@ -750,7 +751,9 @@ and parse_statement state =
     let name = expect_ident state "borrowed variable" in
     let region =
       if match_keyword state "as" then
-        Some (expect_ident state "borrow region name")
+        if match_op state "'" then
+          Some ("'" ^ expect_ident state "borrow lifetime name")
+        else Some (expect_ident state "borrow region name")
       else None
     in
     expect_op state ":";

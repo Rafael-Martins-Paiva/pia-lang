@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Typed lifetimes: lifetime parameters (`'a`-style entries in
+  `def`/`fn` brackets; duplicates and constraints rejected with
+  `E_BORROW`) can name borrow regions (`borrow x as 'a:` must
+  declare `'a`); closures created inside a typed region that
+  reference the borrowed variable cannot escape via return or
+  assignment (`E_BORROW`). Untyped regions keep prior semantics.
 - Scheduler-integrated blocking receive: `recv_blocking(ch) ->
   option[T]` waits on the channel condvar in parallel mode and
   drains pending tasks in cooperative mode (deadlock with no

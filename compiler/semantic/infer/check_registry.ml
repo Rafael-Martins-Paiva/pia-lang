@@ -127,6 +127,7 @@ type function_info = {
   func_secret_return : bool;
   func_exposed : bool;
   func_extern : string option;
+  func_lifetime_params : string list;
 }
 
 type value_info = {

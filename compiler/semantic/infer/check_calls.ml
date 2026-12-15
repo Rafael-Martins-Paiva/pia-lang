@@ -1369,6 +1369,7 @@ and check_declassify (ctx : Check_context.t) vars
       func_secret_return = false;
       func_exposed = true;
       func_extern = None;
+      func_lifetime_params = [];
     }
   in
   let checked_arguments =
