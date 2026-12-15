@@ -198,8 +198,12 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    `contract_stage`/`root_module_stage` → `compile_stage` retornam
    `stage_result` e compõem via `bind_stage`/`map_stage`, com um único
    ponto de conversão exceção→diagnósticos (`stage`); o `fail` que
-   escapava no estágio de contrato virou `Error` tipado. Resta tipar
-   os estágios internos do loader (lex/parse/check por módulo).
+   escapava no estágio de contrato virou `Error` tipado. Os estágios
+   internos do loader também são tipados agora (`lex_parse_stage`,
+   `read_parse_stage`, `contract_stage`, `collect_stage` com
+   curto-circuito em erros duros e acumulação de erros de parse,
+   `check_modules_stage`); a API de exceção permanece como wrapper
+   compatível sobre o estágio.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com
    as fachadas `Mir`/`Check`/`Cgen`, a duplicação de
    `Driver.options`/`Pia_driver.options` — hoje um só tipo em

@@ -28,18 +28,79 @@ let canonical_path path =
   if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
   else path
 
-let parse_file path =
+(* Typed loader stages: lex/parse, read/parse, dependency collection
+   and checking return stage results instead of raising through
+   stages. Hard failures (cyclic/unknown imports) short-circuit as
+   typed errors; per-dependency parse/contract errors accumulate and
+   surface together at the end of collection, as before. The legacy
+   raising entry points remain as thin wrappers for API compatibility;
+   the driver consumes the staged entry point directly. *)
+
+type 'a stage_result = ('a, Diagnostic.t list) result
+
+let bind_stage result continue =
+  match result with Ok value -> continue value | Error _ as failure -> failure
+
+let lex_parse_stage file contents : Ast.module_ stage_result =
+  try Ok (Parser.parse_source ~file contents)
+  with
+  | Parser.Parse_error error ->
+      Error
+        [
+          Diagnostic.error ~code:error.code ~message:error.message
+            ~span:error.span ();
+        ]
+  | Lexer.Lexer_error error ->
+      Error
+        [
+          Diagnostic.error ~code:error.code ~message:error.message
+            ~span:error.span ();
+        ]
+  | exception_ ->
+      Error
+        [
+          Diagnostic.error ~code:"E_INTERNAL"
+            ~message:(Printexc.to_string exception_) ();
+        ]
+
+let read_parse_stage path : source_module stage_result =
   match read_file path with
   | Error message ->
-      Check_error.fail ~code:"E_IO" ~message ~span:(Span.empty ~file:path) ()
+      Error
+        [
+          Diagnostic.error ~code:"E_IO" ~message
+            ~span:(Span.empty ~file:path) ();
+        ]
   | Ok contents ->
-      let syntax = Parser.parse_source ~file:path contents in
+      (match lex_parse_stage path contents with
+      | Ok syntax ->
+          Ok
+            {
+              module_name = module_name_from_path path;
+              module_path = path;
+              module_source = contents;
+              syntax;
+            }
+      | Error _ as failure -> failure)
+
+let contract_stage path : source_module stage_result =
+  try
+    let contract_module_name, contents, syntax =
+      Contract_load.load_file path
+    in
+    Ok
       {
-        module_name = module_name_from_path path;
+        module_name = contract_module_name;
         module_path = path;
         module_source = contents;
         syntax;
       }
+  with Contract_load.Load_error message ->
+    Error
+      [
+        Diagnostic.error ~code:"E_CONTRACT" ~message
+          ~span:(Span.empty ~file:path) ();
+      ]
 
 let imported_module_names (module_ : Ast.module_) =
   List.filter_map
@@ -118,8 +179,9 @@ let find_dependency current_path module_name =
             | Error _ -> ""
           in
           let syntax_opt =
-            try Some (Parser.parse_source ~file:flat_file_path source)
-            with Parser.Parse_error _ | Lexer.Lexer_error _ -> None
+            match lex_parse_stage flat_file_path source with
+            | Ok syntax -> Some syntax
+            | Error _ -> None
           in
           if nested_components = [] then Some flat_file_path
           else if
@@ -131,106 +193,95 @@ let find_dependency current_path module_name =
           else None
         else None
 
-let rec collect_dependencies current_path (module_ : Ast.module_) accumulated
-    seen stack parse_errors =
+let rec collect_stage current_path (module_ : Ast.module_) accumulated seen
+    stack parse_errors : unit stage_result =
   if List.mem current_path !stack then
-    Check_error.fail ~code:"E_IMPORT_UNKNOWN_MODULE" ~message:"cyclic module import"
-      ();
-  stack := current_path :: !stack;
-  List.iter
-    (fun module_name ->
-      let relative =
-        String.concat Filename.dir_sep (String.split_on_char '.' module_name)
-      in
-      let local_path =
-        Filename.concat (Filename.dirname current_path) (relative ^ ".pia")
-      in
-      let dependency_path =
-        match find_dependency current_path module_name with
-        | Some path -> path
-        | None -> (
-            match find_stdlib_module relative with
-            | Some path -> path
-            | None -> local_path)
-      in
-      let contract_candidate =
-        let local_contract =
-          match Filename.chop_suffix_opt ~suffix:".pia" dependency_path with
-          | Some base -> base ^ ".piai"
-          | None -> dependency_path ^ ".piai"
-        in
-        if Sys.file_exists local_contract then Some local_contract
-        else
-          let rec scan_stdlib roots =
-            match roots with
-            | [] -> None
-            | root :: rest ->
-                let path = Filename.concat root (relative ^ ".piai") in
-                if Sys.file_exists path then Some path else scan_stdlib rest
+    Error
+      [
+        Diagnostic.error ~code:"E_IMPORT_UNKNOWN_MODULE"
+          ~message:"cyclic module import" ();
+      ]
+  else begin
+    stack := current_path :: !stack;
+    let outcome : unit stage_result ref = ref (Ok ()) in
+    List.iter
+      (fun module_name ->
+        if !outcome = Ok () then begin
+          let relative =
+            String.concat Filename.dir_sep (String.split_on_char '.' module_name)
           in
-          scan_stdlib stdlib_roots
-      in
-      let resolved =
-        if Sys.file_exists dependency_path then Some (dependency_path, false)
-        else
-          (match contract_candidate with
-          | Some path -> Some (path, true)
-          | None -> None)
-      in
-      (match resolved with
-      | None ->
-          Check_error.fail ~code:"E_IMPORT_UNKNOWN_MODULE"
-            ~message:
-              ("unknown module `" ^ module_name ^ "`; expected `" ^ local_path
-              ^ "` or shipped `" ^ relative ^ ".pia`")
-            ()
-      | Some (resolved_path, from_contract) ->
-          let canonical = canonical_path resolved_path in
-          if not (List.mem canonical !seen) then (
-            seen := canonical :: !seen;
-            let dependency_opt =
-              if from_contract then
-                (try
-                   let contract_module_name, contents, syntax =
-                     Contract_load.load_file resolved_path
-                   in
-                   Some
-                     {
-                       module_name = contract_module_name;
-                       module_path = resolved_path;
-                       module_source = contents;
-                       syntax;
-                     }
-                 with Contract_load.Load_error message ->
-                   parse_errors :=
-                     Diagnostic.error ~code:"E_CONTRACT" ~message
-                       ~span:(Span.empty ~file:resolved_path) ()
-                     :: !parse_errors;
-                   None)
-              else
-                try Some (parse_file resolved_path)
-                with
-                | Parser.Parse_error error ->
-                    parse_errors :=
-                      Diagnostic.error ~code:error.code ~message:error.message
-                        ~span:error.span ()
-                      :: !parse_errors;
-                    None
-                | Lexer.Lexer_error error ->
-                    parse_errors :=
-                      Diagnostic.error ~code:error.code ~message:error.message
-                        ~span:error.span ()
-                      :: !parse_errors;
-                    None
+          let local_path =
+            Filename.concat (Filename.dirname current_path) (relative ^ ".pia")
+          in
+          let dependency_path =
+            match find_dependency current_path module_name with
+            | Some path -> path
+            | None -> (
+                match find_stdlib_module relative with
+                | Some path -> path
+                | None -> local_path)
+          in
+          let contract_candidate =
+            let local_contract =
+              match Filename.chop_suffix_opt ~suffix:".pia" dependency_path with
+              | Some base -> base ^ ".piai"
+              | None -> dependency_path ^ ".piai"
             in
-            match dependency_opt with
-            | Some dependency ->
-                collect_dependencies resolved_path dependency.syntax accumulated
-                  seen stack parse_errors;
-                accumulated := !accumulated @ [ dependency ]
-            | None -> ())))
-    (imported_module_names module_);
-  match !stack with _ :: rest -> stack := rest | [] -> ()
+            if Sys.file_exists local_contract then Some local_contract
+            else
+              let rec scan_stdlib roots =
+                match roots with
+                | [] -> None
+                | root :: rest ->
+                    let path = Filename.concat root (relative ^ ".piai") in
+                    if Sys.file_exists path then Some path else scan_stdlib rest
+              in
+              scan_stdlib stdlib_roots
+          in
+          let resolved =
+            if Sys.file_exists dependency_path then Some (dependency_path, false)
+            else
+              (match contract_candidate with
+              | Some path -> Some (path, true)
+              | None -> None)
+          in
+          (match resolved with
+          | None ->
+              outcome :=
+                Error
+                  [
+                    Diagnostic.error ~code:"E_IMPORT_UNKNOWN_MODULE"
+                      ~message:
+                        ("unknown module `" ^ module_name ^ "`; expected `"
+                        ^ local_path ^ "` or shipped `" ^ relative
+                        ^ ".pia`")
+                      ();
+                  ]
+          | Some (resolved_path, from_contract) ->
+              let canonical = canonical_path resolved_path in
+              if not (List.mem canonical !seen) then begin
+                seen := canonical :: !seen;
+                let dep_stage =
+                  if from_contract then contract_stage resolved_path
+                  else read_parse_stage resolved_path
+                in
+                (match dep_stage with
+                | Error diags -> parse_errors := diags @ !parse_errors
+                | Ok dependency -> (
+                    match
+                      collect_stage resolved_path dependency.syntax accumulated
+                        seen stack parse_errors
+                    with
+                    | Ok () ->
+                        accumulated := !accumulated @ [ dependency ]
+                    | Error _ as failure -> outcome := failure))
+              end)
+        end)
+      (imported_module_names module_);
+    (match !stack with _ :: rest -> stack := rest | [] -> ());
+    !outcome
+  end
+
 
 let aliases_for (module_ : Ast.module_) =
   let aliases = Check_types.aliases () in
@@ -247,31 +298,32 @@ let aliases_for (module_ : Ast.module_) =
     module_.items;
   aliases
 
-let rec check_source ~source_name ~contents ~options =
+let rec check_source_stage ~source_name ~contents ~options =
   let root_path =
     if source_name = "" then Filename.concat (Sys.getcwd ()) "_.pia"
     else canonical_path source_name
   in
   let root_source_name = if source_name = "" then root_path else source_name in
-  let root_syntax = Parser.parse_source ~file:root_source_name contents in
-  let root =
-    {
-      module_name = module_name_from_path root_path;
-      module_path = root_path;
-      module_source = contents;
-      syntax = root_syntax;
-    }
-  in
-  let accumulated = ref [] in
-  let seen = ref [ canonical_path root_path ] in
-  let stack = ref [] in
-  let parse_errors = ref [] in
-  collect_dependencies root_path root_syntax accumulated seen stack parse_errors;
-  (match !parse_errors with
-  | [] -> ()
-  | errors -> raise (Check_error.Errors (List.rev errors)));
-  let modules = !accumulated @ [ root ] in
-  check_modules modules ~options
+  bind_stage (lex_parse_stage root_source_name contents) (fun root_syntax ->
+      let root =
+        {
+          module_name = module_name_from_path root_path;
+          module_path = root_path;
+          module_source = contents;
+          syntax = root_syntax;
+        }
+      in
+      let accumulated = ref [] in
+      let seen = ref [ canonical_path root_path ] in
+      let stack = ref [] in
+      let parse_errors = ref [] in
+      bind_stage
+        (collect_stage root_path root_syntax accumulated seen stack
+           parse_errors)
+        (fun () ->
+          match !parse_errors with
+          | [] -> check_modules_stage (!accumulated @ [ root ]) ~options
+          | _ -> Error (List.rev !parse_errors)))
 
 and check_modules modules ~options =
   Check_session.begin_compilation ~unseal:options.Check_session.unseal;
@@ -370,6 +422,37 @@ and check_modules modules ~options =
   in
   Trust_checks.check ~registry checked.modules;
   checked
+
+and check_modules_stage modules ~options =
+  try Ok (check_modules modules ~options)
+  with
+  | Check_error.Errors diagnostics -> Error diagnostics
+  | Check_error.Check_error error ->
+      Error [ Check.diagnostic_of_error error ]
+  | exception_ ->
+      Error
+        [
+          Diagnostic.error ~code:"E_INTERNAL"
+            ~message:(Printexc.to_string exception_) ();
+        ]
+
+(* Legacy raising entry point, retained for API compatibility with
+   direct Loader.check_source callers (tests); new code should use
+   check_source_stage. *)
+let check_source ~source_name ~contents ~options =
+  match check_source_stage ~source_name ~contents ~options with
+  | Ok checked -> checked
+  | Error [ diagnostic ] ->
+      raise
+        (Check_error.Check_error
+           {
+             Check_error.code = diagnostic.Diagnostic.code;
+             message = diagnostic.Diagnostic.message;
+             span = diagnostic.Diagnostic.span;
+             notes = diagnostic.Diagnostic.notes;
+             hints = diagnostic.Diagnostic.hints;
+           })
+  | Error diagnostics -> raise (Check_error.Errors diagnostics)
 
 let check_source_entries source_name contents options =
   check_source ~source_name ~contents ~options

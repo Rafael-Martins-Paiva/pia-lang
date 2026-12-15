@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Typed loader stages: `loader.ml` now runs lex/parse, read/parse,
+  contract loading, dependency collection (hard errors short-circuit
+  as typed errors; per-dependency parse/contract errors still
+  accumulate and surface together) and module checking as
+  `stage_result`-returning stages composed with `bind_stage`. The
+  driver consumes `check_source_stage` directly and attaches the root
+  span to spanless diagnostics at the boundary (unchanged output).
+  `Loader.check_source` remains as a raising compatibility wrapper.
 - Generic closures: `fn[T](...)` and `fn[T: Show](...)` (bracket and
   `where` forms) with a dedicated `TFunGeneric` type. Closure bodies
   check in their own scheme (type parameters, canonicalized

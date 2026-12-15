@@ -59,9 +59,23 @@ let fail1 code message source =
 (* ---- stage 1: lex/parse/check ---------------------------------------- *)
 
 let check_stage source ~options : Checker.result stage_result =
-  stage source (fun () ->
-      Loader.check_source ~source_name:source.Source_file.name
-        ~contents:source.contents ~options)
+  (* Loader stages return typed results; spanless diagnostics (checker
+     failures without a span) gain the root source span here, matching
+     the previous exception-conversion behavior. *)
+  match
+    Loader.check_source_stage ~source_name:source.Source_file.name
+      ~contents:source.contents ~options
+  with
+  | Ok checked -> Ok checked
+  | Error diagnostics ->
+      Error
+        (List.map
+           (fun diagnostic ->
+             match diagnostic.Diagnostic.span with
+             | Some _ -> diagnostic
+             | None ->
+                 { diagnostic with span = Some (source_span source) })
+           diagnostics)
 
 let checked_with_warnings_stage source ~options :
     (Checker.result * Diagnostic.t list) stage_result =
