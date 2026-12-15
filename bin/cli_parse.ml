@@ -21,6 +21,7 @@ type command =
   | Repl
   | Lsp
   | Watch of check_request * string * bool
+  | Pion of string * string
   | Version
   | Help
 let add_unseal options value =
@@ -108,6 +109,12 @@ let parse_argv argv =
           | Ok request ->
               if json then Ok (Check_json request) else Ok (Check request)
           | Error diagnostics -> Error diagnostics)
+      | "pion" :: action :: rest -> (
+          match rest with
+          | [] -> Ok (Pion (action, "."))
+          | [ directory ] -> Ok (Pion (action, directory))
+          | _ :: _ ->
+              Error [ usage_diagnostic "pia pion takes at most a directory" ])
       | "contract" :: rest ->
           Result.map (fun request -> Contract request) (parse_check rest)
       | "build" :: rest ->

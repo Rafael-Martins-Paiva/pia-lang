@@ -1704,6 +1704,104 @@ let test_source_map () =
       check "source map: return statement maps to return"
         (has_entry 7 "return pia_unit")
 
+let test_pia_lockfile () =
+  let directory = Filename.temp_file "pia-lockfile" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let dep_dir = Filename.concat directory "deps/dep" in
+  Sys.mkdir (Filename.concat directory "deps") 0o700;
+  Sys.mkdir dep_dir 0o700;
+  let dep_path = Filename.concat dep_dir "dep.pia" in
+  let dep_source =
+    "#[expose(read_port)]\nfrom std_fs import read_file\n\n\
+     #[cap(fs)]\n#[effect(fs)]\ndef read_port(path: str) -> str:\n    \
+     match read_file(path):\n        case Ok(contents):\n            \
+     return contents\n        case Err(_):\n            return \"\"\n"
+  in
+  write_text dep_path dep_source;
+  let toml_path = Filename.concat directory "pia.toml" in
+  let toml_with_grant =
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+     dep = { path = \"deps/dep\" }\n\n[permissions.dep]\n\
+     fs.read = [\"data/**\"]\n"
+  in
+  let toml_without_grant =
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+     dep = { path = \"deps/dep\" }\n"
+  in
+  write_text toml_path toml_with_grant;
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    "#[expose(main)]\nfrom dep import read_port\n\ndef main() -> unit:\n    \
+     let _ = read_port(\"data/x.txt\")\n"
+  in
+  write_text main_path main_source;
+  let has_code code =
+    List.exists
+      (fun diagnostic -> diagnostic.Diagnostic.code = code)
+  in
+  (match Pia.Project.load_project_at directory with
+  | Error diagnostics ->
+      check "lockfile: project loads" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok project -> (
+      check "lockfile: project loads" true;
+      (match Pia.Project.write_lock project with
+      | Error diagnostics ->
+          check "lockfile: lock writes" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok () ->
+          let lock_contents =
+            read_text project.Pia.Project.lock_path
+          in
+          check "lockfile: lock contains dep checksum"
+            (string_contains lock_contents "\"name\":\"dep\""
+            && string_contains lock_contents "\"checksum\":\"sha256:"));
+      (match
+         Pia.check_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "lockfile: check passes with grant" true
+      | Error diagnostics ->
+          check "lockfile: check passes with grant" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
+      write_text dep_path (dep_source ^ "\n");
+      (match
+         Pia.check_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "lockfile: tampered dep rejected" false
+      | Error diagnostics ->
+          check "lockfile: tampered dep rejected" (has_code "E_LOCK" diagnostics));
+      write_text dep_path dep_source;
+      write_text toml_path toml_without_grant;
+      (match
+         Pia.check_source ~source_name:main_path ~contents:main_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "lockfile: ungranted cap rejected" false
+      | Error diagnostics ->
+          check "lockfile: ungranted cap rejected"
+            (has_code "E_LOCK_CAP_NOT_GRANTED" diagnostics));
+      write_text toml_path toml_with_grant;
+      (match Pia.Project.verify_project project with
+       | Ok () -> check "lockfile: verify passes after restore" true
+       | Error diagnostics ->
+           check "lockfile: verify passes after restore" false;
+           prerr_endline (Diagnostic.render_all diagnostics))))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -1726,5 +1824,6 @@ let () =
     test_piai_linking;
     test_piai_v2_linking;
     test_piai_generic_linking;
+    test_pia_lockfile;
     test_source_map;
   ]

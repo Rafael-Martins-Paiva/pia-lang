@@ -159,41 +159,65 @@ let rec nested_module_components components items =
           | _ -> false)
         items
 
-let find_dependency current_path module_name =
-  let directory = Filename.dirname current_path in
-  let components = String.split_on_char '.' module_name in
-  match components with
-  | [] -> None
-  | first :: nested_components ->
-      let nested_file_path =
-        Filename.concat directory
-          (String.concat Filename.dir_sep components ^ ".pia")
-      in
-      if Sys.file_exists nested_file_path then Some nested_file_path
-      else
-        let flat_file_path = Filename.concat directory (first ^ ".pia") in
-        if Sys.file_exists flat_file_path then
-          let source =
-            match read_file flat_file_path with
-            | Ok source -> source
-            | Error _ -> ""
+let find_dependency project_opt current_path module_name =
+  let from_project =
+    match project_opt with
+    | None -> None
+    | Some (project : Project.project) -> (
+        let components = String.split_on_char '.' module_name in
+        match components with
+        | [] -> None
+        | first :: _nested_components -> (
+            match
+              List.find_opt
+                (fun dep -> dep.Project.dep_name = first)
+                project.Project.dependencies
+            with
+            | None -> None
+            | Some dep ->
+                let relative =
+                  String.concat Filename.dir_sep components ^ ".pia"
+                in
+                let candidate = Filename.concat dep.Project.dep_root relative in
+                if Sys.file_exists candidate then Some candidate else None))
+  in
+  match from_project with
+  | Some _ as found -> found
+  | None -> (
+      let directory = Filename.dirname current_path in
+      let components = String.split_on_char '.' module_name in
+      match components with
+      | [] -> None
+      | first :: nested_components ->
+          let nested_file_path =
+            Filename.concat directory
+              (String.concat Filename.dir_sep components ^ ".pia")
           in
-          let syntax_opt =
-            match lex_parse_stage flat_file_path source with
-            | Ok syntax -> Some syntax
-            | Error _ -> None
-          in
-          if nested_components = [] then Some flat_file_path
-          else if
-            (match syntax_opt with
-            | Some syntax -> nested_module_components nested_components syntax.items
-            | None -> true)
-          then
-            Some flat_file_path
-          else None
-        else None
+          if Sys.file_exists nested_file_path then Some nested_file_path
+          else
+            let flat_file_path = Filename.concat directory (first ^ ".pia") in
+            if Sys.file_exists flat_file_path then
+              let source =
+                match read_file flat_file_path with
+                | Ok source -> source
+                | Error _ -> ""
+              in
+              let syntax_opt =
+                match lex_parse_stage flat_file_path source with
+                | Ok syntax -> Some syntax
+                | Error _ -> None
+              in
+              if nested_components = [] then Some flat_file_path
+              else if
+                (match syntax_opt with
+                | Some syntax ->
+                    nested_module_components nested_components syntax.items
+                | None -> true)
+              then Some flat_file_path
+              else None
+            else None)
 
-let rec collect_stage current_path (module_ : Ast.module_) accumulated seen
+let rec collect_stage project_opt current_path (module_ : Ast.module_) accumulated seen
     stack parse_errors : unit stage_result =
   if List.mem current_path !stack then
     Error
@@ -214,7 +238,7 @@ let rec collect_stage current_path (module_ : Ast.module_) accumulated seen
             Filename.concat (Filename.dirname current_path) (relative ^ ".pia")
           in
           let dependency_path =
-            match find_dependency current_path module_name with
+            match find_dependency project_opt current_path module_name with
             | Some path -> path
             | None -> (
                 match find_stdlib_module relative with
@@ -269,8 +293,8 @@ let rec collect_stage current_path (module_ : Ast.module_) accumulated seen
                 | Error diags -> parse_errors := diags @ !parse_errors
                 | Ok dependency -> (
                     match
-                      collect_stage resolved_path dependency.syntax accumulated
-                        seen stack parse_errors
+                      collect_stage project_opt resolved_path dependency.syntax
+                        accumulated seen stack parse_errors
                     with
                     | Ok () ->
                         accumulated := !accumulated @ [ dependency ]
@@ -298,6 +322,76 @@ let aliases_for (module_ : Ast.module_) =
     module_.items;
   aliases
 
+let validate_dep_caps project_opt checked =
+  match project_opt with
+  | None -> Ok checked
+  | Some (project : Project.project) ->
+      let inferred =
+        Security_checks.check ~registry:checked.Checker.registry
+          checked.modules
+      in
+      let known_caps =
+        [
+          "fs"; "net"; "rng"; "db"; "env"; "stdio"; "time"; "plugin";
+          "crypto"; "process"; "unsafe"; "root_capability";
+        ]
+      in
+      let granted_caps dep_name =
+        match List.assoc_opt dep_name project.Project.grants with
+        | None -> []
+        | Some grants ->
+            List.filter_map
+              (fun grant ->
+                match String.split_on_char '.' grant.Project.grant_verb with
+                | cap :: _ when List.mem cap known_caps -> Some cap
+                | _ -> None)
+              grants
+      in
+      let violations = ref [] in
+      List.iter
+        (fun (checked_module : Checker.checked_module) ->
+          let dep =
+            List.find_opt
+              (fun dep ->
+                String.starts_with ~prefix:(dep.Project.dep_root ^ "/")
+                  checked_module.Checker.checked_module_path)
+              project.Project.dependencies
+          in
+          match dep with
+          | None -> ()
+          | Some dep ->
+              let allowed = granted_caps dep.Project.dep_name in
+              List.iter
+                (fun checked_function ->
+                  let qualified =
+                    checked_function.Checker.checked_function_info
+                      .func_qualified_name
+                  in
+                  let caps =
+                    match Hashtbl.find_opt inferred qualified with
+                    | Some requirements -> requirements.Security_checks.caps
+                    | None -> []
+                  in
+                  List.iter
+                    (fun cap ->
+                      if not (List.mem cap allowed) then
+                        violations :=
+                          Diagnostic.error ~code:"E_LOCK_CAP_NOT_GRANTED"
+                            ~message:
+                              ("dependency `" ^ dep.Project.dep_name
+                              ^ "` requires capability `" ^ cap
+                               ^ "` not granted in pia.toml [permissions." ^ dep.Project.dep_name ^ "]")
+                            ~span:
+                              (Span.point
+                                 ~file:checked_module.Checker.checked_module_path
+                                 ~line:1 ~column:1 ~offset:0)
+                            ()
+                          :: !violations)
+                    caps)
+                checked_module.Checker.checked_functions)
+        checked.modules;
+      (match !violations with [] -> Ok checked | _ -> Error (List.rev !violations))
+
 let rec check_source_stage ~source_name ~contents ~options =
   let root_path =
     if source_name = "" then Filename.concat (Sys.getcwd ()) "_.pia"
@@ -305,25 +399,35 @@ let rec check_source_stage ~source_name ~contents ~options =
   in
   let root_source_name = if source_name = "" then root_path else source_name in
   bind_stage (lex_parse_stage root_source_name contents) (fun root_syntax ->
-      let root =
-        {
-          module_name = module_name_from_path root_path;
-          module_path = root_path;
-          module_source = contents;
-          syntax = root_syntax;
-        }
-      in
-      let accumulated = ref [] in
-      let seen = ref [ canonical_path root_path ] in
-      let stack = ref [] in
-      let parse_errors = ref [] in
-      bind_stage
-        (collect_stage root_path root_syntax accumulated seen stack
-           parse_errors)
-        (fun () ->
-          match !parse_errors with
-          | [] -> check_modules_stage (!accumulated @ [ root ]) ~options
-          | _ -> Error (List.rev !parse_errors)))
+      match Project.discover_project (Filename.dirname root_path) with
+      | Error _ as failure -> failure
+      | Ok project_opt ->
+          bind_stage
+            (match project_opt with
+            | None -> Ok ()
+            | Some project -> Project.verify_project project)
+            (fun () ->
+              let root =
+                {
+                  module_name = module_name_from_path root_path;
+                  module_path = root_path;
+                  module_source = contents;
+                  syntax = root_syntax;
+                }
+              in
+              let accumulated = ref [] in
+              let seen = ref [ canonical_path root_path ] in
+              let stack = ref [] in
+              let parse_errors = ref [] in
+              bind_stage
+                (collect_stage project_opt root_path root_syntax accumulated
+                   seen stack parse_errors)
+                (fun () ->
+                  match !parse_errors with
+                  | [] ->
+                      check_modules_stage_with_project project_opt
+                        (!accumulated @ [ root ]) ~options
+                  | _ -> Error (List.rev !parse_errors))))
 
 and check_modules modules ~options =
   Check_session.begin_compilation ~unseal:options.Check_session.unseal;
@@ -439,6 +543,11 @@ and check_modules_stage modules ~options =
 (* Legacy raising entry point, retained for API compatibility with
    direct Loader.check_source callers (tests); new code should use
    check_source_stage. *)
+and check_modules_stage_with_project project_opt modules ~options =
+  match check_modules_stage modules ~options with
+  | Error _ as failure -> failure
+  | Ok checked -> validate_dep_caps project_opt checked
+
 let check_source ~source_name ~contents ~options =
   match check_source_stage ~source_name ~contents ~options with
   | Ok checked -> checked

@@ -20,9 +20,10 @@ val imported_module_names : Ast.module_ -> Ast.ident list
 val stdlib_roots : string list
 val find_stdlib_module : string -> string option
 val nested_module_components : Ast.ident list -> Ast.item list -> bool
-val find_dependency : string -> string -> string option
+val find_dependency : Project.project option -> string -> string -> string option
 
 val collect_stage :
+  Project.project option ->
   string ->
   Ast.module_ ->
   source_module list ref ->

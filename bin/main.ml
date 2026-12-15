@@ -10,6 +10,7 @@ open Cli_repl
 open Cli_lsp
 open Cli_test
 open Cli_watch
+open Cli_pion
 
 let json_requested argv =
   match Array.to_list argv with
@@ -110,6 +111,12 @@ let main argv =
       run_repl ();
       0
   | Ok Lsp -> run_lsp ()
+  | Ok (Pion (action, directory)) -> (
+      match run_pion action directory with
+      | Ok () -> 0
+      | Error diagnostics ->
+          print_diagnostics diagnostics;
+          1)
   | Ok (Watch (request, action, once)) -> (
       match run_watch request action once with
       | Ok () -> 0

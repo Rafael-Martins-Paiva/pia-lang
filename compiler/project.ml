@@ -1,0 +1,669 @@
+(* Local project/lockfile support (phase 1 of docs/PACKAGES.md):
+   `pia.toml` manifests with path dependencies and string-array
+   permission grants, `pia.lock` (JSON) pinning exact dependency
+   checksums (sha256 over the sorted .pia/.piai tree), and hash
+   verification integrated into loader checks. Registry/git sources
+   and signature verification are later phases. *)
+
+type dependency = {
+  dep_name : string;
+  dep_path_text : string option;
+  dep_version_req : string option;
+  dep_root : string;
+}
+
+type grant = { grant_verb : string; grant_scopes : string list }
+
+type project = {
+  project_root : string;
+  toml_path : string;
+  lock_path : string;
+  package_name : string;
+  package_version : string;
+  dependencies : dependency list;
+  grants : (string * grant list) list;
+}
+
+type lock_entry = {
+  entry_name : string;
+  entry_version : string;
+  entry_path_text : string;
+  entry_checksum : string;
+}
+
+type lock_file = { lock_dependencies : lock_entry list }
+
+let lock_error path message =
+  Diagnostic.error ~code:"E_LOCK" ~message ~span:(Span.empty ~file:path) ()
+
+let read_file path =
+  try
+    let channel = open_in_bin path in
+    let contents =
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+    in
+    Ok contents
+  with Sys_error message -> Error message
+
+(* ---- minimal TOML subset ---------------------------------------------- *)
+
+type toml_value =
+  | Toml_string of string
+  | Toml_bool of bool
+  | Toml_array of string list
+  | Toml_table of (string * toml_value) list
+  | Toml_raw of string
+
+type toml_parse_error = { line : int; column : int; message : string }
+
+let parse_toml_value text =
+  let length = String.length text in
+  let index = ref 0 in
+  let fail_at message =
+    let column = !index + 1 in
+    Error { line = 0; column; message }
+  in
+  let skip_ws () =
+    while !index < length && (text.[!index] = ' ' || text.[!index] = '\t') do
+      incr index
+    done
+  in
+  let peek () = if !index < length then Some text.[!index] else None in
+  let parse_string () =
+    (* at opening quote *)
+    incr index;
+    let buffer = Buffer.create 16 in
+    let rec loop () =
+      if !index >= length then Error "unterminated string"
+      else
+        match text.[!index] with
+        | '"' ->
+            incr index;
+            Ok (Buffer.contents buffer)
+        | '\\' ->
+            incr index;
+            if !index >= length then Error "unterminated escape"
+            else (
+              (match text.[!index] with
+              | 'n' -> Buffer.add_char buffer '\n'
+              | 't' -> Buffer.add_char buffer '\t'
+              | 'r' -> Buffer.add_char buffer '\r'
+              | c -> Buffer.add_char buffer c);
+              incr index;
+              loop ())
+        | c ->
+            Buffer.add_char buffer c;
+            incr index;
+            loop ()
+    in
+    loop ()
+  in
+  let rec parse_value () =
+    skip_ws ();
+    match peek () with
+    | Some '"' -> (
+        match parse_string () with
+        | Ok value -> Ok (Toml_string value)
+        | Error message -> fail_at message)
+    | Some '{' ->
+        incr index;
+        let rec fields acc =
+          skip_ws ();
+          match peek () with
+          | Some '}' ->
+              incr index;
+              Ok (Toml_table (List.rev acc))
+          | Some _ -> (
+              skip_ws ();
+              let start = !index in
+              while
+                !index < length && text.[!index] <> '=' && text.[!index] <> ','
+              do
+                incr index
+              done;
+              let key =
+                String.trim (String.sub text start (!index - start))
+              in
+              if peek () <> Some '=' then fail_at "expected `=` in table"
+              else (
+                incr index;
+                match parse_value () with
+                | Error _ as failure -> failure
+                | Ok value ->
+                    skip_ws ();
+                    (match peek () with
+                    | Some ',' ->
+                        incr index;
+                        fields ((key, value) :: acc)
+                    | Some '}' ->
+                        incr index;
+                        Ok (Toml_table ((key, value) :: acc))
+                    | _ -> fail_at "expected `,` or `}` in table")))
+          | None -> fail_at "unterminated inline table"
+        in
+        fields []
+    | Some '[' ->
+        incr index;
+        let rec items acc =
+          skip_ws ();
+          match peek () with
+          | Some ']' ->
+              incr index;
+              Ok (Toml_array (List.rev acc))
+          | Some '"' -> (
+              match parse_string () with
+              | Error message -> fail_at message
+              | Ok value ->
+                  skip_ws ();
+                  (match peek () with
+                  | Some ',' ->
+                      incr index;
+                      items (value :: acc)
+                  | Some ']' ->
+                      incr index;
+                      Ok (Toml_array (value :: acc))
+                  | _ -> fail_at "expected `,` or `]` in array"))
+          | _ -> fail_at "expected string in array"
+        in
+        items []
+    | Some _ ->
+        let start = !index in
+        while
+          !index < length
+          && not (List.mem text.[!index] [ ','; '}'; '#'; '\n' ])
+        do
+          incr index
+        done;
+        let raw = String.trim (String.sub text start (!index - start)) in
+        Ok
+          (match raw with
+          | "true" -> Toml_bool true
+          | "false" -> Toml_bool false
+          | _ -> Toml_raw raw)
+    | None -> fail_at "expected value"
+  in
+  parse_value ()
+
+let strip_comment line =
+  let result = Buffer.create (String.length line) in
+  let index = ref 0 in
+  let in_string = ref false in
+  while !index < String.length line do
+    let char = line.[!index] in
+    if char = '"' then in_string := not !in_string;
+    if char = '#' && not !in_string then index := String.length line
+    else (
+      Buffer.add_char result char;
+      incr index)
+  done;
+  Buffer.contents result
+
+let parse_toml path contents =
+  let lines = String.split_on_char '\n' contents in
+  let sections :
+      (string list * (string * toml_value) list ref) list ref =
+    ref []
+  in
+  let current :
+      (string list * (string * toml_value) list ref) option ref =
+    ref None
+  in
+  let error_at line_no message =
+    Error
+      [
+        Diagnostic.error ~code:"E_LOCK"
+          ~message:(path ^ ":" ^ string_of_int line_no ^ ": " ^ message)
+          ~span:(Span.point ~file:path ~line:line_no ~column:1 ~offset:0)
+          ();
+      ]
+  in
+  let rec process index =
+    if index >= List.length lines then Ok ()
+    else
+      let raw_line = strip_comment (List.nth lines index) in
+      let line = String.trim raw_line in
+      let line_no = index + 1 in
+      if line = "" then process (index + 1)
+      else if String.starts_with ~prefix:"[" line then
+        if not (String.ends_with ~suffix:"]" line) then
+          error_at line_no "malformed section header"
+        else
+          let header =
+            String.sub line 1 (String.length line - 2) |> String.trim
+          in
+          let components =
+            List.map String.trim (String.split_on_char '.' header)
+          in
+          if List.exists (fun component -> component = "") components then
+            error_at line_no "malformed section header"
+          else (
+            let entry = (components, ref []) in
+            sections := entry :: !sections;
+            current := Some entry;
+            process (index + 1))
+      else
+        match String.index_opt line '=' with
+        | None -> error_at line_no "expected `key = value`"
+        | Some eq_index ->
+            let key = String.sub line 0 eq_index |> String.trim in
+            let value_text =
+              String.sub line (eq_index + 1)
+                (String.length line - eq_index - 1)
+            in
+            (match parse_toml_value value_text with
+            | Error parse_error -> error_at line_no parse_error.message
+            | Ok value -> (
+                match !current with
+                | None ->
+                    let entry = ([], ref [ (key, value) ]) in
+                    sections := entry :: !sections;
+                    current := Some entry;
+                    process (index + 1)
+                | Some (_, fields) ->
+                    fields := (key, value) :: !fields;
+                    process (index + 1)))
+  in
+  match process 0 with
+  | Ok () ->
+      Ok
+        (List.rev_map
+           (fun (components, fields) -> (components, List.rev !fields))
+           !sections)
+  | Error _ as failure -> failure
+
+let section_fields sections name =
+  match List.find_opt (fun (components, _) -> components = [ name ]) sections with
+  | Some (_, fields) -> fields
+  | None -> []
+
+let string_field fields key =
+  match List.assoc_opt key fields with
+  | Some (Toml_string value) -> Some value
+  | Some (Toml_raw value) -> Some value
+  | _ -> None
+
+let resolve_relative root path =
+  if Filename.is_relative path then Filename.concat root path else path
+
+let load_project_at root =
+  let toml_path = Filename.concat root "pia.toml" in
+  match read_file toml_path with
+  | Error message ->
+      Error
+        [
+          Diagnostic.error ~code:"E_IO" ~message
+            ~span:(Span.empty ~file:toml_path) ();
+        ]
+  | Ok contents -> (
+      match parse_toml toml_path contents with
+      | Error _ as failure -> failure
+      | Ok sections ->
+          let package_fields = section_fields sections "package" in
+          let package_name =
+            Option.value ~default:""
+              (string_field package_fields "name")
+          in
+          let package_version =
+            Option.value ~default:"0.0.0"
+              (string_field package_fields "version")
+          in
+          let dependencies =
+            List.filter_map
+              (fun (key, value) ->
+                match value with
+                | Toml_table fields -> (
+                    match string_field fields "path" with
+                    | Some path_text ->
+                        Some
+                          {
+                            dep_name = key;
+                            dep_path_text = Some path_text;
+                            dep_version_req =
+                              string_field fields "version";
+                            dep_root =
+                              resolve_relative root path_text;
+                          }
+                    | None ->
+                        Some
+                          {
+                            dep_name = key;
+                            dep_path_text = None;
+                            dep_version_req =
+                              string_field fields "version";
+                            dep_root = "";
+                          })
+                | Toml_string version_req ->
+                    Some
+                      {
+                        dep_name = key;
+                        dep_path_text = None;
+                        dep_version_req = Some version_req;
+                        dep_root = "";
+                      }
+                | Toml_raw _ | Toml_bool _ | Toml_array _ -> None)
+              (section_fields sections "dependencies")
+          in
+          let grants =
+            List.filter_map
+              (fun (components, fields) ->
+                match components with
+                | [ "permissions"; dep_name ] ->
+                    Some
+                      ( dep_name,
+                        List.filter_map
+                          (fun (verb, value) ->
+                            match value with
+                            | Toml_array scopes ->
+                                Some { grant_verb = verb; grant_scopes = scopes }
+                            | _ -> None)
+                          fields )
+                | _ -> None)
+              sections
+          in
+          Ok
+            {
+              project_root = root;
+              toml_path;
+              lock_path = Filename.concat root "pia.lock";
+              package_name;
+              package_version;
+              dependencies;
+              grants;
+            })
+
+let discover_project start_dir =
+  let rec walk dir =
+    let candidate = Filename.concat dir "pia.toml" in
+    if Sys.file_exists candidate then
+      match load_project_at dir with
+      | Ok project -> Ok (Some project)
+      | Error _ as failure -> failure
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir then Ok None else walk parent
+  in
+  let start_dir =
+    if Filename.is_relative start_dir then
+      Filename.concat (Sys.getcwd ()) start_dir
+    else start_dir
+  in
+  walk start_dir
+
+(* ---- lockfile ---------------------------------------------------------- *)
+
+let lock_entry_json entry =
+  Json.Obj
+    [
+      ("name", Json.Str entry.entry_name);
+      ("version", Json.Str entry.entry_version);
+      ( "source",
+        Json.Obj
+          [
+            ("kind", Json.Str "path");
+            ("path", Json.Str entry.entry_path_text);
+          ] );
+      ("checksum", Json.Str entry.entry_checksum);
+    ]
+
+let render_lock lock =
+  Json.render
+    (Json.Obj
+       [
+         ("version", Json.Int 1);
+         ( "dependencies",
+           Json.Arr (List.map lock_entry_json lock.lock_dependencies) );
+       ])
+  ^ "\n"
+
+let read_lock path =
+  match read_file path with
+  | Error message ->
+      Error
+        [
+          Diagnostic.error ~code:"E_IO" ~message
+            ~span:(Span.empty ~file:path) ();
+        ]
+  | Ok contents -> (
+      try
+        let parsed = Json.parse contents in
+        let entries =
+          match Json.get "dependencies" parsed with
+          | Some (Json.Arr items) ->
+              List.filter_map
+                (fun item ->
+                  let field key =
+                    match Json.get key item with
+                    | Some (Json.Str value) -> Some value
+                    | _ -> None
+                  in
+                  let field_in source key =
+                    match Json.get key source with
+                    | Some (Json.Str value) -> Some value
+                    | _ -> None
+                  in
+                  let source_path =
+                    match Json.get "source" item with
+                    | Some source -> field_in source "path"
+                    | None -> None
+                  in
+                  match
+                    ( field "name",
+                      field "version",
+                      source_path,
+                      field "checksum" )
+                  with
+                  | Some entry_name, Some entry_version, Some entry_path_text, Some entry_checksum ->
+                      Some
+                        {
+                          entry_name;
+                          entry_version;
+                          entry_path_text;
+                          entry_checksum;
+                        }
+                  | _ -> None)
+                items
+          | _ -> []
+        in
+        Ok { lock_dependencies = entries }
+      with Json.Parse_error message ->
+        Error [ lock_error path ("invalid pia.lock: " ^ message) ])
+
+let rec collect_tree_files root dir relative accumulated =
+  let entries =
+    try Array.to_list (Sys.readdir dir) with Sys_error _ -> []
+  in
+  List.sort String.compare entries
+  |> List.fold_left
+       (fun accumulated entry ->
+         if String.starts_with ~prefix:"." entry || entry = "_build" then
+           accumulated
+         else
+           let path = Filename.concat dir entry in
+           let rel =
+             if relative = "" then entry
+             else relative ^ Filename.dir_sep ^ entry
+           in
+           if Sys.is_directory path then
+             collect_tree_files root path rel accumulated
+           else if
+             Filename.check_suffix entry ".pia"
+             || Filename.check_suffix entry ".piai"
+           then (rel, path) :: accumulated
+           else accumulated)
+       accumulated
+
+let tree_checksum root =
+  let files =
+    List.rev (collect_tree_files root root "" [])
+    |> List.sort (fun (left, _) (right, _) -> compare left right)
+  in
+  let buffer = Buffer.create 8192 in
+  List.iter
+    (fun (relative, path) ->
+      Buffer.add_string buffer relative;
+      Buffer.add_char buffer '\000';
+      (match read_file path with
+      | Ok contents -> Buffer.add_string buffer contents
+      | Error _ -> ());
+      Buffer.add_char buffer '\000')
+    files;
+  "sha256:" ^ Sha256.sha256_hex (Buffer.contents buffer)
+
+let dependency_version dep =
+  if dep.dep_path_text = None then "0.0.0"
+  else
+    match load_project_at dep.dep_root with
+    | Ok project -> project.package_version
+    | Error _ -> "0.0.0"
+
+let compute_lock project =
+  let dependencies =
+    List.sort (fun left right -> compare left.dep_name right.dep_name)
+      project.dependencies
+  in
+  List.map
+    (fun dep ->
+      match dep.dep_path_text with
+      | Some path_text ->
+          {
+            entry_name = dep.dep_name;
+            entry_version = dependency_version dep;
+            entry_path_text = path_text;
+            entry_checksum = tree_checksum dep.dep_root;
+          }
+      | None ->
+          {
+            entry_name = dep.dep_name;
+            entry_version = Option.value ~default:"" dep.dep_version_req;
+            entry_path_text = "";
+            entry_checksum = "";
+          })
+    dependencies
+
+let write_lock project =
+  let lock = { lock_dependencies = compute_lock project } in
+  try
+    let channel = open_out_bin project.lock_path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel (render_lock lock));
+    Ok ()
+  with Sys_error message ->
+    Error
+      [
+        Diagnostic.error ~code:"E_IO" ~message
+          ~span:(Span.empty ~file:project.lock_path) ();
+      ]
+
+let verify_project project =
+  let unsupported =
+    List.filter_map
+      (fun dep ->
+        if dep.dep_path_text = None then
+          Some
+            (lock_error project.toml_path
+               ("registry dependency `" ^ dep.dep_name
+               ^ "` is not supported yet (phase 1: path dependencies only)"))
+        else None)
+      project.dependencies
+  in
+  if unsupported <> [] then Error unsupported
+  else if not (Sys.file_exists project.lock_path) then
+    Error
+      [
+        lock_error project.lock_path
+          ("missing pia.lock for project `" ^ project.package_name
+          ^ "`; run `pia pion lock` first");
+      ]
+  else
+    match read_lock project.lock_path with
+    | Error _ as failure -> failure
+    | Ok lock ->
+        let expected = compute_lock project in
+        let by_name entries name =
+          List.find_opt (fun entry -> entry.entry_name = name) entries
+        in
+        let errors = ref [] in
+        let add message =
+          errors := lock_error project.lock_path message :: !errors
+        in
+        List.iter
+          (fun dep ->
+            match by_name lock.lock_dependencies dep.dep_name with
+            | None ->
+                add
+                  ("pia.lock has no entry for dependency `" ^ dep.dep_name
+                  ^ "`; run `pia pion lock`")
+            | Some entry ->
+                let expected_entry =
+                  match
+                    List.find_opt
+                      (fun candidate -> candidate.entry_name = dep.dep_name)
+                      expected
+                  with
+                  | Some candidate -> candidate
+                  | None -> entry
+                in
+                if entry.entry_path_text <> expected_entry.entry_path_text then
+                  add
+                    ("pia.lock entry for `" ^ dep.dep_name
+                    ^ "` has path `" ^ entry.entry_path_text
+                    ^ "`, expected `" ^ expected_entry.entry_path_text ^ "`");
+                if entry.entry_checksum <> expected_entry.entry_checksum then
+                  add
+                    ("checksum mismatch for dependency `" ^ dep.dep_name
+                    ^ "`: lock has `" ^ entry.entry_checksum
+                    ^ "`, tree hashes to `" ^ expected_entry.entry_checksum
+                    ^ "`"))
+          project.dependencies;
+        List.iter
+          (fun entry ->
+            if
+              not
+                (List.exists
+                   (fun dep -> dep.dep_name = entry.entry_name)
+                   project.dependencies)
+            then
+              add
+                ("pia.lock entry `" ^ entry.entry_name
+                ^ "` is not a dependency in pia.toml; run `pia pion lock`"))
+          lock.lock_dependencies;
+        (match !errors with [] -> Ok () | _ -> Error (List.rev !errors))
+
+let init_project directory =
+  let toml_path = Filename.concat directory "pia.toml" in
+  if Sys.file_exists toml_path then
+    Error
+      [
+        lock_error toml_path
+          ("pia.toml already exists in `" ^ directory ^ "`");
+      ]
+  else
+    let name =
+      let rec trim_slash value =
+        if
+          String.length value > 1 && String.ends_with ~suffix:"/" value
+        then
+          trim_slash (String.sub value 0 (String.length value - 1))
+        else value
+      in
+      Filename.basename (trim_slash directory)
+    in
+    let contents =
+      "[package]\nname = \"" ^ name
+      ^ "\"\nversion = \"0.1.0\"\n\n[dependencies]\n\n[policy]\nrequire_trusted_imports = false\n"
+    in
+    try
+      let channel = open_out_bin toml_path in
+      Fun.protect
+        ~finally:(fun () -> close_out_noerr channel)
+        (fun () -> output_string channel contents);
+      Ok ()
+    with Sys_error message ->
+      Error
+        [
+          Diagnostic.error ~code:"E_IO" ~message
+            ~span:(Span.empty ~file:toml_path) ();
+        ]

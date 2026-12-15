@@ -18,6 +18,7 @@ let usage =
       "  pia repl";
       "  pia lsp";
       "  pia watch [file.pia] [check|build|run|test] [--once]";
+      "  pia pion <lock|install|verify|init> [directory]";
       "  pia version";
       "  pia help";
     ]

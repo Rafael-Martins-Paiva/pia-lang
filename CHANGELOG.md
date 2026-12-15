@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Local lockfile (`pion` phase 1): projects are discovered by walking
+  up from the source file to `pia.toml`. Path dependencies resolve
+  under their declared roots; `pia.lock` (JSON) pins sha256 tree
+  checksums verified on every check/build (`E_LOCK` on missing lock,
+  stale/mismatched entries, or tampered trees). Permission grants in
+  `pia.toml` are enforced at verb level against inferred dependency
+  capabilities (`E_LOCK_CAP_NOT_GRANTED`). New `pia pion
+  init|lock|install|verify [directory]` commands (single binary for
+  now). Registry/git sources remain unsupported with a clear error.
 - Typed loader stages: `loader.ml` now runs lex/parse, read/parse,
   contract loading, dependency collection (hard errors short-circuit
   as typed errors; per-dependency parse/contract errors still

@@ -1,0 +1,39 @@
+open Cli_common
+
+let with_project directory action =
+  match Pia.Project.load_project_at directory with
+  | Error diagnostics -> Error diagnostics
+  | Ok project -> action project
+
+let run_pion action directory =
+  let directory = if directory = "" then "." else directory in
+  match action with
+  | "init" ->
+      (if not (Sys.file_exists directory) then
+         try Sys.mkdir directory 0o755 with Sys_error _ -> ());
+      (match Pia.Project.init_project directory with
+      | Ok () ->
+          print_endline (Filename.concat directory "pia.toml");
+          Ok ()
+      | Error diagnostics -> Error diagnostics)
+  | "lock" ->
+      with_project directory (fun project ->
+          match Pia.Project.write_lock project with
+          | Ok () ->
+              print_endline project.Pia.Project.lock_path;
+              Ok ()
+          | Error diagnostics -> Error diagnostics)
+  | "install" | "verify" ->
+      with_project directory (fun project ->
+          match Pia.Project.verify_project project with
+          | Ok () ->
+              print_endline "lock ok";
+              Ok ()
+          | Error diagnostics -> Error diagnostics)
+  | _ ->
+      Error
+        [
+          usage_diagnostic
+            ("unknown pion action `" ^ action
+            ^ "`; expected lock, install, verify or init");
+        ]

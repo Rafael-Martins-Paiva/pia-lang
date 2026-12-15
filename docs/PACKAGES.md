@@ -1,8 +1,14 @@
 # Pia — Pacotes e `pion` (especificação)
 
-> **Status: especificação. O `pion` será implementado somente depois que a
-> linguagem estiver completa.** Nada aqui é suportado pela CLI atual —
-> o perfil implementado continua sendo [`PROFILE.md`](PROFILE.md).
+> **Status: fase 1 (local) implementada.** `pia.toml`/`pia.lock` com
+> dependências `path`, checksums sha256 da árvore verificados em todo
+> `check`/`build`/`run` quando um projeto é encontrado (subindo a
+> partir do arquivo fonte), grants por verbo validados contra as
+> capacidades inferidas das dependências (`E_LOCK_CAP_NOT_GRANTED`) e
+> o grupo de comandos `pia pion init|lock|install|verify`. Fontes de
+> registry/git, escopos de permissão em runtime, vendor/cache,
+> assinatura e publish permanecem especificação (fases 2+ abaixo).
+> O perfil implementado continua sendo [`PROFILE.md`](PROFILE.md).
 > Este documento existe para que o desenho de pacotes não precise ser
 > reinventado depois, e para que decisões de segurança fiquem registradas
 > antes de virarem código. A fronteira core/biblioteca está em

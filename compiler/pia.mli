@@ -1,6 +1,7 @@
 module Diagnostic = Diagnostic
 module Json = Json
 module Driver = Driver
+module Project = Project
 module Pia_format = Pia_format
 module Source_file = Source_file
 module Span = Span

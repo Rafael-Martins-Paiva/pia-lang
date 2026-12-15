@@ -233,7 +233,10 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    símbolos fracos `PIA_WEAK`).
    Instanciações novas de genéricos não-restritos de contrato linkam
    via thunks fracos no importador delegando à original com type
-   erasure do `.o`. Resta integração com lockfile.
+   erasure do `.o`. Lockfile fase 1 implementado: `pia.toml`/`pia.lock`
+   com deps `path`, checksums verificados no check/build, grants por
+   verbo validados e `pia pion init|lock|install|verify`; resta
+   registry/git, escopos em runtime, vendor e assinatura.
 
 ## Completude da linguagem (ordem de dependência)
 
