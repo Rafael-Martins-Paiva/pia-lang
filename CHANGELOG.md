@@ -85,6 +85,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identity-table step: binary arithmetic, unary negation, `Conditional`
+  and `Index` expressions now derive their types in the synthetic-fill pass
+  from already-filled children (operand/branch/collection types) instead of
+  a top-level `expression_type` lookup, recording the derived type on the
+  node.
 - Identity-table step: the synthetic-fill call arm no longer reads
   `Check_types.expression_type` for generic or indirect callees; their
   expected function type is reconstructed from the already-filled argument

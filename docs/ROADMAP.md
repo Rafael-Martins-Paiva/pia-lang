@@ -117,10 +117,11 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    comparações/lógica (tipos determinísticos), variáveis locais
    via `vars` threaded (checadas primeiro, como no checker),
    variáveis qualificadas, callees não-genéricas de
-   registry/builtins, `List`/`Tuple`, argumentos de chamada e o
+   registry/builtins, `List`/`Tuple`, argumentos de chamada, o
    fallback de callee genérica/indireta (reconstruído de
-   `TFun (argument_types, type_)`) já derivam seus tipos sem
-   consultar a tabela).
+   `TFun (argument_types, type_)`), aritmética binária/unária,
+   `Conditional` e `Index` (tipos derivados dos filhos já
+   preenchidos) já derivam seus tipos sem consultar a tabela).
 3. **Pipeline real** — resultados tipados por estágio no lugar de
    exceções como fluxo.
    (`Phase`/`Pipeline`/`Reserved` já foram removidos, junto com

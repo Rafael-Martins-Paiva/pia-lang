@@ -1285,6 +1285,25 @@ def main() -> unit:
     unit
 |pia}
 
+let test_composite_types_from_children () =
+  check_ok
+    "binary, unary, conditional and index types derive from filled children"
+    {pia|
+def main() -> unit:
+    let values = [10, 20]
+    let first = values[0]
+    let text = "abc"[1]
+    let raw = b"\x01\x02"
+    let byte_value = raw[0]
+    let computed = first + values[1] * 2 - 6 / 2 % 3
+    let negated = -computed
+    let chosen = (negated if len(text) > 0 else values[1])
+    let list_value = [chosen, first][0]
+    let text_value = [text, "z"][1]
+    let total = -chosen + list_value
+    unit
+|pia}
+
 let test_bare_assert_statement () =
   check_ok "bare assert statement in case body"
     {pia|
@@ -1334,4 +1353,5 @@ let () =
     test_list_tuple_types_from_children;
     test_call_arguments_from_filled_children;
     test_generic_indirect_callee_fill;
+    test_composite_types_from_children;
   ]

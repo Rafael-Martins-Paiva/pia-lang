@@ -182,9 +182,10 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
         derived_type
     | None -> (
     match expression with
-    | Ast.List _ | Ast.Tuple _ ->
-        (* Derived from already-filled children in the arms below; the
-           collection node itself never consults the identity table. *)
+    | Ast.List _ | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
+    | Ast.Conditional _ | Ast.Index _ ->
+        (* Derived from already-filled children in the arms below; these
+           nodes never consult the identity table. *)
         fresh_var ()
     | _ -> (
     match Check_types.expression_type expression with
@@ -203,6 +204,14 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
   in
   let fill_child child_expected child =
     fill_synthetic_types registry aliases current_module vars child_expected child
+  in
+  let combine_types primary secondary =
+    match prune primary with
+    | TVar _ -> (
+        match prune secondary with
+        | TVar _ -> expected
+        | _ -> secondary)
+    | _ -> primary
   in
   match expression with
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
@@ -325,20 +334,38 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
       let operand_expected =
         match operator with Ast.And | Ast.Or -> TBool | _ -> fresh_var ()
       in
-      let _ = fill_child operand_expected left in
-      let _ = fill_child operand_expected right in
-      type_
+      let left_type = fill_child operand_expected left in
+      let right_type = fill_child operand_expected right in
+      let result_type =
+        match operator with
+        | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
+        | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual | Ast.In ->
+            TBool
+        | Ast.Modulo -> TInt
+        | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide ->
+            combine_types left_type right_type
+      in
+      Check_types.record_expression_type expression result_type;
+      result_type
   | Ast.Unary (operator, operand) ->
       let operand_expected =
         match operator with Ast.Not -> TBool | _ -> fresh_var ()
       in
-      let _ = fill_child operand_expected operand in
-      type_
+      let operand_type = fill_child operand_expected operand in
+      let result_type =
+        match operator with
+        | Ast.Not -> TBool
+        | Ast.Negate -> combine_types operand_type expected
+      in
+      Check_types.record_expression_type expression result_type;
+      result_type
   | Ast.Conditional (condition, then_value, else_value) ->
       let _ = fill_child TBool condition in
-      let _ = fill_child type_ then_value in
-      let _ = fill_child type_ else_value in
-      type_
+      let then_type = fill_child expected then_value in
+      let else_type = fill_child expected else_value in
+      let result_type = combine_types then_type else_type in
+      Check_types.record_expression_type expression result_type;
+      result_type
   | Ast.Match (scrutinee, cases) ->
       let _ = fill_child (fresh_var ()) scrutinee in
       List.iter
@@ -373,9 +400,17 @@ let rec fill_synthetic_types registry aliases current_module vars (expected : ty
         parts;
       type_
   | Ast.Index (collection, index) ->
-      let _ = fill_child (fresh_var ()) collection in
+      let collection_type = fill_child (fresh_var ()) collection in
       let _ = fill_child TInt index in
-      type_
+      let result_type =
+        match prune collection_type with
+        | TList element -> element
+        | TStr -> TStr
+        | TBytes -> TInt
+        | _ -> expected
+      in
+      Check_types.record_expression_type expression result_type;
+      result_type
 
 and fill_synthetic_case registry aliases current_module return_type
     (case : Ast.case) =
