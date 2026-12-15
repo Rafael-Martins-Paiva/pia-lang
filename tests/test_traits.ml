@@ -1404,6 +1404,174 @@ def main() -> unit:
              && string_contains rendered
                   "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[\"T\"]}]"))
 
+let test_trait_coherence () =
+  let directory = Filename.temp_file "pia-coherence" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let a_path = Filename.concat directory "a.pia" in
+  let a_source =
+    {pia|
+#[expose(Render)]
+
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return "int!"
+|pia}
+  in
+  let b_path = Filename.concat directory "b.pia" in
+  let b_source =
+    {pia|
+#[expose(render_str)]
+
+from a import Render
+
+impl Render for str:
+    def render(value: str) -> str:
+        return "str:" + value
+
+def render_str(value: str) -> str:
+    return render(value)
+|pia}
+  in
+  let duplicate_b_source =
+    {pia|
+#[expose(Render)]
+
+from a import Render
+
+impl Render for int:
+    def render(value: int) -> str:
+        return "b"
+|pia}
+  in
+  let main_path = Filename.concat directory "main.pia" in
+  let has_code code diagnostics =
+    List.exists
+      (fun diagnostic -> diagnostic.Diagnostic.code = code)
+      diagnostics
+  in
+  write_text a_path a_source;
+  write_text b_path duplicate_b_source;
+  write_text main_path
+    "from b import Render\n\ndef main() -> unit:\n    let _ = render(1)\n";
+  let check_file label path =
+    let contents =
+      let channel = open_in_bin path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+    in
+    match
+      Pia.check_source ~source_name:path ~contents
+        ~options:Pia.Driver.default_options ()
+    with
+    | Ok () -> check label true
+    | Error diagnostics ->
+        check label false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+  in
+  let check_file_code label code path =
+    let contents =
+      let channel = open_in_bin path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+    in
+    match
+      Pia.check_source ~source_name:path ~contents
+        ~options:Pia.Driver.default_options ()
+    with
+    | Ok () -> check label false
+    | Error diagnostics -> check label (has_code code diagnostics)
+  in
+  (* Duplicate impl for the same trait+target across modules. *)
+  check_file_code "coherence: duplicate impl across modules rejected"
+    "E_TRAIT_IMPL_DUPLICATE" main_path;
+  (* Legitimate cross-module impl for a different target. *)
+  write_text b_path b_source;
+  write_text main_path
+    {pia|
+#[expose(main)]
+from std_io import print
+from a import Render
+from b import render_str
+
+def main() -> unit:
+    print(render(1))
+    print(render_str("x"))
+|pia};
+  check_file "coherence: cross-module impl for new target checks" main_path;
+  (match
+     Pia.build_source ~source_name:main_path
+       ~contents:
+         (let channel = open_in_bin main_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () ->
+              really_input_string channel (in_channel_length channel)))
+       ~options:Pia.Driver.default_options ()
+   with
+  | Error diagnostics ->
+      check "coherence: cross-module impl runs" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "coherence: cross-module impl output" "int!\nstr:x\n" output;
+      check "coherence: cross-module impl runs" (status = 0);
+      Sys.remove artifact);
+  (* Duplicate against a contract-loaded impl. *)
+  let object_options =
+    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+  in
+  (match
+     Pia.build_source ~source_name:a_path ~contents:a_source
+       ~options:object_options ()
+   with
+  | Error _ -> check "coherence: contract duplicate setup builds object" false
+  | Ok _artifact -> (
+      write_text (Filename.concat directory "a.piai")
+        (match
+           Pia.contract_source ~source_name:a_path ~contents:a_source
+             ~options:Pia.Driver.default_options ()
+         with
+        | Ok rendered -> rendered
+        | Error _ -> "");
+      Sys.remove a_path;
+      let main2_path = Filename.concat directory "main2.pia" in
+      write_text main2_path
+        {pia|
+from a import Render
+
+impl Render for int:
+    def render(value: int) -> str:
+        return "local"
+
+def main() -> unit:
+    let _ = render(1)
+|pia};
+      check_file_code
+        "coherence: duplicate impl against contract rejected"
+        "E_TRAIT_IMPL_DUPLICATE" main2_path))
+
 let () =
   Harness.finish [
     test_user_defined_trait_constraints;
@@ -1415,4 +1583,5 @@ let () =
     test_checked_associated_types_c_backend;
     test_checked_associated_types_runtime_dictionaries;
     test_supertraits;
+    test_trait_coherence;
   ]

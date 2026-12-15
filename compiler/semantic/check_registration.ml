@@ -178,24 +178,40 @@ let check_item_attributes attributes =
 
 let known_type_constraints = Check_traits.known_type_constraints
 
-let canonical_type_constraint registry module_name constraint_name =
+let canonical_type_constraint registry module_name aliases constraint_name =
   if
     List.mem constraint_name known_type_constraints
     || Hashtbl.mem registry.Check_registry.traits constraint_name
   then constraint_name
   else
-    let relative_name = Check_registry.qualified module_name constraint_name in
-    if Hashtbl.mem registry.Check_registry.traits relative_name then relative_name
-    else constraint_name
+    let from_alias table =
+      match Hashtbl.find_opt table constraint_name with
+      | Some target
+        when Hashtbl.mem registry.Check_registry.traits target ->
+          Some target
+      | _ -> None
+    in
+    match from_alias aliases.Check_types.names with
+    | Some target -> target
+    | None -> (
+        match from_alias aliases.Check_types.type_names with
+        | Some target -> target
+        | None ->
+            let relative_name =
+              Check_registry.qualified module_name constraint_name
+            in
+            if Hashtbl.mem registry.Check_registry.traits relative_name then
+              relative_name
+            else constraint_name)
 
-let projection_type_params registry module_name (func : Ast.function_decl) =
+let projection_type_params registry module_name aliases (func : Ast.function_decl) =
   List.concat_map
     (fun type_param ->
       let constraints =
         match List.assoc_opt type_param func.type_param_constraints with
         | Some constraints ->
             List.map
-              (canonical_type_constraint registry module_name)
+              (canonical_type_constraint registry module_name aliases)
               constraints
         | None -> []
       in
@@ -226,7 +242,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               (fun (type_param, constraints) ->
                 let constraints =
                   List.map
-                    (canonical_type_constraint registry module_name)
+                    (canonical_type_constraint registry module_name aliases)
                     constraints
                 in
                 (type_param, constraints))
@@ -265,7 +281,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
             type_param_constraints;
           let func_scheme_vars = scheme_vars func.type_params in
           let projection_params =
-            projection_type_params registry module_name func
+            projection_type_params registry module_name aliases func
           in
           let projection_vars = scheme_vars projection_params in
           let func_type_env =
@@ -285,7 +301,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
             List.map
               (fun (type_param, constraint_name, type_args) ->
                 let constraint_name =
-                  canonical_type_constraint registry module_name constraint_name
+                  canonical_type_constraint registry module_name aliases
+                    constraint_name
                 in
                 let checked_args =
                   List.map

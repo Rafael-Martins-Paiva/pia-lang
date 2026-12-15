@@ -350,6 +350,20 @@ let resolve_supertraits registry modules aliases =
                       if Hashtbl.mem registry.Check_registry.traits super_name
                       then super_name
                       else
+                        let from_alias table =
+                          match Hashtbl.find_opt table super_name with
+                          | Some target
+                            when Hashtbl.mem registry.Check_registry.traits
+                                   target ->
+                              Some target
+                          | _ -> None
+                        in
+                        match from_alias aliases.Check_types.names with
+                        | Some target -> target
+                        | None -> (
+                        match from_alias aliases.Check_types.type_names with
+                        | Some target -> target
+                        | None ->
                         let relative_name =
                           Check_registry.qualified module_name super_name
                         in
@@ -361,7 +375,7 @@ let resolve_supertraits registry modules aliases =
                           Check_error.fail ~code:"E_TRAIT_UNKNOWN"
                             ~message:
                               ("unknown supertrait `" ^ super_name ^ "`")
-                            ()
+                            ())
                     in
                     let super_trait =
                       Hashtbl.find registry.Check_registry.traits super_key
@@ -615,12 +629,28 @@ let expand_trait_impls registry modules =
                 if Hashtbl.mem registry.Check_registry.traits impl.trait_name then
                   impl.trait_name
                 else
-                  let relative_name =
-                    Check_registry.qualified module_name impl.trait_name
+                  let from_alias table =
+                    match Hashtbl.find_opt table impl.trait_name with
+                    | Some target
+                      when Hashtbl.mem registry.Check_registry.traits target ->
+                        Some target
+                    | _ -> None
                   in
-                  if Hashtbl.mem registry.Check_registry.traits relative_name then
-                    relative_name
-                  else impl.trait_name
+                  match from_alias aliases.Check_types.names with
+                  | Some target -> target
+                  | None -> (
+                      match from_alias aliases.Check_types.type_names with
+                      | Some target -> target
+                      | None ->
+                          let relative_name =
+                            Check_registry.qualified module_name
+                              impl.trait_name
+                          in
+                          if
+                            Hashtbl.mem registry.Check_registry.traits
+                              relative_name
+                          then relative_name
+                          else impl.trait_name)
               in
               if not (Hashtbl.mem registry.Check_registry.traits trait_key) then
                 Check_error.fail ~code:"E_TRAIT_UNKNOWN"

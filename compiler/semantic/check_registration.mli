@@ -11,10 +11,19 @@ val scheme_vars : string list -> Check_types.tyvar list
 val scheme_env : 'a list -> Check_types.tyvar list -> ('a * Check_types.ty) list
 val check_item_attributes : Ast.attribute list -> unit
 val known_type_constraints : string list
-val canonical_type_constraint : Check_registry.registry -> string -> string -> string
+val canonical_type_constraint :
+  Check_registry.registry ->
+  string ->
+  Check_types.aliases ->
+  string ->
+  string
 
 val projection_type_params :
-  Check_registry.registry -> string -> Ast.function_decl -> string list
+  Check_registry.registry ->
+  string ->
+  Check_types.aliases ->
+  Ast.function_decl ->
+  string list
 
 val register_functions :
   Check_registry.registry ->

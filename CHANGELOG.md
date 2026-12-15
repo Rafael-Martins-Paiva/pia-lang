@@ -100,6 +100,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Trait coherence: trait names in `impl` blocks, `where` constraints
+  and supertrait references now resolve through import aliases, so
+  implementations of imported traits register under the defining
+  module's trait key. Duplicate implementations (same trait, target
+  and rendered trait type arguments) are rejected globally with
+  `E_TRAIT_IMPL_DUPLICATE` — across modules and against
+  contract-loaded synthetic impls — instead of failing as unknown
+  traits or colliding at link time. No orphan rule (exact-duplicate
+  coherence only; impl targets/trait args are concrete by construction).
 - Supertraits: `trait Sub[T] extends Super[T]:` declarations (multiple
   supertraits allowed) resolve in a second registration pass with
   cycle detection (`E_TRAIT_SUPERTRAIT_CYCLE`), unknown-supertrait and

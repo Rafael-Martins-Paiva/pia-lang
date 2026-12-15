@@ -243,7 +243,9 @@ negativos) antes de ser declarado implementado:
    do case é útil" contra os cases não-guardados anteriores; cobre
    união de casos, escalares sem wildcard (não-exaustivos), tuplas por
    combinações e or-patterns aninhados.
-2. Traits completos: coerência/órfão,
+2. Traits completos: coerência exata global de impls (duplicata entre
+   módulos e contra contratos, via resolução de traits por aliases de
+   import; sem regra de órfão),
    GATs e defaults de associados, métodos genéricos, `where` em
    `fn`/records — isolados em `Check_traits`.
 3. Segurança tipada: `Secret[T]`/`Untrusted[T]`/`TenantScoped` e
