@@ -241,18 +241,20 @@ and parse_postfix state =
   let rec loop expression =
     if match_op state "." then
       let name = expect_ident state "field or method name" in
-      if
-        (match expression with
+      (* Type-qualified constructors (`Weird.Some(...)`) when the
+         qualified name is the final postfix component; longer
+         paths (`Math.Deep.add`) keep module resolution. *)
+      let qualified =
+        match expression with
         | Ast.Variable receiver
           when receiver <> "" && name <> ""
                && receiver.[0] >= 'A' && receiver.[0] <= 'Z'
-               && name.[0] >= 'A' && name.[0] <= 'Z' ->
+               && name.[0] >= 'A' && name.[0] <= 'Z'
+               && not (check_op state ".") ->
             Some (receiver ^ "::" ^ name)
-        | _ -> None)
-        <> None
-      then
-        let qualified = Option.get (match expression with Ast.Variable receiver -> Some (receiver ^ "::" ^ name) | _ -> None) in
-        loop (Ast.Constructor qualified)
+        | _ -> None
+      in
+      if qualified <> None then loop (Ast.Constructor (Option.get qualified))
       else if match_op state "(" then
         let arguments = parse_arguments state in
         let receiver = { Ast.name = None; value = expression } in
