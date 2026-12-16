@@ -391,6 +391,39 @@ let find_function current_module aliases registry name =
 
 let find_constructor current_module aliases registry name =
   let name = String.concat "::" (String.split_on_char '.' name) in
+  (* Type-qualified constructors (`Weird::Some`): resolve the type
+     part to its qualified type key, then look up the case under
+     the type's module. Falls through when the head is not a type
+     (e.g. module-qualified names handled below). *)
+  let qualified_found =
+    let last_double_colon =
+      let rec search index =
+        if index < 0 then None
+        else if name.[index] = ':' && name.[index + 1] = ':' then Some index
+        else search (index - 1)
+      in
+      if String.length name >= 2 then search (String.length name - 2)
+      else None
+    in
+    match last_double_colon with
+    | Some index when index > 0 ->
+        let type_part = String.sub name 0 index in
+        let case_part =
+          String.sub name (index + 2) (String.length name - index - 2)
+        in
+        let type_key =
+          resolve_type_name current_module aliases registry type_part
+        in
+        (match find_in registry.types type_key with
+        | Some info ->
+            find_in registry.constructors
+              (info.type_module ^ "::" ^ case_part)
+        | None -> None)
+    | _ -> None
+  in
+  match qualified_found with
+  | Some _ as found -> found
+  | None -> (
   match find_in registry.constructors name with
   | Some _ as found -> found
   | None -> (
@@ -402,7 +435,7 @@ let find_constructor current_module aliases registry name =
           with
           | Some _ as found -> found
           | None -> find_in_ancestors registry.constructors current_module name)
-      )
+      ))
 
 let find_value current_module aliases registry name =
   let name = resolve_name current_module aliases name in

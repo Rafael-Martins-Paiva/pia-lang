@@ -100,6 +100,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Qualified constructor disambiguation: `Weird.Some(41)` and
+  `case Weird.Some(v):` resolve through the named type (also
+  cross-module via imported types), so user enum cases colliding
+  with builtin constructors can be constructed and matched.
 - Serialization round-trip for `Some`/`None`/`Ok`/`Err`-named
   enum cases: the writer always emits the tagged `$enum` form
   and option/result schemas accept both `$enum` and the legacy

@@ -2945,6 +2945,17 @@ enum Weird:
 def show_point(p: Point) -> str:
     return to_str(p.x) + ":" + p.label
 
+def describe(w: Weird) -> str:
+    match w:
+        case Weird.Some(v):
+            return "some:" + to_str(v)
+        case Weird.None:
+            return "none"
+        case Weird.Ok(v):
+            return "ok:" + v
+        case Weird.Err(code):
+            return "err:" + to_str(code)
+
 def main() -> unit:
     let p = Point(x=3, label="hi, \"there\"")
     let text = serialize(p)
@@ -3009,6 +3020,16 @@ def main() -> unit:
             print("bad")
     let legacy_opt: option[option[int]] = deserialize("{\"$some\":i:3}")
     print(legacy_opt)
+    print(describe(Weird.Some(v=41)))
+    print(describe(Weird.None))
+    print(describe(Weird.Ok(v="fine")))
+    print(describe(Weird.Err(code=7)))
+    let roundtrip: option[Weird] = deserialize(serialize(Weird.Some(v=3)))
+    match roundtrip:
+        case Some(restored):
+            print(describe(restored))
+        case None:
+            print("bad")
 |pia}
   in
   match
@@ -3050,6 +3071,11 @@ def main() -> unit:
              "{\"$enum\":\"Some\",\"args\":[i:41]}";
              "Ok(fine)";
              "Some(Some(3))";
+             "some:41";
+             "none";
+             "ok:fine";
+             "err:7";
+             "some:3";
              "";
            ])
         output;
