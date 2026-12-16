@@ -166,12 +166,34 @@ let quoted_after keyword raw =
           Some (value, remainder)
     else None
 
+let valid_hash_value value =
+  (* A declared hash pin must at least *look* like a sha256 digest; a
+     malformed pin would silently never match a real source hash. *)
+  let hex =
+    if String.starts_with ~prefix:"sha256:" value then
+      String.sub value 7 (String.length value - 7)
+    else value
+  in
+  String.length hex = 64
+  && String.for_all
+       (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+       hex
+
 let quoted_required keyword raw =
   match quoted_after keyword raw with
   | Some (value, remainder) ->
       if remainder <> "" then
         Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
           ~message:("unexpected trailing trust clause `" ^ remainder ^ "`")
+          ();
+      if value = "" then
+        Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
+          ~message:("empty value in trust clause `" ^ keyword ^ "`") ();
+      if keyword = "hash" && not (valid_hash_value value) then
+        Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
+          ~message:
+            "hash clause must be a sha256 digest (`sha256:<64 hex>` or \
+             `<64 hex>`)"
           ();
       value
   | None ->
@@ -197,7 +219,11 @@ let parse_trust_clause raw =
           if remainder <> "" then
             Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
               ~message:"unexpected trailing trust clause" ();
-          [ TRequireSigned (Some (String.sub rest 1 (close - 1))) ])
+          let key = String.sub rest 1 (close - 1) in
+          if key = "" then
+            Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
+              ~message:"empty key in `require signed by` clause" ();
+          [ TRequireSigned (Some key) ])
     else
       Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
         ~message:"expected `require signed by \"key\"`" ()

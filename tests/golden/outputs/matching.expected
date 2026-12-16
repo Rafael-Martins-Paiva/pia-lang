@@ -1,3 +1,6 @@
 on diagonal
 point at 1,2
 circle radius 5
+empty
+one: 7
+first=1 second=2 rest=[3, 4]

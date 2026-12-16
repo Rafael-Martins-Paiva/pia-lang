@@ -1068,12 +1068,14 @@ let check_named_type_constraints registry current_function type_ =
 
 (* Serializable shapes for the safe-serialization slice: primitive,
    list/array/set/map/tuple/option/result composites, and named
-   records/enums whose type is not opaque, not linear, and not
-   secret-data, with all field/payload and type-argument types
+   records/enums whose type is not opaque, not linear, and whose
+   #[data(...)] labels do not intersect [forbidden_labels] (by
+   default secret/trusted/tenant: labels that serialized input must
+   never forge), with all field/payload and type-argument types
    serializable. Functions, exceptions, dictionaries, type
    variables, and unknown named types are rejected. Recursive named
    types are accepted coinductively (visited assumed serializable). *)
-let serializable_type registry type_ =
+let serializable_type ~forbidden_labels registry type_ =
   let rec go visited type_ =
     match prune type_ with
     | TUnit | TBool | TInt | TFloat | TStr | TBytes -> true
@@ -1096,17 +1098,20 @@ let serializable_type registry type_ =
                     attribute.Ast.name = attribute_name)
                   info.type_attributes
               in
-              let secret =
+              let forbidden =
                 match
                   List.find_opt
                     (fun (attribute : Ast.attribute) ->
                       attribute.Ast.name = "data")
                     info.type_attributes
                 with
-                | Some attribute -> List.mem "secret" attribute.payload
+                | Some attribute ->
+                    List.exists
+                      (fun label -> List.mem label attribute.payload)
+                      forbidden_labels
                 | None -> false
               in
-              if has_attr "opaque" || has_attr "linear" || secret then false
+              if has_attr "opaque" || has_attr "linear" || forbidden then false
               else
                 let visited = visit_key :: visited in
                 let replacements =
@@ -1133,18 +1138,38 @@ let serializable_type registry type_ =
   in
   go [] type_
 
-let check_serializable registry type_ =
-  if not (serializable_type registry type_) then
+let module_policy_labels registry module_name =
+  match Hashtbl.find_opt registry.modules module_name with
+  | Some info -> info.Check_registry.module_policy
+  | None -> []
+
+let forbidden_data_labels ~strict =
+  (* Serialized input must never forge `secret`, `trusted`, or
+     `tenant` values. Under `#[policy(no_unchecked_deserialization)]`
+     no #[data(...)]-labeled type may cross the boundary at all. *)
+  if strict then [ "secret"; "trusted"; "tenant"; "untrusted"; "public" ]
+  else [ "secret"; "trusted"; "tenant" ]
+
+let check_serializable ~strict registry type_ =
+  if
+    not
+      (serializable_type ~forbidden_labels:(forbidden_data_labels ~strict)
+         registry type_)
+  then
     fail ~code:"E_SERIALIZE"
       ~message:
         ("value of type `" ^ type_name type_
-       ^ "` cannot be serialized; secret, linear, opaque, function, \
-          and exception values are not serializable")
+       ^ "` cannot be serialized; secret/trusted/tenant-labeled, linear, \
+          opaque, function, and exception values are not serializable")
       ()
 
 let check_pending_serializable registry (ctx : Check_context.t) =
+  let strict =
+    List.mem "no_unchecked_deserialization"
+      (module_policy_labels registry ctx.Check_context.module_name)
+  in
   List.iter
-    (fun type_ -> check_serializable registry (prune type_))
+    (fun type_ -> check_serializable ~strict registry (prune type_))
     !(ctx.pending_serializable)
 
 (* Expand generic associated projections (`Self::Item[args]`, stored as

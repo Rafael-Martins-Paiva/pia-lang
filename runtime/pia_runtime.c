@@ -23,7 +23,16 @@ PValue pia_print(PValue value) {
     return pia_unit();
 }
 
-PValue pia_secure_log(PValue value) { return pia_print(value); }
+/* The authorized secret sink writes to stderr, never to the stdout
+   data plane: public output (`print`) stays separable from audit
+   logs by stream, mirroring the sink distinction in the checker. */
+PValue pia_secure_log(PValue value) {
+    if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stderr); }
+    else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stderr); }
+    fputc('\n', stderr);
+    (void)fflush(stderr);
+    return pia_unit();
+}
 
 PValue pia_len_value(PValue value) { return pia_int((long long)pia_len(value)); }
 static PValue pia_ok_value(PValue value) {
@@ -54,6 +63,10 @@ static PValue pia_errno_error(int error_number) {
     return pia_err_value(pia_str(message != NULL ? message : "unknown error"));
 }
 
+/* Reading is bounded so a hostile or mistaken path cannot exhaust
+   memory before the allocation checks abort the process. */
+#define PIA_MAX_READ_FILE_BYTES ((size_t)64 * 1024 * 1024)
+
 PValue pia_read_file(PValue path) {
     pia_require_cstr(path, "read_file");
     FILE *file = fopen(path.data, "rb");
@@ -62,8 +75,13 @@ PValue pia_read_file(PValue path) {
     pia_buf_init(&buffer);
     char chunk[4096];
     size_t count = 0;
-    while ((count = fread(chunk, 1, sizeof(chunk), file)) > 0)
+    while ((count = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) {
+            (void)fclose(file);
+            return pia_err_value(pia_str("file too large"));
+        }
         pia_buf_add_len(&buffer, chunk, count);
+    }
     if (ferror(file)) {
         int error_number = errno;
         (void)fclose(file);
@@ -98,28 +116,28 @@ PValue pia_get_env(PValue name) {
 PValue pia_now(void) { return pia_int((long long)time(NULL)); }
 
 static unsigned long long pia_random_u64(void) {
+    /* Fail closed: when no operating-system randomness source is
+       available the `rng` capability must not silently degrade to a
+       predictable PRNG (time/clock-seeded `rand()`), whose output an
+       attacker who knows roughly when the process started can
+       reconstruct. */
     unsigned char bytes[8];
     FILE *source = fopen("/dev/urandom", "rb");
-    if (source != NULL) {
-        size_t got = fread(bytes, 1, sizeof(bytes), source);
-        (void)fclose(source);
-        if (got == sizeof(bytes)) {
-            unsigned long long value = 0;
-            size_t index = 0;
-            for (index = 0; index < sizeof(bytes); index++)
-                value = (value << 8) | (unsigned long long)bytes[index];
-            return value;
+    if (source == NULL) pia_fail("no OS randomness source available");
+    size_t got = 0;
+    while (got < sizeof(bytes)) {
+        size_t count = fread(bytes + got, 1, sizeof(bytes) - got, source);
+        if (count == 0) {
+            (void)fclose(source);
+            pia_fail("no OS randomness source available");
         }
+        got += count;
     }
-    static int seeded = 0;
-    if (!seeded) {
-        seeded = 1;
-        srand((unsigned int)((unsigned long long)time(NULL) ^ (unsigned long long)clock()));
-    }
+    (void)fclose(source);
     unsigned long long value = 0;
     size_t index = 0;
-    for (index = 0; index < 4; index++)
-        value = (value << 16) | (unsigned long long)(((unsigned int)rand() << 8) ^ (unsigned int)rand());
+    for (index = 0; index < sizeof(bytes); index++)
+        value = (value << 8) | (unsigned long long)bytes[index];
     return value;
 }
 

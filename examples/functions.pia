@@ -11,6 +11,9 @@ def dec(value: int) -> int:
 def apply(transform: int -> int, value: int) -> int:
     return transform(value)
 
+def add(left: int, right: int) -> int:
+    return left + right
+
 def main() -> unit:
     let transform = inc
     let mut selected = transform
@@ -18,3 +21,7 @@ def main() -> unit:
     print(apply(transform, 4))
     print(apply(selected, 4))
     print(apply(inc, 4))
+
+    let add_one = add(1)
+    print(add_one(41))
+    print(add(right=2, left=1))

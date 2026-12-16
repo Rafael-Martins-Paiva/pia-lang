@@ -13,6 +13,8 @@ PIA_WEAK PValue pia_ctor_matching__Point(PValue a0, PValue a1) {
 PValue items[2] = { a0, a1 };
 return pia_enum_new("Point", 2, items);
 }
+PValue pia_fn_matching__describe(PValue a0);
+PValue pia_fnptr_matching__describe(PValue *pia_args, void *pia_env);
 PValue pia_fn_matching__inspect(PValue a0);
 PValue pia_fnptr_matching__inspect(PValue *pia_args, void *pia_env);
 PValue pia_fn_matching__main(void);
@@ -125,6 +127,10 @@ PIA_WEAK PValue __trait_dispatch_Clone_clone(PValue a0, PValue pia_dict_key) {
 (void)pia_dict_key;
 pia_fail("no checked trait implementation");
 return pia_unit();
+}
+PIA_WEAK PValue pia_fnptr_matching__describe(PValue *pia_args, void *pia_env) {
+    (void)pia_env;
+    return pia_fn_matching__describe(pia_args[0]);
 }
 PIA_WEAK PValue pia_fnptr_matching__inspect(PValue *pia_args, void *pia_env) {
     (void)pia_env;
@@ -329,55 +335,203 @@ pia_t11_result = pia_t13_match;
 }
 return pia_t11_result;
 }
-PIA_WEAK PValue pia_fn_matching__main(void) {
+PIA_WEAK PValue pia_fn_matching__describe(PValue pia_var_items_arg) {
 pia_gc_safepoint();
+PValue *pia_var_items = pia_alloc();
+*pia_var_items = pia_var_items_arg;
+pia_gc_write_barrier(pia_var_items, sizeof(PValue));
 PValue pia_t42_result = pia_unit();
 {
-PValue pia_t43_literal = pia_int(1LL);
-PValue pia_t44_literal = pia_int(1LL);
-PValue pia_t45_call = pia_ctor_matching__Point(pia_t43_literal, pia_t44_literal);
-PValue *pia_var__mir_ssa_1__mir_eval_1 = pia_alloc();
-*pia_var__mir_ssa_1__mir_eval_1 = pia_t45_call;
-pia_gc_write_barrier(pia_var__mir_ssa_1__mir_eval_1, sizeof(PValue));
-PValue pia_t46_var = (*pia_var__mir_ssa_1__mir_eval_1);
-PValue pia_t47_call = pia_fn_matching__inspect(pia_t46_var);
-PValue *pia_var__mir_ssa_2__mir_eval_2 = pia_alloc();
-*pia_var__mir_ssa_2__mir_eval_2 = pia_t47_call;
-pia_gc_write_barrier(pia_var__mir_ssa_2__mir_eval_2, sizeof(PValue));
-PValue pia_t48_var = (*pia_var__mir_ssa_2__mir_eval_2);
-PValue pia_t49_call = pia_fn_std_io__print__mono_str(pia_t48_var);
-(void)pia_t49_call;
-PValue pia_t50_literal = pia_int(1LL);
-PValue pia_t51_literal = pia_int(2LL);
-PValue pia_t52_call = pia_ctor_matching__Point(pia_t50_literal, pia_t51_literal);
-PValue *pia_var__mir_ssa_3__mir_eval_3 = pia_alloc();
-*pia_var__mir_ssa_3__mir_eval_3 = pia_t52_call;
-pia_gc_write_barrier(pia_var__mir_ssa_3__mir_eval_3, sizeof(PValue));
-PValue pia_t53_var = (*pia_var__mir_ssa_3__mir_eval_3);
-PValue pia_t54_call = pia_fn_matching__inspect(pia_t53_var);
-PValue *pia_var__mir_ssa_4__mir_eval_4 = pia_alloc();
-*pia_var__mir_ssa_4__mir_eval_4 = pia_t54_call;
-pia_gc_write_barrier(pia_var__mir_ssa_4__mir_eval_4, sizeof(PValue));
-PValue pia_t55_var = (*pia_var__mir_ssa_4__mir_eval_4);
-PValue pia_t56_call = pia_fn_std_io__print__mono_str(pia_t55_var);
-(void)pia_t56_call;
-PValue pia_t57_literal = pia_int(3LL);
-PValue pia_t58_literal = pia_int(4LL);
-PValue pia_t59_literal = pia_int(5LL);
-PValue pia_t60_call = pia_ctor_matching__Circle(pia_t57_literal, pia_t58_literal, pia_t59_literal);
-PValue *pia_var__mir_ssa_5__mir_eval_5 = pia_alloc();
-*pia_var__mir_ssa_5__mir_eval_5 = pia_t60_call;
-pia_gc_write_barrier(pia_var__mir_ssa_5__mir_eval_5, sizeof(PValue));
-PValue pia_t61_var = (*pia_var__mir_ssa_5__mir_eval_5);
-PValue pia_t62_call = pia_fn_matching__inspect(pia_t61_var);
-PValue *pia_var__mir_ssa_6__mir_eval_6 = pia_alloc();
-*pia_var__mir_ssa_6__mir_eval_6 = pia_t62_call;
-pia_gc_write_barrier(pia_var__mir_ssa_6__mir_eval_6, sizeof(PValue));
-PValue pia_t63_var = (*pia_var__mir_ssa_6__mir_eval_6);
-PValue pia_t64_call = pia_fn_std_io__print__mono_str(pia_t63_var);
-pia_t42_result = pia_t64_call;
+PValue pia_t43_var = (*pia_var_items);
+PValue pia_t44_match = pia_unit();
+int pia_t45_done = 0;
+if (!pia_t45_done) {
+if (pia_t43_var.tag == P_LIST && pia_t43_var.item_count == 0) {
+{
+PValue pia_t46_literal = pia_str_len("empty", 5);
+return pia_t46_literal;
+pia_t44_match = pia_unit();
+}
+pia_t45_done = 1;
+}
+}
+if (!pia_t45_done) {
+if (pia_t43_var.tag == P_LIST && pia_t43_var.item_count == 1) {
+PValue *pia_var_only = pia_alloc();
+*pia_var_only = pia_t43_var.items[0];
+pia_gc_write_barrier(pia_var_only, sizeof(PValue));
+{
+PValue pia_t47_var = (*pia_var_only);
+PValue pia_t48_call = pia_to_str(pia_t47_var);
+PValue *pia_var__mir_ssa_1__mir_ssa_1__mir_eval_1 = pia_alloc();
+*pia_var__mir_ssa_1__mir_ssa_1__mir_eval_1 = pia_t48_call;
+pia_gc_write_barrier(pia_var__mir_ssa_1__mir_ssa_1__mir_eval_1, sizeof(PValue));
+PValue pia_t49_literal = pia_str_len("one: ", 5);
+PValue pia_t50_var = (*pia_var__mir_ssa_1__mir_ssa_1__mir_eval_1);
+PValue pia_t51_binary = pia_add(pia_t49_literal, pia_t50_var);
+return pia_t51_binary;
+pia_t44_match = pia_unit();
+}
+pia_t45_done = 1;
+}
+}
+if (!pia_t45_done) {
+if (pia_t43_var.tag == P_LIST && pia_t43_var.item_count >= 2) {
+PValue *pia_var_first = pia_alloc();
+*pia_var_first = pia_t43_var.items[0];
+pia_gc_write_barrier(pia_var_first, sizeof(PValue));
+PValue *pia_var_second = pia_alloc();
+*pia_var_second = pia_t43_var.items[1];
+pia_gc_write_barrier(pia_var_second, sizeof(PValue));
+PValue *pia_var_rest = pia_alloc();
+*pia_var_rest = pia_list_rest(pia_t43_var, 2);
+pia_gc_write_barrier(pia_var_rest, sizeof(PValue));
+{
+PValue pia_t52_var = (*pia_var_first);
+PValue pia_t53_call = pia_to_str(pia_t52_var);
+PValue *pia_var__mir_ssa_1__mir_ssa_2__mir_eval_2 = pia_alloc();
+*pia_var__mir_ssa_1__mir_ssa_2__mir_eval_2 = pia_t53_call;
+pia_gc_write_barrier(pia_var__mir_ssa_1__mir_ssa_2__mir_eval_2, sizeof(PValue));
+PValue pia_t54_literal = pia_str_len("first=", 6);
+PValue pia_t55_var = (*pia_var__mir_ssa_1__mir_ssa_2__mir_eval_2);
+PValue pia_t56_binary = pia_add(pia_t54_literal, pia_t55_var);
+PValue *pia_var__mir_ssa_2__mir_ssa_3__mir_eval_3 = pia_alloc();
+*pia_var__mir_ssa_2__mir_ssa_3__mir_eval_3 = pia_t56_binary;
+pia_gc_write_barrier(pia_var__mir_ssa_2__mir_ssa_3__mir_eval_3, sizeof(PValue));
+PValue pia_t57_var = (*pia_var__mir_ssa_2__mir_ssa_3__mir_eval_3);
+PValue pia_t58_literal = pia_str_len(" second=", 8);
+PValue pia_t59_binary = pia_add(pia_t57_var, pia_t58_literal);
+PValue *pia_var__mir_ssa_3__mir_ssa_4__mir_eval_4 = pia_alloc();
+*pia_var__mir_ssa_3__mir_ssa_4__mir_eval_4 = pia_t59_binary;
+pia_gc_write_barrier(pia_var__mir_ssa_3__mir_ssa_4__mir_eval_4, sizeof(PValue));
+PValue pia_t60_var = (*pia_var_second);
+PValue pia_t61_call = pia_to_str(pia_t60_var);
+PValue *pia_var__mir_ssa_4__mir_ssa_5__mir_eval_5 = pia_alloc();
+*pia_var__mir_ssa_4__mir_ssa_5__mir_eval_5 = pia_t61_call;
+pia_gc_write_barrier(pia_var__mir_ssa_4__mir_ssa_5__mir_eval_5, sizeof(PValue));
+PValue pia_t62_var = (*pia_var__mir_ssa_3__mir_ssa_4__mir_eval_4);
+PValue pia_t63_var = (*pia_var__mir_ssa_4__mir_ssa_5__mir_eval_5);
+PValue pia_t64_binary = pia_add(pia_t62_var, pia_t63_var);
+PValue *pia_var__mir_ssa_5__mir_ssa_6__mir_eval_6 = pia_alloc();
+*pia_var__mir_ssa_5__mir_ssa_6__mir_eval_6 = pia_t64_binary;
+pia_gc_write_barrier(pia_var__mir_ssa_5__mir_ssa_6__mir_eval_6, sizeof(PValue));
+PValue pia_t65_var = (*pia_var__mir_ssa_5__mir_ssa_6__mir_eval_6);
+PValue pia_t66_literal = pia_str_len(" rest=", 6);
+PValue pia_t67_binary = pia_add(pia_t65_var, pia_t66_literal);
+PValue *pia_var__mir_ssa_6__mir_ssa_7__mir_eval_7 = pia_alloc();
+*pia_var__mir_ssa_6__mir_ssa_7__mir_eval_7 = pia_t67_binary;
+pia_gc_write_barrier(pia_var__mir_ssa_6__mir_ssa_7__mir_eval_7, sizeof(PValue));
+PValue pia_t68_var = (*pia_var_rest);
+PValue pia_t69_call = pia_to_str(pia_t68_var);
+PValue *pia_var__mir_ssa_7__mir_ssa_8__mir_eval_8 = pia_alloc();
+*pia_var__mir_ssa_7__mir_ssa_8__mir_eval_8 = pia_t69_call;
+pia_gc_write_barrier(pia_var__mir_ssa_7__mir_ssa_8__mir_eval_8, sizeof(PValue));
+PValue pia_t70_var = (*pia_var__mir_ssa_6__mir_ssa_7__mir_eval_7);
+PValue pia_t71_var = (*pia_var__mir_ssa_7__mir_ssa_8__mir_eval_8);
+PValue pia_t72_binary = pia_add(pia_t70_var, pia_t71_var);
+return pia_t72_binary;
+pia_t44_match = pia_unit();
+}
+pia_t45_done = 1;
+}
+}
+if (!pia_t45_done) pia_fail("non-exhaustive match");
+pia_t42_result = pia_t44_match;
 }
 return pia_t42_result;
+}
+PIA_WEAK PValue pia_fn_matching__main(void) {
+pia_gc_safepoint();
+PValue pia_t73_result = pia_unit();
+{
+PValue pia_t74_literal = pia_int(1LL);
+PValue pia_t75_literal = pia_int(1LL);
+PValue pia_t76_call = pia_ctor_matching__Point(pia_t74_literal, pia_t75_literal);
+PValue *pia_var__mir_ssa_1__mir_eval_1 = pia_alloc();
+*pia_var__mir_ssa_1__mir_eval_1 = pia_t76_call;
+pia_gc_write_barrier(pia_var__mir_ssa_1__mir_eval_1, sizeof(PValue));
+PValue pia_t77_var = (*pia_var__mir_ssa_1__mir_eval_1);
+PValue pia_t78_call = pia_fn_matching__inspect(pia_t77_var);
+PValue *pia_var__mir_ssa_2__mir_eval_2 = pia_alloc();
+*pia_var__mir_ssa_2__mir_eval_2 = pia_t78_call;
+pia_gc_write_barrier(pia_var__mir_ssa_2__mir_eval_2, sizeof(PValue));
+PValue pia_t79_var = (*pia_var__mir_ssa_2__mir_eval_2);
+PValue pia_t80_call = pia_fn_std_io__print__mono_str(pia_t79_var);
+(void)pia_t80_call;
+PValue pia_t81_literal = pia_int(1LL);
+PValue pia_t82_literal = pia_int(2LL);
+PValue pia_t83_call = pia_ctor_matching__Point(pia_t81_literal, pia_t82_literal);
+PValue *pia_var__mir_ssa_3__mir_eval_3 = pia_alloc();
+*pia_var__mir_ssa_3__mir_eval_3 = pia_t83_call;
+pia_gc_write_barrier(pia_var__mir_ssa_3__mir_eval_3, sizeof(PValue));
+PValue pia_t84_var = (*pia_var__mir_ssa_3__mir_eval_3);
+PValue pia_t85_call = pia_fn_matching__inspect(pia_t84_var);
+PValue *pia_var__mir_ssa_4__mir_eval_4 = pia_alloc();
+*pia_var__mir_ssa_4__mir_eval_4 = pia_t85_call;
+pia_gc_write_barrier(pia_var__mir_ssa_4__mir_eval_4, sizeof(PValue));
+PValue pia_t86_var = (*pia_var__mir_ssa_4__mir_eval_4);
+PValue pia_t87_call = pia_fn_std_io__print__mono_str(pia_t86_var);
+(void)pia_t87_call;
+PValue pia_t88_literal = pia_int(3LL);
+PValue pia_t89_literal = pia_int(4LL);
+PValue pia_t90_literal = pia_int(5LL);
+PValue pia_t91_call = pia_ctor_matching__Circle(pia_t88_literal, pia_t89_literal, pia_t90_literal);
+PValue *pia_var__mir_ssa_5__mir_eval_5 = pia_alloc();
+*pia_var__mir_ssa_5__mir_eval_5 = pia_t91_call;
+pia_gc_write_barrier(pia_var__mir_ssa_5__mir_eval_5, sizeof(PValue));
+PValue pia_t92_var = (*pia_var__mir_ssa_5__mir_eval_5);
+PValue pia_t93_call = pia_fn_matching__inspect(pia_t92_var);
+PValue *pia_var__mir_ssa_6__mir_eval_6 = pia_alloc();
+*pia_var__mir_ssa_6__mir_eval_6 = pia_t93_call;
+pia_gc_write_barrier(pia_var__mir_ssa_6__mir_eval_6, sizeof(PValue));
+PValue pia_t94_var = (*pia_var__mir_ssa_6__mir_eval_6);
+PValue pia_t95_call = pia_fn_std_io__print__mono_str(pia_t94_var);
+(void)pia_t95_call;
+PValue pia_t96_list = pia_list(0, NULL);
+PValue *pia_var__mir_ssa_7__mir_eval_7 = pia_alloc();
+*pia_var__mir_ssa_7__mir_eval_7 = pia_t96_list;
+pia_gc_write_barrier(pia_var__mir_ssa_7__mir_eval_7, sizeof(PValue));
+PValue pia_t97_var = (*pia_var__mir_ssa_7__mir_eval_7);
+PValue pia_t98_call = pia_fn_matching__describe(pia_t97_var);
+PValue *pia_var__mir_ssa_8__mir_eval_8 = pia_alloc();
+*pia_var__mir_ssa_8__mir_eval_8 = pia_t98_call;
+pia_gc_write_barrier(pia_var__mir_ssa_8__mir_eval_8, sizeof(PValue));
+PValue pia_t99_var = (*pia_var__mir_ssa_8__mir_eval_8);
+PValue pia_t100_call = pia_fn_std_io__print__mono_str(pia_t99_var);
+(void)pia_t100_call;
+PValue pia_t101_literal = pia_int(7LL);
+PValue pia_t103_items[1] = { pia_t101_literal };
+PValue pia_t102_list = pia_list(1, pia_t103_items);
+PValue *pia_var__mir_ssa_9__mir_eval_9 = pia_alloc();
+*pia_var__mir_ssa_9__mir_eval_9 = pia_t102_list;
+pia_gc_write_barrier(pia_var__mir_ssa_9__mir_eval_9, sizeof(PValue));
+PValue pia_t104_var = (*pia_var__mir_ssa_9__mir_eval_9);
+PValue pia_t105_call = pia_fn_matching__describe(pia_t104_var);
+PValue *pia_var__mir_ssa_10__mir_eval_10 = pia_alloc();
+*pia_var__mir_ssa_10__mir_eval_10 = pia_t105_call;
+pia_gc_write_barrier(pia_var__mir_ssa_10__mir_eval_10, sizeof(PValue));
+PValue pia_t106_var = (*pia_var__mir_ssa_10__mir_eval_10);
+PValue pia_t107_call = pia_fn_std_io__print__mono_str(pia_t106_var);
+(void)pia_t107_call;
+PValue pia_t108_literal = pia_int(1LL);
+PValue pia_t109_literal = pia_int(2LL);
+PValue pia_t110_literal = pia_int(3LL);
+PValue pia_t111_literal = pia_int(4LL);
+PValue pia_t113_items[4] = { pia_t108_literal, pia_t109_literal, pia_t110_literal, pia_t111_literal };
+PValue pia_t112_list = pia_list(4, pia_t113_items);
+PValue *pia_var__mir_ssa_11__mir_eval_11 = pia_alloc();
+*pia_var__mir_ssa_11__mir_eval_11 = pia_t112_list;
+pia_gc_write_barrier(pia_var__mir_ssa_11__mir_eval_11, sizeof(PValue));
+PValue pia_t114_var = (*pia_var__mir_ssa_11__mir_eval_11);
+PValue pia_t115_call = pia_fn_matching__describe(pia_t114_var);
+PValue *pia_var__mir_ssa_12__mir_eval_12 = pia_alloc();
+*pia_var__mir_ssa_12__mir_eval_12 = pia_t115_call;
+pia_gc_write_barrier(pia_var__mir_ssa_12__mir_eval_12, sizeof(PValue));
+PValue pia_t116_var = (*pia_var__mir_ssa_12__mir_eval_12);
+PValue pia_t117_call = pia_fn_std_io__print__mono_str(pia_t116_var);
+pia_t73_result = pia_t117_call;
+}
+return pia_t73_result;
 }
 void pia_init_std_io(void);
 PIA_WEAK void pia_init_std_io(void) {

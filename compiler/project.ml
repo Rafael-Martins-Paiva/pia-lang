@@ -470,29 +470,39 @@ let read_lock path =
       with Json.Parse_error message ->
         Error [ lock_error path ("invalid pia.lock: " ^ message) ])
 
-let rec collect_tree_files root dir relative accumulated =
-  let entries =
-    try Array.to_list (Sys.readdir dir) with Sys_error _ -> []
-  in
-  List.sort String.compare entries
-  |> List.fold_left
-       (fun accumulated entry ->
-         if String.starts_with ~prefix:"." entry || entry = "_build" then
-           accumulated
-         else
-           let path = Filename.concat dir entry in
-           let rel =
-             if relative = "" then entry
-             else relative ^ Filename.dir_sep ^ entry
-           in
-           if Sys.is_directory path then
-             collect_tree_files root path rel accumulated
-           else if
-             Filename.check_suffix entry ".pia"
-             || Filename.check_suffix entry ".piai"
-           then (rel, path) :: accumulated
-           else accumulated)
-       accumulated
+let rec collect_tree_files_depth depth root dir relative accumulated =
+  (* Directory depth is bounded so a dependency tree containing a
+     symlink cycle cannot make checksum computation recurse forever;
+     `Sys.is_directory` follows symlinks. Trees deeper than the bound
+     hash only their shallower prefix, which fails lock verification
+     rather than hanging. *)
+  if depth > 64 then accumulated
+  else
+    let entries =
+      try Array.to_list (Sys.readdir dir) with Sys_error _ -> []
+    in
+    List.sort String.compare entries
+    |> List.fold_left
+         (fun accumulated entry ->
+           if String.starts_with ~prefix:"." entry || entry = "_build" then
+             accumulated
+           else
+             let path = Filename.concat dir entry in
+             let rel =
+               if relative = "" then entry
+               else relative ^ Filename.dir_sep ^ entry
+             in
+             if Sys.is_directory path then
+               collect_tree_files_depth (depth + 1) root path rel accumulated
+             else if
+               Filename.check_suffix entry ".pia"
+               || Filename.check_suffix entry ".piai"
+             then (rel, path) :: accumulated
+             else accumulated)
+         accumulated
+
+let collect_tree_files root dir relative accumulated =
+  collect_tree_files_depth 0 root dir relative accumulated
 
 let tree_checksum root =
   let files =

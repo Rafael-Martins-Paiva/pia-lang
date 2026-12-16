@@ -24,7 +24,29 @@ def port_or_default(text: str, default: int) -> int:
         print("unexpected exception")
         default
 
+def with_cleanup(text: str) -> int:
+    try:
+        return read_port(text)
+    case PermissionError(message, code):
+        print(message + " (" + to_str(code) + ")")
+        return 8080
+    case Unavailable:
+        return 8081
+    finally:
+        print("cleanup")
+
+def guarded_port(text: str) -> int:
+    errdefer:
+        print("cleanup on error")
+    return read_port(text)
+
 def main() -> unit:
     print(port_or_default("443", 8080))
     print(port_or_default("denied", 8080))
     print(port_or_default("unavailable", 8080))
+    print(with_cleanup("443"))
+    print(guarded_port("443"))
+    try:
+        print(guarded_port("denied"))
+    case PermissionError(message, _code):
+        print("caught: " + message)

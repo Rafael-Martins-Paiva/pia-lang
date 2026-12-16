@@ -35,3 +35,23 @@ def main() -> unit:
     let add3 = make_adder(2)
     print(add3(3))
     print(apply(fn(value: int): value + 1, 4))
+
+    let rec factorial = fn(n: int) -> int:
+        if n <= 1:
+            return 1
+        return n * factorial(n - 1)
+    print(factorial(5))
+
+    let bump = fn(mut n: int) -> int:
+        n = n + 1
+        n = n * 10
+        return n
+    print(bump(4))
+
+    let make_inner = fn(mut outer: int) -> (int -> int):
+        return fn(x: int) -> int:
+            outer = outer + x
+            return outer
+    let inner = make_inner(100)
+    print(inner(1))
+    print(inner(2))

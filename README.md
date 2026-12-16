@@ -161,22 +161,32 @@ dune exec bin/main.exe -- run examples/nested_modules.pia
 dune exec bin/main.exe -- run examples/mutation.pia
 dune exec bin/main.exe -- run examples/stdlib.pia
 dune exec bin/main.exe -- run examples/aliases.pia
+dune exec bin/main.exe -- run examples/collections.pia
+dune exec bin/main.exe -- run examples/traits.pia
+dune exec bin/main.exe -- run examples/concurrency.pia
+dune exec bin/main.exe -- run examples/serialization.pia
+dune exec bin/main.exe -- run examples/ownership.pia
 ```
 
 | Example | Features |
 | --- | --- |
 | `hello.pia` | minimal `main` + `print` |
-| `records.pia` | records, defaults, mutable fields, enums, named payload matching |
-| `matching.pia` | recursive patterns, named payloads, shared or-patterns, guards, exhaustiveness |
-| `generic.pia` | user-defined generic functions, independent instantiations, `option[T]`, conditional selection |
-| `exceptions.pia` | `raise`, `try`, `case`, payloads, guards, nested patterns, or-patterns, rethrow paths |
-| `functions.pia` | first-class checked functions, indirect calls, reassignment, shadowing |
-| `closures.pia` | `fn` closures, shared mutation, nested + returned closures, higher-order calls, shadowing |
+| `records.pia` | records, defaults, mutable fields, `#[derive(show, eq)]`, enums, named payload matching |
+| `matching.pia` | recursive patterns, named payloads, shared or-patterns, guards, exhaustiveness, list rest patterns |
+| `generic.pia` | generic functions/records/enums, constraints (`Ordered + Eq`, `where …: Show`), generic closures `fn[T]`, `option[T]` |
+| `exceptions.pia` | `raise`, `try`/`case`/`finally`, `errdefer`, payloads, guards, nested patterns, or-patterns, rethrow paths |
+| `functions.pia` | first-class checked functions, indirect calls, reassignment, shadowing, partial application, named arguments |
+| `closures.pia` | `fn` closures, shared mutation, nested + returned closures, `let rec`, mutable `fn(mut n)` params, higher-order calls |
 | `nested_modules.pia` | recursive `module`, `Inner.X`, `Inner.Deep`, type + constructor namespaces, per-module exposure |
 | `mutation.pia` | mutable list elements, field assignment, nested record fields |
-| `stdlib.pia` | shipped `std_list`, `std_math`, `std_option`, `std_result`, `std_string` |
+| `stdlib.pia` | shipped `std_list` (incl. `sort`), `std_math`, `std_option`, `std_result`, `std_string`, `std_set`, `std_map` |
 | `path.pia` | shipped `std_path` lexical path library |
 | `aliases.pia` + `token.pia` | transparent type aliases, opaque nominal types, exposed abstract APIs, local-to-stdlib modules |
+| `collections.pia` | native `map`/`set`/`array` literals and operations, list comprehensions |
+| `traits.pia` | user-defined `trait`/`impl`, `where T: Render`, checked kinds `Show`/`Eq`, `#[derive(show, eq)]` |
+| `concurrency.pia` | `async def`, `spawn_value`/`await`, `spawn_scope`, channels, `select`, `close`/`recv_blocking` |
+| `serialization.pia` | `serialize`/`deserialize` round-trips (records, enums, maps), malformed input → `None` |
+| `ownership.pia` | `#[linear]` values, `borrow`/`borrow mut` regions, `&'a`/`&'a mut` references, lifetime-typed borrows (`'a`) |
 
 ```python
 #[expose(main)]

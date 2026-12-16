@@ -2,10 +2,20 @@
 
 from std_io import print
 
-from std_list import map, range, sum
-from std_math import clamp
+from std_list import map, range, sum, sort, sort_descending, is_sorted
+from std_map import empty as map_empty
+from std_map import get as map_get
+from std_map import keys as map_keys
+from std_map import put as map_put
+from std_map import size as map_size
+from std_math import clamp, gcd
 from std_option import unwrap_or
 from std_result import unwrap_or as result_unwrap
+from std_set import contains as set_contains
+from std_set import from_list as set_from_list
+from std_set import insert as set_insert
+from std_set import size as set_size
+from std_set import to_list as set_to_list
 from std_string import pad_left, truncate, words
 
 def inc(value: int) -> int:
@@ -19,3 +29,18 @@ def main() -> unit:
     print(words("hello pia"))
     print(unwrap_or(Some(4), 0))
     print(result_unwrap(Ok(4), 0))
+    print(gcd(84, 30))
+
+    print(sort([3, 1, 2]))
+    print(sort_descending([3, 1, 2]))
+    print(is_sorted(sort([3, 1, 2])))
+
+    let tags = set_insert(set_from_list(["red", "blue", "red"]), "green")
+    print(set_to_list(tags))
+    print(set_size(tags))
+    print(set_contains(tags, "blue"))
+
+    let scores = map_put(map_put(map_empty(), "ana", 10), "bob", 7)
+    print(map_get(scores, "ana"))
+    print(map_keys(scores))
+    print(map_size(scores))

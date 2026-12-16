@@ -17,6 +17,24 @@ let has_root clauses =
     (fun clause -> match clause with Check_attributes.TRoot _ -> true | _ -> false)
     clauses
 
+let has_root_key ~key clauses =
+  List.exists
+    (fun clause ->
+      match clause with
+      | Check_attributes.TRoot candidate -> candidate = key
+      | Check_attributes.TSigned candidate -> candidate = key
+      | _ -> false)
+    clauses
+
+let allow_pattern_matches pattern module_name =
+  (* `allow "pattern"` names the *callee* module: an exact name, or a
+     trailing-`*` prefix glob (`allow "vendor*"`). Any allow clause
+     anywhere must not satisfy an arbitrary pattern. *)
+  if String.ends_with ~suffix:"*" pattern then
+    let prefix = String.sub pattern 0 (String.length pattern - 1) in
+    String.starts_with ~prefix module_name
+  else pattern = module_name
+
 let has_allow clauses =
   List.exists
     (fun clause -> match clause with Check_attributes.TAllow _ -> true | _ -> false)
@@ -46,21 +64,20 @@ let check_caller_requirements ~caller_trust ~callee_trust ~callee_module
               ~message:("unsigned dependency `" ^ called_name ^ "` rejected")
               ()
       | Check_attributes.TRoot key ->
-          if
-            not
-              (has_root callee_trust || has_root caller_trust
-              || has_signed ~key:(Some key) callee_trust)
-          then
+          (* The required root key must be the callee's own root (or the
+             key that signed it); a root declared by the caller, or for
+             an unrelated key, does not anchor trust in the callee. *)
+          if not (has_root_key ~key callee_trust) then
             Check_error.fail ~code:"E_TRUST_ROOT"
               ~message:
                 ("trust root `" ^ key ^ "` is not configured for `"
                ^ called_name ^ "`")
               ()
       | Check_attributes.TAllow pattern ->
-          if not (has_allow caller_trust || has_allow callee_trust) then
+          if not (allow_pattern_matches pattern callee_module) then
             Check_error.fail ~code:"E_TRUST_ALLOWLIST"
               ~message:
-                ("source `" ^ called_name
+                ("source `" ^ called_name ^ "` from `" ^ callee_module
                ^ "` is not covered by trust allowlist `" ^ pattern ^ "`")
               ()
       | Check_attributes.TSigned key ->

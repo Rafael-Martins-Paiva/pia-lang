@@ -20,6 +20,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Generated C for references (`&'a x` / `&'a mut x`) is warning-free under
+  strict C99 again: the phantom lifetime string argument of
+  `__ref`/`__ref_mut` (ignored by `pia_ref`, which takes only the value)
+  is no longer rendered, so it cannot emit an unused literal temporary
+  (`pia_t*_literal = pia_str_len("'a", 2)`) failing `-Werror`. The
+  strict-C regression program now exercises shared and mutable
+  references, and `examples/ownership.pia` demonstrates them again.
 - Generated C is now warning-free under `-Wall -Wextra -Werror -pedantic`:
   synthetic trait-dispatch stubs, closure functions, and statement-expression
   results emit `(void)` casts for otherwise unused parameters/variables.
@@ -36,6 +43,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Updated examples: new runnable `collections` (native `map`/`set`/`array`
+  + comprehensions), `traits` (user traits/impls, checked kinds, derive),
+  `concurrency` (`async def`, spawn/futures, channels, `select`),
+  `serialization` (round-trips) and `ownership` (`#[linear]`, borrows,
+  lifetimes) examples; `generic`, `closures`, `functions`, `exceptions`
+  (`finally`/`errdefer`), `matching` (list rest patterns), `records`
+  (derive) and `stdlib` (`std_set`/`std_map`/`sort`) refreshed to the
+  current profile. Golden outputs/contracts (and generated C for
+  `generic`/`matching`) regenerated; README/`docs/EXAMPLES.md` listings
+  updated.
 - Gated I/O primitives + stdlib wrappers: `std_fs` (`read_file`/`write_file`
   returning `result`), `std_env` (`get_env`), `std_time` (`now_unix`),
   `std_rng` (`random_int`), `std_io.read_line`; internal `__*` primitives are

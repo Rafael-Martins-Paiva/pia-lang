@@ -13,6 +13,22 @@ def choose[T](condition: bool, left: T, right: T) -> T:
 def wrap[T](value: T) -> option[T]:
     return Some(value)
 
+def smaller[T: Ordered + Eq](left: T, right: T) -> T:
+    if left < right:
+        return left
+    return right
+
+def describe[T](value: T) -> str where T: Show:
+    return to_str(value)
+
+record Box[T] where T: Show:
+    value: T
+
+enum Choice[T]:
+    Empty
+    One(T)
+    Named(value: T, label: str)
+
 def main() -> unit:
     print(id(1))
     print(id("pia"))
@@ -23,3 +39,21 @@ def main() -> unit:
             print(value)
         case None:
             print(0)
+
+    print(smaller(2, 5))
+    print(smaller("b", "a"))
+    print(describe(42))
+
+    print(Box(value=4).value)
+    match One(3):
+        case One(value):
+            print(value)
+        case Empty:
+            print(0)
+        case Named(value=_, label=_):
+            print(0)
+
+    let identity = fn[T](value: T) -> T:
+        return value
+    print(identity(1))
+    print(identity("pia"))

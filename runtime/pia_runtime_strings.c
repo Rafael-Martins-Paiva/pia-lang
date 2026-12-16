@@ -431,7 +431,14 @@ typedef struct {
     size_t len;
     size_t pos;
     int failed;
+    size_t depth;
 } PiaSerParser;
+
+/* Deserialization is recursive over the (possibly recursive) schema
+   type, so hostile input could otherwise nest lists/records until
+   the C stack overflows and crashes the process instead of yielding
+   the documented `None` for malformed input. */
+#define PIA_MAX_DESERIALIZE_DEPTH 256
 
 typedef struct {
     PValue *items;
@@ -617,7 +624,7 @@ static int pia_ser_try_enum_form(PiaSerParser *parser, const char *case_name, PV
     return 1;
 }
 
-static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
+static PValue pia_ser_parse_typed_inner(PiaSerParser *parser, PValue schema) {
     if (parser->failed) return pia_unit();
     if (schema.tag == P_STR) {
         if (pia_ser_str_matches(schema, "unit")) {
@@ -869,6 +876,17 @@ static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
     return pia_unit();
 }
 
+static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
+    if (parser->depth >= PIA_MAX_DESERIALIZE_DEPTH) {
+        parser->failed = 1;
+        return pia_unit();
+    }
+    parser->depth++;
+    PValue value = pia_ser_parse_typed_inner(parser, schema);
+    parser->depth--;
+    return value;
+}
+
 PValue pia_deserialize_with_schema(PValue text, PValue schema) {
     if (text.tag != P_STR) return pia_enum_new("None", 0, NULL);
     PiaSerParser parser;
@@ -876,6 +894,7 @@ PValue pia_deserialize_with_schema(PValue text, PValue schema) {
     parser.len = text.len;
     parser.pos = 0;
     parser.failed = 0;
+    parser.depth = 0;
     PValue value = pia_ser_parse_typed(&parser, schema);
     if (parser.failed || parser.pos != parser.len) return pia_enum_new("None", 0, NULL);
     return pia_enum_new("Some", 1, &value);

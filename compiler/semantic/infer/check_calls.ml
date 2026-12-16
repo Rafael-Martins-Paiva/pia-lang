@@ -1639,7 +1639,17 @@ and check_builtin_call_regular (ctx : Check_context.t)
       (TUnit, Ast.Call (Ast.Variable "__set_deref", checked_arguments))
   | "serialize" ->
       let type_ = one "serialize" in
-      Check_traits.check_serializable ctx.registry type_;
+      let strict =
+        match
+          Hashtbl.find_opt ctx.registry.Check_registry.modules
+            ctx.module_name
+        with
+        | Some info ->
+            List.mem "no_unchecked_deserialization"
+              info.Check_registry.module_policy
+        | None -> false
+      in
+      Check_traits.check_serializable ~strict ctx.registry type_;
       (TStr, Ast.Call (Ast.Variable "serialize", [ List.hd checked_arguments ]))
   | "deserialize" ->
       check_arity "deserialize" 1 arguments;

@@ -18,7 +18,19 @@ def inspect(shape: Shape) -> str:
         case Circle(x=_, y=_, radius=radius):
             return "circle radius " + to_str(radius)
 
+def describe(items: list[int]) -> str:
+    match items:
+        case []:
+            return "empty"
+        case [only]:
+            return "one: " + to_str(only)
+        case [first, second, ...rest]:
+            return "first=" + to_str(first) + " second=" + to_str(second) + " rest=" + to_str(rest)
+
 def main() -> unit:
     print(inspect(Point(x=1, y=1)))
     print(inspect(Point(x=1, y=2)))
     print(inspect(Circle(x=3, y=4, radius=5)))
+    print(describe([]))
+    print(describe([7]))
+    print(describe([1, 2, 3, 4]))

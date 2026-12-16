@@ -195,7 +195,7 @@ let test_contract () =
 #[expose(Config, make, version)]
 #[cap(stdio)]
 #[effect(stdio)]
-#[trust(signed "release-key.pub", hash "sha256:abc")]
+#[trust(signed "release-key.pub", hash "sha256:0000000000000000000000000000000000000000000000000000000000000000")]
 #[policy(no_dynamic_eval)]
 
 record Config:
@@ -756,8 +756,23 @@ let test_strict_c_warnings () =
 
 from std_io import print
 
+record Token:
+    raw: int
+
+def read_raw['a](token: Token) -> int:
+    let r = &'a token
+    let v = r.raw
+    return token.raw + v
+
+def bump['a](token: Token) -> int:
+    let m = &'a mut token
+    m.raw = m.raw + 1
+    return token.raw
+
 def main() -> unit:
     print("strict")
+    print(read_raw(Token(raw=5)))
+    print(bump(Token(raw=7)))
 |pia}
   in
   let root_directory =

@@ -48,7 +48,14 @@ let rec gen_mir_named_call (ctx : Cgen_context.t) name
       || String.starts_with ~prefix:"__trait_dispatch_Show_" name
       || String.starts_with ~prefix:"__trait_dispatch_Clone_" name
     in
-    if checked_kind_dispatch then
+    if name = "__ref" || name = "__ref_mut" then
+      (* The lifetime string argument is phantom at runtime: pia_ref
+         takes only the value. Rendering it would emit an unused
+         literal temporary, which fails strict C99 compilation. *)
+      match arguments with
+      | first :: _ -> [ render_plain_argument first ]
+      | [] -> []
+    else if checked_kind_dispatch then
       let explicit_count = List.length arguments - 1 in
       let explicit = take explicit_count arguments in
       let dictionary = drop explicit_count arguments in

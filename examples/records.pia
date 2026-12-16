@@ -2,6 +2,7 @@
 
 from std_io import print
 
+#[derive(show, eq)]
 record Config:
     host: str
     port: int = 443
@@ -24,4 +25,6 @@ def main() -> unit:
     let mut config = Config(host="api.example.com")
     config.port = 443
     print(f"{config.host}:{config.port}")
+    print(config == Config(host="api.example.com"))
+    print(config == Config(host="api.example.com", port=80))
     print(render(Warning(message="check configuration")))

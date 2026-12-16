@@ -12,6 +12,19 @@ let add_effect requirements effect =
 let subset required allowed =
   List.for_all (fun item -> List.mem item allowed) required
 
+(* A `with cap: Cap:` block grants the matching effect as well as the
+   capability, so callers inside the block are checked against both. *)
+let effect_of_cap = function
+  | "fs" -> Some "fs"
+  | "net" -> Some "net"
+  | "rng" -> Some "rng"
+  | "env" -> Some "env"
+  | "stdio" -> Some "stdio"
+  | "time" -> Some "time"
+  | "unsafe" -> Some "unsafe"
+  | "spawn" -> Some "spawn"
+  | _ -> None
+
 let rec scan_expression requirements expression =
   match expression with
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
@@ -177,149 +190,1045 @@ and scan_statement requirements statement =
   | Ast.Errdefer body -> scan_block requirements body
 
 let called_functions_in_block statements =
-  let rec scan_expression accumulated expression =
+  (* Alias tracking: `let f = mod::inner` (or an assignment of a
+     qualified function value) makes later indirect calls `f()`
+     direct calls to `mod::inner` for requirement purposes, so
+     routing a call through a local alias cannot hide its
+     caps/effects from inference or caller checks. *)
+  let qualified_or_alias aliases name =
+    if String.contains name ':' then Some name
+    else List.assoc_opt name aliases
+  in
+  let bind_alias aliases name value =
+    match value with
+    | Ast.Variable target when String.contains target ':' ->
+        (name, target)
+        :: List.remove_assoc name aliases
+    | _ -> List.remove_assoc name aliases
+  in
+  let rec scan_expression aliases accumulated expression =
     match expression with
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
         accumulated
     | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
     | Ast.ArrayLiteral items ->
-        List.fold_left scan_expression accumulated items
+        List.fold_left (scan_expression aliases) accumulated items
     | Ast.MapLiteral entries ->
         List.fold_left
           (fun accumulated (k, v) ->
-            scan_expression (scan_expression accumulated k) v)
+            scan_expression aliases
+              (scan_expression aliases accumulated k)
+              v)
           accumulated entries
     | Ast.Call (Ast.Variable name, arguments) ->
         let accumulated =
-          if String.contains name ':' then name :: accumulated else accumulated
+          match qualified_or_alias aliases name with
+          | Some target -> target :: accumulated
+          | None -> accumulated
         in
         List.fold_left
           (fun accumulated (argument : Ast.argument) ->
-            scan_expression accumulated argument.value)
+            scan_expression aliases accumulated argument.value)
           accumulated arguments
     | Ast.Call (callee, arguments) ->
-        let accumulated = scan_expression accumulated callee in
+        let accumulated = scan_expression aliases accumulated callee in
         List.fold_left
           (fun accumulated (argument : Ast.argument) ->
-            scan_expression accumulated argument.value)
+            scan_expression aliases accumulated argument.value)
+          accumulated arguments
+    | Ast.CallIndirect (Ast.Variable name, arguments) ->
+        let accumulated =
+          match qualified_or_alias aliases name with
+          | Some target -> target :: accumulated
+          | None ->
+              scan_expression aliases accumulated (Ast.Variable name)
+        in
+        List.fold_left
+          (fun accumulated (argument : Ast.argument) ->
+            scan_expression aliases accumulated argument.value)
           accumulated arguments
     | Ast.CallIndirect (callee, arguments) ->
-        let accumulated = scan_expression accumulated callee in
+        let accumulated = scan_expression aliases accumulated callee in
         List.fold_left
           (fun accumulated (argument : Ast.argument) ->
-            scan_expression accumulated argument.value)
+            scan_expression aliases accumulated argument.value)
           accumulated arguments
-    | Ast.Closure closure -> scan_block accumulated closure.closure_body
-    | Ast.Field (record, _) -> scan_expression accumulated record
+    | Ast.Closure closure ->
+        fst (scan_block accumulated aliases closure.closure_body)
+    | Ast.Field (record, _) -> scan_expression aliases accumulated record
     | Ast.Binary (_, left, right) ->
-        let accumulated = scan_expression accumulated left in
-        scan_expression accumulated right
-    | Ast.Unary (_, operand) -> scan_expression accumulated operand
+        let accumulated = scan_expression aliases accumulated left in
+        scan_expression aliases accumulated right
+    | Ast.Unary (_, operand) -> scan_expression aliases accumulated operand
     | Ast.Conditional (condition, then_value, else_value) ->
-        let accumulated = scan_expression accumulated condition in
-        let accumulated = scan_expression accumulated then_value in
-        scan_expression accumulated else_value
+        let accumulated = scan_expression aliases accumulated condition in
+        let accumulated = scan_expression aliases accumulated then_value in
+        scan_expression aliases accumulated else_value
     | Ast.Match (scrutinee, cases) ->
-        let accumulated = scan_expression accumulated scrutinee in
+        let accumulated = scan_expression aliases accumulated scrutinee in
         List.fold_left
           (fun accumulated (case : Ast.case) ->
             let accumulated =
               match case.guard with
               | None -> accumulated
-              | Some guard -> scan_expression accumulated guard
+              | Some guard -> scan_expression aliases accumulated guard
             in
-            scan_block accumulated case.body)
+            fst (scan_block accumulated aliases case.body))
           accumulated cases
-    | Ast.Raise exception_ -> scan_expression accumulated exception_
+    | Ast.Raise exception_ -> scan_expression aliases accumulated exception_
     | Ast.Try (body, cases) ->
-        let accumulated = scan_block accumulated body in
+        let accumulated = fst (scan_block accumulated aliases body) in
         List.fold_left
           (fun accumulated (case : Ast.case) ->
             let accumulated =
               match case.guard with
               | None -> accumulated
-              | Some guard -> scan_expression accumulated guard
+              | Some guard -> scan_expression aliases accumulated guard
             in
-            scan_block accumulated case.body)
+            fst (scan_block accumulated aliases case.body))
           accumulated cases
     | Ast.TryFinally (body, cases, finalizer) ->
-        let accumulated = scan_block accumulated body in
+        let accumulated = fst (scan_block accumulated aliases body) in
         let accumulated =
           List.fold_left
             (fun accumulated (case : Ast.case) ->
               let accumulated =
                 match case.guard with
                 | None -> accumulated
-                | Some guard -> scan_expression accumulated guard
+                | Some guard -> scan_expression aliases accumulated guard
               in
-              scan_block accumulated case.body)
+              fst (scan_block accumulated aliases case.body))
             accumulated cases
         in
-        scan_block accumulated finalizer
+        fst (scan_block accumulated aliases finalizer)
     | Ast.FString parts ->
         List.fold_left
           (fun accumulated part ->
             match part with
             | Ast.FExpression expression ->
-                scan_expression accumulated expression
+                scan_expression aliases accumulated expression
             | Ast.FLiteral _ -> accumulated)
           accumulated parts
     | Ast.Index (collection, index) ->
-        let accumulated = scan_expression accumulated collection in
-        scan_expression accumulated index
-  and scan_block accumulated statements =
-    List.fold_left
-      (fun accumulated statement ->
-        match statement with
-        | Ast.Expr expression -> scan_expression accumulated expression
-        | Ast.Let let_decl -> scan_expression accumulated let_decl.let_value
-        | Ast.Assign (_, value, _) -> scan_expression accumulated value
-        | Ast.FieldAssign (_, _, value, _) -> scan_expression accumulated value
-        | Ast.NestedFieldAssign (_, _, value, _) ->
-            scan_expression accumulated value
-        | Ast.IndexAssign (_, index, value, _) ->
-            let accumulated = scan_expression accumulated index in
-            scan_expression accumulated value
-        | Ast.Return (value, _) -> (
-            match value with
-            | None -> accumulated
-            | Some value -> scan_expression accumulated value)
-        | Ast.If if_stmt -> (
-            let accumulated = scan_expression accumulated if_stmt.condition in
-            let accumulated = scan_block accumulated if_stmt.then_body in
-            let accumulated =
-              List.fold_left
-                (fun accumulated (condition, body) ->
-                  scan_block (scan_expression accumulated condition) body)
-                accumulated if_stmt.elifs
-            in
-            match if_stmt.else_body with
-            | None -> accumulated
-            | Some body -> scan_block accumulated body)
-        | Ast.While (condition, body, _) ->
-            let accumulated = scan_expression accumulated condition in
-            scan_block accumulated body
-        | Ast.For (_, iterable, body, _) ->
-            let accumulated = scan_expression accumulated iterable in
-            scan_block accumulated body
-        | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
-        | Ast.SpawnScope (body, _) ->
-            scan_block accumulated body
-        | Ast.Select (cases, _) ->
-            List.fold_left
-              (fun accumulated (case : Ast.select_case) ->
-                let accumulated =
-                  match case.Ast.select_expr with
-                  | Some expr -> scan_expression accumulated expr
-                  | None -> accumulated
-                in
-                scan_block accumulated case.Ast.select_body)
-              accumulated cases
-        | Ast.Errdefer body -> scan_block accumulated body)
-      accumulated statements
+        let accumulated = scan_expression aliases accumulated collection in
+        scan_expression aliases accumulated index
+  and scan_block accumulated aliases statements =
+    List.fold_left scan_statement (accumulated, aliases) statements
+  and scan_statement (accumulated, aliases) statement =
+    match statement with
+    | Ast.Expr expression ->
+        (scan_expression aliases accumulated expression, aliases)
+    | Ast.Let let_decl ->
+        ( scan_expression aliases accumulated let_decl.let_value,
+          bind_alias aliases let_decl.let_name let_decl.let_value )
+    | Ast.Assign (name, value, _) ->
+        ( scan_expression aliases accumulated value,
+          bind_alias aliases name value )
+    | Ast.FieldAssign (_, _, value, _) ->
+        (scan_expression aliases accumulated value, aliases)
+    | Ast.NestedFieldAssign (_, _, value, _) ->
+        (scan_expression aliases accumulated value, aliases)
+    | Ast.IndexAssign (_, index, value, _) ->
+        let accumulated = scan_expression aliases accumulated index in
+        (scan_expression aliases accumulated value, aliases)
+    | Ast.Return (value, _) -> (
+        match value with
+        | None -> (accumulated, aliases)
+        | Some value -> (scan_expression aliases accumulated value, aliases))
+    | Ast.If if_stmt -> (
+        let accumulated =
+          scan_expression aliases accumulated if_stmt.condition
+        in
+        let accumulated = fst (scan_block accumulated aliases if_stmt.then_body) in
+        let accumulated =
+          List.fold_left
+            (fun accumulated (condition, body) ->
+              fst
+                (scan_block
+                   (scan_expression aliases accumulated condition)
+                   aliases body))
+            accumulated if_stmt.elifs
+        in
+        let accumulated =
+          match if_stmt.else_body with
+          | None -> accumulated
+          | Some body -> fst (scan_block accumulated aliases body)
+        in
+        (accumulated, aliases))
+    | Ast.While (condition, body, _) ->
+        let accumulated = scan_expression aliases accumulated condition in
+        (fst (scan_block accumulated aliases body), aliases)
+    | Ast.For (_, iterable, body, _) ->
+        let accumulated = scan_expression aliases accumulated iterable in
+        (fst (scan_block accumulated aliases body), aliases)
+    | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
+    | Ast.SpawnScope (body, _) ->
+        (fst (scan_block accumulated aliases body), aliases)
+    | Ast.Select (cases, _) ->
+        ( List.fold_left
+            (fun accumulated (case : Ast.select_case) ->
+              let accumulated =
+                match case.Ast.select_expr with
+                | Some expr -> scan_expression aliases accumulated expr
+                | None -> accumulated
+              in
+              fst (scan_block accumulated aliases case.Ast.select_body))
+            accumulated cases,
+          aliases )
+    | Ast.Errdefer body ->
+        (fst (scan_block accumulated aliases body), aliases)
   in
-  scan_block [] statements
+  fst (scan_block [] [] statements)
+
+(* ---- Data-flow (taint) pass -------------------------------------------
+
+   The inference-time secret check covers direct flows into `print`.
+   This pass makes the guarantee flow-sensitive: taint through local
+   bindings, assignments (including assignments inside match/try
+   bodies, collected conservatively), branches, loops, closures and
+   function-value aliases, plus the declaration discipline that a
+   function returning secret-derived data must say so with
+   #[data(secret)]. It also enforces the module policies that gate
+   the extra labels and declarations: no_tenant_leak,
+   no_public_secret, explicit_declassify, explicit_unsafe and
+   explicit_migration. `secure_log` is the authorized secret sink
+   and is never flagged here. *)
+
+type alias_target =
+  | Named_function of string
+  | Closure_sink_params of (string * int) list
+
+type flow_state = {
+  registry : Check_registry.registry;
+  module_name : string;
+  policies : string list;
+  module_caps : string list;
+  module_effects : string list;
+  func_name : string;
+  return_labels : string list ref;
+  raise_labels : string list ref;
+  assigned_labels : (string * string list) list ref;
+  closure_depth : int ref;
+  recorders : (string list * string list ref) list ref;
+}
+
+let data_payload_labels attributes =
+  match
+    List.find_opt
+      (fun (attribute : Ast.attribute) -> attribute.name = "data")
+      attributes
+  with
+  | None -> []
+  | Some attribute ->
+      List.filter
+        (fun label -> label = "secret" || label = "tenant")
+        attribute.payload
+
+let confirmations_of attributes =
+  match
+    List.find_opt
+      (fun (attribute : Ast.attribute) -> attribute.name = "confirm")
+      attributes
+  with
+  | None -> []
+  | Some attribute -> attribute.payload
+
+let without_param_labels labels =
+  List.filter
+    (fun label -> not (String.starts_with ~prefix:"param:" label))
+    labels
+
+let find_info_by_short find_all short_name module_name get_short get_module =
+  let found = ref None in
+  Hashtbl.iter
+    (fun _ info ->
+      if get_short info = short_name && get_module info = module_name then
+        found := Some info)
+    find_all;
+  !found
+
+let find_function_info registry current_module name =
+  let by_key key =
+    Hashtbl.find_opt registry.Check_registry.functions key
+  in
+  (match by_key name with
+  | Some _ as found -> found
+  | None -> (
+      match by_key (current_module ^ "::" ^ name) with
+      | Some _ as found -> found
+      | None -> (
+          match by_key "std_io::print" with
+          | Some _ when name = "print" -> by_key "std_io::print"
+          | _ ->
+              find_info_by_short registry.Check_registry.functions name
+                current_module
+                (fun info -> info.Check_registry.func_short_name)
+                (fun info -> info.Check_registry.func_module))))
+
+let find_value_info registry current_module name =
+  let by_key key = Hashtbl.find_opt registry.Check_registry.values key in
+  (match by_key name with
+  | Some _ as found -> found
+  | None -> (
+      match by_key (current_module ^ "::" ^ name) with
+      | Some _ as found -> found
+      | None ->
+          find_info_by_short registry.Check_registry.values name current_module
+            (fun info -> info.Check_registry.value_short_name)
+            (fun info -> info.Check_registry.value_module)))
+
+let function_data_labels registry current_module name =
+  match find_function_info registry current_module name with
+  | None -> []
+  | Some info ->
+      let labels = data_payload_labels info.Check_registry.func_attributes in
+      if info.Check_registry.func_secret_return then
+        merge_unique labels [ "secret" ]
+      else labels
+
+let value_data_labels registry current_module name =
+  match find_value_info registry current_module name with
+  | None -> []
+  | Some info ->
+      let labels = data_payload_labels info.Check_registry.value_attributes in
+      if info.Check_registry.value_secret then merge_unique labels [ "secret" ]
+      else labels
+
+let resolve_function_name state name =
+  match find_function_info state.registry state.module_name name with
+  | Some info -> Some info.Check_registry.func_qualified_name
+  | None -> None
+
+let check_sink_argument state labels =
+  List.iter
+    (fun label ->
+      if label = "secret" then
+        Check_error.fail ~code:"E_SECRET_PUBLIC"
+          ~message:"secret data cannot flow to public sink `print`"
+          ~hints:
+            [
+              "use `secure_log` if authorized; `declassify` is explicit";
+            ]
+          ()
+      else if label = "tenant" && List.mem "no_tenant_leak" state.policies then
+        Check_error.fail ~code:"E_TENANT_LEAK"
+          ~message:
+            "tenant data cannot flow to public sink `print` under \
+             #[policy(no_tenant_leak)]"
+          ~hints:[ "scope the value to its tenant; do not print it" ]
+          ()
+      else if String.starts_with ~prefix:"param:" label then
+        (match !(state.recorders) with
+        | (params, hits) :: _ ->
+            let param =
+              String.sub label 6 (String.length label - 6)
+            in
+            if List.mem param params then
+              hits := merge_unique !hits [ param ]
+        | [] -> ())
+      else ())
+    labels
+
+let check_declassify_call state (arguments : Ast.argument list) =
+  if List.mem "explicit_declassify" state.policies then
+    let argument_value name index =
+      match
+        List.find_opt (fun (a : Ast.argument) -> a.name = Some name) arguments
+      with
+      | Some argument -> Some argument.value
+      | None ->
+          Option.map
+            (fun (a : Ast.argument) -> a.value)
+            (List.nth_opt arguments index)
+    in
+    let satisfied = function
+      | Some (Ast.Literal (Ast.StringLiteral text)) -> text <> ""
+      | _ -> false
+    in
+    if
+      not
+        (satisfied (argument_value "reason" 1)
+        && satisfied (argument_value "authority" 2))
+    then
+      Check_error.fail ~code:"E_DECLASSIFY_EXPLICIT"
+        ~message:
+          "declassify under #[policy(explicit_declassify)] requires \
+           literal `reason=` and `authority=` arguments"
+        ~hints:
+          [
+            "declassify(value, reason=\"...\", authority=\"...\")";
+          ]
+        ()
+
+let pattern_bindings labels pattern =
+  let rec go = function
+    | Ast.AnyPattern | Ast.LiteralPattern _ -> []
+    | Ast.VariablePattern name | Ast.RestPattern name -> [ (name, labels) ]
+    | Ast.ConstructorPattern (_, patterns) -> List.concat_map go patterns
+    | Ast.ConstructorNamedPattern (_, named) ->
+        List.concat_map (fun (_, pattern) -> go pattern) named
+    | Ast.TuplePattern patterns | Ast.ListPattern patterns ->
+        List.concat_map go patterns
+    | Ast.OrPattern (left, right) -> go left @ go right
+  in
+  go pattern
+
+let update_env env name labels =
+  (name, labels) :: List.remove_assoc name env
+
+let update_alias aliases name = function
+  | None -> List.remove_assoc name aliases
+  | Some target -> (name, target) :: List.remove_assoc name aliases
+
+let restore_env entry_env out_env =
+  List.map
+    (fun (name, labels) ->
+      (name, Option.value ~default:labels (List.assoc_opt name out_env)))
+    entry_env
+
+let join_envs entry_env paths =
+  List.map
+    (fun (name, labels) ->
+      let joined =
+        List.fold_left
+          (fun acc path ->
+            match List.assoc_opt name path with
+            | Some path_labels -> merge_unique acc path_labels
+            | None -> acc)
+          labels paths
+      in
+      (name, joined))
+    entry_env
+
+(* Assignments can occur inside match/try bodies nested in an
+   expression, where the enclosing statement environment cannot be
+   threaded through expression evaluation. They are recorded here
+   (latest assignment per name wins) and merged into the environment
+   after every statement, which conservatively reflects them into
+   the enclosing scope. *)
+let apply_assigned state env =
+  List.fold_left
+    (fun env (name, labels) ->
+      let current = Option.value ~default:[] (List.assoc_opt name env) in
+      update_env env name (merge_unique current labels))
+    env !(state.assigned_labels)
+
+let record_assignment state name labels =
+  state.assigned_labels :=
+    (name, labels) :: List.remove_assoc name !(state.assigned_labels)
+
+let rec flow_expression state env aliases expression =
+  match expression with
+  | Ast.Literal _ | Ast.Constructor _ | Ast.ConstructorValue _ -> ([], None)
+  | Ast.Variable name -> (
+      match List.assoc_opt name env with
+      | Some labels -> (labels, List.assoc_opt name aliases)
+      | None ->
+          let labels =
+            value_data_labels state.registry state.module_name name
+          in
+          let alias =
+            match resolve_function_name state name with
+            | Some qualified -> Some (Named_function qualified)
+            | None -> None
+          in
+          (labels, alias))
+  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.ArrayLiteral items ->
+      ( List.fold_left
+          (fun acc item ->
+            merge_unique acc (fst (flow_expression state env aliases item)))
+          [] items,
+        None )
+  | Ast.MapLiteral entries ->
+      ( List.fold_left
+          (fun acc (key, value) ->
+            merge_unique
+              (merge_unique acc
+                 (fst (flow_expression state env aliases key)))
+              (fst (flow_expression state env aliases value)))
+          [] entries,
+        None )
+  | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
+      flow_call state env aliases callee arguments
+  | Ast.Closure closure -> flow_closure state env aliases closure
+  | Ast.Field (record, _) -> (fst (flow_expression state env aliases record), None)
+  | Ast.Binary (_, left, right) ->
+      ( merge_unique
+          (fst (flow_expression state env aliases left))
+          (fst (flow_expression state env aliases right)),
+        None )
+  | Ast.Unary (_, operand) -> (fst (flow_expression state env aliases operand), None)
+  | Ast.Conditional (condition, then_value, else_value) ->
+      ( List.fold_left merge_unique []
+          [
+            fst (flow_expression state env aliases condition);
+            fst (flow_expression state env aliases then_value);
+            fst (flow_expression state env aliases else_value);
+          ],
+        None )
+  | Ast.Match (scrutinee, cases) ->
+      let scrutinee_labels =
+        fst (flow_expression state env aliases scrutinee)
+      in
+      let result = ref [] in
+      List.iter
+        (fun (case : Ast.case) ->
+          let case_env =
+            pattern_bindings scrutinee_labels case.pattern @ env
+          in
+          (match case.guard with
+          | None -> ()
+          | Some guard -> ignore (flow_expression state case_env aliases guard));
+          let _, _, value_labels =
+            flow_block state case_env aliases case.body
+          in
+          result := merge_unique !result value_labels)
+        cases;
+      (!result, None)
+  | Ast.Raise exception_ ->
+      let labels = fst (flow_expression state env aliases exception_) in
+      state.raise_labels := merge_unique !(state.raise_labels) labels;
+      (labels, None)
+  | Ast.Try (body, cases) -> flow_try state env aliases body cases None
+  | Ast.TryFinally (body, cases, finalizer) ->
+      flow_try state env aliases body cases (Some finalizer)
+  | Ast.FString parts ->
+      ( List.fold_left
+          (fun acc part ->
+            match part with
+            | Ast.FLiteral _ -> acc
+            | Ast.FExpression expression ->
+                merge_unique acc
+                  (fst (flow_expression state env aliases expression)))
+          [] parts,
+        None )
+  | Ast.Index (collection, index) ->
+      ( merge_unique
+          (fst (flow_expression state env aliases collection))
+          (fst (flow_expression state env aliases index)),
+        None )
+
+and flow_try state env aliases body cases finalizer =
+  let saved_raises = !(state.raise_labels) in
+  state.raise_labels := [];
+  let _, _, body_value = flow_block state env aliases body in
+  let raised = !(state.raise_labels) in
+  state.raise_labels := saved_raises;
+  let result = ref body_value in
+  List.iter
+    (fun (case : Ast.case) ->
+      let case_env = pattern_bindings raised case.pattern @ env in
+      (match case.guard with
+      | None -> ()
+      | Some guard -> ignore (flow_expression state case_env aliases guard));
+      let _, _, value_labels = flow_block state case_env aliases case.body in
+      result := merge_unique !result value_labels)
+    cases;
+  (match finalizer with
+  | None -> ()
+  | Some finalizer -> ignore (flow_block state env aliases finalizer));
+  (!result, None)
+
+and flow_closure state env aliases closure =
+  List.iter
+    (fun (_, _, default) ->
+      match default with
+      | None -> ()
+      | Some expression -> ignore (flow_expression state env aliases expression))
+    closure.Ast.closure_params;
+  let param_names =
+    List.map (fun (name, _, _) -> name) closure.Ast.closure_params
+  in
+  let hits = ref [] in
+  state.recorders := (param_names, hits) :: !(state.recorders);
+  state.closure_depth := !(state.closure_depth) + 1;
+  let param_env =
+    List.map (fun name -> (name, [ "param:" ^ name ])) param_names
+  in
+  ignore (flow_block state (param_env @ env) aliases closure.Ast.closure_body);
+  state.closure_depth := !(state.closure_depth) - 1;
+  state.recorders := List.tl !(state.recorders);
+  let indexed_hits =
+    List.filter_map
+      (fun param ->
+        if List.mem param !hits then
+          let rec index_of index = function
+            | [] -> None
+            | head :: _ when head = param -> Some index
+            | _ :: rest -> index_of (index + 1) rest
+          in
+          Option.map (fun index -> (param, index)) (index_of 0 param_names)
+        else None)
+      param_names
+  in
+  let captured =
+    List.fold_left
+      (fun acc name ->
+        match List.assoc_opt name env with
+        | Some labels -> merge_unique acc (without_param_labels labels)
+        | None -> acc)
+      [] closure.Ast.closure_captures
+  in
+  (captured, Some (Closure_sink_params indexed_hits))
+
+and flow_call state env aliases callee arguments =
+  let combined =
+    List.map
+      (fun (argument : Ast.argument) ->
+        (argument, flow_expression state env aliases argument.value))
+      arguments
+  in
+  let arg_labels = List.map (fun (_, (labels, _)) -> labels) combined in
+  let all_args = List.fold_left merge_unique [] arg_labels in
+  let check_closure_sink params =
+    List.iter
+      (fun (param_name, index) ->
+        let labels =
+          match
+            List.find_opt
+              (fun ((argument : Ast.argument), _) ->
+                argument.name = Some param_name)
+              combined
+          with
+          | Some (_, (labels, _)) -> labels
+          | None -> (
+              match List.nth_opt combined index with
+              | Some (_, (labels, _)) -> labels
+              | None -> [])
+        in
+        (* Raw labels: concrete secret/tenant labels are flagged,
+           and a `param:` label records the enclosing closure's
+           sink parameter when this call sits inside that closure. *)
+        check_sink_argument state labels)
+      params
+  in
+  let direct_labels target_name called_name =
+    if called_name = "declassify" || target_name = "declassify" then (
+      check_declassify_call state arguments;
+      [])
+    else if
+      target_name = "std_io::print" || target_name = "__print"
+      || called_name = "__print"
+    then (
+      List.iter (check_sink_argument state) arg_labels;
+      [])
+    else if target_name = "__secure_log" || called_name = "__secure_log" then
+      []
+    else
+      merge_unique
+        (function_data_labels state.registry state.module_name target_name)
+        all_args
+  in
+  match callee with
+  | Ast.Variable name
+    when List.mem_assoc name env && not (List.mem_assoc name aliases) ->
+      (merge_unique (Option.value ~default:[] (List.assoc_opt name env)) all_args, None)
+  | Ast.Variable name -> (
+      let alias =
+        match List.assoc_opt name aliases with
+        | Some _ as found -> found
+        | None -> (
+            match resolve_function_name state name with
+            | Some qualified -> Some (Named_function qualified)
+            | None -> None)
+      in
+      match alias with
+      | Some (Closure_sink_params params) ->
+          check_closure_sink params;
+          (all_args, None)
+      | Some (Named_function target) -> (direct_labels target name, None)
+      | None -> (direct_labels name name, None))
+  | _ -> (
+      let callee_labels, callee_alias =
+        flow_expression state env aliases callee
+      in
+      match callee_alias with
+      | Some (Closure_sink_params params) ->
+          check_closure_sink params;
+          (merge_unique callee_labels all_args, None)
+      | Some (Named_function target) ->
+          (merge_unique callee_labels (direct_labels target ""), None)
+      | None -> (merge_unique callee_labels all_args, None))
+
+and flow_block state env aliases statements =
+  List.fold_left
+    (fun (env, aliases, _) statement ->
+      let env, aliases, value = flow_statement state env aliases statement in
+      (apply_assigned state env, aliases, value))
+    (env, aliases, []) statements
+
+and flow_statement state env aliases statement =
+  let scoped_block block_env block =
+    let out_env, _, value = flow_block state block_env aliases block in
+    (restore_env block_env out_env, value)
+  in
+  match statement with
+  | Ast.Expr expression ->
+      let labels, _ = flow_expression state env aliases expression in
+      (env, aliases, labels)
+  | Ast.Let let_decl ->
+      let env0 =
+        if let_decl.Ast.let_recursive then (let_decl.Ast.let_name, []) :: env
+        else env
+      in
+      let labels, alias = flow_expression state env0 aliases let_decl.let_value in
+      state.assigned_labels :=
+        List.remove_assoc let_decl.Ast.let_name !(state.assigned_labels);
+      ( update_env env let_decl.Ast.let_name labels,
+        update_alias aliases let_decl.Ast.let_name alias,
+        [] )
+  | Ast.Assign (name, value, _) ->
+      let labels, alias = flow_expression state env aliases value in
+      record_assignment state name labels;
+      (update_env env name labels, update_alias aliases name alias, [])
+  | Ast.FieldAssign (base, _, value, _) ->
+      let labels, _ = flow_expression state env aliases value in
+      let current = Option.value ~default:[] (List.assoc_opt base env) in
+      let merged = merge_unique current labels in
+      record_assignment state base merged;
+      (update_env env base merged, aliases, [])
+  | Ast.NestedFieldAssign (base, _, value, _) ->
+      let labels, _ = flow_expression state env aliases value in
+      let current = Option.value ~default:[] (List.assoc_opt base env) in
+      let merged = merge_unique current labels in
+      record_assignment state base merged;
+      (update_env env base merged, aliases, [])
+  | Ast.IndexAssign (base, index, value, _) ->
+      let index_labels, _ = flow_expression state env aliases index in
+      let labels, _ = flow_expression state env aliases value in
+      let current = Option.value ~default:[] (List.assoc_opt base env) in
+      let merged =
+        merge_unique (merge_unique current index_labels) labels
+      in
+      record_assignment state base merged;
+      (update_env env base merged, aliases, [])
+  | Ast.Return (value, _) -> (
+      match value with
+      | None -> (env, aliases, [])
+      | Some expression ->
+          let labels, _ = flow_expression state env aliases expression in
+          if !(state.closure_depth) = 0 then
+            state.return_labels :=
+              merge_unique !(state.return_labels) labels;
+          (env, aliases, []))
+  | Ast.If if_stmt ->
+      ignore (flow_expression state env aliases if_stmt.condition);
+      let then_env, _ = scoped_block env if_stmt.then_body in
+      let elif_results =
+        List.map
+          (fun (condition, body) ->
+            ignore (flow_expression state env aliases condition);
+            fst (scoped_block env body))
+          if_stmt.elifs
+      in
+      let else_present = Option.is_some if_stmt.else_body in
+      let else_env =
+        match if_stmt.else_body with
+        | None -> []
+        | Some body -> [ fst (scoped_block env body) ]
+      in
+      let paths =
+        then_env :: (elif_results @ else_env)
+        @ (if else_present then [] else [ env ])
+      in
+      (join_envs env paths, aliases, [])
+  | Ast.While (condition, body, _) ->
+      ignore (flow_expression state env aliases condition);
+      let body_env, _ = scoped_block env body in
+      let joined = join_envs env [ env; body_env ] in
+      let body_env2, _ = scoped_block joined body in
+      (join_envs env [ env; body_env; body_env2 ], aliases, [])
+  | Ast.For (name, iterable, body, _) ->
+      let labels, _ = flow_expression state env aliases iterable in
+      let body_env, _ = scoped_block ((name, labels) :: env) body in
+      (join_envs env [ env; body_env ], aliases, [])
+  | Ast.With (_, body, _) ->
+      let body_env, _ = scoped_block env body in
+      (join_envs env [ env; body_env ], aliases, [])
+  | Ast.Borrow (_, _, _, body, _) | Ast.SpawnScope (body, _) ->
+      let body_env, _ = scoped_block env body in
+      (join_envs env [ env; body_env ], aliases, [])
+  | Ast.Select (cases, _) ->
+      let paths =
+        List.map
+          (fun (case : Ast.select_case) ->
+            (match case.Ast.select_expr with
+            | None -> ()
+            | Some expr -> ignore (flow_expression state env aliases expr));
+            let case_env =
+              match case.Ast.select_name with
+              | None -> env
+              | Some name -> (name, []) :: env
+            in
+            fst (scoped_block case_env case.Ast.select_body))
+          cases
+      in
+      (join_envs env (env :: paths), aliases, [])
+  | Ast.Errdefer body ->
+      let body_env, _ = scoped_block env body in
+      (join_envs env [ env; body_env ], aliases, [])
+
+let make_flow_state registry checked_module func_name =
+  {
+    registry;
+    module_name = checked_module.Checker.checked_module_name;
+    policies = checked_module.Checker.checked_module_policy;
+    module_caps =
+      Option.value ~default:[] checked_module.Checker.checked_module_caps;
+    module_effects =
+      Option.value ~default:[] checked_module.Checker.checked_module_effects;
+    func_name;
+    return_labels = ref [];
+    raise_labels = ref [];
+    assigned_labels = ref [];
+    closure_depth = ref 0;
+    recorders = ref [];
+  }
+
+let check_function_flow registry checked_module checked_function =
+  let info = checked_function.Checker.checked_function_info in
+  if checked_function.Checker.checked_function_body <> [] then (
+    let state = make_flow_state registry checked_module info.func_short_name in
+    let env0 =
+      List.map
+        (fun (param : Check_registry.param_info) -> (param.param_name, []))
+        info.func_params
+    in
+    (* A nested `with unsafe:` block needs an explicit unsafe
+       declaration on the function or module under
+       #[policy(explicit_unsafe)]; the block walk cannot see the
+       function declaration, so enforce it here by a syntactic scan
+       performed before the flow walk. *)
+    if List.mem "explicit_unsafe" state.policies then begin
+      let rec contains_unsafe_with statements =
+        List.exists
+          (fun statement ->
+            let in_block block = contains_unsafe_with block in
+            match statement with
+            | Ast.With (capabilities, body, _) ->
+                List.exists (fun (name, _) -> name = "unsafe") capabilities
+                || in_block body
+            | Ast.Expr (Ast.Match (_, cases)) ->
+                List.exists (fun (c : Ast.case) -> in_block c.body) cases
+            | Ast.Expr (Ast.Try (body, cases)) ->
+                in_block body
+                || List.exists (fun (c : Ast.case) -> in_block c.body) cases
+            | Ast.Expr (Ast.TryFinally (body, cases, finalizer)) ->
+                in_block body
+                || List.exists (fun (c : Ast.case) -> in_block c.body) cases
+                || in_block finalizer
+            | Ast.If if_stmt ->
+                in_block if_stmt.then_body
+                || List.exists (fun (_, body) -> in_block body) if_stmt.elifs
+                || (match if_stmt.else_body with
+                    | None -> false
+                    | Some body -> in_block body)
+            | Ast.While (_, body, _) | Ast.For (_, _, body, _)
+            | Ast.Borrow (_, _, _, body, _) | Ast.SpawnScope (body, _)
+            | Ast.Errdefer body ->
+                in_block body
+            | Ast.Select (cases, _) ->
+                List.exists (fun (c : Ast.select_case) -> in_block c.select_body) cases
+            | Ast.Expr (Ast.Closure closure) ->
+                in_block closure.closure_body
+            | _ -> false)
+          statements
+      in
+      let declared =
+        (match info.func_caps with
+        | Some caps -> List.mem "unsafe" caps
+        | None -> false)
+        || (match info.func_effects with
+            | Some effects -> List.mem "unsafe" effects
+            | None -> false)
+        || List.mem "unsafe" state.module_caps
+        || List.mem "unsafe" state.module_effects
+      in
+      if
+        contains_unsafe_with checked_function.Checker.checked_function_body
+        && not declared
+      then
+        Check_error.fail ~code:"E_UNSAFE_EXPLICIT"
+          ~message:
+            ("`with unsafe:` in `" ^ info.func_short_name
+           ^ "` under #[policy(explicit_unsafe)] requires an explicit \
+              #[cap(unsafe)] or #[effect(unsafe)] declaration")
+          ()
+    end;
+    ignore
+      (flow_block state env0 [] checked_function.Checker.checked_function_body);
+    let returned = !(state.return_labels) in
+    let declared_labels = data_payload_labels info.func_attributes in
+    if
+      List.mem "secret" returned
+      && not info.func_secret_return
+      && not (List.mem "secret" declared_labels)
+    then
+      Check_error.fail ~code:"E_SECRET_PUBLIC"
+        ~message:
+          ("function `" ^ info.func_short_name
+         ^ "` returns secret-derived data without #[data(secret)]")
+        ~hints:
+          [
+            "declare #[data(secret)] on the function, or declassify the \
+             value explicitly";
+          ]
+        ();
+    if
+      List.mem "tenant" returned
+      && List.mem "no_tenant_leak" state.policies
+      && not (List.mem "tenant" declared_labels)
+    then
+      Check_error.fail ~code:"E_TENANT_LEAK"
+        ~message:
+          ("function `" ^ info.func_short_name
+         ^ "` returns tenant data without #[data(tenant)] under \
+            #[policy(no_tenant_leak)]")
+        ())
+
+let check_value_flow registry checked_module checked_value =
+  let info = checked_value.Checker.checked_value_info in
+  let state = make_flow_state registry checked_module info.value_short_name in
+  let labels, _ =
+    flow_expression state [] [] checked_value.Checker.checked_value_expression
+  in
+  let declared_labels = data_payload_labels info.value_attributes in
+  if
+    List.mem "secret" labels
+    && not info.value_secret
+    && not (List.mem "secret" declared_labels)
+  then
+    Check_error.fail ~code:"E_SECRET_PUBLIC"
+      ~message:
+        ("value `" ^ info.value_short_name
+       ^ "` is derived from secret data without #[data(secret)]")
+      ~hints:[ "declare #[data(secret)] on the value, or declassify" ]
+      ();
+  if
+    List.mem "tenant" labels
+    && List.mem "no_tenant_leak" state.policies
+    && not (List.mem "tenant" declared_labels)
+  then
+    Check_error.fail ~code:"E_TENANT_LEAK"
+      ~message:
+        ("value `" ^ info.value_short_name
+       ^ "` is derived from tenant data without #[data(tenant)] under \
+          #[policy(no_tenant_leak)]")
+      ()
+
+let check_module_policies registry checked_module =
+  let policies = checked_module.Checker.checked_module_policy in
+  let module_name = checked_module.Checker.checked_module_name in
+  let check_confirmations context confirmations =
+    if
+      List.mem "migration" confirmations
+      && not (List.mem "explicit_migration" policies)
+    then
+      Check_error.fail ~code:"E_MIGRATION_EXPLICIT"
+        ~message:
+          ("#[confirm(migration)] on " ^ context
+         ^ " requires #[policy(explicit_migration)]")
+        ()
+    else if
+      List.mem "explicit_migration" policies
+      && (List.mem "legacy" confirmations || List.mem "dev_only" confirmations)
+    then
+      Check_error.fail ~code:"E_MIGRATION_EXPLICIT"
+        ~message:
+          ("legacy/dev_only confirmation on " ^ context
+         ^ " is rejected under #[policy(explicit_migration)]; declare \
+            migration explicitly")
+        ()
+  in
+  check_confirmations "the module"
+    checked_module.Checker.checked_module_confirmations;
+  List.iter
+    (fun checked_function ->
+      check_confirmations
+        ("function `" ^ checked_function.Checker.checked_function_info.func_short_name ^ "`")
+        (confirmations_of
+           checked_function.Checker.checked_function_info.func_attributes))
+    checked_module.Checker.checked_functions;
+  List.iter
+    (fun checked_value ->
+      check_confirmations
+        ("value `" ^ checked_value.Checker.checked_value_info.value_short_name ^ "`")
+        (confirmations_of
+           checked_value.Checker.checked_value_info.value_attributes))
+    checked_module.Checker.checked_values;
+  if List.mem "no_public_secret" policies then begin
+    let exposed short_name qualified_name =
+      checked_module.Checker.checked_exposed_all
+      || List.mem short_name checked_module.Checker.checked_exposed_names
+      || List.mem qualified_name checked_module.Checker.checked_exposed_names
+    in
+    List.iter
+      (fun checked_function ->
+        let info = checked_function.Checker.checked_function_info in
+        if
+          exposed info.func_short_name info.func_qualified_name
+          && (info.func_secret_return
+             || List.mem "secret" (data_payload_labels info.func_attributes))
+        then
+          Check_error.fail ~code:"E_PUBLIC_SECRET"
+            ~message:
+              ("exposed function `" ^ info.func_short_name
+             ^ "` carries #[data(secret)] under #[policy(no_public_secret)]")
+            ~hints:
+              [
+                "remove the secret return from the public API, or drop \
+                 the policy";
+              ]
+            ())
+      checked_module.Checker.checked_functions;
+    List.iter
+      (fun checked_value ->
+        let info = checked_value.Checker.checked_value_info in
+        if
+          exposed info.value_short_name info.value_qualified_name
+          && (info.value_secret
+             || List.mem "secret" (data_payload_labels info.value_attributes))
+        then
+          Check_error.fail ~code:"E_PUBLIC_SECRET"
+            ~message:
+              ("exposed value `" ^ info.value_short_name
+             ^ "` carries #[data(secret)] under #[policy(no_public_secret)]")
+            ~hints:
+              [
+                "remove the secret value from the public API, or drop \
+                 the policy";
+              ]
+            ())
+      checked_module.Checker.checked_values
+  end;
+  if List.mem "explicit_unsafe" policies then
+    Hashtbl.iter
+      (fun _ (info : Check_registry.function_info) ->
+        if info.func_module = module_name && Option.is_some info.func_extern
+        then
+          let declared =
+            (match info.func_caps with Some caps -> List.mem "unsafe" caps | None -> false)
+            || (match info.func_effects with
+                | Some effects -> List.mem "unsafe" effects
+                | None -> false)
+            || List.mem "unsafe"
+                 (Option.value ~default:[]
+                    checked_module.Checker.checked_module_caps)
+            || List.mem "unsafe"
+                 (Option.value ~default:[]
+                    checked_module.Checker.checked_module_effects)
+          in
+          if not declared then
+            Check_error.fail ~code:"E_UNSAFE_EXPLICIT"
+              ~message:
+                ("extern function `" ^ info.func_short_name
+               ^ "` under #[policy(explicit_unsafe)] requires an explicit \
+                  #[cap(unsafe)] or #[effect(unsafe)] declaration")
+              ())
+      registry.Check_registry.functions
+
 
 let check ~registry (checked_modules : Checker.checked_module list) =
   let functions : (string, Checker.checked_function) Hashtbl.t =
@@ -462,6 +1371,9 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     in
     let called_info = func_info called_name in
     let _ = called_info in
+    (* Capabilities and effects are independent dimensions: a caller
+       that declares only #[effect(...)] must still have its effects
+       checked, and vice versa. *)
     if caps_checked checked_module checked_function then (
       let allowed =
         merge_unique (caller_caps checked_module checked_function) with_caps
@@ -481,9 +1393,9 @@ let check ~registry (checked_modules : Checker.checked_module list) =
               "add `with ...`, add `#[cap(...)]`, or call a narrower exposed \
                wrapper";
             ]
-          ();
-      if effects_checked checked_module checked_function then
-        let allowed =
+          ());
+    if effects_checked checked_module checked_function then (
+      let allowed =
           merge_unique
             (caller_effects checked_module checked_function)
             with_effects
@@ -503,9 +1415,9 @@ let check ~registry (checked_modules : Checker.checked_module list) =
               ]
             ())
   in
-  let rec check_expression checked_module checked_function with_caps expression
+  let rec check_expression checked_module checked_function with_caps with_effects aliases expression
       =
-    let recurse = check_expression checked_module checked_function with_caps in
+    let recurse = check_expression checked_module checked_function with_caps with_effects aliases in
     match expression with
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
@@ -519,7 +1431,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         (match callee with
         | Ast.Variable name when String.contains name ':' ->
             check_call ~checked_module ~checked_function ~with_caps
-              ~with_effects:[] ~called_name:name ~span:None ()
+              ~with_effects ~called_name:name ~span:None ()
         | Ast.Variable name
           when
             List.mem name
@@ -546,8 +1458,23 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "cancel";
               ] ->
             check_call ~checked_module ~checked_function ~with_caps
-              ~with_effects:[] ~called_name:name ~span:None ()
+              ~with_effects ~called_name:name ~span:None ()
+        | Ast.Variable name -> (
+            match List.assoc_opt name aliases with
+            | Some target ->
+                check_call ~checked_module ~checked_function ~with_caps
+                  ~with_effects ~called_name:target ~span:None ()
+            | None -> ())
         | _ -> recurse callee);
+        List.iter
+          (fun (argument : Ast.argument) -> recurse argument.value)
+          arguments
+    | Ast.CallIndirect (Ast.Variable name, arguments) ->
+        (match List.assoc_opt name aliases with
+        | Some target ->
+            check_call ~checked_module ~checked_function ~with_caps
+              ~with_effects ~called_name:target ~span:None ()
+        | None -> recurse (Ast.Variable name));
         List.iter
           (fun (argument : Ast.argument) -> recurse argument.value)
           arguments
@@ -557,8 +1484,9 @@ let check ~registry (checked_modules : Checker.checked_module list) =
           (fun (argument : Ast.argument) -> recurse argument.value)
           arguments
     | Ast.Closure closure ->
-        check_block checked_module checked_function with_caps
-          closure.closure_body
+        ignore
+          (check_block checked_module checked_function with_caps with_effects
+             aliases closure.closure_body)
     | Ast.Field (record, _) -> recurse record
     | Ast.Binary (_, left, right) ->
         recurse left;
@@ -573,24 +1501,36 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         List.iter
           (fun (case : Ast.case) ->
             (match case.guard with None -> () | Some guard -> recurse guard);
-            check_block checked_module checked_function with_caps case.body)
+            ignore
+              (check_block checked_module checked_function with_caps
+                 with_effects aliases case.body))
           cases
     | Ast.Raise exception_ -> recurse exception_
     | Ast.Try (body, cases) ->
-        check_block checked_module checked_function with_caps body;
+        ignore
+          (check_block checked_module checked_function with_caps with_effects
+             aliases body);
         List.iter
           (fun (case : Ast.case) ->
             (match case.guard with None -> () | Some guard -> recurse guard);
-            check_block checked_module checked_function with_caps case.body)
+            ignore
+              (check_block checked_module checked_function with_caps
+                 with_effects aliases case.body))
           cases
     | Ast.TryFinally (body, cases, finalizer) ->
-        check_block checked_module checked_function with_caps body;
+        ignore
+          (check_block checked_module checked_function with_caps with_effects
+             aliases body);
         List.iter
           (fun (case : Ast.case) ->
             (match case.guard with None -> () | Some guard -> recurse guard);
-            check_block checked_module checked_function with_caps case.body)
+            ignore
+              (check_block checked_module checked_function with_caps
+                 with_effects aliases case.body))
           cases;
-        check_block checked_module checked_function with_caps finalizer
+        ignore
+          (check_block checked_module checked_function with_caps with_effects
+             aliases finalizer)
     | Ast.FString parts ->
         List.iter
           (fun part ->
@@ -601,75 +1541,118 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | Ast.Index (collection, index) ->
         recurse collection;
         recurse index
-  and check_block checked_module checked_function with_caps statements =
+  and check_block checked_module checked_function with_caps with_effects
+      aliases statements =
     match statements with
-    | [] -> ()
+    | [] -> aliases
     | statement :: rest ->
-        check_statement checked_module checked_function with_caps statement;
-        check_block checked_module checked_function with_caps rest
-  and check_statement checked_module checked_function with_caps statement =
+        let aliases =
+          check_statement checked_module checked_function with_caps
+            with_effects aliases statement
+        in
+        check_block checked_module checked_function with_caps with_effects
+          aliases rest
+  and check_statement checked_module checked_function with_caps with_effects
+      aliases statement =
+    (* Returns the alias environment after this statement; branch
+       bodies are checked with the entry environment and their local
+       aliases do not escape (conservative: an alias assigned to an
+       outer variable inside a branch is rechecked from the entry
+       environment on later paths). *)
+    let bind_alias name value =
+      match value with
+      | Ast.Variable target when String.contains target ':' ->
+          (name, target) :: List.remove_assoc name aliases
+      | _ -> List.remove_assoc name aliases
+    in
+    let check_expr =
+      check_expression checked_module checked_function with_caps with_effects
+        aliases
+    in
+    let check_body =
+      check_block checked_module checked_function with_caps with_effects
+        aliases
+    in
     match statement with
     | Ast.Expr expression ->
-        check_expression checked_module checked_function with_caps expression
+        check_expr expression;
+        aliases
     | Ast.Let let_decl ->
-        check_expression checked_module checked_function with_caps
-          let_decl.let_value
-    | Ast.Assign (_, value, _) ->
-        check_expression checked_module checked_function with_caps value
+        check_expr let_decl.let_value;
+        bind_alias let_decl.let_name let_decl.let_value
+    | Ast.Assign (name, value, _) ->
+        check_expr value;
+        bind_alias name value
     | Ast.FieldAssign (_, _, value, _) ->
-        check_expression checked_module checked_function with_caps value
+        check_expr value;
+        aliases
     | Ast.NestedFieldAssign (_, _, value, _) ->
-        check_expression checked_module checked_function with_caps value
+        check_expr value;
+        aliases
     | Ast.IndexAssign (_, index, value, _) ->
-        check_expression checked_module checked_function with_caps index;
-        check_expression checked_module checked_function with_caps value
+        check_expr index;
+        check_expr value;
+        aliases
     | Ast.Return (value, _) -> (
         match value with
-        | None -> ()
+        | None -> aliases
         | Some value ->
-            check_expression checked_module checked_function with_caps value)
+            check_expr value;
+            aliases)
     | Ast.If if_stmt -> (
-        check_expression checked_module checked_function with_caps
-          if_stmt.condition;
-        check_block checked_module checked_function with_caps if_stmt.then_body;
+        check_expr if_stmt.condition;
+        ignore (check_body if_stmt.then_body);
         List.iter
           (fun (condition, body) ->
-            check_expression checked_module checked_function with_caps condition;
-            check_block checked_module checked_function with_caps body)
+            check_expr condition;
+            ignore (check_body body))
           if_stmt.elifs;
-        match if_stmt.else_body with
+        (match if_stmt.else_body with
         | None -> ()
-        | Some body ->
-            check_block checked_module checked_function with_caps body)
+        | Some body -> ignore (check_body body));
+        aliases)
     | Ast.While (condition, body, _) ->
-        check_expression checked_module checked_function with_caps condition;
-        check_block checked_module checked_function with_caps body
+        check_expr condition;
+        ignore (check_body body);
+        aliases
     | Ast.For (_, iterable, body, _) ->
-        check_expression checked_module checked_function with_caps iterable;
-        check_block checked_module checked_function with_caps body
+        check_expr iterable;
+        ignore (check_body body);
+        aliases
     | Ast.With (capabilities, body, _) ->
-        let local = List.map (fun (name, _) -> name) capabilities in
-        check_block checked_module checked_function
-          (merge_unique with_caps local)
-          body
+        let local_caps = List.map (fun (name, _) -> name) capabilities in
+        let local_effects =
+          List.filter_map (fun name -> effect_of_cap name) local_caps
+        in
+        ignore
+          (check_block checked_module checked_function
+             (merge_unique with_caps local_caps)
+             (merge_unique with_effects local_effects)
+             aliases body);
+        aliases
     | Ast.Borrow (_, _, _, body, _) | Ast.SpawnScope (body, _) ->
-        check_block checked_module checked_function with_caps body
+        ignore (check_body body);
+        aliases
     | Ast.Select (cases, _) ->
         List.iter
           (fun (case : Ast.select_case) ->
-            Option.iter
-              (check_expression checked_module checked_function with_caps)
-              case.Ast.select_expr;
-            check_block checked_module checked_function with_caps
-              case.Ast.select_body)
-          cases
+            Option.iter check_expr case.Ast.select_expr;
+            ignore (check_body case.Ast.select_body))
+          cases;
+        aliases
     | Ast.Errdefer body ->
-        check_block checked_module checked_function with_caps body
+        ignore (check_body body);
+        aliases
+
   in
   List.iter
     (fun checked_module ->
       let module_name = checked_module.Checker.checked_module_name in
       let _module_info = module_info module_name in
+      check_module_policies registry checked_module;
+      List.iter
+        (check_value_flow registry checked_module)
+        checked_module.Checker.checked_values;
       List.iter
         (fun checked_function ->
           let name =
@@ -754,8 +1737,9 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 ("required effects exceed module envelope for `"
                ^ checked_function.checked_function_info.func_short_name ^ "`")
               ();
-          check_block checked_module checked_function []
-            checked_function.checked_function_body)
+          ignore (check_block checked_module checked_function [] [] []
+            checked_function.checked_function_body);
+          check_function_flow registry checked_module checked_function)
         checked_module.checked_functions)
     checked_modules;
   inferred

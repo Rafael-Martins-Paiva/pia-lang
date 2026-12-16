@@ -533,10 +533,16 @@ let rec secret_expression current_module aliases registry vars expression =
       | Some value -> value.value_secret
       | None -> false)
   | Ast.Call (Ast.Variable "declassify", _) -> false
-  | Ast.Call (Ast.Variable name, arguments) ->
-      (match find_function current_module aliases registry name with
-      | Some func when func.func_secret_return -> true
-      | _ -> false)
+  | Ast.Call (callee, arguments) ->
+      let callee_secret =
+        match callee with
+        | Ast.Variable name -> (
+            match find_function current_module aliases registry name with
+            | Some func when func.func_secret_return -> true
+            | _ -> false)
+        | _ -> secret_expression current_module aliases registry vars callee
+      in
+      callee_secret
       || List.exists
            (fun (argument : Ast.argument) ->
              secret_expression current_module aliases registry vars
@@ -562,7 +568,126 @@ let rec secret_expression current_module aliases registry vars expression =
               secret_expression current_module aliases registry vars expression
           | Ast.FLiteral _ -> false)
         parts
-  | _ -> false
+  (* Every remaining composite form propagates the taint of its
+     subexpressions: a conditional branch, a field, an element, or a
+     constructed payload derived from a secret value is secret. The
+     flow-sensitive pass in [Security_checks] extends this to locals
+     and assignments; this immediate check covers direct flows with
+     a precise span. *)
+  | Ast.Conditional (condition, then_value, else_value) ->
+      secret_expression current_module aliases registry vars condition
+      || secret_expression current_module aliases registry vars then_value
+      || secret_expression current_module aliases registry vars else_value
+  | Ast.Field (record, _) ->
+      secret_expression current_module aliases registry vars record
+  | Ast.Index (collection, index) ->
+      secret_expression current_module aliases registry vars collection
+      || secret_expression current_module aliases registry vars index
+  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.ArrayLiteral items ->
+      List.exists
+        (secret_expression current_module aliases registry vars)
+        items
+  | Ast.MapLiteral entries ->
+      List.exists
+        (fun (key, value) ->
+          secret_expression current_module aliases registry vars key
+          || secret_expression current_module aliases registry vars value)
+        entries
+  | Ast.Constructor _ | Ast.ConstructorValue _ | Ast.Literal _ -> false
+  | Ast.Closure _ -> false
+  | Ast.Match (scrutinee, cases) ->
+      secret_expression current_module aliases registry vars scrutinee
+      || List.exists
+           (fun (case : Ast.case) ->
+             (match case.guard with
+             | None -> false
+             | Some guard ->
+                 secret_expression current_module aliases registry vars guard)
+             || List.exists
+                  (fun statement ->
+                    secret_statement current_module aliases registry vars
+                      statement)
+                  case.body)
+           cases
+  | Ast.Raise exception_ ->
+      secret_expression current_module aliases registry vars exception_
+  | Ast.Try (body, cases) | Ast.TryFinally (body, cases, _) ->
+      List.exists
+        (secret_statement current_module aliases registry vars)
+        body
+      || List.exists
+           (fun (case : Ast.case) ->
+             (match case.guard with
+             | None -> false
+             | Some guard ->
+                 secret_expression current_module aliases registry vars guard)
+             || List.exists
+                  (fun statement ->
+                    secret_statement current_module aliases registry vars
+                      statement)
+                  case.body)
+           cases
+
+and secret_statement current_module aliases registry vars statement =
+  match statement with
+  | Ast.Expr expression ->
+      secret_expression current_module aliases registry vars expression
+  | Ast.Let let_decl ->
+      secret_expression current_module aliases registry vars let_decl.let_value
+  | Ast.Assign (_, value, _) | Ast.FieldAssign (_, _, value, _)
+  | Ast.NestedFieldAssign (_, _, value, _) ->
+      secret_expression current_module aliases registry vars value
+  | Ast.IndexAssign (_, index, value, _) ->
+      secret_expression current_module aliases registry vars index
+      || secret_expression current_module aliases registry vars value
+  | Ast.Return (Some value, _) ->
+      secret_expression current_module aliases registry vars value
+  | Ast.Return (None, _) -> false
+  | Ast.If if_stmt ->
+      secret_expression current_module aliases registry vars if_stmt.condition
+      || List.exists
+           (secret_statement current_module aliases registry vars)
+           if_stmt.then_body
+      || List.exists
+           (fun (condition, body) ->
+             secret_expression current_module aliases registry vars condition
+             || List.exists
+                  (secret_statement current_module aliases registry vars)
+                  body)
+           if_stmt.elifs
+      || (match if_stmt.else_body with
+          | None -> false
+          | Some body ->
+              List.exists
+                (secret_statement current_module aliases registry vars)
+                body)
+  | Ast.While (condition, body, _) ->
+      secret_expression current_module aliases registry vars condition
+      || List.exists
+         (secret_statement current_module aliases registry vars)
+         body
+  | Ast.For (_, iterable, body, _) ->
+      secret_expression current_module aliases registry vars iterable
+      || List.exists
+           (secret_statement current_module aliases registry vars)
+           body
+  | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
+  | Ast.SpawnScope (body, _) ->
+      List.exists (secret_statement current_module aliases registry vars) body
+  | Ast.Select (cases, _) ->
+      List.exists
+        (fun (case : Ast.select_case) ->
+          (match case.select_expr with
+          | None -> false
+          | Some expr ->
+              secret_expression current_module aliases registry vars expr)
+          || List.exists
+               (secret_statement current_module aliases registry vars)
+               case.select_body)
+        cases
+  | Ast.Errdefer body ->
+      List.exists (secret_statement current_module aliases registry vars) body
 
 let type_params_for registry type_name =
   match find_in registry.types type_name with

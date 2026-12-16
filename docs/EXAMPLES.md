@@ -397,14 +397,19 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 ## Perfil verificado — exemplos executáveis
 
 - `examples/hello.pia`: mínimo.
-- `examples/records.pia`: records + defaults + mutable fields + enum named payload.
-- `examples/matching.pia`: named payload matching + shared or-patterns + guards + exhaustiveness.
-- `examples/exceptions.pia`: `raise` + `try/case` + payloads + guards + shared or-patterns.
-- `examples/functions.pia`: first-class functions + indirect calls + reassignment.
+- `examples/records.pia`: records + defaults + mutable fields + `#[derive(show, eq)]` + enum named payload.
+- `examples/matching.pia`: named payload matching + shared or-patterns + guards + exhaustiveness + list rest patterns (`[first, second, ...rest]`).
+- `examples/exceptions.pia`: `raise` + `try/case`/`finally` + `errdefer` + payloads + guards + shared or-patterns.
+- `examples/functions.pia`: first-class functions + indirect calls + reassignment + partial application + named arguments.
 - `examples/mutation.pia`: list element + field + nested field assignment.
-- `examples/stdlib.pia`: libraries `std_list`, `std_math`, `std_option`, `std_result`, `std_string`.
+- `examples/stdlib.pia`: libraries `std_list` (incl. `sort`/`sort_descending`/`is_sorted`), `std_math`, `std_option`, `std_result`, `std_string`, `std_set`, `std_map`.
 - `examples/path.pia`: library `std_path` (lexical paths, pure Pia source).
 - `examples/aliases.pia`, `examples/token.pia`: `type` aliases + `opaque` + exposure.
+- `examples/collections.pia`: coleções nativas `map`/`set`/`array` (literais, `len`, indexação, `in`, `for`, `+`, `==`) + list comprehensions com filtro opcional.
+- `examples/traits.pia`: `trait`/`impl` de usuário, constraints `where T: Render`, kinds checados `Show`/`Eq` e `#[derive(show, eq)]`.
+- `examples/concurrency.pia`: `async def`, `spawn_value`/`await` (idempotente), `spawn_scope`, canais (`send`/`recv`/`close`/`recv_blocking`) e `select` com `default:`.
+- `examples/serialization.pia`: round-trips `serialize`/`deserialize` de records, enums e `map`; entrada malformada ou incompatível vira `None`.
+- `examples/ownership.pia`: `#[linear]` (move exatamente uma vez), regiões `borrow`/`borrow mut`, referências `&'a T`/`&'a mut T` e borrows tipados por lifetime (`borrow t as 'a:`).
 
 Run every example except library-only `token.pia`, which needs no `main`, with `pia run <file>`. `pia check examples/token.pia` verifies the opaque type + exposed wrappers. `stdlib/` contains implementações Pia independentes do compiler core; ver `stdlib/README.md`.
 
@@ -424,12 +429,12 @@ def wrap[T](value: T) -> option[T]:
     return Some(value)
 ```
 
-Per-call type variables são independentes; generated C usa `PValue`; contract exposed type params. Genéricos em records/enums + constraints permanecem reservados.
+Per-call type variables são independentes; generated C usa `PValue`; contract exposed type params. O exemplo também exercita records/enums genéricos (`Box[T]`, `Choice[T]`), constraints (`[T: Ordered + Eq]`, `where T: Show`) e closures genéricas `fn[T]`.
 
 
 ### `examples/closures.pia`
 
-`fn(param: T) -> Ret:` + expression `fn(param:T): expr`; shared captured cells; `let mut`; nested + returned `fn`; higher-order calls; environment equality. Optional closure params + anonymous recursion reservados.
+`fn(param: T) -> Ret:` + expression `fn(param:T): expr`; shared captured cells; `let mut`; nested + returned `fn`; higher-order calls; environment equality; `let rec` para closures recursivas; parâmetros mutáveis `fn(mut n: T)` (atribuíveis, inclusive quando capturados por closures internas).
 
 
 ### `examples/nested_modules.pia`
