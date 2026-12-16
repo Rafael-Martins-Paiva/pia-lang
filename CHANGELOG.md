@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lifetimes on trait methods: `def m['a: 'b, 'b](value: Self, ...)`
+  in traits, with impls required to declare the same lifetime
+  parameters by name and every trait-method lifetime bound
+  (`E_TRAIT_METHOD` otherwise; duplicate lifetimes and type
+  constraints on lifetimes are `E_BORROW`). Dispatch shortens
+  references along trait-method bounds combined with caller
+  bounds. Contracts render/reconstruct per-method
+  `lifetime_params`/`lifetime_bounds`.
 - Concurrent GC finish: the stop-the-world pause moved to
   marking start (snapshot of roots/stacks/registers only).
   Marking stays incremental with write barriers, and the

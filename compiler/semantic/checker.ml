@@ -531,8 +531,25 @@ let register_traits registry modules aliases =
             let methods =
               List.map
                 (fun (trait_method : Ast.trait_method_decl) ->
+                  let trait_method_lifetime_params,
+                      trait_method_only_type_params =
+                    List.partition
+                      (fun name -> String.starts_with ~prefix:"'" name)
+                      trait_method.type_params
+                  in
+                  check_duplicate_names ~code:"E_BORROW"
+                    ~kind:"trait method lifetime parameter"
+                    trait_method_lifetime_params;
                   check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
-                    trait_method.type_params;
+                    trait_method_only_type_params;
+                  let trait_method_lifetime_bounds,
+                      method_type_param_constraints,
+                      method_type_param_constraint_args =
+                    Check_registry.extract_lifetime_bounds
+                      trait_method_lifetime_params
+                      trait_method.type_param_constraints
+                      trait_method.type_param_constraint_args
+                  in
                   if
                     List.exists
                       (fun type_param ->
@@ -614,7 +631,7 @@ let register_traits registry modules aliases =
                                 ())
                           constraints;
                         (type_param, constraints))
-                      trait_method.type_param_constraints
+                      method_type_param_constraints
                   in
                   let trait_method_type_constraint_args =
                     List.map
@@ -672,20 +689,13 @@ let register_traits registry modules aliases =
                         ( type_param,
                           constraint_name,
                           List.map check_method_type arg_exprs ))
-                      trait_method.type_param_constraint_args
+                      method_type_param_constraint_args
                   in
-                  if
-                    List.exists
-                      (fun name -> String.starts_with ~prefix:"'" name)
-                      trait_method.type_params
-                  then
-                    Check_error.fail ~code:"E_BORROW"
-                      ~message:
-                        "trait method type parameters cannot be lifetimes"
-                      ();
                   {
                     Check_registry.trait_method_name = trait_method.name;
                     trait_method_type_params = trait_method.type_params;
+                    trait_method_lifetime_params;
+                    trait_method_lifetime_bounds;
                     trait_method_type_constraints;
                     trait_method_type_constraint_args;
                     trait_method_params =
@@ -1818,7 +1828,11 @@ let expand_trait_impls registry modules =
                               type_params =
                                 trait_method.trait_method_type_params;
                               type_param_constraints =
-                                trait_method.trait_method_type_constraints;
+                                List.map
+                                  (fun (source, target) ->
+                                    (source, [ target ]))
+                                  trait_method.trait_method_lifetime_bounds
+                                @ trait_method.trait_method_type_constraints;
                               type_param_constraint_args =
                                 List.map
                                   (fun (param, cname, tys) ->
@@ -1856,6 +1870,27 @@ let expand_trait_impls registry modules =
                         ^ implemented.name
                         ^ "` type parameters must match the trait method type parameters")
                       ();
+                  let implemented_lifetime_bounds, _, _ =
+                    Check_registry.extract_lifetime_bounds
+                      trait_method.trait_method_lifetime_params
+                      implemented.type_param_constraints
+                      implemented.type_param_constraint_args
+                  in
+                  List.iter
+                    (fun (source, target) ->
+                      if
+                        not
+                          (List.mem (source, target)
+                             implemented_lifetime_bounds)
+                      then
+                        Check_error.fail ~code:"E_TRAIT_METHOD"
+                          ~message:
+                            ("implementation method `"
+                            ^ implemented.name
+                            ^ "` must declare lifetime bound `" ^ source
+                            ^ ": " ^ target ^ "` from the trait method")
+                          ())
+                    trait_method.trait_method_lifetime_bounds;
                   if
                     List.exists
                       (fun (param : Ast.parameter) -> param.default <> None)
@@ -1970,9 +2005,12 @@ let expand_trait_impls registry modules =
                          trait_method.trait_method_type_constraint_args)
                   in
                   let actual_constraint_entries =
-                    List.map
+                    List.filter_map
                       (fun (param, cname, arg_exprs) ->
-                        ( param,
+                        if String.starts_with ~prefix:"'" param then None
+                        else
+                        Some
+                          ( param,
                           canonical_type_constraint registry module_name
                             aliases cname,
                           List.map
@@ -1991,7 +2029,10 @@ let expand_trait_impls registry modules =
                                (canonical_type_constraint registry
                                   module_name aliases)
                                constraints ))
-                         implemented.type_param_constraints)
+                         (List.filter
+                            (fun (param, _) ->
+                              not (String.starts_with ~prefix:"'" param))
+                            implemented.type_param_constraints))
                       actual_constraint_entries
                   in
                   if expected_constraints_rendered <> actual_constraints_rendered then
@@ -2036,6 +2077,9 @@ let expand_trait_impls registry modules =
                         List.map
                           (fun (source, target) -> (source, [ target ]))
                           impl_lifetime_bounds
+                        @ List.map
+                            (fun (source, target) -> (source, [ target ]))
+                            trait_method.trait_method_lifetime_bounds
                         @ trait_method.trait_method_type_constraints;
                       type_param_constraint_args =
                         List.map

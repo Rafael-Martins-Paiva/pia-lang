@@ -963,8 +963,9 @@ and check_trait_method_call (ctx : Check_context.t)
                 | param_type :: rest_params ->
                     let actual_type =
                       Check_context.coerce_lifetime_types
-                        ctx.function_info.func_lifetime_bounds actual_type
-                        param_type
+                        (trait_method.trait_method_lifetime_bounds
+                         @ ctx.function_info.func_lifetime_bounds)
+                        actual_type param_type
                     in
                     unify param_type actual_type;
                     check_rest rest_params rest_values

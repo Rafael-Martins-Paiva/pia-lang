@@ -2374,6 +2374,83 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
             "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"
          && string_contains rendered
               "\"lifetime_params\":[\"'a\",\"'b\"]"));
+  check_ok "trait method lifetime bounds shorten at dispatch"
+    {pia|
+record Token:
+    raw: int
+
+trait Shorten2:
+    def shorten['long: 'short, 'short](value: Self, r: &'long Token) -> &'short Token
+
+impl Shorten2 for Token:
+    def shorten['long: 'short, 'short](value: Self, r: &'long Token) -> &'short Token:
+        return r
+
+def use_it['long: 'short, 'short](t: Token) -> int:
+    let r = &'long t
+    let s = shorten(t, r)
+    return s.raw
+|pia};
+  check_ok "trait method lifetime where-form bounds typecheck"
+    {pia|
+record Token:
+    raw: int
+
+trait Shorten2:
+    def shorten['long, 'short](value: Self, r: &'long Token) -> &'short Token where 'long: 'short
+
+impl Shorten2 for Token:
+    def shorten['long, 'short](value: Self, r: &'long Token) -> &'short Token where 'long: 'short:
+        return r
+|pia};
+  expect_error "impl omitting trait method lifetime bound" "E_TRAIT_METHOD"
+    {pia|
+record Token:
+    raw: int
+
+trait Shorten2:
+    def shorten['long: 'short, 'short](value: Self, r: &'long Token) -> &'short Token
+
+impl Shorten2 for Token:
+    def shorten['long, 'short](value: Self, r: &'long Token) -> &'short Token:
+        return r
+|pia};
+  expect_error "trait method lifetime with type constraint" "E_BORROW"
+    {pia|
+record Token:
+    raw: int
+
+trait Bad:
+    def m['a: Show](value: Self, r: &'a Token) -> int
+|pia};
+  expect_error "duplicate trait method lifetime" "E_BORROW"
+    {pia|
+record Token:
+    raw: int
+
+trait Bad:
+    def m['a, 'a](value: Self, r: &'a Token) -> int
+|pia};
+  (match
+     Pia.contract_source ~source_name:"test.pia" ~contents:
+       {pia|
+#[expose(Token, Shorten2)]
+
+record Token:
+    raw: int
+
+trait Shorten2:
+    def shorten['long: 'short, 'short](value: Self, r: &'long Token) -> &'short Token
+|pia}
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error _ -> check "contract renders trait method lifetime bounds" false
+   | Ok rendered ->
+       check "contract renders trait method lifetime bounds"
+         (string_contains rendered
+            "\"lifetime_bounds\":[{\"from\":\"'long\",\"to\":\"'short\"}]"
+          && string_contains rendered
+               "\"lifetime_params\":[\"'long\",\"'short\"]"));
   let directory = Filename.temp_file "pia-specialization" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

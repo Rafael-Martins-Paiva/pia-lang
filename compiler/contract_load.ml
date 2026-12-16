@@ -1048,6 +1048,25 @@ let trait_items_of_json ~module_name obj =
                     let simple_constraints, constraint_args =
                       parse_constraints ~module_name meth
                     in
+                    let lifetime_bound_constraints =
+                      match get_list_opt meth "lifetime_bounds" with
+                      | None -> []
+                      | Some bounds ->
+                          List.filter_map
+                            (fun bound ->
+                              match
+                                ( get_string_opt bound "from",
+                                  get_string_opt bound "to" )
+                              with
+                              | Some source, Some target ->
+                                  Some (source, [ target ])
+                              | _ -> None)
+                            bounds
+                    in
+                    let simple_constraints =
+                      merge_simple_constraints
+                        (simple_constraints @ lifetime_bound_constraints)
+                    in
                     let rendered_constraints =
                       match get_list_opt meth "type_param_constraints" with
                       | None -> []
@@ -1072,7 +1091,8 @@ let trait_items_of_json ~module_name obj =
                     in
                     Some
                       ( name,
-                        string_list meth "type_params",
+                        string_list meth "type_params"
+                        @ string_list meth "lifetime_params",
                         params,
                         return_text,
                         default_body,

@@ -720,7 +720,18 @@ let trait_method_json checked_module (trait_method : Check_registry.trait_method
     [
       ("name", json_string trait_method.trait_method_name);
       ( "type_params",
-        json_string_list trait_method.trait_method_type_params );
+        json_string_list
+          (List.filter
+             (fun name -> not (String.starts_with ~prefix:"'" name))
+             trait_method.trait_method_type_params) );
+      ( "lifetime_params",
+        json_string_list trait_method.trait_method_lifetime_params );
+      ( "lifetime_bounds",
+        json_list
+          (fun (source, target) ->
+            json_object
+              [ ("from", json_string source); ("to", json_string target) ])
+          trait_method.trait_method_lifetime_bounds );
       ( "type_param_constraints",
         json_list
           (fun (name, constraints) ->
