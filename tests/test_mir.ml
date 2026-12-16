@@ -253,6 +253,13 @@ let () =
         &&
         match body with
         | [
+         Pia__Mir_types.Expr
+           {
+             Pia__Mir_types.node =
+               Pia__Mir_types.Call
+                 ({ Pia__Mir_types.node = Pia__Mir_types.Variable "pia_gc_safepoint"; _ }, []);
+             _;
+           };
          Pia__Mir_types.Let item_decl; Pia__Mir_types.Expr _; Pia__Mir_types.Assign (assign_name, increment, _);
         ] -> (
             item_decl.Pia__Mir_types.let_name = "item"
@@ -297,6 +304,7 @@ let () =
      Pia__Mir_types.While
        ( _,
          [
+           Pia__Mir_types.Expr _;
            Pia__Mir_types.Let _outer_item;
            Pia__Mir_types.Let inner_list;
            Pia__Mir_types.Let inner_index;
@@ -1898,7 +1906,11 @@ let () =
     ] -> (
         match (condition.Pia__Mir_types.node, body) with
         | ( Pia__Mir_types.Binary (Ast.Less, { node = Pia__Mir_types.Variable condition_name; _ }, _),
-            [ Pia__Mir_types.Let body_decl; Pia__Mir_types.Assign (copy_target, copy_value, _) ] ) ->
+            [
+              Pia__Mir_types.Expr _;
+              Pia__Mir_types.Let body_decl;
+              Pia__Mir_types.Assign (copy_target, copy_value, _);
+            ] ) ->
             phi_decl.Pia__Mir_types.let_value.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
             && condition_name = phi_decl.Pia__Mir_types.let_name
             && phi.Pia__Mir_types.phi_target = phi_decl.Pia__Mir_types.let_name
