@@ -2181,6 +2181,61 @@ impl[T] Named for Box[T]:
     def name(value: Self) -> str:
         return "box"
 |pia};
+  check_ok "impl bracket and where constraints apply at selection"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T: Show] Render for Box[T]:
+    def render(value: Self) -> str:
+        return "show-box"
+
+|pia};
+  check_ok "impl where constraint applies at selection"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T] Render for Box[T] where T: Eq:
+    def render(value: Self) -> str:
+        return "eq-box"
+|pia};
+  expect_error "no applicable impl for constrained-out type" "E_TYPE_CONSTRAINT"
+    {pia|
+from std_io import print
+
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T: Show] Render for Box[T]:
+    def render(value: Self) -> str:
+        return "show-box"
+
+def main() -> unit:
+    let f = fn(x: int) -> int: return x
+    print(render(Box(value=f)))
+|pia};
+  expect_error "impl body cannot use declared constraint" "E_TYPE_CONSTRAINT"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl[T: Show] Render for Box[T]:
+    def render(value: Self) -> str:
+        return to_str(value.value)
+|pia};
   let directory = Filename.temp_file "pia-specialization" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;

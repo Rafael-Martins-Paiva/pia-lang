@@ -172,6 +172,7 @@ type trait_impl_info = {
   impl_trait_name : string;
   impl_type_key : string;
   impl_type_params : string list;
+  impl_constraints : (string * string * ty list) list;
   impl_target_type : ty;
   impl_trait_type_args : ty list;
   impl_associated_types : (string * string list * ty) list;

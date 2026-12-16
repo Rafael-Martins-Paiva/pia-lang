@@ -227,6 +227,8 @@ type trait_decl = {
 
 type trait_impl_decl = {
   type_params : ident list;
+  type_param_constraints : (ident * ident list) list;
+  type_param_constraint_args : (ident * ident * type_expr list) list;
   trait_name : ident;
   trait_type_args : type_expr list;
   target : type_expr;

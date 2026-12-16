@@ -1293,10 +1293,17 @@ let trait_items_of_json ~module_name obj =
                                     })
                             (string_list impl "methods")
                         in
+                        let impl_constraints, impl_constraint_args =
+                          parse_constraints ~module_name impl
+                        in
                         Some
                           (Ast.TraitImpl
                              {
                                type_params = string_list impl "type_params";
+                               type_param_constraints =
+                                 merge_simple_constraints impl_constraints;
+                               type_param_constraint_args =
+                                 impl_constraint_args;
                                Ast.trait_name;
                                trait_type_args =
                                  List.map

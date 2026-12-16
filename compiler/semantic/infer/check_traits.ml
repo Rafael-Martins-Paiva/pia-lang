@@ -500,125 +500,26 @@ let impl_specificity_score impl =
    trait arguments and associated types are instantiated snapshots.
    Pattern trait arguments are separate unlinked fresh copies (names
    preserved) suitable for dispatch naming. *)
-let try_impl_match impl receiver =
-  match prune receiver with
-  | TVar _ -> None
-  | _ ->
-      let assoc_tys =
-        List.map (fun (_, _, type_) -> type_) impl.impl_associated_types
-      in
-      let all =
-        impl.impl_target_type :: (impl.impl_trait_type_args @ assoc_tys)
-      in
-      let freshened, _replacements = freshen_named_types all in
-      let pattern_args, _ = freshen_named_types impl.impl_trait_type_args in
-      let saved = save_var_links [ receiver ] in
-      (try
-         (match freshened with
-         | target_fresh :: rest ->
-             unify target_fresh receiver;
-             let trait_args_fresh =
-               List.filteri
-                 (fun index _ -> index < List.length impl.impl_trait_type_args)
-                 rest
-             in
-             let assoc_fresh =
-               List.filteri
-                 (fun index _ -> index >= List.length impl.impl_trait_type_args)
-                 rest
-             in
-             let trait_args = List.map prune trait_args_fresh in
-             let assoc_types =
-               List.map2
-                 (fun (name, params, _) type_ -> (name, params, prune type_))
-                 impl.impl_associated_types assoc_fresh
-             in
-             restore_var_links saved;
-             Some
-               {
-                 impl_match_impl = impl;
-                 impl_match_pattern_args = pattern_args;
-                 impl_match_trait_args = trait_args;
-                 impl_match_assoc_types = assoc_types;
-               }
-         | [] ->
-             restore_var_links saved;
-             None)
-       with Check_error _ ->
-         restore_var_links saved;
-         None)
-
-(* Select the most specific impl whose target pattern matches the
-   receiver (specialization). Equally specific matching impls are an
-   ambiguity error. *)
-let select_impl_match registry trait_key receiver ~method_name
-    ~expected_rendered =
-  match prune receiver with
-  | TVar _ -> None
-  | _ ->
-      let impls =
-        match Hashtbl.find_opt registry.trait_impls trait_key with
-        | Some impls -> impls
-        | None -> []
-      in
-      let impls =
-        match method_name with
-        | None -> impls
-        | Some name ->
-            List.filter (fun impl -> impl.impl_method_name = name) impls
-      in
-      let candidates =
-        List.filter_map (fun impl -> try_impl_match impl receiver) impls
-      in
-      let candidates =
-        match expected_rendered with
-        | None -> candidates
-        | Some rendered ->
-            List.filter
-              (fun candidate ->
-                rendered_type_args candidate.impl_match_trait_args = rendered)
-              candidates
-      in
-      (* Registry entries are per-method: several entries can belong
-         to one impl. Deduplicate by target key + pattern arguments. *)
-      let candidates =
-        let seen = ref [] in
-        List.filter
-          (fun candidate ->
-            let key =
-              ( candidate.impl_match_impl.impl_type_key,
-                rendered_type_args candidate.impl_match_pattern_args )
-            in
-            if List.mem key !seen then false
-            else (
-              seen := key :: !seen;
-              true))
-          candidates
-      in
-      let sorted =
-        List.sort
-          (fun left right ->
-            compare
-              (impl_specificity_score left.impl_match_impl)
-              (impl_specificity_score right.impl_match_impl))
-          candidates
-      in
-      (match sorted with
-      | [] -> None
-      | [ best ] -> Some best
-      | best :: second :: _ ->
-          if
-            impl_specificity_score best.impl_match_impl
-            = impl_specificity_score second.impl_match_impl
-          then
-            fail ~code:"E_TRAIT_IMPL_AMBIGUOUS"
-              ~message:
-                ("ambiguous implementation of trait `"
-                ^ constructor_short trait_key
-                ^ "` for type `" ^ trait_type_key receiver
-                ^ "`: multiple equally specific implementations match")
-              ()
-          else Some best)
+let dummy_current_function : function_info =
+  {
+    func_qualified_name = "";
+    func_short_name = "";
+    func_module = "";
+    func_type_params = [];
+    func_type_constraints = [];
+    func_type_constraint_args = [];
+    func_scheme_vars = [];
+    func_params = [];
+    func_return = TError;
+    func_attributes = [];
+    func_caps = None;
+    func_effects = None;
+    func_trust = [];
+    func_secret_return = false;
+    func_exposed = false;
+    func_extern = None;
+    func_lifetime_params = [];
+  }
 
 (* Does [candidate]'s pattern cover every instance of [target_ty]
    (used for supertrait requirements of generic impls)? The candidate
@@ -655,67 +556,6 @@ let impl_covers candidate target_ty required_rendered =
   restore_var_links saved;
   covers
 
-let user_trait_dictionary_arguments registry func type_args =
-  List.map
-    (fun requirement ->
-      let concrete_args =
-        List.map
-          (fun type_ -> substitute_type type_args type_)
-          requirement.dictionary_type_args
-      in
-      let value =
-        if List.exists trait_dictionary_type_has_vars concrete_args then
-          Ast.Variable requirement.dictionary_param_name
-        else
-          let rendered_args = rendered_type_args concrete_args in
-          let receiver_type =
-            match
-              List.assoc_opt requirement.dictionary_type_param type_args
-            with
-            | Some type_ -> type_
-            | None -> TError
-          in
-          let receiver_key = trait_type_key receiver_type in
-          let concrete_dispatch_name =
-            match
-              Hashtbl.find_opt registry.traits requirement.dictionary_trait_name
-            with
-            | Some trait -> (
-                match trait.trait_methods with
-                | trait_method :: _ ->
-                    trait_dispatch_name ~type_args:concrete_args
-                      requirement.dictionary_trait_name
-                      trait_method.trait_method_name
-                | [] -> rendered_args ^ receiver_key)
-            | None -> rendered_args ^ receiver_key
-          in
-          (* With overlapping (generic/specialized) impls sharing a
-             dispatch name, suffix the selected impl's target key so
-             dictionary construction picks that impl. *)
-          let concrete_dispatch_name =
-            match
-              select_impl_match registry
-                requirement.dictionary_trait_name receiver_type
-                ~method_name:None ~expected_rendered:(Some rendered_args)
-            with
-            | Some matched ->
-                concrete_dispatch_name
-                ^ "|" ^ matched.impl_match_impl.impl_type_key
-            | None -> concrete_dispatch_name
-          in
-          Ast.Literal (Ast.StringLiteral concrete_dispatch_name)
-      in
-      dictionary_argument value)
-    (user_trait_dictionary_requirements registry func)
-
-let trait_dictionary_arguments current_function registry func type_args =
-  user_trait_dictionary_arguments registry func type_args
-  @ checked_kind_dictionary_arguments current_function func type_args
-
-(* Does constraint [sub] with [sub_args] imply [target] with
-   [target_args] through the supertrait graph? [self_ty] is what
-   `Self` in supertrait arguments refers to (the constrained type
-   parameter's own type). *)
 let rec constraint_implies_supertrait registry visited subtrait_key
     subtrait_args target_key target_args self_ty =
   let visit_key = (subtrait_key, rendered_type_args subtrait_args) in
@@ -827,7 +667,7 @@ and check_type_satisfies_with_args registry current_function type_param_name
                   Option.map
                     (fun matched ->
                       (impl, matched.impl_match_trait_args))
-                    (try_impl_match impl type_))
+                    (try_impl_match registry impl type_))
                 impls
             in
             let matching_rendered =
@@ -869,6 +709,217 @@ and check_type_satisfies_with_args registry current_function type_param_name
         )
       ()
 
+and try_impl_match registry impl receiver =
+  match prune receiver with
+  | TVar _ -> None
+  | _ ->
+      let assoc_tys =
+        List.map (fun (_, _, type_) -> type_) impl.impl_associated_types
+      in
+      let constraint_tys =
+        List.concat_map (fun (_, _, tys) -> tys) impl.impl_constraints
+      in
+      let all =
+        impl.impl_target_type
+        :: (impl.impl_trait_type_args @ assoc_tys @ constraint_tys)
+      in
+      let freshened, replacements = freshen_named_types all in
+      let pattern_args, _ = freshen_named_types impl.impl_trait_type_args in
+      let saved = save_var_links [ receiver ] in
+      (try
+         (match freshened with
+         | target_fresh :: rest ->
+             unify target_fresh receiver;
+             let trait_args_fresh =
+               List.filteri
+                 (fun index _ -> index < List.length impl.impl_trait_type_args)
+                 rest
+             in
+             let assoc_fresh =
+               List.filteri
+                 (fun index _ -> index >= List.length impl.impl_trait_type_args)
+                 rest
+             in
+             let constraints_ok =
+               List.for_all
+                 (fun (param, cname, stored_tys) ->
+                   match List.assoc_opt param replacements with
+                   | None -> true
+                   | Some fresh_ty -> (
+                       let param_ty = prune fresh_ty in
+                       match param_ty with
+                       | TVar _ -> true
+                       | _ ->
+                           let arg_tys =
+                             List.map
+                               (fun ty ->
+                                 prune (substitute_type replacements ty))
+                               stored_tys
+                           in
+                           (try
+                              check_type_satisfies_with_args registry
+                                dummy_current_function param cname arg_tys
+                                param_ty;
+                              true
+                            with Check_error _ -> false)))
+                 impl.impl_constraints
+             in
+             let trait_args = List.map prune trait_args_fresh in
+             let assoc_types =
+               List.map2
+                 (fun (name, params, _) type_ -> (name, params, prune type_))
+                 impl.impl_associated_types assoc_fresh
+             in
+             restore_var_links saved;
+             (if constraints_ok then
+                Some
+                  {
+                    impl_match_impl = impl;
+                    impl_match_pattern_args = pattern_args;
+                    impl_match_trait_args = trait_args;
+                    impl_match_assoc_types = assoc_types;
+                  }
+              else None)
+         | [] ->
+             restore_var_links saved;
+             None)
+       with Check_error _ ->
+         restore_var_links saved;
+         None)
+
+(* Select the most specific impl whose target pattern matches the
+   receiver (specialization). Equally specific matching impls are an
+   ambiguity error. *)
+and select_impl_match registry trait_key receiver ~method_name
+    ~expected_rendered =
+  match prune receiver with
+  | TVar _ -> None
+  | _ ->
+      let impls =
+        match Hashtbl.find_opt registry.trait_impls trait_key with
+        | Some impls -> impls
+        | None -> []
+      in
+      let impls =
+        match method_name with
+        | None -> impls
+        | Some name ->
+            List.filter (fun impl -> impl.impl_method_name = name) impls
+      in
+      let candidates =
+        List.filter_map (fun impl -> try_impl_match registry impl receiver) impls
+      in
+      let candidates =
+        match expected_rendered with
+        | None -> candidates
+        | Some rendered ->
+            List.filter
+              (fun candidate ->
+                rendered_type_args candidate.impl_match_trait_args = rendered)
+              candidates
+      in
+      (* Registry entries are per-method: several entries can belong
+         to one impl. Deduplicate by target key + pattern arguments. *)
+      let candidates =
+        let seen = ref [] in
+        List.filter
+          (fun candidate ->
+            let key =
+              ( candidate.impl_match_impl.impl_type_key,
+                rendered_type_args candidate.impl_match_pattern_args )
+            in
+            if List.mem key !seen then false
+            else (
+              seen := key :: !seen;
+              true))
+          candidates
+      in
+      let sorted =
+        List.sort
+          (fun left right ->
+            compare
+              (impl_specificity_score left.impl_match_impl)
+              (impl_specificity_score right.impl_match_impl))
+          candidates
+      in
+      (match sorted with
+      | [] -> None
+      | [ best ] -> Some best
+      | best :: second :: _ ->
+          if
+            impl_specificity_score best.impl_match_impl
+            = impl_specificity_score second.impl_match_impl
+          then
+            fail ~code:"E_TRAIT_IMPL_AMBIGUOUS"
+              ~message:
+                ("ambiguous implementation of trait `"
+                ^ constructor_short trait_key
+                ^ "` for type `" ^ trait_type_key receiver
+                ^ "`: multiple equally specific implementations match")
+              ()
+          else Some best)
+
+let user_trait_dictionary_arguments registry func type_args =
+  List.map
+    (fun requirement ->
+      let concrete_args =
+        List.map
+          (fun type_ -> substitute_type type_args type_)
+          requirement.dictionary_type_args
+      in
+      let value =
+        if List.exists trait_dictionary_type_has_vars concrete_args then
+          Ast.Variable requirement.dictionary_param_name
+        else
+          let rendered_args = rendered_type_args concrete_args in
+          let receiver_type =
+            match
+              List.assoc_opt requirement.dictionary_type_param type_args
+            with
+            | Some type_ -> type_
+            | None -> TError
+          in
+          let receiver_key = trait_type_key receiver_type in
+          let concrete_dispatch_name =
+            match
+              Hashtbl.find_opt registry.traits requirement.dictionary_trait_name
+            with
+            | Some trait -> (
+                match trait.trait_methods with
+                | trait_method :: _ ->
+                    trait_dispatch_name ~type_args:concrete_args
+                      requirement.dictionary_trait_name
+                      trait_method.trait_method_name
+                | [] -> rendered_args ^ receiver_key)
+            | None -> rendered_args ^ receiver_key
+          in
+          (* With overlapping (generic/specialized) impls sharing a
+             dispatch name, suffix the selected impl's target key so
+             dictionary construction picks that impl. *)
+          let concrete_dispatch_name =
+            match
+              select_impl_match registry
+                requirement.dictionary_trait_name receiver_type
+                ~method_name:None ~expected_rendered:(Some rendered_args)
+            with
+            | Some matched ->
+                concrete_dispatch_name
+                ^ "|" ^ matched.impl_match_impl.impl_type_key
+            | None -> concrete_dispatch_name
+          in
+          Ast.Literal (Ast.StringLiteral concrete_dispatch_name)
+      in
+      dictionary_argument value)
+    (user_trait_dictionary_requirements registry func)
+
+let trait_dictionary_arguments current_function registry func type_args =
+  user_trait_dictionary_arguments registry func type_args
+  @ checked_kind_dictionary_arguments current_function func type_args
+
+(* Does constraint [sub] with [sub_args] imply [target] with
+   [target_args] through the supertrait graph? [self_ty] is what
+   `Self` in supertrait arguments refers to (the constrained type
+   parameter's own type). *)
 let check_type_constraints registry current_function callee type_args =
   List.iter
     (fun (type_param_name, constraints) ->

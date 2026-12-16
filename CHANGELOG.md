@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Impl parameter constraints: `impl[T: Show] Trait for Box[T]:`
+  and `where` clauses in impl headers act as applicability
+  conditions at dispatch selection (candidates whose constraints
+  are unsatisfied for the concrete receiver are skipped). The
+  impl body is still checked without them.
 - Qualified constructor disambiguation: `Weird.Some(41)` and
   `case Weird.Some(v):` resolve through the named type (also
   cross-module via imported types), so user enum cases colliding

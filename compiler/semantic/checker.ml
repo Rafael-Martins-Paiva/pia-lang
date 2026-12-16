@@ -1444,6 +1444,91 @@ let expand_trait_impls registry modules =
                     ^ " type argument(s), got "
                     ^ string_of_int actual_type_args)
                   ();
+              (* Impl parameter constraints are applicability
+                 conditions checked at selection time: resolved here
+                 in the impl parameter environment (plus Self and
+                 trait arguments) and stored on the impl entry. *)
+              let constraint_env =
+                impl_env
+                @ [ ("Self", target_type) ]
+                @ List.combine trait.trait_type_params
+                    checked_trait_type_args
+              in
+              let impl_constraints =
+                List.map
+                  (fun (type_param, constraint_name, type_args) ->
+                    if not (List.mem type_param impl_type_params) then
+                      Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                        ~message:
+                          ("constraint on unknown type parameter `"
+                         ^ type_param ^ "`")
+                        ();
+                    let constraint_name =
+                      canonical_type_constraint registry module_name
+                        aliases constraint_name
+                    in
+                    if
+                      not
+                        (List.mem constraint_name
+                           Check_traits.known_type_constraints
+                        || Hashtbl.mem registry.Check_registry.traits
+                             constraint_name)
+                    then
+                      Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                        ~message:
+                          ("unknown type constraint `" ^ constraint_name
+                         ^ "` in impl header")
+                        ();
+                    let checked_args =
+                      List.map
+                        (fun type_expr ->
+                          Check_resolve.check_type_known_with_params
+                            module_name aliases registry
+                            (impl_type_params @ [ "Self" ]
+                             @ trait.trait_type_params)
+                            type_expr;
+                          Check_resolve.type_of_with_params module_name
+                            aliases registry constraint_env type_expr)
+                        type_args
+                    in
+                    let expected_constraint_args =
+                      if
+                        List.mem constraint_name
+                          Check_traits.known_type_constraints
+                      then 0
+                      else
+                        match
+                          Hashtbl.find_opt registry.Check_registry.traits
+                            constraint_name
+                        with
+                        | Some constraint_trait ->
+                            List.length constraint_trait.trait_type_params
+                        | None -> 0
+                    in
+                    if
+                      List.length checked_args <> expected_constraint_args
+                    then
+                      Check_error.fail ~code:"E_TYPE_ARITY"
+                        ~message:
+                          ("constraint `" ^ constraint_name ^ "` expects "
+                          ^ string_of_int expected_constraint_args
+                          ^ " type argument(s), got "
+                          ^ string_of_int (List.length checked_args))
+                        ();
+                    (type_param, constraint_name, checked_args))
+                  impl.type_param_constraint_args
+              in
+              List.iter
+                (fun (type_param, constraints) ->
+                  if not (List.mem type_param impl_type_params) then
+                    Check_error.fail ~code:"E_TYPE_CONSTRAINT"
+                      ~message:
+                        ("constraint on unknown type parameter `"
+                       ^ type_param ^ "`")
+                      ();
+                  check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
+                    ~kind:"impl constraint" constraints)
+                impl.type_param_constraints;
               (match Check_types.prune target_type with
               | Check_types.TFun _ | Check_types.TFunNamed _ | Check_types.TOption _
               | Check_types.TResult _
@@ -1950,6 +2035,7 @@ let expand_trait_impls registry modules =
                       Check_registry.impl_trait_name = trait_key;
                       impl_type_key = type_key;
                       impl_type_params;
+                      impl_constraints;
                       impl_target_type = target_type;
                       impl_trait_type_args = checked_trait_type_args;
                       impl_associated_types = checked_associated_types;

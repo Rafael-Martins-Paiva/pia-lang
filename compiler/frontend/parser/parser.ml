@@ -1272,13 +1272,42 @@ let rec parse_item state attributes =
   else if match_keyword state "trait" then
     parse_trait_item state attributes span
   else if match_keyword state "impl" then (
-    let impl_type_params =
-      if check_op state "[" then Types.parse_type_params state else []
+    let impl_type_params_with_constraints =
+      if check_op state "[" then
+        Types.parse_type_params_with_constraints state
+      else []
+    in
+    let impl_type_params = List.map fst impl_type_params_with_constraints in
+    let nonempty_constraints =
+      List.filter
+        (fun (_, constraints) -> constraints <> [])
+        impl_type_params_with_constraints
+    in
+    let impl_type_param_constraints =
+      List.map
+        (fun (name, constraints) ->
+          ( name,
+            List.map (fun (constraint_name, _) -> constraint_name) constraints
+          ))
+        nonempty_constraints
+    in
+    let impl_type_param_constraint_args =
+      List.concat_map
+        (fun (name, constraints) ->
+          List.map
+            (fun (constraint_name, type_args) ->
+              (name, constraint_name, type_args))
+            constraints)
+        nonempty_constraints
     in
     let trait_name = expect_type_ident state "trait name" in
     let trait_type_args = Types.parse_type_args state in
     expect_keyword state "for";
     let target = Types.parse_type state in
+    let impl_type_param_constraints, impl_type_param_constraint_args =
+      Types.parse_where_constraints state impl_type_param_constraints
+        impl_type_param_constraint_args
+    in
     expect_op state ":";
     expect_newline state;
     if not (match_indent state) then
@@ -1325,6 +1354,8 @@ let rec parse_item state attributes =
     Ast.TraitImpl
       {
         type_params = impl_type_params;
+        type_param_constraints = impl_type_param_constraints;
+        type_param_constraint_args = impl_type_param_constraint_args;
         trait_name;
         trait_type_args;
         target;

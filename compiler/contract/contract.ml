@@ -789,6 +789,38 @@ let impl_groups_json registry trait_key =
             ("target", json_string type_key);
             ( "type_params",
               json_string_list first.Check_registry.impl_type_params );
+            ( "type_param_constraints",
+              json_list
+                (fun (param, constraints) ->
+                  json_object
+                    [
+                      ("name", json_string param);
+                      ( "constraints",
+                        json_string_list
+                          (List.map
+                             (fun cname ->
+                               let arg_tys =
+                                 match
+                                   List.find_opt
+                                     (fun (p, n, _) -> p = param && n = cname)
+                                     first.Check_registry.impl_constraints
+                                 with
+                                 | Some (_, _, tys) -> tys
+                                 | None -> []
+                               in
+                               cname
+                               ^ Check_traits.rendered_type_args arg_tys)
+                             constraints) );
+                    ])
+                (List.fold_left
+                   (fun accumulated (param, cname, _) ->
+                     match List.assoc_opt param accumulated with
+                     | Some existing ->
+                         List.remove_assoc param accumulated
+                         @ [ (param, existing @ [ cname ]) ]
+                     | None -> accumulated @ [ (param, [ cname ]) ])
+                   []
+                   first.Check_registry.impl_constraints) );
             ( "trait_type_args",
               json_string_list
                 (List.map checked_type_name first.Check_registry.impl_trait_type_args) );
