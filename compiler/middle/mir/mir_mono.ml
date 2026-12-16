@@ -39,6 +39,7 @@ let call_instantiation_key callee arguments =
             "__deref";
             "__set_field";
             "__set_index";
+            "__set_deref";
             "pia_iter_items";
             "to_str";
             "to_int";

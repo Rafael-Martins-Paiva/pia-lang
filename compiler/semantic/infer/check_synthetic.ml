@@ -50,6 +50,7 @@ let synthetic_builtin_type name expected =
         Some (TFun ([ TNamed ("&'a", [ element ]) ], element))
     | "__set_field" -> Some (TFun ([ fresh_var (); TStr; fresh_var () ], TUnit))
     | "__set_index" -> Some (TFun ([ fresh_var (); TInt; fresh_var () ], TUnit))
+    | "__set_deref" -> Some (TFun ([ fresh_var (); fresh_var () ], TUnit))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->

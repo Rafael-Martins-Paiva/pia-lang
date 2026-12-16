@@ -923,6 +923,13 @@ PValue pia_set_index(PValue reference, PValue index_value, PValue value) {
     return pia_unit();
 }
 
+PValue pia_set_deref(PValue reference, PValue value) {
+    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 || reference.item_count != 1)
+        pia_fail("deref assignment requires a reference");
+    reference.items[0] = value;
+    return pia_unit();
+}
+
 size_t pia_len(PValue value) {
     if (value.tag == P_LIST || value.tag == P_TUPLE || value.tag == P_RECORD || value.tag == P_ENUM || value.tag == P_EXCEPTION) return value.item_count;
     if (value.tag == P_STR || value.tag == P_BYTES) return value.len;

@@ -2694,6 +2694,45 @@ def f(token: Token):
         return &'b token
     return g()
 |pia};
+  check_ok "whole-value assignment through mut reference typechecks"
+    {pia|from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def replace['a](token: Token) -> int:
+    let m = &'a mut token
+    *m = Token(raw=42)
+    print(m.raw)
+    return token.raw
+|pia};
+  expect_error "deref assignment through shared reference is rejected"
+    "E_MUTABILITY"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f['a](token: Token) -> int:
+    let r = &'a token
+    *r = Token(raw=2)
+    return token.raw
+|pia};
+  expect_error "deref assignment escaping typed borrow is rejected"
+    "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f['a](token: Token):
+    let mut slot = fn(_u: unit) -> int: return 0
+    let m = &'a mut slot
+    borrow token as 'a:
+        *m = fn(_u: unit) -> int: return token.raw
+    return slot
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2728,6 +2767,12 @@ def index_first['a](values: list[int]) -> int:
     let r = &'a values
     return r[0]
 
+def replace['a](token: Token) -> int:
+    let m = &'a mut token
+    *m = Token(raw=42)
+    print(m.raw)
+    return token.raw
+
 def main() -> unit:
     let t = Token(raw=1)
     print(take(t))
@@ -2748,6 +2793,7 @@ def main() -> unit:
     let t = Token(raw=7)
     print(bump(t))
     print(index_first([9, 8]))
+    print(replace(Token(raw=7)))
 |pia}
   in
   match
@@ -2771,7 +2817,7 @@ def main() -> unit:
       in
       check_string "linear types output"
         (String.concat "\n"
-           [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "" ])
+           [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "42"; "7"; "" ])
         output;
       check "linear types run" (status = 0);
       if status <> 0 then prerr_endline output;

@@ -89,6 +89,7 @@ PValue pia_ref(PValue value);
 PValue pia_deref(PValue reference);
 PValue pia_set_field(PValue reference, PValue field_name, PValue value);
 PValue pia_set_index(PValue reference, PValue index_value, PValue value);
+PValue pia_set_deref(PValue reference, PValue value);
 PValue pia_unit(void);
 PValue *pia_alloc(void);
 PValue pia_bool(int value);

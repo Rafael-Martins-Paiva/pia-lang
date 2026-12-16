@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Whole-value assignment through mutable references: `*r = v`
+  desugars to a `__set_deref` builtin that writes the reference
+  snapshot slot (shared refs are rejected with `E_MUTABILITY`;
+  escaping closures in the assigned value are rejected for
+  typed borrows).
 - Reference types with lifetimes: `&'a T` and `&'a mut T` in type
   positions, created by `&'a x` / `&'a mut x` over locals (the
   lifetime must be declared in the enclosing function). Field

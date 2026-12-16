@@ -1569,6 +1569,23 @@ and check_builtin_call_regular (ctx : Check_context.t)
   | "__set_index" ->
       check_arity "__set_index" 3 arguments;
       (TUnit, Ast.Call (Ast.Variable "__set_index", checked_arguments))
+  | "__set_deref" ->
+      check_arity "__set_deref" 2 arguments;
+      (match prune (List.nth checked_types 0) with
+      | TNamed (type_name, [ inner ])
+        when String.starts_with ~prefix:"&" type_name ->
+          if not (String.ends_with ~suffix:" mut" type_name) then
+            fail ~code:"E_MUTABILITY"
+              ~message:"cannot assign through a shared reference"
+              ();
+          unify inner (List.nth checked_types 1)
+      | _ ->
+          fail ~code:"E_BORROW"
+            ~message:"deref assignment requires a mutable reference"
+            ());
+      Check_context.check_no_typed_borrow_escape ctx
+        (List.nth checked_arguments 1).Ast.value ();
+      (TUnit, Ast.Call (Ast.Variable "__set_deref", checked_arguments))
   | "serialize" ->
       let type_ = one "serialize" in
       Check_traits.check_serializable ctx.registry type_;

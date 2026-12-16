@@ -809,6 +809,18 @@ and parse_statement state =
           else [])
     in
     Ast.Expr (Ast.Call (Ast.Variable "assert", arguments)))
+  else if match_op state "*" then (
+    (* Deref assignment: *r = v desugars to __set_deref(r, v). *)
+    let name = expect_ident state "referenced variable" in
+    expect_op state "=";
+    let value = parse_expression state in
+    Ast.Expr
+      (Ast.Call
+         ( Ast.Variable "__set_deref",
+           [
+             { Ast.name = None; Ast.value = Ast.Variable name };
+             { Ast.name = None; Ast.value };
+           ])))
   else
     let expression = parse_expression state in
     if match_op state "=" then
