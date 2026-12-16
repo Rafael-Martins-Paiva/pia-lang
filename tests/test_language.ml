@@ -2573,6 +2573,70 @@ def f['a, 'a](x: int) -> int:
 def f['a: Show](x: int) -> int:
     return x
 |pia};
+  check_ok "lifetime bounds allow ref shortening (bracket)"
+    {pia|
+record Token:
+    raw: int
+
+def read_short['short](r: &'short Token) -> int:
+    return r.raw
+
+def pass_through['long: 'short, 'short](token: Token) -> int:
+    let r = &'long token
+    return read_short(r)
+
+def get_ref['long: 'short, 'short](token: Token) -> &'short Token:
+    borrow token as 'long:
+        return &'short token
+
+def shorten['long: 'short, 'short](r: &'long Token) -> &'short Token:
+    return r
+|pia};
+  check_ok "lifetime bounds allow ref shortening (where, transitive)"
+    {pia|
+record Token:
+    raw: int
+
+def shorten['a, 'b, 'c](r: &'a Token) -> &'c Token where 'a: 'b, 'b: 'c:
+    return r
+|pia};
+  expect_error "ref creation past borrow lifetime without bound" "E_BORROW"
+    {pia|
+record Token:
+    raw: int
+
+def get_ref['long, 'short](token: Token) -> &'short Token:
+    borrow token as 'long:
+        return &'short token
+|pia};
+  expect_error "returning longer ref as shorter without bound" "E_TYPE_MISMATCH"
+    {pia|
+record Token:
+    raw: int
+
+def shorten['long, 'short](r: &'long Token) -> &'short Token:
+    return r
+|pia};
+  expect_error "lifetime bound on unknown lifetime" "E_BORROW"
+    {pia|
+def f['a: 'zzz](x: int) -> int:
+    return x
+|pia};
+  (match
+     Pia.contract_source ~source_name:"test.pia" ~contents:
+       {pia|
+#[expose(run)]
+
+def run['a: 'b, 'b](x: int) -> int:
+    return x
+|pia}
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error _ -> check "contract renders lifetime bounds" false
+   | Ok rendered ->
+       check "contract renders lifetime bounds"
+         (string_contains rendered
+            "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"));
   check_ok "spawn of non-capturing thunk inside typed region"
     {pia|
 from std_io import print

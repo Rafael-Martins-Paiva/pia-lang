@@ -128,6 +128,7 @@ type function_info = {
   func_exposed : bool;
   func_extern : string option;
   func_lifetime_params : string list;
+  func_lifetime_bounds : (string * string) list;
 }
 
 type value_info = {
@@ -249,3 +250,48 @@ let validate_confirm = Check_attributes.validate_confirm
 let validate_policy = Check_attributes.validate_policy
 let validate_derive = Check_attributes.validate_derive
 
+
+(* Lifetime bounds ('a: 'b in bracket lists or where clauses)
+   arrive through the ordinary constraint lists, keyed by the
+   lifetime name. Partition them out before type-constraint
+   machinery sees the decl: validate both ends are declared
+   lifetimes and return (bounds, filtered constraints,
+   filtered constraint args). [allowed] lists every lifetime
+   name in scope (own params plus enclosing ones for closures). *)
+let extract_lifetime_bounds allowed constraints constraint_args =
+  let is_lifetime name = String.starts_with ~prefix:"'" name in
+  let bounds = ref [] in
+  let check_bound source target =
+    if not (List.mem source allowed) then
+      Check_error.fail ~code:"E_BORROW"
+        ~message:("lifetime bound on unknown lifetime `" ^ source ^ "`")
+        ();
+    if not (is_lifetime target) then
+      Check_error.fail ~code:"E_BORROW"
+        ~message:
+          ("lifetime bound target `" ^ target ^ "` must be a lifetime")
+        ();
+    if not (List.mem target allowed) then
+      Check_error.fail ~code:"E_BORROW"
+        ~message:("lifetime bound on unknown lifetime `" ^ target ^ "`")
+        ();
+    if not (List.mem (source, target) !bounds) then
+      bounds := (source, target) :: !bounds
+  in
+  List.iter
+    (fun (param, targets) ->
+      if is_lifetime param then List.iter (check_bound param) targets)
+    constraints;
+  List.iter
+    (fun (param, target, args) ->
+      if is_lifetime param then (
+        if args <> [] then
+          Check_error.fail ~code:"E_BORROW"
+            ~message:"lifetime bounds cannot have type arguments"
+            ();
+        check_bound param target))
+    constraint_args;
+  ( List.rev !bounds,
+    List.filter (fun (param, _) -> not (is_lifetime param)) constraints,
+    List.filter (fun (param, _, _) -> not (is_lifetime param)) constraint_args
+  )

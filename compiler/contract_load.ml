@@ -798,6 +798,19 @@ let item_of_json ~module_name obj =
           let simple_constraints, constraint_args =
             parse_constraints ~module_name obj
           in
+          let lifetime_bound_constraints =
+            match get_list_opt obj "lifetime_bounds" with
+            | None -> []
+            | Some bounds ->
+                List.filter_map
+                  (fun bound ->
+                    match
+                      (get_string_opt bound "from", get_string_opt bound "to")
+                    with
+                    | Some source, Some target -> Some (source, [ target ])
+                    | _ -> None)
+                  bounds
+          in
           let params =
             match get_list_opt obj "params" with
             | Some params ->
@@ -845,7 +858,9 @@ let item_of_json ~module_name obj =
                  type_params =
                    string_list obj "type_params"
                    @ string_list obj "lifetime_params";
-                 type_param_constraints = simple_constraints;
+                 type_param_constraints =
+                   merge_simple_constraints
+                     (simple_constraints @ lifetime_bound_constraints);
                  type_param_constraint_args = constraint_args;
                  params;
                  return_type =

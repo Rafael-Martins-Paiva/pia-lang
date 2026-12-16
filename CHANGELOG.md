@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lifetime bounds: `'a: 'b` in `def`/`fn` bracket lists and
+  `where` clauses declare that `'a` outlives `'b`. References
+  may shorten along declared bounds (transitively) at creation
+  from a typed borrow, return, assignment, annotated let and
+  call arguments; unknown/non-lifetime bound ends are
+  `E_BORROW`. Contracts render/reconstruct `lifetime_bounds`.
 - Preemptive cancellation: `cancel` now also sends SIGURG to a
   running parallel worker; the handler unwinds to the task
   trampoline even from code that never reaches a safepoint

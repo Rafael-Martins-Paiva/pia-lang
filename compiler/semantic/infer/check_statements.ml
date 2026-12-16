@@ -311,7 +311,11 @@ and check_statement (ctx : Check_context.t) vars
                   type_of_with_params ctx.module_name ctx.aliases ctx.registry
                     type_param_env type_expr
                 in
-                unify type_ inferred_type;
+                let inferred_type =
+              Check_context.coerce_ref_lifetime
+                ctx.function_info.func_lifetime_bounds inferred_type type_
+            in
+            unify type_ inferred_type;
                 type_
           in
           let checked_decl = { let_decl with let_value = checked_value } in
@@ -382,6 +386,10 @@ and check_statement (ctx : Check_context.t) vars
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
               ?span ();
+          let value_type =
+            Check_context.coerce_ref_lifetime
+              ctx.function_info.func_lifetime_bounds value_type target_type
+          in
           unify target_type value_type;
           Check_context.linear_assign ctx name target_type;
           if Check_context.is_future_type target_type then
@@ -623,6 +631,11 @@ and check_statement (ctx : Check_context.t) vars
             let actual_type, checked_expression =
               S.check_expression ctx
                 vars expression
+            in
+            let actual_type =
+              Check_context.coerce_ref_lifetime
+                ctx.function_info.func_lifetime_bounds actual_type
+                ctx.function_info.func_return
             in
             unify actual_type ctx.function_info.func_return;
             if

@@ -519,6 +519,7 @@ let dummy_current_function : function_info =
     func_exposed = false;
     func_extern = None;
     func_lifetime_params = [];
+    func_lifetime_bounds = [];
   }
 
 (* Does [candidate]'s pattern cover every instance of [target_ty]

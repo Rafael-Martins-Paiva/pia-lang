@@ -164,7 +164,9 @@ module Make (P : S) = struct
             if match_op state ":" then
               let rec chain accumulated =
                 let constraint_name =
-                  expect_type_ident state "type constraint"
+                  if match_op state "'" then
+                    "'" ^ expect_ident state "lifetime bound target"
+                  else expect_type_ident state "type constraint"
                 in
                 let constraint_args = parse_type_args state in
                 let accumulated =
@@ -200,10 +202,18 @@ module Make (P : S) = struct
 
   let parse_where_constraints state accumulated accumulated_args =
     let rec constraints accumulated accumulated_args =
-      let type_param = expect_type_ident state "type parameter" in
+      let type_param =
+        if match_op state "'" then
+          "'" ^ expect_ident state "lifetime parameter"
+        else expect_type_ident state "type parameter"
+      in
       expect_op state ":";
       let rec chain accumulated accumulated_args =
-        let constraint_name = expect_type_ident state "type constraint" in
+        let constraint_name =
+          if match_op state "'" then
+            "'" ^ expect_ident state "lifetime bound target"
+          else expect_type_ident state "type constraint"
+        in
         let constraint_args = parse_type_args state in
         let accumulated =
           add_type_param_constraint accumulated type_param constraint_name

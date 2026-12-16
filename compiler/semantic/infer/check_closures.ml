@@ -125,18 +125,21 @@ and check_recursive_closure (ctx : Check_context.t)
     fail ~code:"E_BORROW"
       ~message:"duplicate lifetime parameter"
       ();
-  if
-    List.exists
-      (fun (param, _) -> String.starts_with ~prefix:"'" param)
+  let lifetime_bounds, closure_type_param_constraints,
+      closure_type_param_constraint_args =
+    Check_registry.extract_lifetime_bounds
+      (lifetime_params @ ctx.function_info.func_lifetime_params)
       closure.closure_type_param_constraints
-    || List.exists
-         (fun (param, _, _) -> String.starts_with ~prefix:"'" param)
-         closure.closure_type_param_constraint_args
-  then
-    fail ~code:"E_BORROW"
-      ~message:"lifetime parameters cannot have constraints"
-      ();
-  let closure = { closure with Ast.closure_type_params = type_params } in
+      closure.closure_type_param_constraint_args
+  in
+  let closure =
+    {
+      closure with
+      Ast.closure_type_params = type_params;
+      Ast.closure_type_param_constraints;
+      Ast.closure_type_param_constraint_args;
+    }
+  in
   let generic_vars = scheme_vars closure.closure_type_params in
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
@@ -268,6 +271,8 @@ and check_recursive_closure (ctx : Check_context.t)
       func_return = return_type;
       func_lifetime_params =
         lifetime_params @ ctx.function_info.func_lifetime_params;
+      func_lifetime_bounds =
+        lifetime_bounds @ ctx.function_info.func_lifetime_bounds;
     }
   in
   let body_type, checked_body =
@@ -331,18 +336,21 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
     fail ~code:"E_BORROW"
       ~message:"duplicate lifetime parameter"
       ();
-  if
-    List.exists
-      (fun (param, _) -> String.starts_with ~prefix:"'" param)
+  let lifetime_bounds, closure_type_param_constraints,
+      closure_type_param_constraint_args =
+    Check_registry.extract_lifetime_bounds
+      (lifetime_params @ ctx.function_info.func_lifetime_params)
       closure.closure_type_param_constraints
-    || List.exists
-         (fun (param, _, _) -> String.starts_with ~prefix:"'" param)
-         closure.closure_type_param_constraint_args
-  then
-    fail ~code:"E_BORROW"
-      ~message:"lifetime parameters cannot have constraints"
-      ();
-  let closure = { closure with Ast.closure_type_params = type_params } in
+      closure.closure_type_param_constraint_args
+  in
+  let closure =
+    {
+      closure with
+      Ast.closure_type_params = type_params;
+      Ast.closure_type_param_constraints;
+      Ast.closure_type_param_constraint_args;
+    }
+  in
   let generic_vars = scheme_vars closure.closure_type_params in
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
@@ -444,6 +452,8 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       func_return = return_type;
       func_lifetime_params =
         lifetime_params @ ctx.function_info.func_lifetime_params;
+      func_lifetime_bounds =
+        lifetime_bounds @ ctx.function_info.func_lifetime_bounds;
     }
   in
   Check_context.linear_push_frame ctx;

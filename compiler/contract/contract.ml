@@ -379,6 +379,12 @@ let function_json_of_info (checked_module : Checker.checked_module)
       ("type_params", json_string_list info.func_type_params);
       ( "lifetime_params",
         json_string_list info.Check_registry.func_lifetime_params );
+      ( "lifetime_bounds",
+        json_list
+          (fun (source, target) ->
+            json_object
+              [ ("from", json_string source); ("to", json_string target) ])
+          info.Check_registry.func_lifetime_bounds );
       ( "type_param_constraints",
         json_list
           (fun (name, constraints) ->

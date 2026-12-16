@@ -945,6 +945,11 @@ and check_trait_method_call (ctx : Check_context.t)
                       ~message:("too many arguments for `" ^ name ^ "`")
                       ()
                 | param_type :: rest_params ->
+                    let actual_type =
+                      Check_context.coerce_ref_lifetime
+                        ctx.function_info.func_lifetime_bounds actual_type
+                        param_type
+                    in
                     unify param_type actual_type;
                     check_rest rest_params rest_values
                       ({ Ast.name = None; value = checked_value }
@@ -1274,6 +1279,12 @@ and check_arguments (ctx : Check_context.t) vars func
               let actual_type, checked_value =
                 S.check_expression ctx vars argument.value
               in
+              let actual_type =
+                Check_context.coerce_ref_lifetime
+                  (func.func_lifetime_bounds
+                   @ ctx.function_info.func_lifetime_bounds)
+                  actual_type param.param_type
+              in
               unify param.param_type actual_type;
               order rest_params rest named_mode
                 ({ name = None; value = checked_value } :: accumulated)
@@ -1283,7 +1294,13 @@ and check_arguments (ctx : Check_context.t) vars func
                   let actual_type, checked_value =
                     S.check_expression ctx vars argument.value
                   in
-                  unify param.param_type actual_type;
+                  let actual_type =
+                Check_context.coerce_ref_lifetime
+                  (func.func_lifetime_bounds
+                   @ ctx.function_info.func_lifetime_bounds)
+                  actual_type param.param_type
+              in
+              unify param.param_type actual_type;
                   order rest_params rest named_mode
                     ({ name = None; value = checked_value } :: accumulated)
               | None ->
@@ -1294,6 +1311,12 @@ and check_arguments (ctx : Check_context.t) vars func
           | Some (argument, rest) ->
               let actual_type, checked_value =
                 S.check_expression ctx vars argument.value
+              in
+              let actual_type =
+                Check_context.coerce_ref_lifetime
+                  (func.func_lifetime_bounds
+                   @ ctx.function_info.func_lifetime_bounds)
+                  actual_type param.param_type
               in
               unify param.param_type actual_type;
               order rest_params rest named_mode
@@ -1312,6 +1335,12 @@ and check_arguments (ctx : Check_context.t) vars func
         let actual_type, checked_value =
           S.check_expression ctx []
             default
+        in
+        let actual_type =
+          Check_context.coerce_ref_lifetime
+            (func.func_lifetime_bounds
+             @ ctx.function_info.func_lifetime_bounds)
+            actual_type param.param_type
         in
         unify param.param_type actual_type;
         order rest_params remaining named_mode
@@ -1370,6 +1399,7 @@ and check_declassify (ctx : Check_context.t) vars
       func_exposed = true;
       func_extern = None;
       func_lifetime_params = [];
+      func_lifetime_bounds = [];
     }
   in
   let checked_arguments =
@@ -1534,14 +1564,18 @@ and check_builtin_call_regular (ctx : Check_context.t)
             && (match region with
                 | Some region_name ->
                     String.starts_with ~prefix:"'" region_name
-                    && region_name <> lifetime
+                    && not
+                         (Check_context.lifetime_outlives
+                            ctx.function_info.func_lifetime_bounds
+                            region_name lifetime)
                 | None -> false))
           ctx.borrows
       then
         fail ~code:"E_BORROW"
           ~message:
             ("variable `" ^ var_name
-           ^ "` is borrowed under a different lifetime")
+           ^ "` is borrowed under a lifetime that does not outlive `"
+           ^ lifetime ^ "`")
           ();
       (* Creating a reference borrows the variable; it does not
          consume the move recorded for the argument variable. *)

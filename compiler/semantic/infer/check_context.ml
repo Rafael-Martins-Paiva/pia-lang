@@ -527,6 +527,47 @@ let rec type_contains_undeclared_ref lifetimes type_ =
       && not (List.mem var.name lifetimes)
   | _ -> false
 
+(* Lifetime bounds: [a] outlives [b] iff a = b or a chain of
+   declared bounds a -> ... -> b exists (cycles are equivalence). *)
+let lifetime_outlives bounds a b =
+  let rec dfs visited current =
+    if current = b then true
+    else if List.mem current visited then false
+    else
+      List.exists
+        (fun (source, target) ->
+          source = current && dfs (current :: visited) target)
+        bounds
+  in
+  dfs [] a
+
+let ref_type_lifetime type_ =
+  match Check_types.prune type_ with
+  | Check_types.TNamed (name, [ element ])
+    when String.starts_with ~prefix:"&" name ->
+      let raw = String.sub name 1 (String.length name - 1) in
+      let parts = String.split_on_char ' ' raw in
+      (match parts with
+      | lifetime :: rest ->
+          Some (lifetime, List.mem "mut" rest, name, element)
+      | [] -> None)
+  | _ -> None
+
+(* A reference may shorten to any lifetime it outlives: rewrite an
+   actual &'a T to the expected &'b T when 'a outlives 'b under
+   [bounds] (mutability identical); otherwise unchanged. *)
+let coerce_ref_lifetime bounds actual expected =
+  match
+    (ref_type_lifetime actual, ref_type_lifetime expected)
+  with
+  | Some (actual_lt, actual_mut, _, element), Some (expected_lt, expected_mut, expected_name, _) ->
+      if
+        actual_mut = expected_mut
+        && lifetime_outlives bounds actual_lt expected_lt
+      then Check_types.TNamed (expected_name, [ element ])
+      else actual
+  | _ -> actual
+
 let typed_borrowed_vars (ctx : t) =
   List.filter_map
     (fun (name, _, region) ->
