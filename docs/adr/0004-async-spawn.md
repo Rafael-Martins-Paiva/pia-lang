@@ -186,3 +186,21 @@ entregue antes de a thread instalar o trampolim é perdido, mas
 a flag `cancelled` é rechecada logo após o `setjmp` na entrada
 da thread. Comportamento inalterado no modo cooperativo (tarefas
 enfileiradas são marcadas done sem rodar).
+
+## Adendo 8 — snapshot no início, término concorrente com quarentena
+
+A pausa final stop-the-world (adendos 5–6) foi removida: o único
+momento STW do ciclo é o snapshot no início da marcação, quando
+workers estacionam/bloqueiam e raízes, stacks registradas e
+dumps de registradores são semeados. A partir daí a marcação é
+incremental (barreiras de escrita do adendo 6) e o término não
+estaciona ninguém: drena barreiras/fila, reordena o registro e
+decide por quarentena — bloco não marcado ganha `dead=1` e só é
+liberado no ciclo seguinte se continuar inalcançável do snapshot
+daquele ciclo e nunca tiver sido guardado via barreira (o que o
+ressuscitaria). Como nenhuma referência nova pode apontar para um
+bloco morto sem passar por alocação (nasce marcado), snapshot
+inicial ou barreira, liberar mortos de um ciclo inteiro é seguro
+com mutadores rodando. Workers que nunca alcançam safepoint
+atrasam o snapshot inicial (mesma limitação de antes); o custo é
+um ciclo de retenção extra do lixo.

@@ -38,6 +38,7 @@ typedef struct PiaGcBlock {
     size_t size;
     int marked;
     int scanned;
+    int dead;
 } PiaGcBlock;
 
 typedef struct PiaGcRoot {
@@ -292,6 +293,7 @@ static void pia_gc_register(void *base, size_t size) {
     pia_gc_blocks[pia_gc_count].size = size;
     pia_gc_blocks[pia_gc_count].marked = pia_gc_phase == 1 ? 1 : 0;
     pia_gc_blocks[pia_gc_count].scanned = 0;
+    pia_gc_blocks[pia_gc_count].dead = 0;
     pia_gc_header_of(base)->index = pia_gc_count;
     if (pia_gc_phase == 1 && pia_gc_count >= pia_gc_sorted_count) {
         uintptr_t lo = (uintptr_t)base;
@@ -398,6 +400,7 @@ static void pia_gc_mark_from_words(const char *start, size_t length) {
         PiaGcBlock *block = pia_gc_find_block((uintptr_t)word);
         if (block != NULL && !block->scanned) {
             block->marked = 1;
+            block->dead = 0;
             if (pia_gc_queue_count == pia_gc_queue_capacity) {
                 size_t next_capacity = pia_gc_queue_capacity == 0 ? 1024 : pia_gc_queue_capacity * 2;
                 size_t *grown = (size_t *)realloc(pia_gc_queue, next_capacity * sizeof(size_t));
@@ -408,6 +411,7 @@ static void pia_gc_mark_from_words(const char *start, size_t length) {
             pia_gc_queue[pia_gc_queue_count++] = (size_t)(block - pia_gc_blocks);
         } else if (block != NULL) {
             block->marked = 1;
+            block->dead = 0;
         }
     }
 }
@@ -456,7 +460,20 @@ static void pia_gc_start_marking_locked(void) {
     pia_gc_tail_min = ~(uintptr_t)0;
     pia_gc_tail_max = 0;
     pia_gc_phase = 1;
+    /* Snapshot-at-the-beginning: the one stop-the-world moment of
+       the cycle. Workers park (or report blocked) so every stack
+       range and park-time register dump can be seeded while no
+       mutator runs; marking then proceeds incrementally and the
+       finish needs no pause (see pia_gc_finish_collect_locked).
+       Workers that never reach a safepoint delay the snapshot,
+       as before. */
+    int had_workers = __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
+    if (had_workers) {
+        __atomic_store_n(&pia_gc_stop_requested, 1, __ATOMIC_RELEASE);
+        pia_gc_wait_workers_parked();
+    }
     pia_gc_seed_locked();
+    if (had_workers) pia_gc_resume_workers();
 }
 
 static void pia_gc_do_mark_work_locked(size_t budget) {
@@ -491,27 +508,7 @@ static void pia_gc_apply_barriers_locked(void) {
     free(pending);
 }
 
-static void pia_gc_finish_collect_locked(void) {
-    int had_workers = __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
-    if (had_workers) {
-        __atomic_store_n(&pia_gc_stop_requested, 1, __ATOMIC_RELEASE);
-        pia_gc_wait_workers_parked();
-    }
-    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
-    pia_gc_sorted_count = pia_gc_count;
-    for (size_t index = 0; index < pia_gc_count; index++)
-        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
-    /* Short finish pause: workers are parked, so no mutator stores
-       can race. The queue held pre-sort indices and is discarded;
-       only the rootset (globals, rooted tables, exception chains)
-       and every stack/register set are reseeded, pending write
-       barriers are shaded, and marked-but-unscanned blocks drain.
-       Heap interior edges were traced incrementally and every
-       store into scanned blocks was barrier-shaded, so no full
-       heap reseed is needed. */
-    pia_gc_queue_count = 0;
-    pia_gc_seed_locked();
-    pia_gc_apply_barriers_locked();
+static void pia_gc_drain_queue_locked(void) {
     while (pia_gc_queue_count > 0) {
         pia_gc_queue_count--;
         PiaGcBlock *block = &pia_gc_blocks[pia_gc_queue[pia_gc_queue_count]];
@@ -519,27 +516,81 @@ static void pia_gc_finish_collect_locked(void) {
         block->scanned = 1;
         pia_gc_mark_from_words((const char *)block->base, block->size);
     }
+}
+
+static int pia_gc_barrier_pending(void) {
+    pthread_mutex_lock(&pia_gc_barrier_lock);
+    int pending = pia_gc_barrier_count > 0;
+    pthread_mutex_unlock(&pia_gc_barrier_lock);
+    return pending;
+}
+
+static void pia_gc_finish_collect_locked(void) {
+    /* Concurrent finish: workers keep running. Drain barriers and
+       the marking queue to quiescence, sort the registry (indices
+       in the queue are pre-sort, so drain first), then shade any
+       stores raced during the sort.
+       Sweeping is deferred by one cycle through the dead flag:
+       an unmarked block is quarantined (dead=1), and only a block
+       that stayed dead through a whole further cycle - unreachable
+       from the snapshot rootset at that cycle's start and never
+       stored-to meanwhile (barriers would have resurrected it) -
+       is freed here, while mutators run. A pointer raced into a
+       quarantined block merely resurrects it next cycle. */
+    for (;;) {
+        pia_gc_apply_barriers_locked();
+        pia_gc_drain_queue_locked();
+        if (!pia_gc_barrier_pending()) break;
+    }
+    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
+    pia_gc_sorted_count = pia_gc_count;
+    for (size_t index = 0; index < pia_gc_count; index++)
+        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    pia_gc_queue_count = 0;
+    for (size_t index = 0; index < pia_gc_count; index++)
+        if (pia_gc_blocks[index].marked && !pia_gc_blocks[index].scanned) {
+            if (pia_gc_queue_count == pia_gc_queue_capacity) {
+                size_t next_capacity = pia_gc_queue_capacity == 0 ? 1024 : pia_gc_queue_capacity * 2;
+                size_t *grown = (size_t *)realloc(pia_gc_queue, next_capacity * sizeof(size_t));
+                if (grown == NULL) pia_fail("out of memory");
+                pia_gc_queue = grown;
+                pia_gc_queue_capacity = next_capacity;
+            }
+            pia_gc_queue[pia_gc_queue_count++] = index;
+        }
+    pia_gc_apply_barriers_locked();
+    pia_gc_drain_queue_locked();
+    if (pia_gc_barrier_pending()) {
+        pia_gc_apply_barriers_locked();
+        pia_gc_drain_queue_locked();
+    }
     for (size_t index = 0; index < pia_gc_count;) {
-        if (!pia_gc_blocks[index].marked) pia_gc_unregister_index(index);
-        else {
-            pia_gc_blocks[index].marked = 0;
-            pia_gc_blocks[index].scanned = 0;
+        PiaGcBlock *block = &pia_gc_blocks[index];
+        if (block->marked) {
+            block->marked = 0;
+            block->scanned = 0;
+            block->dead = 0;
+            index++;
+        } else if (block->dead) {
+            pia_gc_unregister_index(index);
+        } else {
+            block->dead = 1;
+            block->scanned = 0;
             index++;
         }
     }
+    pia_gc_queue_count = 0;
     pia_gc_phase = 0;
     pia_gc_since_collect = 0;
-    if (had_workers) pia_gc_resume_workers();
 }
 
-/* Incremental collection: heap marking proceeds in bounded chunks
-   at allocation/loop/function safepoints while mutators run.
-   Stores into heap blocks are write-barriered (generated cell
-   stores, pia_field_set/pia_index_set and other runtime setters),
-   so the finishing stop-the-world pause only reseeds the
-   rootset/stacks, shades pending barriers and drains unscanned
-   marked blocks before sweeping. New blocks allocated during
-   marking start marked-but-unscanned. */
+/* Concurrent collection: a brief stop-the-world snapshot at
+   marking start seeds roots/stacks/registers; heap marking then
+   proceeds in bounded chunks at allocation/loop/function
+   safepoints while mutators run (stores are write-barriered);
+   the finish drains and quarantines/frees under the GC lock
+   with no worker parking. New blocks allocated during marking
+   start marked-but-unscanned. */
 static void pia_gc_collect(void) {
     if (!pthread_equal(pthread_self(), pia_gc_main_thread)) return;
     pia_enter_critical();
@@ -564,12 +615,16 @@ static void pia_gc_collect(void) {
 void pia_gc_mark_work_chunk(void) {
     if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 0) return;
     pia_enter_critical();
+    /* Report blocked so a snapshot starting in another thread
+       does not wait forever for this worker to park. */
+    pia_gc_worker_blocked(1);
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_phase == 1 && !pia_gc_collecting) {
         pia_gc_apply_barriers_locked();
         pia_gc_do_mark_work_locked(256);
     }
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_gc_worker_blocked(0);
     pia_exit_critical();
 }
 
