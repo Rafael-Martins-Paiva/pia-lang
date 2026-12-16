@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
 #include <pthread.h>
