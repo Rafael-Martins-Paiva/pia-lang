@@ -223,3 +223,22 @@ terminar entre o envio do sinal e a leitura da sua stack (a
 varredura então lê memória de stack cacheada/reciclada, apenas
 conservativa), e workers registrados após o início do snapshot
 dependem de alocação marcada-ao-nascer + barreiras.
+
+## Adendo 10 — snapshot deliberado: lista fixa e gerações por slot
+
+As duas janelas residuais do adendo 9 foram fechadas por
+construção. (1) A lista de workers do snapshot é copiada sob
+`pia_gc_park_lock` no início da captura: quem registra depois
+fica deterministicamente fora daquele ciclo (dependendo de
+alocação marcada-ao-nascer, barreiras e marcação a partir de
+raízes já semeadas — como um worker recém-criado, cujas
+referências iniciais fluem do thunk na tabela de tarefas
+raizada ou da stack do criador). (2) Cada slot carrega uma
+geração incrementada a cada registro: a captura sinaliza os
+`pthread_t` da lista e a espera/cada leitura de stack e
+registradores confere a geração — um slot reutilizado por um
+novo worker nunca é escaneado com a range do anterior, e uma
+captura atrasada de um `pthread_t` morto/reciclado é ignorada
+pela divergência de geração. Resta apenas a leitura conservativa
+de stacks de workers ainda vivos durante a semeadura (valores
+são marcados pelo que valiam no instante da leitura).

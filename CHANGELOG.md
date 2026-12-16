@@ -117,6 +117,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- GC snapshot hardening: the cycle-start worker snapshot is
+  taken under the registry lock with a per-slot generation —
+  workers registering after the snapshot are deterministically
+  excluded from that cycle, and a reused slot is never scanned
+  with the previous worker's stack range.
 - Bare lifetime atoms in signature annotations infer as
   parameters (`Box['zzz, T]` in a parameter), matching the
   existing reference-head inference in def/fn/trait/impl

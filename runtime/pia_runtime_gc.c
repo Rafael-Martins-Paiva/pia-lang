@@ -105,6 +105,7 @@ typedef struct {
     volatile int parked;
     volatile int blocked;
     int captured;
+    unsigned long generation;
     int active;
 } PiaGcWorker;
 
@@ -158,6 +159,7 @@ void pia_gc_register_worker(void) {
         slot->parked = 0;
         slot->blocked = 0;
         slot->captured = 0;
+        slot->generation++;
         slot->active = 1;
         pia_gc_self_slot = slot;
     }
@@ -222,21 +224,45 @@ PValue pia_gc_safepoint(void) {
     return pia_unit();
 }
 
+/* Snapshot list for one cycle: taken under the park lock at
+   capture start, so workers registered afterwards are
+   deterministically excluded (they rely on born-marked
+   allocations, barriers and heap marking from seeded roots).
+   Each entry pins the slot generation it captured; a slot
+   reused by a new worker (generation changed) is never scanned
+   with the old worker's stack range. */
+typedef struct {
+    PiaGcWorker *slot;
+    pthread_t thread;
+    unsigned long generation;
+} PiaGcSnapshotEntry;
+
+static PiaGcSnapshotEntry pia_gc_snapshot[PIA_GC_MAX_WORKERS];
+static int pia_gc_snapshot_count = 0;
+
 static void pia_gc_capture_workers(void) {
+    pia_enter_critical();
+    pthread_mutex_lock(&pia_gc_park_lock);
+    pia_gc_snapshot_count = 0;
     for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
         PiaGcWorker *slot = &pia_gc_workers[index];
-        if (slot->active)
-            __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
+        if (!slot->active) continue;
+        __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
+        pia_gc_snapshot[pia_gc_snapshot_count].slot = slot;
+        pia_gc_snapshot[pia_gc_snapshot_count].thread = slot->thread;
+        pia_gc_snapshot[pia_gc_snapshot_count].generation = slot->generation;
+        pia_gc_snapshot_count++;
     }
-    for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
-        PiaGcWorker *slot = &pia_gc_workers[index];
-        if (slot->active) (void)pthread_kill(slot->thread, SIGUSR2);
-    }
+    pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
+    for (int index = 0; index < pia_gc_snapshot_count; index++)
+        (void)pthread_kill(pia_gc_snapshot[index].thread, SIGUSR2);
     for (;;) {
         int done = 1;
-        for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
-            PiaGcWorker *slot = &pia_gc_workers[index];
-            if (slot->active
+        for (int index = 0; index < pia_gc_snapshot_count; index++) {
+            PiaGcSnapshotEntry *entry = &pia_gc_snapshot[index];
+            PiaGcWorker *slot = entry->slot;
+            if (slot->active && slot->generation == entry->generation
                 && !__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE)) {
                 done = 0;
                 break;
@@ -455,12 +481,14 @@ static void pia_gc_seed_locked(void) {
         }
         (void)marker;
     }
-    for (int worker_index = 0; worker_index < PIA_GC_MAX_WORKERS; worker_index++) {
-        PiaGcWorker *slot = &pia_gc_workers[worker_index];
-        if (!slot->active) continue;
+    for (int worker_index = 0; worker_index < pia_gc_snapshot_count; worker_index++) {
+        PiaGcSnapshotEntry *entry = &pia_gc_snapshot[worker_index];
+        PiaGcWorker *slot = entry->slot;
+        if (!slot->active || slot->generation != entry->generation) continue;
         if (slot->stack_lo != NULL && slot->stack_size > 0)
             pia_gc_mark_from_words(slot->stack_lo, slot->stack_size);
-        if (__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE))
+        if (slot->generation == entry->generation
+            && __atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE))
             pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf));
     }
 }
