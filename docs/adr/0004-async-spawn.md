@@ -139,3 +139,16 @@ pendentes (deadlock sem pendentes é erro fatal). Com `default`,
 nada pronto no instante vira o ramo default (semântica
 não-bloqueante à la Rust). Exprs de case devem ser variáveis
 canal/futuro (restrição da fatia).
+
+## Adendo 5 — coleta incremental (heap) + pausa final curta
+
+A coleta stop-the-world completa foi refinada: a marcação do
+grafo heap avança em fatias limitadas (256 itens) nos safepoints
+(alocação, back-edges, entradas de função) enquanto mutadores
+rodam, com blocos novos nascendo marcados-não-escaneados. A
+pausa final continua parando o mundo apenas para ressemear de
+raízes/stacks (autoritativo, sem depender de barreiras de
+escrita) e varrer o restante não-escaneado — o custo da pausa é
+proporcional ao volume não processado incrementalmente, não ao
+heap inteiro. Coleta concorrente sem nenhuma pausa segue fora
+de escopo (exigiria barreiras em toda escrita gerada).

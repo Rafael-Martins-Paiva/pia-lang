@@ -100,6 +100,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Incremental GC marking: heap marking now proceeds in bounded
+  chunks at allocation/loop/function safepoints while mutators
+  run, with a short authoritative stop-the-world finish (roots
+  and stacks reseeded, unscanned marked blocks drained) before
+  sweeping. New allocations during marking start
+  marked-but-unscanned.
 - Call-boundary safepoints: generated functions start with a
   `pia_gc_safepoint()` call so recursive compute-only code
   observes cancellation and stop-the-world requests promptly.

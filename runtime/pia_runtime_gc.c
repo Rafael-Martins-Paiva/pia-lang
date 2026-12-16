@@ -37,6 +37,7 @@ typedef struct PiaGcBlock {
     void *base;
     size_t size;
     int marked;
+    int scanned;
 } PiaGcBlock;
 
 typedef struct PiaGcRoot {
@@ -57,6 +58,11 @@ static int pia_gc_initialized = 0;
 static pthread_mutex_t pia_gc_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t pia_gc_once = PTHREAD_ONCE_INIT;
 int pia_gc_workers_active = 0;
+static int pia_gc_phase = 0;
+static size_t pia_gc_sorted_count = 0;
+static size_t *pia_gc_queue = NULL;
+static size_t pia_gc_queue_count = 0;
+static size_t pia_gc_queue_capacity = 0;
 /* ---- stop-the-world worker parking (ADR 0004 addendum) ----
    Collection runs only on the main thread. When it starts, it
    sets pia_gc_stop_requested; worker threads park at safepoints
@@ -138,10 +144,21 @@ void pia_gc_worker_blocked(int blocked) {
     pthread_mutex_unlock(&pia_gc_park_lock);
 }
 
+static void pia_gc_mark_work_chunk(void);
+
 PValue pia_gc_safepoint(void) {
     pia_task_check_cancel();
-    if (pthread_equal(pthread_self(), pia_gc_main_thread)) return pia_unit();
-    if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE)) return pia_unit();
+    if (pthread_equal(pthread_self(), pia_gc_main_thread)) {
+        if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 1)
+            pia_gc_mark_work_chunk();
+        return pia_unit();
+    }
+    if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE)) {
+        if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 1)
+            pia_gc_mark_work_chunk();
+        if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE))
+            return pia_unit();
+    }
     jmp_buf registers;
     (void)setjmp(registers);
     pthread_mutex_lock(&pia_gc_park_lock);
@@ -242,7 +259,8 @@ static void pia_gc_register(void *base, size_t size) {
     }
     pia_gc_blocks[pia_gc_count].base = base;
     pia_gc_blocks[pia_gc_count].size = size;
-    pia_gc_blocks[pia_gc_count].marked = 0;
+    pia_gc_blocks[pia_gc_count].marked = pia_gc_phase == 1 ? 1 : 0;
+    pia_gc_blocks[pia_gc_count].scanned = 0;
     pia_gc_header_of(base)->index = pia_gc_count;
     pia_gc_count++;
     pia_gc_live_bytes += size;
@@ -288,7 +306,7 @@ static int pia_gc_compare_blocks(const void *left, const void *right) {
 
 static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
     size_t low = 0;
-    size_t high = pia_gc_count;
+    size_t high = pia_gc_phase == 1 ? pia_gc_sorted_count : pia_gc_count;
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         uintptr_t base = (uintptr_t)pia_gc_blocks[middle].base;
@@ -299,7 +317,7 @@ static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
     return NULL;
 }
 
-static void pia_gc_mark_from_words(const char *start, size_t length, size_t **queue, size_t *queue_count, size_t *queue_capacity) {
+static void pia_gc_mark_from_words(const char *start, size_t length) {
     size_t offset = 0;
     while (offset + sizeof(void *) <= length) {
         void *word = NULL;
@@ -307,50 +325,32 @@ static void pia_gc_mark_from_words(const char *start, size_t length, size_t **qu
         offset += sizeof(void *);
         if (word == NULL) continue;
         PiaGcBlock *block = pia_gc_find_block((uintptr_t)word);
-        if (block != NULL && !block->marked) {
+        if (block != NULL && !block->scanned) {
             block->marked = 1;
-            if (*queue_count == *queue_capacity) {
-                size_t next_capacity = *queue_capacity == 0 ? 1024 : *queue_capacity * 2;
-                size_t *grown = (size_t *)realloc(*queue, next_capacity * sizeof(size_t));
+            if (pia_gc_queue_count == pia_gc_queue_capacity) {
+                size_t next_capacity = pia_gc_queue_capacity == 0 ? 1024 : pia_gc_queue_capacity * 2;
+                size_t *grown = (size_t *)realloc(pia_gc_queue, next_capacity * sizeof(size_t));
                 if (grown == NULL) pia_fail("out of memory");
-                *queue = grown;
-                *queue_capacity = next_capacity;
+                pia_gc_queue = grown;
+                pia_gc_queue_capacity = next_capacity;
             }
-            (*queue)[(*queue_count)++] = (size_t)(block - pia_gc_blocks);
+            pia_gc_queue[pia_gc_queue_count++] = (size_t)(block - pia_gc_blocks);
+        } else if (block != NULL) {
+            block->marked = 1;
         }
     }
 }
 
-static void pia_gc_collect(void) {
-    int had_workers = __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
-    pthread_mutex_lock(&pia_gc_lock);
-    if (pia_gc_collecting || pia_gc_count == 0) {
-        pthread_mutex_unlock(&pia_gc_lock);
-        return;
-    }
-    pia_gc_collecting = 1;
-    if (had_workers) {
-        __atomic_store_n(&pia_gc_stop_requested, 1, __ATOMIC_RELEASE);
-        pia_gc_wait_workers_parked();
-    }
-    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
-    size_t index = 0;
-    for (index = 0; index < pia_gc_count; index++) {
-        pia_gc_blocks[index].marked = 0;
-        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
-    }
-    size_t *queue = NULL;
-    size_t queue_count = 0;
-    size_t queue_capacity = 0;
-    for (index = 0; index < pia_gc_root_count; index++)
-        pia_gc_mark_from_words((const char *)pia_gc_roots[index].slot, pia_gc_roots[index].size, &queue, &queue_count, &queue_capacity);
+static void pia_gc_seed_locked(void) {
+    for (size_t index = 0; index < pia_gc_root_count; index++)
+        pia_gc_mark_from_words((const char *)pia_gc_roots[index].slot, pia_gc_roots[index].size);
     for (PiaExnFrame *frame = pia_exn_top; frame != NULL; frame = frame->prev)
-        pia_gc_mark_from_words((const char *)&frame->value, sizeof(frame->value), &queue, &queue_count, &queue_capacity);
-    pia_gc_mark_from_words((const char *)&pia_exn_top, sizeof(pia_exn_top), &queue, &queue_count, &queue_capacity);
+        pia_gc_mark_from_words((const char *)&frame->value, sizeof(frame->value));
+    pia_gc_mark_from_words((const char *)&pia_exn_top, sizeof(pia_exn_top));
     {
         jmp_buf registers;
         (void)setjmp(registers);
-        pia_gc_mark_from_words((const char *)&registers, sizeof(registers), &queue, &queue_count, &queue_capacity);
+        pia_gc_mark_from_words((const char *)&registers, sizeof(registers));
     }
     {
         volatile char marker = 0;
@@ -360,35 +360,106 @@ static void pia_gc_collect(void) {
             char *low = current < bottom ? current : bottom;
             char *high = current < bottom ? bottom : current;
             uintptr_t aligned = (uintptr_t)low & ~(uintptr_t)(sizeof(void *) - 1);
-            pia_gc_mark_from_words((const char *)aligned, (size_t)(high - (char *)aligned), &queue, &queue_count, &queue_capacity);
+            pia_gc_mark_from_words((const char *)aligned, (size_t)(high - (char *)aligned));
         }
         (void)marker;
     }
+    for (int worker_index = 0; worker_index < PIA_GC_MAX_WORKERS; worker_index++) {
+        PiaGcWorker *slot = &pia_gc_workers[worker_index];
+        if (!slot->active) continue;
+        if (slot->stack_lo != NULL && slot->stack_size > 0)
+            pia_gc_mark_from_words(slot->stack_lo, slot->stack_size);
+        pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf));
+    }
+}
+
+static void pia_gc_start_marking_locked(void) {
+    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
+    pia_gc_sorted_count = pia_gc_count;
+    for (size_t index = 0; index < pia_gc_count; index++) {
+        pia_gc_blocks[index].marked = 0;
+        pia_gc_blocks[index].scanned = 0;
+        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    }
+    pia_gc_queue_count = 0;
+    pia_gc_phase = 1;
+    pia_gc_seed_locked();
+}
+
+static void pia_gc_do_mark_work_locked(size_t budget) {
+    size_t done = 0;
+    while (pia_gc_queue_count > 0 && done < budget) {
+        pia_gc_queue_count--;
+        PiaGcBlock *block = &pia_gc_blocks[pia_gc_queue[pia_gc_queue_count]];
+        if (block->scanned) continue;
+        block->scanned = 1;
+        done++;
+        pia_gc_mark_from_words((const char *)block->base, block->size);
+    }
+}
+
+static void pia_gc_finish_collect_locked(void) {
+    int had_workers = __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
     if (had_workers) {
-        for (int worker_index = 0; worker_index < PIA_GC_MAX_WORKERS; worker_index++) {
-            PiaGcWorker *slot = &pia_gc_workers[worker_index];
-            if (!slot->active) continue;
-            if (slot->stack_lo != NULL && slot->stack_size > 0)
-                pia_gc_mark_from_words(slot->stack_lo, slot->stack_size, &queue, &queue_count, &queue_capacity);
-            pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf), &queue, &queue_count, &queue_capacity);
-        }
+        __atomic_store_n(&pia_gc_stop_requested, 1, __ATOMIC_RELEASE);
+        pia_gc_wait_workers_parked();
     }
-    while (queue_count > 0) {
-        queue_count--;
-        PiaGcBlock *block = &pia_gc_blocks[queue[queue_count]];
-        pia_gc_mark_from_words((const char *)block->base, block->size, &queue, &queue_count, &queue_capacity);
+    qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
+    pia_gc_sorted_count = pia_gc_count;
+    for (size_t index = 0; index < pia_gc_count; index++)
+        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    /* Authoritative final closure: reseed from every root and
+       stack (marks from the incremental phase persist), then scan
+       every marked-but-unscanned block. Sweep only after this. */
+    pia_gc_seed_locked();
+    while (pia_gc_queue_count > 0) {
+        pia_gc_queue_count--;
+        PiaGcBlock *block = &pia_gc_blocks[pia_gc_queue[pia_gc_queue_count]];
+        if (block->scanned) continue;
+        block->scanned = 1;
+        pia_gc_mark_from_words((const char *)block->base, block->size);
     }
-    free(queue);
-    for (index = 0; index < pia_gc_count;) {
+    for (size_t index = 0; index < pia_gc_count;) {
         if (!pia_gc_blocks[index].marked) pia_gc_unregister_index(index);
         else {
             pia_gc_blocks[index].marked = 0;
+            pia_gc_blocks[index].scanned = 0;
             index++;
         }
     }
+    pia_gc_phase = 0;
     pia_gc_since_collect = 0;
-    pia_gc_collecting = 0;
     if (had_workers) pia_gc_resume_workers();
+}
+
+/* Incremental collection: heap marking proceeds in bounded chunks
+   at allocation/loop/function safepoints while mutators run;
+   the finishing pause is authoritative (reseeds every root and
+   stack and drains unscanned marked blocks before sweeping), so
+   correctness never depends on write barriers. New blocks
+   allocated during marking start marked-but-unscanned. */
+static void pia_gc_collect(void) {
+    if (!pthread_equal(pthread_self(), pia_gc_main_thread)) return;
+    pthread_mutex_lock(&pia_gc_lock);
+    if (pia_gc_collecting || pia_gc_count == 0) {
+        pthread_mutex_unlock(&pia_gc_lock);
+        return;
+    }
+    pia_gc_collecting = 1;
+    if (pia_gc_phase == 0) pia_gc_start_marking_locked();
+    pia_gc_do_mark_work_locked(256);
+    if (pia_gc_queue_count == 0) {
+        pia_gc_finish_collect_locked();
+    }
+    pia_gc_collecting = 0;
+    pthread_mutex_unlock(&pia_gc_lock);
+}
+
+void pia_gc_mark_work_chunk(void) {
+    if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 0) return;
+    pthread_mutex_lock(&pia_gc_lock);
+    if (pia_gc_phase == 1 && !pia_gc_collecting)
+        pia_gc_do_mark_work_locked(256);
     pthread_mutex_unlock(&pia_gc_lock);
 }
 
@@ -403,6 +474,10 @@ static void pia_gc_free_all_at_exit(void) {
     free(pia_gc_blocks);
     pia_gc_blocks = NULL;
     pia_gc_capacity = 0;
+    free(pia_gc_queue);
+    pia_gc_queue = NULL;
+    pia_gc_queue_count = 0;
+    pia_gc_queue_capacity = 0;
     free(pia_gc_roots);
     pia_gc_roots = NULL;
     pia_gc_root_count = 0;
