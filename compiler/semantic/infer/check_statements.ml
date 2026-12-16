@@ -399,12 +399,44 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (record_type, mutable_, _) -> (
-          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
+          if
+            not mutable_
+            && not (Check_context.is_mut_borrowed ctx name)
+            && not
+                 (match prune record_type with
+                 | TNamed (type_name, _) ->
+                     String.ends_with ~suffix:" mut" type_name
+                 | _ -> false)
+          then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
               ?span ();
           match prune record_type with
+          | TNamed (type_name, [ inner ])
+            when String.starts_with ~prefix:"&" type_name ->
+              if not (String.ends_with ~suffix:" mut" type_name) then
+                fail ~code:"E_MUTABILITY"
+                  ~message:"cannot assign through a shared reference"
+                  ?span ();
+              let field_type, _ =
+                S.check_field ctx inner (Ast.Variable name) field_name
+              in
+              unify field_type value_type;
+              ( Ast.Expr
+                  (Ast.Call
+                     ( Ast.Variable "__set_field",
+                       [
+                         { Ast.name = None; Ast.value = Ast.Variable name };
+                         {
+                           Ast.name = None;
+                           Ast.value =
+                             Ast.Literal (Ast.StringLiteral field_name);
+                         };
+                         { Ast.name = None; Ast.value = checked_value };
+                       ])),
+                TUnit,
+                vars )
           | TNamed (type_name, type_args) -> (
               match find_in ctx.registry.types type_name with
               | None ->
@@ -504,12 +536,52 @@ and check_statement (ctx : Check_context.t) vars
             ~message:("cannot assign unknown variable `" ^ name ^ "`")
             ?span ()
       | Some (collection_type, mutable_, _) -> (
-          if not mutable_ && not (Check_context.is_mut_borrowed ctx name) then
+          if
+            not mutable_
+            && not (Check_context.is_mut_borrowed ctx name)
+            && not
+                 (match prune collection_type with
+                 | TNamed (type_name, _) ->
+                     String.ends_with ~suffix:" mut" type_name
+                 | _ -> false)
+          then
             fail ~code:"E_MUTABILITY"
               ~message:
                 ("variable `" ^ name ^ "` is immutable; declare `let mut`")
               ?span ();
           match prune collection_type with
+          | TNamed (type_name, [ inner ])
+            when String.starts_with ~prefix:"&" type_name ->
+              if not (String.ends_with ~suffix:" mut" type_name) then
+                fail ~code:"E_MUTABILITY"
+                  ~message:"cannot assign through a shared reference"
+                  ?span ();
+              (match prune inner with
+              | TList element_type ->
+                  unify TInt index_type;
+                  unify element_type value_type
+              | TNamed ("array", [ element_type ]) ->
+                  unify TInt index_type;
+                  unify element_type value_type
+              | TNamed ("map", [ key_type; value_element_type ]) ->
+                  unify key_type index_type;
+                  unify value_element_type value_type
+              | _ ->
+                  fail ~code:"E_TYPE_MISMATCH"
+                    ~message:
+                      "index assignment through a reference requires a \
+                       mutable list, array, or map"
+                    ?span ());
+              ( Ast.Expr
+                  (Ast.Call
+                     ( Ast.Variable "__set_index",
+                       [
+                         { Ast.name = None; Ast.value = Ast.Variable name };
+                         { Ast.name = None; Ast.value = checked_index };
+                         { Ast.name = None; Ast.value = checked_value };
+                       ])),
+                TUnit,
+                vars )
           | TList element_type ->
               unify TInt index_type;
               unify element_type value_type;
@@ -553,6 +625,14 @@ and check_statement (ctx : Check_context.t) vars
                 vars expression
             in
             unify actual_type ctx.function_info.func_return;
+            if
+              Check_context.type_contains_undeclared_ref
+                ctx.function_info.func_lifetime_params actual_type
+            then
+              fail ~code:"E_BORROW"
+                ~message:
+                  "returned reference outlives its declared lifetime"
+                ?span ();
             Check_context.check_no_typed_borrow_escape ctx checked_expression ?span ();
             Some checked_expression
       in

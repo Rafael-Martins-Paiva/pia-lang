@@ -29,8 +29,16 @@ module Make (S : S) = struct
   open Check_traits
   open Check_types
 
-let check_field (ctx : Check_context.t) record_type checked_record field_name =
+let rec check_field (ctx : Check_context.t) record_type checked_record
+    field_name =
   match prune record_type with
+  | TNamed (name, [ inner ]) when String.starts_with ~prefix:"&" name ->
+      let deref_call =
+        Ast.Call
+          ( Ast.Variable "__deref",
+            [ { Ast.name = None; Ast.value = checked_record } ] )
+      in
+      check_field ctx inner deref_call field_name
   | TNamed (type_name, type_args) -> (
       match find_in ctx.registry.types type_name with
       | None ->
@@ -284,6 +292,15 @@ let check_index (ctx : Check_context.t) vars collection
   let collection_type, checked_collection =
     S.check_expression ctx vars
       collection
+  in
+  let collection_type, checked_collection =
+    match prune collection_type with
+    | TNamed (name, [ inner ]) when String.starts_with ~prefix:"&" name ->
+        ( inner,
+          Ast.Call
+            ( Ast.Variable "__deref",
+              [ { Ast.name = None; Ast.value = checked_collection } ] ) )
+    | _ -> (collection_type, checked_collection)
   in
   let index_type, checked_index =
     S.check_expression ctx vars index

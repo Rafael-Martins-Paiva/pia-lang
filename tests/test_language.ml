@@ -2127,6 +2127,20 @@ record Token:
 def take(token: Token) -> int:
     return token.raw
 
+def read_raw['a](token: Token) -> int:
+    let r = &'a token
+    let v = r.raw
+    return token.raw + v
+
+def bump['a](token: Token) -> int:
+    let m = &'a mut token
+    m.raw = m.raw + 1
+    return token.raw
+
+def index_first['a](values: list[int]) -> int:
+    let r = &'a values
+    return r[0]
+
 def main() -> unit:
     let t = Token(raw=1)
     let n = take(t)
@@ -2618,6 +2632,68 @@ def run['a](x: int) -> int:
   | Ok rendered ->
       check "contract renders lifetime params"
         (string_contains rendered "\"lifetime_params\":[\"'a\"]"));
+  check_ok "reference creation and deref reads typecheck"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def read_raw['a](token: Token) -> int:
+    let r = &'a token
+    let v = r.raw
+    return token.raw + v
+
+def bump['a](token: Token) -> int:
+    let m = &'a mut token
+    m.raw = m.raw + 1
+    return token.raw
+|pia};
+  expect_error "reference with unknown lifetime is rejected" "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f(token: Token) -> int:
+    let r = &'zzz token
+    return r.raw
+|pia};
+  expect_error "field assignment through shared reference is rejected"
+    "E_MUTABILITY"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f['a](token: Token) -> int:
+    let r = &'a token
+    r.raw = 2
+    return token.raw
+|pia};
+  expect_error "mut reference while borrowed is rejected" "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f['a](token: Token) -> int:
+    borrow token as 'a:
+        let m = &'a mut token
+        m.raw = 2
+    return token.raw
+|pia};
+  expect_error "reference outliving declared lifetimes is rejected"
+    "E_BORROW"
+    {pia|
+#[linear]
+record Token:
+    raw: int
+
+def f(token: Token):
+    let g = fn['b]() -> &'b Token:
+        return &'b token
+    return g()
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2638,6 +2714,20 @@ enum Session:
 def take(token: Token) -> int:
     return token.raw
 
+def read_raw['a](token: Token) -> int:
+    let r = &'a token
+    let v = r.raw
+    return token.raw + v
+
+def bump['a](token: Token) -> int:
+    let m = &'a mut token
+    m.raw = m.raw + 1
+    return token.raw
+
+def index_first['a](values: list[int]) -> int:
+    let r = &'a values
+    return r[0]
+
 def main() -> unit:
     let t = Token(raw=1)
     print(take(t))
@@ -2654,6 +2744,10 @@ def main() -> unit:
             print(id)
         case Closed:
             print(0)
+    print(read_raw(Token(raw=5)))
+    let t = Token(raw=7)
+    print(bump(t))
+    print(index_first([9, 8]))
 |pia}
   in
   match
@@ -2676,7 +2770,8 @@ def main() -> unit:
           (fun () -> really_input_string channel (in_channel_length channel))
       in
       check_string "linear types output"
-        (String.concat "\n" [ "1"; "2"; "2"; "true"; "3"; "5"; "" ])
+        (String.concat "\n"
+           [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "" ])
         output;
       check "linear types run" (status = 0);
       if status <> 0 then prerr_endline output;

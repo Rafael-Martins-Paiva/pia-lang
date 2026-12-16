@@ -100,6 +100,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Reference types with lifetimes: `&'a T` and `&'a mut T` in type
+  positions, created by `&'a x` / `&'a mut x` over locals (the
+  lifetime must be declared in the enclosing function). Field
+  and index reads auto-dereference; field/index assignment
+  requires a mut reference; creating a reference borrows rather
+  than moves; returning a reference whose lifetime is not
+  declared in the signature is rejected (`E_BORROW`). Runtime
+  references are shallow named snapshots sharing heap buffers.
 - Task cancellation: `cancel(id|future)` marks a task for
   unwinding at its next allocation safepoint (thread trampoline
   longjmp, or never-run for queued cooperative tasks). Awaiting

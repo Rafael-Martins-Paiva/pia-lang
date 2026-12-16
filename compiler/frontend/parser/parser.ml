@@ -367,6 +367,24 @@ and parse_primary state =
         else (
           expect_op state ")";
           first)
+  | Token.Op "&" ->
+      ignore (advance state);
+      if not (match_op state "'") then
+        fail ~code:"E_PARSE_EXPECTED_LIFETIME"
+          ~message:"references require a lifetime, e.g. &'a x"
+          token.span;
+      let lifetime = "'" ^ expect_ident state "lifetime name" in
+      let mutable_ = match_keyword state "mut" in
+      let name = expect_ident state "referenced variable" in
+      Ast.Call
+        ( Ast.Variable (if mutable_ then "__ref_mut" else "__ref"),
+          [
+            { Ast.name = None; Ast.value = Ast.Variable name };
+            {
+              Ast.name = None;
+              Ast.value = Ast.Literal (Ast.StringLiteral lifetime);
+            };
+          ] )
   | Token.Op "[" ->
       ignore (advance state);
       parse_list_literal state

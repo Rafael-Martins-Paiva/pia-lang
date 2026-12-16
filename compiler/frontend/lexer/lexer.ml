@@ -32,6 +32,7 @@ let operators =
     "}";
     "|";
     "'";
+    "&";
   ]
 
 let hex_value = function

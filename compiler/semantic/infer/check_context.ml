@@ -466,6 +466,48 @@ and stmt_contains_escaping_closure typed_borrowed_vars statement =
   | Ast.Errdefer body ->
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
 
+let rec type_contains_undeclared_ref lifetimes type_ =
+  match Check_types.prune type_ with
+  | Check_types.TNamed (name, args) ->
+      let undeclared =
+        if String.starts_with ~prefix:"&" name then
+          let raw = String.sub name 1 (String.length name - 1) in
+          let lifetime =
+            match String.split_on_char ' ' raw with
+            | first :: _ -> first
+            | [] -> ""
+          in
+          lifetime <> "" && not (List.mem lifetime lifetimes)
+        else false
+      in
+      undeclared
+      || List.exists (type_contains_undeclared_ref lifetimes) args
+  | Check_types.TList element | Check_types.TOption element ->
+      type_contains_undeclared_ref lifetimes element
+  | Check_types.TTuple items ->
+      List.exists (type_contains_undeclared_ref lifetimes) items
+  | Check_types.TResult (ok, error) ->
+      type_contains_undeclared_ref lifetimes ok
+      || type_contains_undeclared_ref lifetimes error
+  | Check_types.TFun (params, return_type) ->
+      List.exists (type_contains_undeclared_ref lifetimes) params
+      || type_contains_undeclared_ref lifetimes return_type
+  | Check_types.TFunNamed (params, return_type) ->
+      List.exists
+        (fun (_, type_, _) -> type_contains_undeclared_ref lifetimes type_)
+        params
+      || type_contains_undeclared_ref lifetimes return_type
+  | Check_types.TFunGeneric generic ->
+      List.exists
+        (fun (_, type_, _) -> type_contains_undeclared_ref lifetimes type_)
+        generic.Check_types.generic_named_params
+      || List.exists
+           (fun (_, _, tys) ->
+             List.exists (type_contains_undeclared_ref lifetimes) tys)
+           generic.Check_types.generic_constraint_args
+      || type_contains_undeclared_ref lifetimes generic.Check_types.generic_return
+  | _ -> false
+
 let typed_borrowed_vars (ctx : t) =
   List.filter_map
     (fun (name, _, region) ->

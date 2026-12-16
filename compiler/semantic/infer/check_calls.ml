@@ -1486,6 +1486,89 @@ and check_builtin_call_regular (ctx : Check_context.t)
       | None ->
           (TStr, Ast.Call (Ast.Variable "to_str", [ List.hd checked_arguments ]))
       )
+  | "__ref" | "__ref_mut" ->
+      let is_mut = name = "__ref_mut" in
+      check_arity name 2 arguments;
+      let lifetime =
+        match (List.nth checked_arguments 1).value with
+        | Ast.Literal (Ast.StringLiteral text)
+          when String.starts_with ~prefix:"'" text ->
+            text
+        | _ ->
+            fail ~code:"E_BORROW"
+              ~message:"reference creation requires a literal lifetime"
+              ()
+      in
+      if not (List.mem lifetime ctx.function_info.func_lifetime_params) then
+        fail ~code:"E_BORROW"
+          ~message:
+            ("unknown lifetime `" ^ lifetime
+           ^ "` (not declared in the enclosing function)")
+          ();
+      let var_name, var_type =
+        match (List.hd checked_arguments).value with
+        | Ast.Variable var_name -> (
+            match List.assoc_opt var_name vars with
+            | Some (type_, _, _) -> (var_name, type_)
+            | None ->
+                fail ~code:"E_BORROW"
+                  ~message:
+                    ("cannot reference unknown variable `" ^ var_name ^ "`")
+                  ())
+        | _ ->
+            fail ~code:"E_BORROW"
+              ~message:"references require a variable"
+              ()
+      in
+      let innermost = Check_context.innermost_borrow_mode ctx var_name in
+      if is_mut && innermost <> None then
+        fail ~code:"E_BORROW"
+          ~message:
+            ("variable `" ^ var_name
+           ^ "` is already borrowed; cannot create a mutable reference")
+          ();
+      if
+        List.exists
+          (fun (borrowed_name, _, region) ->
+            borrowed_name = var_name
+            && (match region with
+                | Some region_name ->
+                    String.starts_with ~prefix:"'" region_name
+                    && region_name <> lifetime
+                | None -> false))
+          ctx.borrows
+      then
+        fail ~code:"E_BORROW"
+          ~message:
+            ("variable `" ^ var_name
+           ^ "` is borrowed under a different lifetime")
+          ();
+      (* Creating a reference borrows the variable; it does not
+         consume the move recorded for the argument variable. *)
+      Check_context.linear_release ctx var_name var_type;
+      let ref_name = "&" ^ lifetime ^ (if is_mut then " mut" else "") in
+      ( TNamed (ref_name, [ var_type ]),
+        Ast.Call (Ast.Variable name, checked_arguments) )
+  | "__deref" ->
+      let type_ = one "__deref" in
+      let element_type =
+        match prune type_ with
+        | TNamed (name, [ element ])
+          when String.starts_with ~prefix:"&" name ->
+            element
+        | _ ->
+            fail ~code:"E_BORROW"
+              ~message:"deref requires a reference value"
+              ()
+      in
+      ( element_type,
+        Ast.Call (Ast.Variable "__deref", [ List.hd checked_arguments ]) )
+  | "__set_field" ->
+      check_arity "__set_field" 3 arguments;
+      (TUnit, Ast.Call (Ast.Variable "__set_field", checked_arguments))
+  | "__set_index" ->
+      check_arity "__set_index" 3 arguments;
+      (TUnit, Ast.Call (Ast.Variable "__set_index", checked_arguments))
   | "serialize" ->
       let type_ = one "serialize" in
       Check_traits.check_serializable ctx.registry type_;

@@ -895,6 +895,34 @@ PValue pia_index(PValue collection, PValue index_value) {
     return pia_unit();
 }
 
+/* References are shallow snapshots in P_LISTs named "ref" whose
+   heap buffers are shared with the referent, so field writes
+   through a reference are visible through the original value. */
+PValue pia_ref(PValue value) {
+    PValue items[1] = { value };
+    PValue result = pia_list(1, items);
+    result.name = pia_copy("ref");
+    return result;
+}
+
+PValue pia_deref(PValue reference) {
+    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 || reference.item_count != 1)
+        pia_fail("deref requires a reference");
+    return reference.items[0];
+}
+
+PValue pia_set_field(PValue reference, PValue field_name, PValue value) {
+    if (field_name.tag != P_STR) pia_fail("field assignment requires a string field name");
+    char *name = pia_copy_len(field_name.data == NULL ? "" : field_name.data, field_name.len);
+    pia_field_set(pia_deref(reference), name, value);
+    return pia_unit();
+}
+
+PValue pia_set_index(PValue reference, PValue index_value, PValue value) {
+    pia_index_set(pia_deref(reference), index_value, value);
+    return pia_unit();
+}
+
 size_t pia_len(PValue value) {
     if (value.tag == P_LIST || value.tag == P_TUPLE || value.tag == P_RECORD || value.tag == P_ENUM || value.tag == P_EXCEPTION) return value.item_count;
     if (value.tag == P_STR || value.tag == P_BYTES) return value.len;

@@ -39,6 +39,17 @@ let synthetic_builtin_type name expected =
         Some (TFun ([ TNamed ("channel", [ element ]) ], TOption element))
     | "close" ->
         Some (TFun ([ TNamed ("channel", [ fresh_var () ]) ], TUnit))
+    | "__ref" ->
+        let element = fresh_var () in
+        Some (TFun ([ element; TStr ], TNamed ("&'a", [ element ])))
+    | "__ref_mut" ->
+        let element = fresh_var () in
+        Some (TFun ([ element; TStr ], TNamed ("&'a mut", [ element ])))
+    | "__deref" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("&'a", [ element ]) ], element))
+    | "__set_field" -> Some (TFun ([ fresh_var (); TStr; fresh_var () ], TUnit))
+    | "__set_index" -> Some (TFun ([ fresh_var (); TInt; fresh_var () ], TUnit))
     | "serialize" -> Some (TFun ([ fresh_var () ], TStr))
     | "deserialize" -> Some (TFun ([ TStr ], TOption (fresh_var ())))
     | "clone" ->

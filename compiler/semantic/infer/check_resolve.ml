@@ -203,6 +203,9 @@ and type_of_expanding current_module aliases registry expanding type_params
       | "list" ->
           check_arity 1;
           TList (List.hd args)
+      | name when String.starts_with ~prefix:"&" name ->
+          check_arity 1;
+          TNamed (name, args)
       | "map" ->
           check_arity 2;
           TNamed ("map", args)
@@ -325,7 +328,8 @@ and check_type_known_with_params current_module aliases registry type_params
                ^ " type argument(s), got " ^ string_of_int actual_arity)
               ()
         in
-        if name = "list" then check_arity 1
+        if String.starts_with ~prefix:"&" name then check_arity 1
+        else if name = "list" then check_arity 1
         else if name = "option" then check_arity 1
         else if name = "result" then check_arity 2
         else if name = "map" then check_arity 2

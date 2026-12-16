@@ -33,7 +33,18 @@ module Make (P : S) = struct
 
   let rec parse_type state =
     let atom () =
-      if match_op state "(" then
+      if match_op state "&" then (
+        if not (match_op state "'") then
+          fail ~code:"E_PARSE_EXPECTED_LIFETIME"
+            ~message:"reference types require a lifetime, e.g. &'a T"
+            (current_span state);
+        let lifetime = "'" ^ expect_ident state "lifetime name" in
+        let mutable_ = match_keyword state "mut" in
+        let inner = parse_type state in
+        Ast.Apply
+          ( "&" ^ lifetime ^ (if mutable_ then " mut" else ""),
+            [ inner ] ))
+      else if match_op state "(" then
         let first = parse_type state in
         if match_op state "," then
           let rec tuple accumulated =
