@@ -70,6 +70,11 @@ de domínio:
 | `__get_env` | interno de `std_env` |
 | `__now` | interno de `std_time` (segundos desde a época) |
 | `__random_int` | interno de `std_rng` (`/dev/urandom` com fallback `rand`) |
+| `__tcp_connect`/`__tcp_listen`/`__tcp_accept`/`__tcp_send`/`__tcp_recv`/`__tcp_close`/`__tcp_local_port` | internos de `std_net`; sockets TCP do runtime (descritor inteiro rastreado pelo runtime, timeouts de connect/IO limitados, falhas esperadas como `Err(strerror)`) |
+| `__sha256`/`__hmac_sha256`/`__pbkdf2_sha256`/`__chacha20_poly1305_encrypt`/`__chacha20_poly1305_decrypt` | internos de `std_crypto`; primitivas criptográficas do runtime (SHA-256/HMAC/PBKDF2/ChaCha20-Poly1305; parâmetros inválidos e falha de autenticação como `Err`) |
+| `__random_bytes` | interno de `std_crypto`; bytes aleatórios de `/dev/urandom` (falha fechada, cap/efeito `rng`) |
+| `__secret_wrap`/`__untrusted_wrap`/`__tenant_wrap`/`__trusted_wrap` | internos de `std_security`; identidade no runtime (os rótulos vivem no checker) |
+| `__html_escape` (`std_html`), `__sql_template` (`std_sql`), `__shell_command`/`__exec_argv` (`std_process`), `__trust_url`/`__url_trusted_text` (`std_net`), `__file_path_safe` (`std_path`), `__file_path_text` (`std_fs`) | internos dos módulos de sink; únicos construtores/extratores dos tipos sink opacos (`__exec_argv` via fork/execvp, cap/efeito `process`) |
 
 As primitivas `__*` não são superfície do usuário: só o módulo
 `std_*` dono pode chamá-las (gate no checker por nome de módulo);
@@ -95,6 +100,13 @@ apenas do core e de outras bibliotecas declaradas por import:
 | `std_math` | matemática inteira |
 | `std_option` / `std_result` | combinadores de `option`/`result` |
 | `std_io` | saída de processo: `print`/`secure_log` sobre as primitivas internas `__print`/`__secure_log` |
+| `std_json` | JSON puro em Pia: enum `Json`, `parse`/`dumps`/`dumps_pretty` e acessores |
+| `std_net` | rede: TCP cliente/servidor + cliente HTTP/1.1 sobre as primitivas internas `__tcp_*` (cap/efeito `net`) |
+| `std_crypto` | criptografia: SHA-256/HMAC/PBKDF2, hash de senhas, AEAD ChaCha20-Poly1305 e aleatoriedade do SO sobre as primitivas internas `__sha256`/`__hmac_sha256`/`__pbkdf2_sha256`/`__chacha20_poly1305_*`/`__random_bytes` (cap/efeito `crypto`; `rng` em `random_bytes`), mais codecs hex/base64 em Pia puro |
+| `std_security` | rótulos IFC tipados `Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]` sobre as primitivas `__secret_wrap`/`__untrusted_wrap`/`__tenant_wrap`/`__trusted_wrap` (propagação e sinks são do checker) |
+| `std_html` | `SafeHtml` por escaping (`__html_escape`); sink `print_html` em `std_io` |
+| `std_sql` | `TrustedSqlString` parametrizado (`SqlQuery{sql, params}` via `__sql_template`; sem executor DB) |
+| `std_process` | `ShellCommand` por argv (`__shell_command`) + execução (`__exec_argv`, fork/execvp; cap/efeito `process`) |
 
 Regras para código novo:
 

@@ -15,7 +15,8 @@ val canonical_path : string -> string
 
 val lex_parse_stage : string -> string -> Ast.module_ stage_result
 val read_parse_stage : string -> source_module stage_result
-val contract_stage : string -> source_module stage_result
+val contract_stage :
+  Contract_trust.config -> string -> source_module stage_result
 val imported_module_names : Ast.module_ -> Ast.ident list
 val stdlib_roots : string list
 val find_stdlib_module : string -> string option
@@ -24,6 +25,7 @@ val find_dependency : Project.project option -> string -> string -> string optio
 
 val collect_stage :
   Project.project option ->
+  Contract_trust.config ->
   string ->
   Ast.module_ ->
   source_module list ref ->

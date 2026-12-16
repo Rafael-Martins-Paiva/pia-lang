@@ -40,6 +40,7 @@ val value_json :
   Checker.checked_module -> Checker.checked_value -> string
 
 val generate :
+  ?sign_seed:string ->
   registry:Check_registry.registry ->
   checked_modules:Checker.checked_module list ->
   Checker.checked_module ->

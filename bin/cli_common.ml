@@ -5,10 +5,15 @@ let usage =
     [
       "Usage:";
       "  pia check [--release] [--unseal=module|*] [--legacy-visibility] \
-       [--no-expose-all] [--json] <file.pia>";
-      "  pia contract [--release] [--unseal=module|*] <file.pia>";
-      "  pia build [--release] [--unseal=module|*] [--object] <file.pia>";
-      "  pia run [--release] [--unseal=module|*] <file.pia>";
+       [--no-expose-all] [--json] [--trust-root <file>] [--trust-revoke \
+       <file>] <file.pia>";
+      "  pia contract [--release] [--unseal=module|*] [--sign-key <keyfile>] \
+       <file.pia>";
+      "  pia build [--release] [--unseal=module|*] [--object] [--trust-root \
+       <file>] [--trust-revoke <file>] <file.pia>";
+      "  pia run [--release] [--unseal=module|*] [--trust-root <file>] \
+       [--trust-revoke <file>] <file.pia>";
+      "  pia keygen <keyfile>";
       "  pia test [file-or-directory] [--snapshot|--update-snapshots]";
       "  pia fmt [--check|--write] <file.pia>";
       "  pia doc <file.pia>";

@@ -686,6 +686,9 @@ module Inner:
           legacy_visibility = false;
           no_expose_all = false;
           emit_object = false;
+          trust_roots = [];
+          trust_revocations = [];
+          sign_key_path = None;
         }
   in
   match

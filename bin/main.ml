@@ -107,6 +107,12 @@ let main argv =
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
+  | Ok (Keygen path) -> (
+      match run_keygen path with
+      | Ok () -> 0
+      | Error diagnostics ->
+          print_diagnostics diagnostics;
+          1)
   | Ok Repl ->
       run_repl ();
       0

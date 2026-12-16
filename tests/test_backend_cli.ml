@@ -909,6 +909,42 @@ let test_gated_primitives () =
     "def main() -> unit:\n    __now()";
   expect_error "internal __random_int primitive outside std_rng" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __random_int(1, 6)";
+  expect_error "internal __tcp_connect primitive outside std_net"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __tcp_connect(\"127.0.0.1\", 80)";
+  expect_error "tcp_connect under pure effect" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\nfrom std_net import tcp_connect\n\ndef main() -> unit:\n\
+     \    match tcp_connect(\"127.0.0.1\", 80):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  expect_error "tcp_connect wrong argument type" "E_TYPE_MISMATCH"
+    "from std_net import tcp_connect\n\ndef main() -> unit:\n\
+     \    match tcp_connect(\"127.0.0.1\", \"80\"):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  expect_error "internal __sha256 primitive outside std_crypto"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __sha256(\"x\")";
+  expect_error "internal __random_bytes primitive outside std_crypto"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __random_bytes(32)";
+  expect_error "sha256_hex under pure effect" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\nfrom std_crypto import sha256_hex\n\ndef main() -> unit:\n\
+     \    let _digest = sha256_hex(\"x\")";
+  check_ok "sha256_hex under declared crypto effect"
+    "#[effect(crypto)]\n\nfrom std_crypto import sha256_hex\n\ndef main() -> unit:\n\
+     \    let _digest = sha256_hex(\"x\")";
+  expect_error "encrypt wrong argument type" "E_TYPE_MISMATCH"
+    "from std_crypto import encrypt\n\ndef main() -> unit:\n\
+     \    match encrypt(\"k\", 1):\n\
+     \        case Ok(_):\n\
+     \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
   expect_error "read_file under pure effect" "E_PURE_VIOLATION"
     "#[effect(pure)]\n\nfrom std_fs import read_file\n\ndef main() -> unit:\n\
      \    match read_file(\"x\"):\n\
@@ -921,6 +957,37 @@ let test_gated_primitives () =
      \    match read_file(1):\n\
      \        case Ok(_):\n\
      \            unit\n\
+     \        case Err(_):\n\
+     \            unit";
+  expect_error "internal __secret_wrap primitive outside std_security"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __secret_wrap(1)";
+  expect_error "internal __html_escape primitive outside std_html"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __html_escape(\"x\")";
+  expect_error "internal __exec_argv primitive outside std_process"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __exec_argv(\"x\")";
+  expect_error "print of Secret value" "E_SECRET_PUBLIC"
+    "from std_io import print\nfrom std_security import secret\n\n\
+     def main() -> unit:\n    print(secret(\"x\"))";
+  expect_error "labeled value passed to generic function" "E_IFC"
+    "from std_security import secret\n\n\
+     def identity[T](value: T) -> T:\n    return value\n\n\
+     def main() -> unit:\n    let _x = identity(secret(1))";
+  expect_error "print_html rejects raw string" "E_TYPE_MISMATCH"
+    "from std_io import print_html\n\ndef main() -> unit:\n\
+     \    print_html(\"<b>x</b>\")";
+  expect_error "process run under pure effect" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\nfrom std_process import command, run\n\n\
+     def main() -> unit:\n\
+     \    match command(\"/bin/echo\", []):\n\
+     \        case Ok(cmd):\n\
+     \            match run(cmd):\n\
+     \                case Ok(_):\n\
+     \                    unit\n\
+     \                case Err(_):\n\
+     \                    unit\n\
      \        case Err(_):\n\
      \            unit";
   check_ok "write_file partial application"
@@ -1340,6 +1407,164 @@ def main() -> unit:
             (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
             diagnostics))
 
+
+let test_piai_signing () =
+  let directory = Filename.temp_file "pia-piai-sign" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let from_hex text =
+    let nibble c =
+      let code = Char.code c in
+      if c >= '0' && c <= '9' then code - 48
+      else if c >= 'a' && c <= 'f' then code - 87
+      else failwith "test: bad hex"
+    in
+    let bytes = Bytes.create (String.length text / 2) in
+    for i = 0 to Bytes.length bytes - 1 do
+      Bytes.set bytes i
+        (Char.chr ((nibble text.[i * 2] * 16) + nibble text.[(i * 2) + 1]))
+    done;
+    Bytes.to_string bytes
+  in
+  let seed_hex =
+    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  in
+  let pubkey_hex =
+    "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  in
+  let key_id =
+    String.sub (Pia__Sha256.hex (from_hex pubkey_hex)) 0 16
+  in
+  let seed_path = Filename.concat directory "sign.seed" in
+  write_text seed_path (seed_hex ^ "\n");
+  let roots_path = Filename.concat directory "roots.txt" in
+  write_text roots_path (key_id ^ " " ^ pubkey_hex ^ "\n");
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|
+#[expose(answer)]
+
+def answer() -> int:
+    return 42
+|pia}
+  in
+  write_text dep_path dep_source;
+  let signed_options =
+    {
+      Pia.Driver.default_options with
+      Pia__Check_session.sign_key_path = Some seed_path;
+    }
+  in
+  let signed_contract =
+    match
+      Pia.contract_source ~source_name:dep_path ~contents:dep_source
+        ~options:signed_options ()
+    with
+    | Error diagnostics ->
+        check "piai signing: signed contract generation" false;
+        prerr_endline (Diagnostic.render_all diagnostics);
+        ""
+    | Ok rendered ->
+        check "piai signing: signed contract generation" true;
+        rendered
+  in
+  let contract_path = Filename.concat directory "dep.piai" in
+  write_text contract_path signed_contract;
+  Sys.remove dep_path;
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    "from dep import answer\n\ndef main() -> unit:\n    let value = answer()\n    unit\n"
+  in
+  write_text main_path main_source;
+  let with_trust roots revocations =
+    {
+      Pia.Driver.default_options with
+      Pia__Check_session.trust_roots = roots;
+      Pia__Check_session.trust_revocations = revocations;
+    }
+  in
+  let expect_ok name options =
+    match
+      Pia.check_source ~source_name:main_path ~contents:main_source
+        ~options ()
+    with
+    | Ok () -> check name true
+    | Error diagnostics ->
+        check name false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+  in
+  let expect_code name options code =
+    match
+      Pia.check_source ~source_name:main_path ~contents:main_source
+        ~options ()
+    with
+    | Ok () -> check name false
+    | Error diagnostics ->
+        check name
+          (List.exists
+             (fun diagnostic -> diagnostic.Diagnostic.code = code)
+             diagnostics)
+  in
+  expect_ok "piai signing: signed contract verifies with roots"
+    (with_trust [ roots_path ] []);
+  expect_ok "piai signing: signed contract loads without roots"
+    Pia.Driver.default_options;
+  let tampered_index =
+    let rec find index =
+      if
+        index + 14 <= String.length signed_contract
+        && String.sub signed_contract index 14 = "\"signature\":\""
+      then index + 14
+      else find (index + 1)
+    in
+    find 0
+  in
+  let tampered =
+    let replacement =
+      if signed_contract.[tampered_index] = '0' then '1' else '0'
+    in
+    String.sub signed_contract 0 tampered_index
+    ^ String.make 1 replacement
+    ^
+    String.sub signed_contract (tampered_index + 1)
+      (String.length signed_contract - tampered_index - 1)
+  in
+  write_text contract_path tampered;
+  expect_code "piai signing: tampered signature rejected"
+    (with_trust [ roots_path ] [])
+    "E_TRUST_SIGNATURE";
+  write_text contract_path signed_contract;
+  let revoke_path = Filename.concat directory "revoke.txt" in
+  write_text revoke_path ("key " ^ key_id ^ "\n");
+  expect_code "piai signing: revoked key rejected"
+    (with_trust [ roots_path ] [ revoke_path ])
+    "E_TRUST_REVOKED";
+  let other_roots_path = Filename.concat directory "other-roots.txt" in
+  write_text other_roots_path ("0000000000000000 " ^ pubkey_hex ^ "\n");
+  expect_code "piai signing: untrusted key rejected"
+    (with_trust [ other_roots_path ] [])
+    "E_TRUST_UNTRUSTED_KEY";
+  (match
+     Pia.contract_source ~source_name:dep_path ~contents:dep_source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Ok unsigned -> write_text contract_path unsigned
+  | Error _ -> ());
+  expect_code "piai signing: unsigned contract rejected when roots configured"
+    (with_trust [ roots_path ] [])
+    "E_TRUST_UNSIGNED_CONTRACT"
 
 let test_piai_linking () =
   let directory = Filename.temp_file "pia-piai-link" ".pia" in
@@ -1921,6 +2146,7 @@ let () =
     test_lsp_protocol;
     test_gc_stress;
     test_piai_consumable;
+    test_piai_signing;
     test_piai_linking;
     test_piai_v2_linking;
     test_piai_generic_linking;

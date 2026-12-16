@@ -1,4 +1,13 @@
-#[expose(get_env)]
+#[expose(get_env, get_secret)]
+
+from std_security import secret
 
 def get_env(name: str) -> option[str]:
     __get_env(name)
+
+def get_secret(name: str) -> option[Secret[str]]:
+    match __get_env(name):
+        case Some(value):
+            return Some(secret(value))
+        case None:
+            return None

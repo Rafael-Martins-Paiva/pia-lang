@@ -10,6 +10,54 @@ let synthetic_builtin_type name expected =
     | "__get_env" -> Some (TFun ([ TStr ], TOption TStr))
     | "__now" -> Some (TFun ([], TInt))
     | "__random_int" -> Some (TFun ([ TInt; TInt ], TInt))
+    | "__tcp_connect" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+    | "__tcp_listen" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+    | "__tcp_accept" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
+    | "__tcp_send" -> Some (TFun ([ TInt; TStr ], TResult (TInt, TStr)))
+    | "__tcp_recv" -> Some (TFun ([ TInt; TInt ], TResult (TStr, TStr)))
+    | "__tcp_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
+    | "__tcp_local_port" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
+    | "__sha256" -> Some (TFun ([ TStr ], TStr))
+    | "__hmac_sha256" -> Some (TFun ([ TStr; TStr ], TStr))
+    | "__pbkdf2_sha256" ->
+        Some (TFun ([ TStr; TStr; TInt; TInt ], TResult (TStr, TStr)))
+    | "__random_bytes" -> Some (TFun ([ TInt ], TResult (TStr, TStr)))
+    | "__secret_wrap" ->
+        let value = fresh_var () in
+        Some (TFun ([ value ], TNamed ("Secret", [ value ])))
+    | "__untrusted_wrap" ->
+        let value = fresh_var () in
+        Some (TFun ([ value ], TNamed ("Untrusted", [ value ])))
+    | "__tenant_wrap" ->
+        let value = fresh_var () in
+        Some (TFun ([ value ], TNamed ("TenantScoped", [ value ])))
+    | "__trusted_wrap" ->
+        let value = fresh_var () in
+        Some (TFun ([ value ], TNamed ("Trusted", [ value ])))
+    | "__html_escape" -> Some (TFun ([ TStr ], TNamed ("SafeHtml", [])))
+    | "__sql_template" ->
+        Some (TFun ([ TStr ], TResult (TNamed ("TrustedSqlString", []), TStr)))
+    | "__shell_command" ->
+        Some
+          (TFun
+             ([ TStr; TList TStr ],
+              TResult (TNamed ("ShellCommand", []), TStr)))
+    | "__exec_argv" ->
+        Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TInt, TStr)))
+    | "__trust_url" ->
+        Some
+          (TFun
+             ([ TStr; TInt; TStr; TList TStr ],
+              TResult (TNamed ("UrlTrusted", []), TStr)))
+    | "__url_trusted_text" ->
+        Some (TFun ([ TNamed ("UrlTrusted", []) ], TStr))
+    | "__file_path_safe" ->
+        Some (TFun ([ TStr ], TResult (TNamed ("FilePathSafe", []), TStr)))
+    | "__file_path_text" -> Some (TFun ([ TNamed ("FilePathSafe", []) ], TStr))
+    | "__chacha20_poly1305_encrypt" ->
+        Some (TFun ([ TStr; TStr; TStr; TStr ], TResult (TStr, TStr)))
+    | "__chacha20_poly1305_decrypt" ->
+        Some (TFun ([ TStr; TStr; TStr; TStr ], TResult (TStr, TStr)))
     | "__read_line" -> Some (TFun ([], TOption TStr))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
@@ -329,7 +377,7 @@ let local_literal_type = function
 (* Field type derived from the filled record type: record type parameters
    are substituted with the concrete arguments carried by `TNamed`. *)
 let record_field_type registry record_type field_name =
-  match prune record_type with
+  match prune (Check_types.strip_labels record_type) with
   | TNamed (type_name, type_args) -> (
       match find_in registry.types type_name with
       | Some { kind = RecordType fields; type_params; _ } -> (
@@ -1248,11 +1296,15 @@ let rec typed_expression registry aliases current_module type_env vars
         fill_child (fresh_var ()) collection
       in
       let _, index_hir = fill_child TInt index in
+      let collection_label, collection_base =
+        Check_types.label_of_type collection_type
+      in
       let result_type =
-        match prune collection_type with
-        | TList element -> element
-        | TStr -> TStr
-        | TBytes -> TInt
+        match prune collection_base with
+        | TList element ->
+            Check_types.apply_join_label collection_label element
+        | TStr -> Check_types.wrap_label collection_label TStr
+        | TBytes -> Check_types.wrap_label collection_label TInt
         | _ -> expected
       in
       ( result_type,

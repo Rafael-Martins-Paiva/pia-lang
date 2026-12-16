@@ -247,7 +247,10 @@ and check_expression_raw (ctx : Check_context.t) vars
         check_expression ctx vars
           condition
       in
-      unify TBool condition_type;
+      let condition_label, condition_base =
+        Check_types.label_of_type condition_type
+      in
+      unify TBool condition_base;
       let snapshot = Check_context.linear_snapshot ctx in
       let then_type, checked_then =
         check_expression ctx vars
@@ -262,7 +265,12 @@ and check_expression_raw (ctx : Check_context.t) vars
       Check_context.linear_join ctx
         [ then_frames; !(ctx.linear_frames) ];
       unify then_type else_type;
-      ( prune then_type,
+      let result_label, result_base =
+        Check_types.label_of_type (prune then_type)
+      in
+      ( Check_types.wrap_label
+          (Check_types.join_labels condition_label result_label)
+          result_base,
         Ast.Conditional (checked_condition, checked_then, checked_else) )
   | Ast.Match (scrutinee, cases) ->
       Statements.check_match ctx vars
@@ -319,7 +327,7 @@ and check_expression_raw (ctx : Check_context.t) vars
                   let guard_type, checked_guard =
                     check_expression ctx case_vars guard
                   in
-                  unify TBool guard_type;
+                  unify TBool (Check_types.strip_labels guard_type);
                   Some checked_guard
             in
             let body_type, checked_case_body =
@@ -356,19 +364,25 @@ and check_expression_raw (ctx : Check_context.t) vars
       ( prune result_type,
         Ast.TryFinally (checked_body, checked_cases, checked_finalizer) )
   | Ast.FString parts ->
+      let fstring_label = ref Check_types.LPlain in
       let checked_parts =
         List.map
           (fun part ->
             match part with
             | Ast.FLiteral text -> Ast.FLiteral text
             | Ast.FExpression expression ->
-                let _, checked_expression =
+                let part_type, checked_expression =
                   check_expression ctx vars expression
                 in
+                let part_label, _ =
+                  Check_types.label_of_type part_type
+                in
+                fstring_label :=
+                  Check_types.join_labels !fstring_label part_label;
                 Ast.FExpression checked_expression)
           parts
       in
-      (TStr, Ast.FString checked_parts)
+      (Check_types.wrap_label !fstring_label TStr, Ast.FString checked_parts)
   | Ast.Index (collection, index) ->
       Operators.check_index ctx vars
         collection index

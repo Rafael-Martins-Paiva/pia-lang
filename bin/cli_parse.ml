@@ -22,6 +22,7 @@ type command =
   | Lsp
   | Watch of check_request * string * bool
   | Pion of string * string
+  | Keygen of string
   | Version
   | Help
 let add_unseal options value =
@@ -85,6 +86,47 @@ let parse_check args =
         loop (add_unseal options value) source_name rest
     | "--unseal" :: value :: rest ->
         loop (add_unseal options value) source_name rest
+    | "--trust-root" :: value :: rest ->
+        loop
+          {
+            options with
+            Check_session.trust_roots = options.Check_session.trust_roots @ [ value ];
+          }
+          source_name rest
+    | "--trust-revoke" :: value :: rest ->
+        loop
+          {
+            options with
+            Check_session.trust_revocations =
+              options.Check_session.trust_revocations @ [ value ];
+          }
+          source_name rest
+    | "--sign-key" :: value :: rest ->
+        loop
+          { options with Check_session.sign_key_path = Some value }
+          source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--trust-root=" arg ->
+        let value = String.sub arg 13 (String.length arg - 13) in
+        loop
+          {
+            options with
+            Check_session.trust_roots = options.Check_session.trust_roots @ [ value ];
+          }
+          source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--trust-revoke=" arg ->
+        let value = String.sub arg 15 (String.length arg - 15) in
+        loop
+          {
+            options with
+            Check_session.trust_revocations =
+              options.Check_session.trust_revocations @ [ value ];
+          }
+          source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--sign-key=" arg ->
+        let value = String.sub arg 11 (String.length arg - 11) in
+        loop
+          { options with Check_session.sign_key_path = Some value }
+          source_name rest
     | arg :: _ when String.starts_with ~prefix:"--" arg ->
         Error [ usage_diagnostic ("unknown option `" ^ arg ^ "`") ]
     | value :: rest -> (
@@ -156,6 +198,9 @@ let parse_argv argv =
       | "explain" :: [ code ] -> Ok (Explain (String.uppercase_ascii code))
       | "explain" :: _ ->
           Error [ usage_diagnostic "`pia explain` expects one diagnostic code" ]
+      | "keygen" :: [ path ] -> Ok (Keygen path)
+      | "keygen" :: _ ->
+          Error [ usage_diagnostic "`pia keygen` expects one key file path" ]
       | [ "lsp" ] -> Ok Lsp
       | "lsp" :: _ ->
           Error [ usage_diagnostic "`pia lsp` expects no arguments" ]

@@ -34,6 +34,20 @@ val unify : ty -> ty -> unit
 val type_mismatch : ty -> ty -> unit
 val type_name : ty -> string
 val substitute_type : (string * ty) list -> ty -> ty
+
+type label = LPlain | LSecret | LUntrusted | LTenant | LTrusted
+
+val label_of_name : string -> label option
+val is_ifc_label_name : string -> bool
+val is_sink_type_name : string -> bool
+val label_of_type : ty -> label * ty
+val strip_labels : ty -> ty
+val wrap_label : label -> ty -> ty
+val join_labels : label -> label -> label
+val apply_join_label : label -> ty -> ty
+val contains_label : label -> ty -> bool
+val contains_ifc_label : ty -> bool
+val contains_confidential : ty -> bool
 val replacements : 'a list -> 'b list -> ('a * 'b) list
 val instantiate : string list -> ty list -> ty -> ty
 val fresh_type_args : 'a list -> ty list

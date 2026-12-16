@@ -4,6 +4,9 @@ type options = {
   legacy_visibility : bool;
   no_expose_all : bool;
   emit_object : bool;
+  trust_roots : string list;
+  trust_revocations : string list;
+  sign_key_path : string option;
 }
 
 let default_options =
@@ -13,6 +16,9 @@ let default_options =
     legacy_visibility = false;
     no_expose_all = false;
     emit_object = false;
+    trust_roots = [];
+    trust_revocations = [];
+    sign_key_path = None;
   }
 
 (* Single owner of the mutable state that used to be scattered as

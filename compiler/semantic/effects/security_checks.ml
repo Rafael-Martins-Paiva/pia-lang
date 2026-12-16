@@ -17,6 +17,8 @@ let subset required allowed =
 let effect_of_cap = function
   | "fs" -> Some "fs"
   | "net" -> Some "net"
+  | "crypto" -> Some "crypto"
+  | "process" -> Some "process"
   | "rng" -> Some "rng"
   | "env" -> Some "env"
   | "stdio" -> Some "stdio"
@@ -130,6 +132,20 @@ and scan_call requirements callee =
       | "__random_int" ->
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng"
+      | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
+      | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net"
+      | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
+      | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto"
+      | "__random_bytes" ->
+          add_effect requirements "rng" |> fun requirements ->
+          add_cap requirements "rng"
+      | "__exec_argv" ->
+          add_effect requirements "process" |> fun requirements ->
+          add_cap requirements "process"
       | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
       | "send" | "recv" | "recv_blocking" | "close" | "cancel" ->
           add_effect requirements "spawn" |> fun requirements ->
@@ -1357,6 +1373,14 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ] }
     | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
+    | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
+    | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
+        { caps = [ "net" ]; effects = [ "net" ] }
+    | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
+    | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
+        { caps = [ "crypto" ]; effects = [ "crypto" ] }
+    | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ] }
+    | "__exec_argv" -> { caps = [ "process" ]; effects = [ "process" ] }
     | "spawn" | "block_on" | "spawn_value" | "await" | "channel" | "send"
     | "recv" | "recv_blocking" | "close" | "cancel" ->
         { caps = [ "spawn" ]; effects = [ "spawn" ] }
@@ -1444,6 +1468,20 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "__get_env";
                 "__now";
                 "__random_int";
+                "__tcp_connect";
+                "__tcp_listen";
+                "__tcp_accept";
+                "__tcp_send";
+                "__tcp_recv";
+                "__tcp_close";
+                "__tcp_local_port";
+                "__sha256";
+                "__hmac_sha256";
+                "__pbkdf2_sha256";
+                "__random_bytes";
+                "__chacha20_poly1305_encrypt";
+                "__chacha20_poly1305_decrypt";
+                "__exec_argv";
                 "panic";
                 "assert";
                 "spawn";

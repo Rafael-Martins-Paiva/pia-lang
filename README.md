@@ -33,14 +33,21 @@ Typechecker       unit bool int float str bytes list[T] tuple option[T] result[T
 Capabilities      #[cap], per-function overrides, transitive inference,
                   module envelope, caller checks, `with`, explicit subset checks;
                   verification applies when module/function/policy requires it
-Effects           #[effect(pure|io|fs|net|rng|env|stdio|time|fail|async|spawn|unsafe)],
+Effects           #[effect(pure|io|fs|net|crypto|rng|env|stdio|time|fail|async|spawn|unsafe)],
                   transitive inference, caller checks, module envelope,
                   pure verification; verification applies when declared
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
-                  module→exposed propagation, caller checks; no cryptographic verification
-Information flow  #[data(secret|public|trusted|untrusted|tenant)]; secret→public
-                  sink checking for `print`, explicit `declassify`; secure sink `secure_log`
+                  module→exposed propagation, caller checks; `.piai` Ed25519
+                  provenance signatures verified against trust roots with
+                  key/hash revocation when roots are configured
+                  (`pia contract --sign-key`, `pia keygen`)
+Information flow  #[data(secret|public|trusted|untrusted|tenant)] attributes plus
+                  typed labels Secret[T]/Untrusted[T]/TenantScoped[T]/Trusted[T]
+                  (std_security) propagated through operators/containers/calls;
+                  secret→public sink checking for `print`, explicit `declassify`;
+                  secure sink `secure_log`; sink types SafeHtml/TrustedSqlString/
+                  ShellCommand/UrlTrusted/FilePathSafe with gated builders
 Contract `.piai`  deterministic JSON schema 0.1, exposed items only, type/field/
                   constructor rendering, inferred caps/effects, trust, data, policy,
                   origin, sha256 source hash, stable ordering; generated types are
@@ -74,7 +81,7 @@ def main() -> unit:
     print(pad_left("7", 3, "0"))
 ```
 
-Modules include `std_io`, `std_list`, `std_string`, `std_path`, `std_math`, `std_option`, `std_result`, `std_set`, `std_map`, `std_fs`, `std_env`, `std_time`, `std_rng`. Gated runtime primitives behind the `std_*` wrappers give checked programs file read/write (`result[str,str]`), environment lookup, wall-clock seconds, bounded random ints, and stdin lines — each carrying inferred caps/effects (`fs`/`env`/`time`/`rng`/`stdio`) that module/function declarations can restrict. See `stdlib/README.md` and `docs/CORE.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
+Modules include `std_io`, `std_list`, `std_string`, `std_path`, `std_math`, `std_option`, `std_result`, `std_set`, `std_map`, `std_fs`, `std_env`, `std_time`, `std_rng`, `std_json`, `std_net`, `std_crypto`, `std_security`, `std_html`, `std_sql`, `std_process`. Gated runtime primitives behind the `std_*` wrappers give checked programs file read/write (`result[str,str]`), environment lookup, wall-clock seconds, bounded random ints, TCP client/server sockets with an HTTP/1.1 client (`std_net`), JSON parse/encode (`std_json`, pure Pia), SHA-256/HMAC/PBKDF2, password hashing, ChaCha20-Poly1305 AEAD, and OS random bytes (`std_crypto`), IFC labeled types (`Secret[T]`/`Untrusted[T]`/`TenantScoped[T]` via `std_security`) and sink types (`SafeHtml`, `TrustedSqlString`, `ShellCommand`, `UrlTrusted`, `FilePathSafe` via `std_html`/`std_sql`/`std_process`/`std_net`/`std_path`), Ed25519-signed `.piai` contracts with trust roots and revocation, and stdin lines — each carrying inferred caps/effects (`fs`/`env`/`time`/`rng`/`net`/`crypto`/`process`/`stdio`) that module/function declarations can restrict. See `stdlib/README.md` and `docs/CORE.md`. Local modules shadow shipped ones; `PIA_STDLIB` overrides/adds search roots. `dune install` installs libraries under `share/pia`. **User-defined generic functions + records + enums** are implemented. `std_option`, `std_result`, most `std_list` APIs are checked generic Pia source; integer-only APIs such as `sum`, `product`, `max_value`, `min_value`, `range` remain type-specific; see `stdlib/README`.
 
 **Checked typeclasses + traits:** `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked `where`; checked-kind runtime dictionary dispatch `Ordered`, `Eq`, `Num`, `Show`, `Clone`; checked user-defined `trait`, `trait Container[T]`, `impl`, `impl Container[int] for list[int]`, `Self`, methods + `where X: Container[int]`; partial checked associated types `type Item`, `Self::Item`, `X::Item`, `type Item = ...` in impls; generated-C + contract; runtime dictionary dispatch + inference for `X: Container[T]` type-param type args; first-class aliases + alias chains + shadowing + per-call dictionary inference. Full typeclass + `where` features remain reserved.
 
@@ -85,10 +92,7 @@ The long documents in [`docs/`](docs/) also describe a broader target. The follo
 ```text
 async / spawn runtime           linearity                    ownership/borrow checking
 runtime capability grants       no-ambient-capabilities hard enforcement unless checked profile requires it
-full secret/trusted/untrusted/tenant IFC
-cryptographic signatures, hashes-at-import verification, trust roots verification,
-revocation, allowlist matching against real sources
-SafeHtml / TrustedSqlString / UrlTrusted / ShellCommand / FilePathSafe sink construction
+cross-tenant identity types (TenantScoped[T] is a single label; per-tenant isolation needs TenantId-indexed types), implicit-flow IFC beyond labeled conditions, a DB executor for TrustedSqlString (parameterized builder only), TLS in std_net, key rotation beyond revocation lists
 advanced `unsafe`, `migration`, `legacy` proof obligations beyond parsing/checks listed above
 contract rendering beyond the generated `.piai` JSON shown above
 ```
@@ -160,6 +164,9 @@ dune exec bin/main.exe -- run examples/closures.pia
 dune exec bin/main.exe -- run examples/nested_modules.pia
 dune exec bin/main.exe -- run examples/mutation.pia
 dune exec bin/main.exe -- run examples/stdlib.pia
+dune exec bin/main.exe -- run examples/net_json.pia
+dune exec bin/main.exe -- run examples/crypto.pia
+dune exec bin/main.exe -- run examples/security.pia
 dune exec bin/main.exe -- run examples/aliases.pia
 dune exec bin/main.exe -- run examples/collections.pia
 dune exec bin/main.exe -- run examples/traits.pia
@@ -180,6 +187,9 @@ dune exec bin/main.exe -- run examples/ownership.pia
 | `nested_modules.pia` | recursive `module`, `Inner.X`, `Inner.Deep`, type + constructor namespaces, per-module exposure |
 | `mutation.pia` | mutable list elements, field assignment, nested record fields |
 | `stdlib.pia` | shipped `std_list` (incl. `sort`), `std_math`, `std_option`, `std_result`, `std_string`, `std_set`, `std_map` |
+| `net_json.pia` | self-contained `std_net` HTTP round-trip (local server on an ephemeral port) + `std_json` parse/reshape |
+| `crypto.pia` | `std_crypto` SHA-256, PBKDF2 password hashing, ChaCha20-Poly1305 encrypt/decrypt |
+| `security.pia` | IFC `Secret[T]`/`secure_log`, `SafeHtml` escaping + `print_html`, parameterized `TrustedSqlString`, `UrlTrusted` allowlist, confined `FilePathSafe` |
 | `path.pia` | shipped `std_path` lexical path library |
 | `aliases.pia` + `token.pia` | transparent type aliases, opaque nominal types, exposed abstract APIs, local-to-stdlib modules |
 | `collections.pia` | native `map`/`set`/`array` literals and operations, list comprehensions |

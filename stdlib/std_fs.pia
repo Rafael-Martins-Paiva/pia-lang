@@ -1,7 +1,22 @@
-#[expose(read_file, write_file)]
+#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe)]
+
+from std_security import secret
 
 def read_file(path: str) -> result[str, str]:
     __read_file(path)
 
+def read_file_secret(path: str) -> result[Secret[str], str]:
+    match __read_file(path):
+        case Ok(content):
+            return Ok(secret(content))
+        case Err(error):
+            return Err(error)
+
 def write_file(path: str, content: str) -> result[unit, str]:
     __write_file(path, content)
+
+def read_file_safe(path: FilePathSafe) -> result[str, str]:
+    return __read_file(__file_path_text(path))
+
+def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
+    return __write_file(__file_path_text(path), content)

@@ -54,6 +54,11 @@
  (libraries pia))
 
 (test
+ (name test_crypto_sig)
+ (modules test_crypto_sig)
+ (libraries pia harness))
+
+(test
  (name test_stdlib)
  (modules test_stdlib)
  (deps

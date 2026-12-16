@@ -185,6 +185,9 @@ and check_match (ctx : Check_context.t) vars scrutinee
     S.check_expression ctx vars
       scrutinee
   in
+  let scrutinee_label, scrutinee_base =
+    Check_types.label_of_type scrutinee_type
+  in
   let result_type = fresh_var () in
   let snapshot = Check_context.linear_snapshot ctx in
   let paths = ref [] in
@@ -194,8 +197,17 @@ and check_match (ctx : Check_context.t) vars scrutinee
         Check_context.linear_restore ctx snapshot;
         Check_context.linear_push_frame ctx;
         let pattern_vars, checked_pattern =
-          Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry scrutinee_type
+          Patterns.check_pattern ctx.module_name ctx.aliases ctx.registry scrutinee_base
             case.pattern
+        in
+        let pattern_vars =
+          List.map
+            (fun (pattern_name, (pattern_type, mutable_, source)) ->
+              ( pattern_name,
+                ( Check_types.apply_join_label scrutinee_label pattern_type,
+                  mutable_,
+                  source ) ))
+            pattern_vars
         in
         List.iter
           (fun (pattern_name, (pattern_type, _, _)) ->
@@ -211,7 +223,7 @@ and check_match (ctx : Check_context.t) vars scrutinee
               let guard_type, checked_guard =
                 S.check_expression ctx case_vars guard
               in
-              unify TBool guard_type;
+              unify TBool (Check_types.strip_labels guard_type);
               Some checked_guard
         in
         let body_type, checked_body =
@@ -230,7 +242,7 @@ and check_match (ctx : Check_context.t) vars scrutinee
       cases
   in
   Check_context.linear_join ctx !paths;
-  Patterns.check_exhaustiveness ctx.registry (prune scrutinee_type) checked_cases;
+  Patterns.check_exhaustiveness ctx.registry (prune scrutinee_base) checked_cases;
   (prune result_type, Ast.Match (checked_scrutinee, checked_cases))
 
 and check_block (ctx : Check_context.t) vars statements

@@ -387,6 +387,106 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_random_int(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__tcp_connect" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_connect(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_listen" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_listen(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_accept" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_accept(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_send" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_send(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_recv" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_recv(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_close" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_close(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tcp_local_port" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_local_port(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sha256" ->
+      emitf ctx.emitter "PValue %s = pia_sha256(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__hmac_sha256" ->
+      emitf ctx.emitter "PValue %s = pia_hmac_sha256(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__pbkdf2_sha256" ->
+      emitf ctx.emitter "PValue %s = pia_pbkdf2_sha256(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__random_bytes" ->
+      emitf ctx.emitter "PValue %s = pia_crypto_random_bytes(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__chacha20_poly1305_encrypt" ->
+      emitf ctx.emitter "PValue %s = pia_chacha20_poly1305_encrypt(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__chacha20_poly1305_decrypt" ->
+      emitf ctx.emitter "PValue %s = pia_chacha20_poly1305_decrypt(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__secret_wrap" ->
+      emitf ctx.emitter "PValue %s = pia_secret_wrap(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__untrusted_wrap" ->
+      emitf ctx.emitter "PValue %s = pia_untrusted_wrap(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tenant_wrap" ->
+      emitf ctx.emitter "PValue %s = pia_tenant_wrap(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__trusted_wrap" ->
+      emitf ctx.emitter "PValue %s = pia_trusted_wrap(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__html_escape" ->
+      emitf ctx.emitter "PValue %s = pia_html_escape(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sql_template" ->
+      emitf ctx.emitter "PValue %s = pia_sql_template(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__shell_command" ->
+      emitf ctx.emitter "PValue %s = pia_shell_command(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__exec_argv" ->
+      emitf ctx.emitter "PValue %s = pia_exec_argv(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__trust_url" ->
+      emitf ctx.emitter "PValue %s = pia_trust_url(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__url_trusted_text" ->
+      emitf ctx.emitter "PValue %s = pia_url_trusted_text(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__file_path_safe" ->
+      emitf ctx.emitter "PValue %s = pia_file_path_safe(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__file_path_text" ->
+      emitf ctx.emitter "PValue %s = pia_file_path_text(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__read_line" ->
       emitf ctx.emitter "PValue %s = pia_read_line(%s);" result
         (String.concat ", " argument_names);

@@ -4,6 +4,9 @@ type options = {
   legacy_visibility : bool;
   no_expose_all : bool;
   emit_object : bool;
+  trust_roots : string list;
+  trust_revocations : string list;
+  sign_key_path : string option;
 }
 
 val default_options : options

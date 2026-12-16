@@ -166,6 +166,81 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__random_int" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__tcp_connect" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_listen" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_accept" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_send" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_recv" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_close" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tcp_local_port" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__sha256" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__hmac_sha256" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__pbkdf2_sha256" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__random_bytes" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__secret_wrap" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__untrusted_wrap" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tenant_wrap" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__trusted_wrap" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__html_escape" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__sql_template" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__shell_command" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__exec_argv" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__trust_url" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__url_trusted_text" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__file_path_safe" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__file_path_text" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__chacha20_poly1305_encrypt" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__chacha20_poly1305_decrypt" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__read_line" then
             check_builtin_call ctx
               vars callee name arguments
@@ -1130,6 +1205,27 @@ and check_function_call (ctx : Check_context.t) vars
               original_func.func_type_params
               (func_type_scheme_vars original_func)
       in
+      let reject_labeled_generic () =
+        if
+          original_func.func_type_params <> []
+          && original_func.func_qualified_name <> "std_io::print"
+        then
+          List.iter
+            (fun (_param_name, replacement) ->
+              if Check_types.contains_ifc_label replacement then
+                fail ~code:"E_IFC"
+                  ~message:
+                    ("labeled value passed to generic function `"
+                   ^ original_func.func_short_name
+                   ^ "` would erase its label")
+                  ~hints:
+                    [
+                      "use a labeled API, or `declassify` explicitly at \
+                       this boundary";
+                    ]
+                  ())
+            type_args
+      in
       let supplied_count = List.length arguments in
       let param_count = List.length func.func_params in
       let named =
@@ -1180,6 +1276,7 @@ and check_function_call (ctx : Check_context.t) vars
           check_indirect_call ctx
             vars (Ast.Closure forwarding_closure) arguments func_type
         in
+        reject_labeled_generic ();
         check_type_constraints ctx.registry ctx.function_info original_func type_args;
         rendered)
       else
@@ -1198,6 +1295,7 @@ and check_function_call (ctx : Check_context.t) vars
                   | None -> ())
               | _ -> ())
             checked_arguments;
+        reject_labeled_generic ();
         check_type_constraints ctx.registry ctx.function_info original_func type_args;
         let dictionary_arguments =
           trait_dictionary_arguments ctx.function_info ctx.registry original_func
@@ -1268,6 +1366,20 @@ and check_arguments (ctx : Check_context.t) vars func
       (fun (argument : Ast.argument) -> Option.is_some argument.name)
       arguments
   in
+  let unify_argument param_type actual_type =
+    if
+      func.func_qualified_name = "std_io::print"
+      && Check_types.contains_confidential actual_type
+    then
+      fail ~code:"E_SECRET_PUBLIC"
+        ~message:"secret data cannot flow to public sink `print`"
+        ~hints:
+          [ "use `secure_log` if authorized; `declassify` is explicit" ]
+        ();
+    if func.func_qualified_name = "std_io::secure_log" then
+      unify param_type (Check_types.strip_labels actual_type)
+    else unify param_type actual_type
+  in
   let rec order params remaining named_mode (accumulated : Ast.argument list) =
     match params with
     | [] ->
@@ -1302,7 +1414,7 @@ and check_arguments (ctx : Check_context.t) vars func
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
               in
-              unify param.param_type actual_type;
+              unify_argument param.param_type actual_type;
               order rest_params rest named_mode
                 ({ name = None; value = checked_value } :: accumulated)
           | None -> (
@@ -1317,7 +1429,7 @@ and check_arguments (ctx : Check_context.t) vars func
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
               in
-              unify param.param_type actual_type;
+              unify_argument param.param_type actual_type;
                   order rest_params rest named_mode
                     ({ name = None; value = checked_value } :: accumulated)
               | None ->
@@ -1335,7 +1447,7 @@ and check_arguments (ctx : Check_context.t) vars func
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
               in
-              unify param.param_type actual_type;
+              unify_argument param.param_type actual_type;
               order rest_params rest named_mode
                 ({ name = None; value = checked_value } :: accumulated)
           | None -> (
@@ -1359,7 +1471,7 @@ and check_arguments (ctx : Check_context.t) vars func
              @ ctx.function_info.func_lifetime_bounds)
             actual_type param.param_type
         in
-        unify param.param_type actual_type;
+        unify_argument param.param_type actual_type;
         order rest_params remaining named_mode
           ({ name = None; value = checked_value } :: accumulated)
     | None ->
@@ -1423,7 +1535,7 @@ and check_declassify (ctx : Check_context.t) vars
     check_arguments ctx vars
       synthetic_function arguments
   in
-  (value_type, Ast.Call (callee, checked_arguments))
+  (Check_types.strip_labels value_type, Ast.Call (callee, checked_arguments))
 
 and check_builtin_call_regular (ctx : Check_context.t)
     vars _callee name arguments =
@@ -1468,7 +1580,12 @@ and check_builtin_call_regular (ctx : Check_context.t)
   match name with
   | "__print" ->
       assert_std_io_primitive name "print";
-      ignore (one "__print");
+      let print_arg_type = one "__print" in
+      if Check_types.contains_confidential print_arg_type then
+        fail ~code:"E_SECRET_PUBLIC"
+          ~message:"secret data cannot flow to public sink `print`"
+          ~hints:[ "use `secure_log` if authorized; `declassify` is explicit" ]
+          ();
       if
         secret_expression ctx.module_name ctx.aliases ctx.registry []
           (List.hd arguments).value
@@ -1487,13 +1604,15 @@ and check_builtin_call_regular (ctx : Check_context.t)
   | "len" ->
       let type_ = one "len" in
       release_borrowed 0;
-      (match prune type_ with
+      let label, base = Check_types.label_of_type type_ in
+      (match prune base with
       | TList _ | TStr | TBytes | TTuple _ | TVar _ -> ()
       | TNamed ("map", _) | TNamed ("set", _) | TNamed ("array", _) -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"len requires list/str/bytes/array/set/map" ());
-      (TInt, Ast.Call (Ast.Variable "len", [ List.hd checked_arguments ]))
+      ( Check_types.wrap_label label TInt,
+        Ast.Call (Ast.Variable "len", [ List.hd checked_arguments ]) )
   | "clone" -> (
       let type_ = one "clone" in
       release_borrowed 0;
@@ -1531,7 +1650,10 @@ and check_builtin_call_regular (ctx : Check_context.t)
       with
       | Some result -> result
       | None ->
-          (TStr, Ast.Call (Ast.Variable "to_str", [ List.hd checked_arguments ]))
+          ( Check_types.wrap_label
+              (fst (Check_types.label_of_type type_))
+              TStr,
+            Ast.Call (Ast.Variable "to_str", [ List.hd checked_arguments ]) )
       )
   | "__ref" | "__ref_mut" ->
       let is_mut = name = "__ref_mut" in
@@ -1757,20 +1879,24 @@ and check_builtin_call_regular (ctx : Check_context.t)
         Ast.Call (Ast.Variable "await", [ List.hd checked_arguments ]) )
   | "to_int" ->
       let type_ = one "to_int" in
-      (match prune type_ with
+      let label, base = Check_types.label_of_type type_ in
+      (match prune base with
       | TStr | TInt | TFloat | TBool | TVar _ -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"to_int requires str/int/float/bool" ());
-      (TInt, Ast.Call (Ast.Variable "to_int", [ List.hd checked_arguments ]))
+      ( Check_types.wrap_label label TInt,
+        Ast.Call (Ast.Variable "to_int", [ List.hd checked_arguments ]) )
   | "to_float" ->
       let type_ = one "to_float" in
-      (match prune type_ with
+      let label, base = Check_types.label_of_type type_ in
+      (match prune base with
       | TStr | TInt | TFloat | TVar _ -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"to_float requires str/int/float" ());
-      (TFloat, Ast.Call (Ast.Variable "to_float", [ List.hd checked_arguments ]))
+      ( Check_types.wrap_label label TFloat,
+        Ast.Call (Ast.Variable "to_float", [ List.hd checked_arguments ]) )
   | "panic" ->
       let type_ = one "panic" in
       unify type_ TStr;
@@ -1812,6 +1938,167 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 0) TInt;
       unify (List.nth checked_types 1) TInt;
       (TInt, Ast.Call (Ast.Variable "__random_int", checked_arguments))
+  | "__tcp_connect" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_connect";
+      check_arity "__tcp_connect" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tcp_connect", checked_arguments) )
+  | "__tcp_listen" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_listen";
+      check_arity "__tcp_listen" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tcp_listen", checked_arguments) )
+  | "__tcp_accept" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_accept";
+      let type_ = one "__tcp_accept" in
+      unify type_ TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tcp_accept", checked_arguments) )
+  | "__tcp_send" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_send";
+      check_arity "__tcp_send" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tcp_send", checked_arguments) )
+  | "__tcp_recv" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_recv";
+      check_arity "__tcp_recv" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__tcp_recv", checked_arguments) )
+  | "__tcp_close" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_close";
+      let type_ = one "__tcp_close" in
+      unify type_ TInt;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__tcp_close", checked_arguments) )
+  | "__tcp_local_port" ->
+      assert_primitive_module ~allowed:"std_net" name "tcp_local_port";
+      let type_ = one "__tcp_local_port" in
+      unify type_ TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tcp_local_port", checked_arguments) )
+  | "__sha256" ->
+      assert_primitive_module ~allowed:"std_crypto" name "sha256";
+      let type_ = one "__sha256" in
+      unify type_ TStr;
+      (TStr, Ast.Call (Ast.Variable "__sha256", checked_arguments))
+  | "__hmac_sha256" ->
+      assert_primitive_module ~allowed:"std_crypto" name "hmac_sha256";
+      check_arity "__hmac_sha256" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      (TStr, Ast.Call (Ast.Variable "__hmac_sha256", checked_arguments))
+  | "__pbkdf2_sha256" ->
+      assert_primitive_module ~allowed:"std_crypto" name "pbkdf2_sha256";
+      check_arity "__pbkdf2_sha256" 4 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TInt;
+      unify (List.nth checked_types 3) TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__pbkdf2_sha256", checked_arguments) )
+  | "__random_bytes" ->
+      assert_primitive_module ~allowed:"std_crypto" name "random_bytes";
+      let type_ = one "__random_bytes" in
+      unify type_ TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__random_bytes", checked_arguments) )
+  | "__secret_wrap" ->
+      assert_primitive_module ~allowed:"std_security" name "secret";
+      let type_ = one "__secret_wrap" in
+      ( TNamed ("Secret", [ Check_types.strip_labels type_ ]),
+        Ast.Call (Ast.Variable "__secret_wrap", checked_arguments) )
+  | "__untrusted_wrap" ->
+      assert_primitive_module ~allowed:"std_security" name "untrusted";
+      let type_ = one "__untrusted_wrap" in
+      ( TNamed ("Untrusted", [ Check_types.strip_labels type_ ]),
+        Ast.Call (Ast.Variable "__untrusted_wrap", checked_arguments) )
+  | "__tenant_wrap" ->
+      assert_primitive_module ~allowed:"std_security" name "tenant_scoped";
+      let type_ = one "__tenant_wrap" in
+      ( TNamed ("TenantScoped", [ Check_types.strip_labels type_ ]),
+        Ast.Call (Ast.Variable "__tenant_wrap", checked_arguments) )
+  | "__trusted_wrap" ->
+      assert_primitive_module ~allowed:"std_security" name "trusted";
+      let type_ = one "__trusted_wrap" in
+      ( TNamed ("Trusted", [ Check_types.strip_labels type_ ]),
+        Ast.Call (Ast.Variable "__trusted_wrap", checked_arguments) )
+  | "__html_escape" ->
+      assert_primitive_module ~allowed:"std_html" name "escape_html";
+      let type_ = one "__html_escape" in
+      unify type_ TStr;
+      (TNamed ("SafeHtml", []), Ast.Call (Ast.Variable "__html_escape", checked_arguments))
+  | "__sql_template" ->
+      assert_primitive_module ~allowed:"std_sql" name "prepare";
+      let type_ = one "__sql_template" in
+      unify type_ TStr;
+      ( TResult (TNamed ("TrustedSqlString", []), TStr),
+        Ast.Call (Ast.Variable "__sql_template", checked_arguments) )
+  | "__shell_command" ->
+      assert_primitive_module ~allowed:"std_process" name "command";
+      check_arity "__shell_command" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TList TStr);
+      ( TResult (TNamed ("ShellCommand", []), TStr),
+        Ast.Call (Ast.Variable "__shell_command", checked_arguments) )
+  | "__exec_argv" ->
+      assert_primitive_module ~allowed:"std_process" name "run";
+      let type_ = one "__exec_argv" in
+      unify type_ (TNamed ("ShellCommand", []));
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__exec_argv", checked_arguments) )
+  | "__trust_url" ->
+      assert_primitive_module ~allowed:"std_net" name "trust_url";
+      check_arity "__trust_url" 4 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
+      unify (List.nth checked_types 2) TStr;
+      unify (List.nth checked_types 3) (TList TStr);
+      ( TResult (TNamed ("UrlTrusted", []), TStr),
+        Ast.Call (Ast.Variable "__trust_url", checked_arguments) )
+  | "__url_trusted_text" ->
+      assert_primitive_module ~allowed:"std_net" name "http_get_trusted";
+      let type_ = one "__url_trusted_text" in
+      unify type_ (TNamed ("UrlTrusted", []));
+      (TStr, Ast.Call (Ast.Variable "__url_trusted_text", checked_arguments))
+  | "__file_path_safe" ->
+      assert_primitive_module ~allowed:"std_path" name "confine";
+      let type_ = one "__file_path_safe" in
+      unify type_ TStr;
+      ( TResult (TNamed ("FilePathSafe", []), TStr),
+        Ast.Call (Ast.Variable "__file_path_safe", checked_arguments) )
+  | "__file_path_text" ->
+      assert_primitive_module ~allowed:"std_fs" name "read_file_safe";
+      let type_ = one "__file_path_text" in
+      unify type_ (TNamed ("FilePathSafe", []));
+      (TStr, Ast.Call (Ast.Variable "__file_path_text", checked_arguments))
+  | "__chacha20_poly1305_encrypt" ->
+      assert_primitive_module ~allowed:"std_crypto" name "encrypt_with_nonce";
+      check_arity "__chacha20_poly1305_encrypt" 4 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      unify (List.nth checked_types 3) TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call
+          (Ast.Variable "__chacha20_poly1305_encrypt", checked_arguments) )
+  | "__chacha20_poly1305_decrypt" ->
+      assert_primitive_module ~allowed:"std_crypto" name "decrypt_with_nonce";
+      check_arity "__chacha20_poly1305_decrypt" 4 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      unify (List.nth checked_types 3) TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call
+          (Ast.Variable "__chacha20_poly1305_decrypt", checked_arguments) )
   | "__read_line" ->
       assert_std_io_primitive name "read_line";
       check_arity "__read_line" 0 arguments;

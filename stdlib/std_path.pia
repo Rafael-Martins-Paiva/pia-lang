@@ -1,4 +1,4 @@
-#[expose(join, basename, dirname, extension, is_absolute, normalize, is_within)]
+#[expose(join, basename, dirname, extension, is_absolute, normalize, is_within, confine)]
 
 from std_string import slice, split, starts_with, ends_with, join as join_parts
 
@@ -89,6 +89,18 @@ def normalize(path: str) -> str:
     if joined == "":
         return "."
     return joined
+
+def confine(root: str, path: str) -> result[FilePathSafe, str]:
+    if is_absolute(path):
+        return Err("absolute paths are not allowed")
+    let normalized = normalize(path)
+    if normalized == ".." or starts_with(normalized, "../"):
+        return Err("path escapes root")
+    let clean_root = normalize(root)
+    let combined = normalize(join(clean_root, normalized))
+    if not is_within(clean_root, combined):
+        return Err("path escapes root")
+    return __file_path_safe(combined)
 
 def is_within(root: str, path: str) -> bool:
     let clean_root = normalize(root)

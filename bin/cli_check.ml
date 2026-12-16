@@ -34,6 +34,35 @@ let run_contract request =
           Ok rendered
       | Error diagnostics -> Error diagnostics)
 
+let hex_encode bytes =
+  let output = Buffer.create (String.length bytes * 2) in
+  String.iter
+    (fun byte ->
+      Buffer.add_string output (Printf.sprintf "%02x" (Char.code byte)))
+    bytes;
+  Buffer.contents output
+
+let run_keygen path =
+  try
+    let seed = Pia__Contract_trust.random_seed () in
+    let descriptor =
+      Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
+    in
+    Fun.protect
+      ~finally:(fun () -> Unix.close descriptor)
+      (fun () ->
+        ignore (Unix.fchmod descriptor 0o600);
+        let _written =
+          Unix.write_substring descriptor (hex_encode seed ^ "\n") 0
+            (String.length (hex_encode seed) + 1)
+        in
+        ());
+    let public = Pia__Ed25519.public_key_of_seed seed in
+    print_endline
+      (Pia__Contract_trust.key_id_of_public public ^ " " ^ hex_encode public);
+    Ok ()
+  with Sys_error message -> Error [ io_diagnostic path message ]
+
 let run_format source_name write check =
   match read_file source_name with
   | Error message -> Error [ io_diagnostic source_name message ]

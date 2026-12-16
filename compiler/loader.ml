@@ -83,24 +83,40 @@ let read_parse_stage path : source_module stage_result =
             }
       | Error _ as failure -> failure)
 
-let contract_stage path : source_module stage_result =
-  try
-    let contract_module_name, contents, syntax =
-      Contract_load.load_file path
-    in
-    Ok
-      {
-        module_name = contract_module_name;
-        module_path = path;
-        module_source = contents;
-        syntax;
-      }
-  with Contract_load.Load_error message ->
-    Error
-      [
-        Diagnostic.error ~code:"E_CONTRACT" ~message
-          ~span:(Span.empty ~file:path) ();
-      ]
+let contract_stage trust_config path : source_module stage_result =
+  match read_file path with
+  | Error message ->
+      Error
+        [
+          Diagnostic.error ~code:"E_IO" ~message
+            ~span:(Span.empty ~file:path) ();
+        ]
+  | Ok contents -> (
+      match Contract_trust.verify_contents trust_config ~path ~contents with
+      | Error error ->
+          Error
+            [
+              Diagnostic.error ~code:error.Contract_trust.code
+                ~message:error.message ~span:(Span.empty ~file:path) ();
+            ]
+      | Ok () ->
+          try
+            let contract_module_name, contents, syntax =
+              Contract_load.load_file path
+            in
+            Ok
+              {
+                module_name = contract_module_name;
+                module_path = path;
+                module_source = contents;
+                syntax;
+              }
+          with Contract_load.Load_error message ->
+            Error
+              [
+                Diagnostic.error ~code:"E_CONTRACT" ~message
+                  ~span:(Span.empty ~file:path) ();
+              ])
 
 let imported_module_names (module_ : Ast.module_) =
   List.filter_map
@@ -217,7 +233,7 @@ let find_dependency project_opt current_path module_name =
               else None
             else None)
 
-let rec collect_stage project_opt current_path (module_ : Ast.module_) accumulated seen
+let rec collect_stage project_opt trust_config current_path (module_ : Ast.module_) accumulated seen
     stack parse_errors : unit stage_result =
   if List.mem current_path !stack then
     Error
@@ -286,14 +302,15 @@ let rec collect_stage project_opt current_path (module_ : Ast.module_) accumulat
               if not (List.mem canonical !seen) then begin
                 seen := canonical :: !seen;
                 let dep_stage =
-                  if from_contract then contract_stage resolved_path
+                  if from_contract then
+                    contract_stage trust_config resolved_path
                   else read_parse_stage resolved_path
                 in
                 (match dep_stage with
                 | Error diags -> parse_errors := diags @ !parse_errors
                 | Ok dependency -> (
                     match
-                      collect_stage project_opt resolved_path dependency.syntax
+                      collect_stage project_opt trust_config resolved_path dependency.syntax
                         accumulated seen stack parse_errors
                     with
                     | Ok () ->
@@ -407,6 +424,19 @@ let rec check_source_stage ~source_name ~contents ~options =
             | None -> Ok ()
             | Some project -> Project.verify_project project)
             (fun () ->
+              match
+                Contract_trust.load_config
+                  ~trust_roots:options.Check_session.trust_roots
+                  ~trust_revocations:options.Check_session.trust_revocations
+              with
+              | Error error ->
+                  Error
+                    [
+                      Diagnostic.error ~code:error.Contract_trust.code
+                        ~message:error.message
+                        ~span:(Span.empty ~file:root_path) ();
+                    ]
+              | Ok trust_config ->
               let root =
                 {
                   module_name = module_name_from_path root_path;
@@ -420,7 +450,7 @@ let rec check_source_stage ~source_name ~contents ~options =
               let stack = ref [] in
               let parse_errors = ref [] in
               bind_stage
-                (collect_stage project_opt root_path root_syntax accumulated
+                (collect_stage project_opt trust_config root_path root_syntax accumulated
                    seen stack parse_errors)
                 (fun () ->
                   match !parse_errors with

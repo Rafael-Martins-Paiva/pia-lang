@@ -140,6 +140,34 @@ PValue pia_write_file(PValue path, PValue content);
 PValue pia_get_env(PValue name);
 PValue pia_now(void);
 PValue pia_random_int(PValue minimum, PValue maximum);
+PValue pia_tcp_connect(PValue host, PValue port);
+PValue pia_tcp_listen(PValue host, PValue port);
+PValue pia_tcp_accept(PValue fd);
+PValue pia_tcp_send(PValue fd, PValue data);
+PValue pia_tcp_recv(PValue fd, PValue max_bytes);
+PValue pia_tcp_close(PValue fd);
+PValue pia_tcp_local_port(PValue fd);
+PValue pia_sha256(PValue data);
+PValue pia_hmac_sha256(PValue key, PValue data);
+PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations,
+                         PValue dklen);
+PValue pia_crypto_random_bytes(PValue count);
+PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce,
+                                     PValue plaintext, PValue aad);
+PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
+                                     PValue ciphertext, PValue aad);
+PValue pia_secret_wrap(PValue value);
+PValue pia_untrusted_wrap(PValue value);
+PValue pia_tenant_wrap(PValue value);
+PValue pia_trusted_wrap(PValue value);
+PValue pia_html_escape(PValue text);
+PValue pia_sql_template(PValue template);
+PValue pia_shell_command(PValue program, PValue args);
+PValue pia_exec_argv(PValue command);
+PValue pia_trust_url(PValue host, PValue port, PValue path, PValue allowed);
+PValue pia_url_trusted_text(PValue url);
+PValue pia_file_path_safe(PValue text);
+PValue pia_file_path_text(PValue path);
 PValue pia_read_line(void);
 PValue pia_secure_log(PValue value);
 PValue pia_len_value(PValue value);

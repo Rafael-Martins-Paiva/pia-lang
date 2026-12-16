@@ -119,18 +119,29 @@ let root_module_stage source (checked : Checker.result) :
       | checked_module :: _ -> Ok checked_module
       | [] -> fail1 "E_INTERNAL" "no checked modules" source)
 
-let contract_stage source (checked : Checker.result) checked_module :
+let contract_stage source (checked : Checker.result) checked_module ~options :
     string stage_result =
-  stage source (fun () ->
-      Contract.generate ~registry:checked.registry
-        ~checked_modules:checked.modules checked_module)
+  let sign_seed_result =
+    match options.Check_session.sign_key_path with
+    | None -> Ok None
+    | Some path -> (
+        match Contract_trust.read_seed_file path with
+        | Ok seed -> Ok (Some seed)
+        | Error error -> Error error)
+  in
+  match sign_seed_result with
+  | Error error -> fail1 error.Contract_trust.code error.message source
+  | Ok sign_seed ->
+      stage source (fun () ->
+          Contract.generate ?sign_seed ~registry:checked.registry
+            ~checked_modules:checked.modules checked_module)
 
 let contract_with_warnings source ~options =
   bind_stage (checked_with_warnings_stage source ~options)
     (fun (checked, warnings) ->
       bind_stage (root_module_stage source checked) (fun checked_module ->
           map_stage (fun rendered -> (rendered, warnings))
-            (contract_stage source checked checked_module)))
+            (contract_stage source checked checked_module ~options)))
 
 let contract source ~options =
   match contract_with_warnings source ~options with

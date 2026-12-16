@@ -36,6 +36,8 @@ let known_effects =
     "io";
     "fs";
     "net";
+    "crypto";
+    "process";
     "rng";
     "env";
     "stdio";

@@ -1007,8 +1007,17 @@ let value_json (checked_module : Checker.checked_module) value =
       );
     ]
 
-let generate ~registry ~checked_modules
+let hex_encode bytes =
+  let output = Buffer.create (String.length bytes * 2) in
+  String.iter
+    (fun byte ->
+      Buffer.add_string output (Printf.sprintf "%02x" (Char.code byte)))
+    bytes;
+  Buffer.contents output
+
+let generate ?sign_seed ~registry ~checked_modules
     (checked_module : Checker.checked_module) =
+  let render signature_json =
   let inferred_requirements = Security_checks.check ~registry checked_modules in
   let module_name = checked_module.Checker.checked_module_name in
   let source_hash =
@@ -1108,7 +1117,7 @@ let generate ~registry ~checked_modules
             ("origin", json_string checked_module.checked_module_path);
             ("package", "null");
             ("hash", json_string source_hash);
-            ("provenance_signature", "null");
+            ("provenance_signature", signature_json);
             ( "trust_root",
               match
                 List.find_opt
@@ -1225,3 +1234,19 @@ let generate ~registry ~checked_modules
         else json_string_list checked_module.checked_exposed_names );
       ("confirm", json_string_list checked_module.checked_module_confirmations);
     ]
+  in
+  match sign_seed with
+  | None -> render "null"
+  | Some seed ->
+      let unsigned = render "null" in
+      let public = Ed25519.public_key_of_seed seed in
+      let key_id = String.sub (Sha256.hex public) 0 16 in
+      let signature_json =
+        json_object
+          [
+            ("algorithm", json_string "ed25519");
+            ("key_id", json_string key_id);
+            ("signature", json_string (hex_encode (Ed25519.sign seed unsigned)));
+          ]
+      in
+      render signature_json

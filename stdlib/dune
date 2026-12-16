@@ -14,4 +14,11 @@
   std_fs.pia
   std_env.pia
   std_time.pia
-  std_rng.pia))
+  std_rng.pia
+  std_json.pia
+  std_net.pia
+  std_crypto.pia
+  std_security.pia
+  std_html.pia
+  std_sql.pia
+  std_process.pia))

@@ -58,6 +58,53 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `std_rng` (`random_int`), `std_io.read_line`; internal `__*` primitives are
   callable only from their owning `std_*` module and carry inferred
   caps/effects (`fs`/`env`/`time`/`rng`/`stdio`).
+- `std_net` network library: TCP client/server sockets (`tcp_connect`,
+  `tcp_listen`, `tcp_accept`, `tcp_send`, `tcp_recv`, `tcp_recv_all`,
+  `tcp_close`, `local_port`) over new gated `__tcp_*` runtime primitives
+  (runtime-tracked descriptors, bounded connect/IO timeouts, expected
+  failures as `Err(strerror)`), plus an HTTP/1.1 client (`http_request`,
+  `http_get`, `http_post`, `http_get_url`, `http_post_url`; chunked and
+  Content-Length bodies, `http://` only — no TLS) built in pure Pia on top.
+  Inferred cap/effect: `net`. New `examples/net_json.pia`.
+- `std_json` pure-Pia JSON library: recursive `Json` enum
+  (`Null`/`Bool`/`Int`/`Float`/`Str`/`List`/`Object`), `parse` to
+  `result[Json, str]` (full string escapes incl. `\u` surrogate pairs,
+  depth limit, integer-overflow falls back to `Float`), compact/pretty
+  `dumps`, and `as_*`/`field` accessors.
+- `std_crypto` cryptographic library over new gated runtime primitives
+  (callable only from `std_crypto`, inferred cap/effect `crypto`, `rng`
+  for randomness): SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256 with bounded
+  parameters, OS random bytes/keys from `/dev/urandom` (fail-closed),
+  and ChaCha20-Poly1305 AEAD (RFC 8439; `encrypt`/`decrypt` prepend a
+  random nonce, `*_with_nonce` variants for interop, authentication
+  failure is `Err` and releases no plaintext). Pure-Pia helpers:
+  `hash_password`/`verify_password` (self-describing
+  `pbkdf2-sha256$iterations$salt$dk` format), `secure_eq`, and hex/base64
+  codecs. New `examples/crypto.pia`. The `crypto` effect was added to
+  the known-effects list (the cap already existed).
+- Typed IFC: `Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]`
+  are checker types propagated through operators, containers, fields,
+  patterns, calls, and labeled conditions/f-strings; `std_io.print`
+  rejects confidential labels (`E_SECRET_PUBLIC`), `secure_log`
+  accepts `Secret[str]`, plain parameters reject labeled values,
+  generic instantiation with labeled types is rejected (`E_IFC`), and
+  `declassify` is the explicit unwrap. `std_security` wraps via gated
+  `__*_wrap` primitives; labeled sources in `std_env`/`std_fs`/`std_io`.
+- Sink types with gated builders and minimal sinks: `SafeHtml`
+  (`std_html.escape_html` + `std_io.print_html`), `TrustedSqlString`
+  (`std_sql.prepare` parameterized builder, no DB executor),
+  `ShellCommand` (`std_process.command`/`run` via fork/execvp, new
+  `process` cap/effect), `UrlTrusted` (`std_net.trust_url` allowlist +
+  local/private host blocking, `http_get_trusted`), and `FilePathSafe`
+  (`std_path.confine` + `std_fs.read_file_safe`/`write_file_safe`).
+  New `examples/security.pia`.
+- Cryptographic `.piai` verification: pure-OCaml SHA-512 + Ed25519
+  (RFC 8032), `pia contract --sign-key` writes an Ed25519
+  `provenance_signature` over the rendered contract, `pia keygen`
+  creates seed files (0600) and prints trust-root lines, and the
+  loader verifies signatures against trust roots
+  (`--trust-root`/`PIA_TRUST_ROOTS`) with key/hash revocation
+  (`--trust-revoke`/`PIA_TRUST_REVOCATIONS`) when roots are configured.
 - Conservative mark-sweep GC in the C runtime (ADR 0002): every allocation
   registered, module-global roots emitted in generated `main`, stack scan,
   cycles safe, `atexit` free-all so ASan `detect_leaks=1` passes in CI.

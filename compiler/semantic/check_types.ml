@@ -264,6 +264,89 @@ and type_name type_ =
   | TVar var -> if var.name = "_" then "unknown" else var.name
   | TError -> "error"
 
+(* Information-flow labels as type constructors: [Secret[T]],
+   [Untrusted[T]], [TenantScoped[T]], and [Trusted[T]] are represented
+   as named applications so unification keeps them distinct from the
+   bare type, while the runtime representation is the underlying
+   value (labels are erased). Sink types ([SafeHtml] and friends) are
+   zero-argument named types, also erased to their representation. *)
+type label = LPlain | LSecret | LUntrusted | LTenant | LTrusted
+
+let label_of_name = function
+  | "Secret" -> Some LSecret
+  | "Untrusted" -> Some LUntrusted
+  | "TenantScoped" -> Some LTenant
+  | "Trusted" -> Some LTrusted
+  | _ -> None
+
+let is_ifc_label_name name = Option.is_some (label_of_name name)
+
+let is_sink_type_name = function
+  | "SafeHtml" | "TrustedSqlString" | "ShellCommand" | "UrlTrusted"
+  | "FilePathSafe" ->
+      true
+  | _ -> false
+
+let label_of_type type_ =
+  match prune type_ with
+  | TNamed (name, [ inner ]) -> (
+      match label_of_name name with
+      | Some label -> (label, inner)
+      | None -> (LPlain, type_))
+  | _ -> (LPlain, type_)
+
+let rec strip_labels type_ =
+  match prune type_ with
+  | TNamed (name, [ inner ]) when is_ifc_label_name name -> strip_labels inner
+  | type_ -> type_
+
+let wrap_label label type_ =
+  match label with
+  | LPlain -> type_
+  | LSecret -> TNamed ("Secret", [ type_ ])
+  | LUntrusted -> TNamed ("Untrusted", [ type_ ])
+  | LTenant -> TNamed ("TenantScoped", [ type_ ])
+  | LTrusted -> TNamed ("Trusted", [ type_ ])
+
+let join_labels left right =
+  match (left, right) with
+  | LSecret, _ | _, LSecret -> LSecret
+  | LTenant, _ | _, LTenant -> LTenant
+  | LUntrusted, _ | _, LUntrusted -> LUntrusted
+  | LPlain, _ | _, LPlain -> LPlain
+  | LTrusted, LTrusted -> LTrusted
+
+let apply_join_label label type_ =
+  let existing, inner = label_of_type type_ in
+  wrap_label (join_labels label existing) inner
+
+let rec contains_label label type_ =
+  match prune type_ with
+  | TNamed (name, args) ->
+      label_of_name name = Some label
+      || List.exists (contains_label label) args
+  | TList item | TOption item -> contains_label label item
+  | TTuple items -> List.exists (contains_label label) items
+  | TResult (ok, error) -> contains_label label ok || contains_label label error
+  | TFun (params, return_) ->
+      List.exists (contains_label label) params || contains_label label return_
+  | TFunNamed (params, return_) ->
+      List.exists (fun (_, type_, _) -> contains_label label type_) params
+      || contains_label label return_
+  | TFunGeneric generic ->
+      List.exists (fun (_, type_, _) -> contains_label label type_)
+        generic.generic_named_params
+      || contains_label label generic.generic_return
+  | _ -> false
+
+let contains_ifc_label type_ =
+  contains_label LSecret type_
+  || contains_label LUntrusted type_
+  || contains_label LTenant type_
+
+let contains_confidential type_ =
+  contains_label LSecret type_ || contains_label LTenant type_
+
 let rec substitute_type replacements type_ =
   match type_ with
   | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> type_

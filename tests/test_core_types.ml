@@ -138,7 +138,10 @@ def main() -> unit:
                unseal = [];
                legacy_visibility = false;
                no_expose_all = false;
-          emit_object = false;
+               emit_object = false;
+               trust_roots = [];
+               trust_revocations = [];
+               sign_key_path = None;
              })
     with Pia__Check_error.Check_error _ -> None
   in
@@ -294,6 +297,9 @@ def main() -> unit:
                        legacy_visibility = false;
                        no_expose_all = false;
           emit_object = false;
+          trust_roots = [];
+          trust_revocations = [];
+          sign_key_path = None;
                      })
             with Pia__Check_error.Check_error _ -> None
           in
@@ -619,7 +625,10 @@ def main() -> unit:
                unseal = [];
                legacy_visibility = false;
                no_expose_all = false;
-          emit_object = false;
+               emit_object = false;
+               trust_roots = [];
+               trust_revocations = [];
+               sign_key_path = None;
              })
     with Pia__Check_error.Check_error _ -> None
   in
@@ -656,6 +665,9 @@ let test_typed_hir_interleaved_isolation () =
       legacy_visibility = false;
       no_expose_all = false;
           emit_object = false;
+          trust_roots = [];
+          trust_revocations = [];
+          sign_key_path = None;
     }
   in
   let check contents =

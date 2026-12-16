@@ -136,7 +136,7 @@ TrustedSqlString só é produzido por query parametrizada
 concatenação de string crua com TrustedSqlString é erro
 ```
 
-Previne SQL injection por construção. Referência histórica da prática `SafeCoding` / `TrustedSqlString`; Pia registra como objetivo, não como implementação pronta.
+Previne SQL injection por construção. Referência histórica da prática `SafeCoding` / `TrustedSqlString`. Implementado como builder parametrizado (`std_sql.prepare`: template validado + parâmetros separados em `SqlQuery`); ainda não há executor de DB na stdlib.
 
 ### `SafeHtml`
 
@@ -146,7 +146,7 @@ SafeHtml só é produzido por escaping/sanitização segura
 output HTML é escaped por padrão
 ```
 
-Previne XSS em domínio protegido. Referência: SafeHtml; Pia ainda precisa definir contexto (HTML body, attr, URL, JS, CSS), não assume que um `SafeHtml` global serve a todos.
+Previne XSS em domínio protegido. Referência: SafeHtml. Implementado para contexto de corpo HTML (`std_html.escape_html` + sink `std_io.print_html`, concatenação só entre `SafeHtml`); contextos attr/URL/JS/CSS ainda não são distinguidos nos tipos.
 
 ### `UrlTrusted` / `UrlUntrusted`
 

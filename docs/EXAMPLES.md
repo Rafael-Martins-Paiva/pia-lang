@@ -403,6 +403,9 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/functions.pia`: first-class functions + indirect calls + reassignment + partial application + named arguments.
 - `examples/mutation.pia`: list element + field + nested field assignment.
 - `examples/stdlib.pia`: libraries `std_list` (incl. `sort`/`sort_descending`/`is_sorted`), `std_math`, `std_option`, `std_result`, `std_string`, `std_set`, `std_map`.
+- `examples/net_json.pia`: round-trip HTTP autossuficiente com `std_net` (servidor local em porta efêmera servindo JSON) + parse/reshape com `std_json`.
+- `examples/crypto.pia`: `std_crypto` — SHA-256 hex, hash/verificação de senha PBKDF2 e encrypt/decrypt ChaCha20-Poly1305 com chave aleatória.
+- `examples/security.pia`: IFC tipado (`Secret[T]` → `secure_log`, `declassify` explícito), `SafeHtml` + `print_html`, `TrustedSqlString` parametrizado, `UrlTrusted` com allowlist e `FilePathSafe` confinado.
 - `examples/path.pia`: library `std_path` (lexical paths, pure Pia source).
 - `examples/aliases.pia`, `examples/token.pia`: `type` aliases + `opaque` + exposure.
 - `examples/collections.pia`: coleções nativas `map`/`set`/`array` (literais, `len`, indexação, `in`, `for`, `+`, `==`) + list comprehensions com filtro opcional.

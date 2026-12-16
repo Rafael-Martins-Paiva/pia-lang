@@ -84,6 +84,8 @@ let validate_type_derive registry type_name attributes field_tys =
     match Check_types.prune ty with
     | Check_types.TNamed (name, args) ->
         let secret =
+          name = "Secret" || name = "TenantScoped"
+          ||
           match Hashtbl.find_opt registry.Check_registry.types name with
           | Some info -> (
               match Check_attributes.attribute "data" info.type_attributes with

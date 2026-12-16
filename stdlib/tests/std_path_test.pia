@@ -1,4 +1,4 @@
-from std_path import join, basename, dirname, extension, is_absolute, normalize, is_within
+from std_path import join, basename, dirname, extension, is_absolute, normalize, is_within, confine
 
 def main() -> unit:
     assert join("data", "out") == "data/out"
@@ -32,3 +32,25 @@ def main() -> unit:
     assert is_within("/srv", "/srv/app")
     assert is_within(".", "a/b")
     assert not is_within(".", "/etc")
+    match confine("/srv/data", "sub/file.txt"):
+        case Ok(safe):
+            assert to_str(safe) == "/srv/data/sub/file.txt"
+        case Err(error):
+            panic("confine failed: " + error)
+            assert false
+    match confine("/srv/data", "./sub/../file.txt"):
+        case Ok(safe):
+            assert to_str(safe) == "/srv/data/file.txt"
+        case Err(error):
+            panic("confine failed: " + error)
+            assert false
+    match confine("data", "file.txt"):
+        case Ok(safe):
+            assert to_str(safe) == "data/file.txt"
+        case Err(error):
+            panic("confine failed: " + error)
+            assert false
+    assert confine("/srv/data", "../escape.txt") == Err("path escapes root")
+    assert confine("/srv/data", "sub/../../escape.txt") == Err("path escapes root")
+    assert confine(".", "../escape.txt") == Err("path escapes root")
+    assert confine("/srv/data", "/etc/passwd") == Err("absolute paths are not allowed")

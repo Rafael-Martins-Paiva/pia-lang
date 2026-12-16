@@ -1,4 +1,6 @@
-#[expose(print, secure_log, read_line)]
+#[expose(print, secure_log, read_line, read_line_untrusted, print_html)]
+
+from std_security import untrusted
 
 def print[T](value: T) -> unit:
     __print(value)
@@ -6,5 +8,15 @@ def print[T](value: T) -> unit:
 def secure_log(value: str) -> unit:
     __secure_log(value)
 
+def print_html(value: SafeHtml) -> unit:
+    __print(value)
+
 def read_line() -> option[str]:
     __read_line()
+
+def read_line_untrusted() -> option[Untrusted[str]]:
+    match __read_line():
+        case Some(line):
+            return Some(untrusted(line))
+        case None:
+            return None

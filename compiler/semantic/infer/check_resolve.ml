@@ -170,6 +170,12 @@ and type_of_expanding current_module aliases registry expanding type_params
   | Ast.Named name -> (
       match List.assoc_opt name type_params with
       | Some type_ -> type_
+      | None when Check_types.is_sink_type_name name -> TNamed (name, [])
+      | None when Check_types.is_ifc_label_name name ->
+          fail ~code:"E_TYPE_ARITY"
+            ~message:
+              ("type `" ^ name ^ "` expects 1 type argument(s), got 0")
+            ()
       | None -> (
           let resolved =
             resolve_type_name current_module aliases registry name
@@ -221,6 +227,9 @@ and type_of_expanding current_module aliases registry expanding type_params
       | "channel" ->
           check_arity 1;
           TNamed ("channel", args)
+      | ("Secret" | "Untrusted" | "TenantScoped" | "Trusted") as label_name ->
+          check_arity 1;
+          TNamed (label_name, args)
       | "option" ->
           check_arity 1;
           TOption (List.hd args)
@@ -301,6 +310,12 @@ and check_type_known_with_params current_module aliases registry type_params
             ()
     | Ast.Named name ->
         if List.mem name type_params then ()
+        else if Check_types.is_sink_type_name name then ()
+        else if Check_types.is_ifc_label_name name then
+          fail ~code:"E_TYPE_ARITY"
+            ~message:
+              ("type `" ^ name ^ "` expects 1 type argument(s), got 0")
+            ()
         else
           let resolved =
             resolve_type_name current_module aliases registry name
@@ -335,7 +350,8 @@ and check_type_known_with_params current_module aliases registry type_params
         else if name = "map" then check_arity 2
         else if
           name = "set" || name = "array" || name = "future"
-          || name = "channel"
+          || name = "channel" || name = "Secret" || name = "Untrusted"
+          || name = "TenantScoped" || name = "Trusted"
         then
           check_arity 1
         else
