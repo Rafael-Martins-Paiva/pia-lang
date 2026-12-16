@@ -13,6 +13,7 @@ PValue pia_closure(PFn fn, PValue **captures, size_t count) {
     if (count != 0) {
         PValue **saved = (PValue **)pia_xmalloc(pia_checked_size_mul(sizeof(PValue *), count));
         memcpy(saved, captures, pia_checked_size_mul(sizeof(PValue *), count));
+        pia_gc_write_barrier(saved, pia_checked_size_mul(sizeof(PValue *), count));
         result.function_env = saved;
     }
     return result;
@@ -287,8 +288,14 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
             channel->items = (PValue *)pia_xrealloc(channel->items, pia_checked_size_mul(sizeof(PValue), capacity));
             channel->capacity = capacity;
         }
+        if (channel->count > 0)
+            pia_gc_write_barrier(channel->items, pia_checked_size_mul(sizeof(PValue), channel->count));
     }
-    channel->items[channel->count++] = value;
+    {
+        size_t slot = channel->count++;
+        channel->items[slot] = value;
+        pia_gc_write_barrier(&channel->items[slot], sizeof(PValue));
+    }
     pthread_cond_signal(&channel->has_item);
     pthread_mutex_unlock(&pia_channel_lock);
     return pia_unit();
@@ -443,6 +450,7 @@ PValue pia_list(size_t count, PValue *items) {
     result.item_count = count;
     result.items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
     if (count != 0) memcpy(result.items, items, sizeof(PValue) * count);
+    if (count != 0) pia_gc_write_barrier(result.items, sizeof(PValue) * count);
     return result;
 }
 
@@ -532,7 +540,9 @@ PValue pia_record_new(const char *name, size_t count, const char **field_names, 
     result.items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
     result.field_names = (char **)pia_xmalloc(pia_checked_size_mul(sizeof(char *), count));
     if (count != 0) memcpy(result.items, items, sizeof(PValue) * count);
+    if (count != 0) pia_gc_write_barrier(result.items, sizeof(PValue) * count);
     for (size_t index = 0; index < count; index++) result.field_names[index] = pia_copy(field_names[index]);
+    if (count != 0) pia_gc_write_barrier(result.field_names, sizeof(char *) * count);
     return result;
 }
 
@@ -542,6 +552,7 @@ PValue pia_enum_new(const char *name, size_t count, PValue *items) {
     result.item_count = count;
     result.items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
     if (count != 0) memcpy(result.items, items, sizeof(PValue) * count);
+    if (count != 0) pia_gc_write_barrier(result.items, sizeof(PValue) * count);
     return result;
 }
 
@@ -589,6 +600,7 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo) {
             memo->copies[memo->count] = result.items;
             memo->count++;
             for (size_t index = 0; index < value.item_count; index++) result.items[index] = pia_clone_inner(value.items[index], memo);
+            pia_gc_write_barrier(result.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
             return result;
         }
         case P_RECORD: {
@@ -617,6 +629,8 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo) {
                 result.field_names[index] = pia_copy(value.field_names[index] == NULL ? "" : value.field_names[index]);
                 result.items[index] = pia_clone_inner(value.items[index], memo);
             }
+            pia_gc_write_barrier(result.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
+            pia_gc_write_barrier(result.field_names, pia_checked_size_mul(sizeof(char *), value.item_count));
             return result;
         }
         case P_ENUM:
@@ -642,6 +656,7 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo) {
             memo->copies[memo->count] = result.items;
             memo->count++;
             for (size_t index = 0; index < value.item_count; index++) result.items[index] = pia_clone_inner(value.items[index], memo);
+            pia_gc_write_barrier(result.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
             return result;
         }
         case P_FUNCTION:
@@ -898,7 +913,11 @@ PValue pia_field(PValue value, const char *field_name) {
 void pia_field_set(PValue value, const char *field_name, PValue replacement) {
     if (value.tag != P_RECORD) pia_fail("field assignment on non-record value");
     for (size_t index = 0; index < value.item_count; index++) {
-        if (strcmp(value.field_names[index], field_name) == 0) { value.items[index] = replacement; return; }
+        if (strcmp(value.field_names[index], field_name) == 0) {
+            value.items[index] = replacement;
+            pia_gc_write_barrier(&value.items[index], sizeof(PValue));
+            return;
+        }
     }
     pia_fail2("unknown field", field_name);
 }
@@ -908,6 +927,7 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
         int found = pia_map_find_in(collection.items, collection.item_count, index_value);
         if (found < 0) pia_fail("map key not found");
         collection.items[found].items[1] = replacement;
+        pia_gc_write_barrier(&collection.items[found].items[1], sizeof(PValue));
         return;
     }
     if (pia_named_is(collection, "set")) pia_fail("set does not support index assignment");
@@ -917,6 +937,7 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
     if ((unsigned long long)index_value.int_value >= (unsigned long long)collection.item_count) pia_fail("index out of bounds");
     size_t index = (size_t)index_value.int_value;
     collection.items[index] = replacement;
+    pia_gc_write_barrier(&collection.items[index], sizeof(PValue));
 }
 
 PValue pia_index(PValue collection, PValue index_value) {
@@ -975,6 +996,7 @@ PValue pia_set_deref(PValue reference, PValue value) {
     if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 || reference.item_count != 1)
         pia_fail("deref assignment requires a reference");
     reference.items[0] = value;
+    pia_gc_write_barrier(&reference.items[0], sizeof(PValue));
     return pia_unit();
 }
 

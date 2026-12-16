@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- GC write barriers: generated cell stores and runtime setters
+  (`pia_field_set`/`pia_index_set`/`pia_set_deref`, constructors,
+  closures, channel queues, dictionaries) record dirty ranges
+  that incremental marking shades, closing the black-to-white
+  hole. The finish pause now only reseeds roots/stacks, applies
+  pending barriers and drains unscanned marked blocks before
+  sweeping — no authoritative heap reseed.
 - Incremental GC marking: heap marking now proceeds in bounded
   chunks at allocation/loop/function safepoints while mutators
   run, with a short authoritative stop-the-world finish (roots

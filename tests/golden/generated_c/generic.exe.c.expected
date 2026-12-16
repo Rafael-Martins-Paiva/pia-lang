@@ -192,6 +192,7 @@ PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t0_result = pia_unit();
 {
 PValue pia_t1_var = (*pia_var_value);
@@ -204,6 +205,7 @@ PIA_WEAK PValue pia_fn_std_io__print__mono_int(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t3_result = pia_unit();
 {
 PValue pia_t4_var = (*pia_var_value);
@@ -216,6 +218,7 @@ PIA_WEAK PValue pia_fn_std_io__print__mono_str(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t6_result = pia_unit();
 {
 PValue pia_t7_var = (*pia_var_value);
@@ -228,6 +231,7 @@ PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t9_result = pia_unit();
 {
 PValue pia_t10_var = (*pia_var_value);
@@ -249,6 +253,7 @@ PIA_WEAK PValue pia_fn_generic__id(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t14_result = pia_unit();
 {
 PValue pia_t15_var = (*pia_var_value);
@@ -261,6 +266,7 @@ PIA_WEAK PValue pia_fn_generic__id__mono_int(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t16_result = pia_unit();
 {
 PValue pia_t17_var = (*pia_var_value);
@@ -273,6 +279,7 @@ PIA_WEAK PValue pia_fn_generic__id__mono_str(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t18_result = pia_unit();
 {
 PValue pia_t19_var = (*pia_var_value);
@@ -285,10 +292,13 @@ PIA_WEAK PValue pia_fn_generic__choose(PValue pia_var_condition_arg, PValue pia_
 pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
+pia_gc_write_barrier(pia_var_condition, sizeof(PValue));
 PValue *pia_var_left = pia_alloc();
 *pia_var_left = pia_var_left_arg;
+pia_gc_write_barrier(pia_var_left, sizeof(PValue));
 PValue *pia_var_right = pia_alloc();
 *pia_var_right = pia_var_right_arg;
+pia_gc_write_barrier(pia_var_right, sizeof(PValue));
 PValue pia_t20_result = pia_unit();
 {
 PValue pia_t21_var = (*pia_var_condition);
@@ -307,10 +317,13 @@ PIA_WEAK PValue pia_fn_generic__choose__mono_int(PValue pia_var_condition_arg, P
 pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
+pia_gc_write_barrier(pia_var_condition, sizeof(PValue));
 PValue *pia_var_left = pia_alloc();
 *pia_var_left = pia_var_left_arg;
+pia_gc_write_barrier(pia_var_left, sizeof(PValue));
 PValue *pia_var_right = pia_alloc();
 *pia_var_right = pia_var_right_arg;
+pia_gc_write_barrier(pia_var_right, sizeof(PValue));
 PValue pia_t24_result = pia_unit();
 {
 PValue pia_t25_var = (*pia_var_condition);
@@ -329,10 +342,13 @@ PIA_WEAK PValue pia_fn_generic__choose__mono_str(PValue pia_var_condition_arg, P
 pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
+pia_gc_write_barrier(pia_var_condition, sizeof(PValue));
 PValue *pia_var_left = pia_alloc();
 *pia_var_left = pia_var_left_arg;
+pia_gc_write_barrier(pia_var_left, sizeof(PValue));
 PValue *pia_var_right = pia_alloc();
 *pia_var_right = pia_var_right_arg;
+pia_gc_write_barrier(pia_var_right, sizeof(PValue));
 PValue pia_t28_result = pia_unit();
 {
 PValue pia_t29_var = (*pia_var_condition);
@@ -351,6 +367,7 @@ PIA_WEAK PValue pia_fn_generic__wrap(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t32_result = pia_unit();
 {
 PValue pia_t33_var = (*pia_var_value);
@@ -365,6 +382,7 @@ PIA_WEAK PValue pia_fn_generic__wrap__mono_int(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t36_result = pia_unit();
 {
 PValue pia_t37_var = (*pia_var_value);
@@ -383,6 +401,7 @@ PValue pia_t41_literal = pia_int(1LL);
 PValue pia_t42_call = pia_fn_generic__id__mono_int(pia_t41_literal);
 PValue *pia_var__mir_ssa_1__mir_eval_1 = pia_alloc();
 *pia_var__mir_ssa_1__mir_eval_1 = pia_t42_call;
+pia_gc_write_barrier(pia_var__mir_ssa_1__mir_eval_1, sizeof(PValue));
 PValue pia_t43_var = (*pia_var__mir_ssa_1__mir_eval_1);
 PValue pia_t44_call = pia_fn_std_io__print__mono_int(pia_t43_var);
 (void)pia_t44_call;
@@ -390,6 +409,7 @@ PValue pia_t45_literal = pia_str_len("pia", 3);
 PValue pia_t46_call = pia_fn_generic__id__mono_str(pia_t45_literal);
 PValue *pia_var__mir_ssa_2__mir_eval_2 = pia_alloc();
 *pia_var__mir_ssa_2__mir_eval_2 = pia_t46_call;
+pia_gc_write_barrier(pia_var__mir_ssa_2__mir_eval_2, sizeof(PValue));
 PValue pia_t47_var = (*pia_var__mir_ssa_2__mir_eval_2);
 PValue pia_t48_call = pia_fn_std_io__print__mono_str(pia_t47_var);
 (void)pia_t48_call;
@@ -399,6 +419,7 @@ PValue pia_t51_literal = pia_int(2LL);
 PValue pia_t52_call = pia_fn_generic__choose__mono_int(pia_t49_literal, pia_t50_literal, pia_t51_literal);
 PValue *pia_var__mir_ssa_3__mir_eval_3 = pia_alloc();
 *pia_var__mir_ssa_3__mir_eval_3 = pia_t52_call;
+pia_gc_write_barrier(pia_var__mir_ssa_3__mir_eval_3, sizeof(PValue));
 PValue pia_t53_var = (*pia_var__mir_ssa_3__mir_eval_3);
 PValue pia_t54_call = pia_fn_std_io__print__mono_int(pia_t53_var);
 (void)pia_t54_call;
@@ -408,6 +429,7 @@ PValue pia_t57_literal = pia_str_len("b", 1);
 PValue pia_t58_call = pia_fn_generic__choose__mono_str(pia_t55_literal, pia_t56_literal, pia_t57_literal);
 PValue *pia_var__mir_ssa_4__mir_eval_4 = pia_alloc();
 *pia_var__mir_ssa_4__mir_eval_4 = pia_t58_call;
+pia_gc_write_barrier(pia_var__mir_ssa_4__mir_eval_4, sizeof(PValue));
 PValue pia_t59_var = (*pia_var__mir_ssa_4__mir_eval_4);
 PValue pia_t60_call = pia_fn_std_io__print__mono_str(pia_t59_var);
 (void)pia_t60_call;
@@ -419,6 +441,7 @@ if (!pia_t64_done) {
 if (pia_t62_call.tag == P_ENUM && strcmp(pia_t62_call.name, "Some") == 0 && pia_t62_call.item_count == 1) {
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_t62_call.items[0];
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 {
 PValue pia_t65_var = (*pia_var_value);
 PValue pia_t66_call = pia_fn_std_io__print__mono_int(pia_t65_var);

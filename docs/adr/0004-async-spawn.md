@@ -152,3 +152,21 @@ escrita) e varrer o restante não-escaneado — o custo da pausa é
 proporcional ao volume não processado incrementalmente, não ao
 heap inteiro. Coleta concorrente sem nenhuma pausa segue fora
 de escopo (exigiria barreiras em toda escrita gerada).
+
+## Adendo 6 — barreiras de escrita e pausa final só de raízes/stacks
+
+O adendo 5 mantinha uma pausa final autoritativa (ressemeada de
+todas as raízes/stacks) porque blocos já escaneados podiam ganhar
+referências a blocos antigos não marcados depois da varredura —
+o buraco preto→branco, que a ressemeada só cobria parcialmente.
+Agora toda escrita heap→ponteiro passa por barreira
+(`pia_gc_write_barrier`): stores de células do código gerado,
+setters `pia_field_set`/`pia_index_set`/`pia_set_deref`,
+construtores que preenchem arrays de itens, captures de closure,
+fila de canal e arrays de dicionários. As faixas sujas são
+registradas sob um mutex próprio e curto (mutadores com locks de
+tarefa/canal nunca esperam o lock do GC) e sombreadas nos chunks
+incrementais. A pausa final fica curta de verdade: semeia apenas
+raízes/stacks/registradores, aplica as barreiras pendentes e
+drena blocos marcados não escaneados antes de varrer. Coleta
+concorrente sem pausa alguma continua fora de escopo.

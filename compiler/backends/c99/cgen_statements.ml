@@ -271,16 +271,20 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
         let value =
           S.gen_mir_expression ctx let_decl.let_value
         in
-        emitf ctx.emitter "*%s = %s;" cell value)
+        emitf ctx.emitter "*%s = %s;" cell value;
+        emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell)
       else
         let value =
           S.gen_mir_expression ctx let_decl.let_value
         in
         emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-        emitf ctx.emitter "*%s = %s;" cell value
+        emitf ctx.emitter "*%s = %s;" cell value;
+        emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell
   | Mir_types.Assign (name, value, _) ->
       let value_name = S.gen_mir_expression ctx value in
-      emitf ctx.emitter "*%s = %s;" (local_name name) value_name
+      emitf ctx.emitter "*%s = %s;" (local_name name) value_name;
+      emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+        (local_name name)
   | Mir_types.FieldAssign (name, field, value, _) ->
       let value_name = S.gen_mir_expression ctx value in
       emitf ctx.emitter "pia_field_set(*%s, %s, %s);" (local_name name)
@@ -353,6 +357,7 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       let cell = local_name name in
       emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
       emitf ctx.emitter "*%s = %s.items[%s];" cell iterated_name index_name;
+      emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell;
       emit_mir_block_ast ctx body;
       emit ctx.emitter "}"
   | Mir_types.With (_, body, _) | Mir_types.Borrow (_, _, _, body, _) ->
@@ -386,7 +391,9 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
               | Some binding ->
                   let cell = local_name binding in
                   emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
-                  emitf ctx.emitter "*%s = %s;" cell value_name
+                  emitf ctx.emitter "*%s = %s;" cell value_name;
+                  emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+                    cell
               | None -> ());
               emit_mir_block_ast ctx case.Mir_types.select_body;
               emitf ctx.emitter "%s = 1;" done_name;
@@ -400,7 +407,9 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
                   let cell = local_name binding in
                   emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
                   emitf ctx.emitter "*%s = pia_future_result(%s);" cell
-                    future_name
+                    future_name;
+                  emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+                    cell
               | None -> ());
               emit_mir_block_ast ctx case.Mir_types.select_body;
               emitf ctx.emitter "%s = 1;" done_name;

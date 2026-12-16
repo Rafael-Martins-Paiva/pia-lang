@@ -358,7 +358,9 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
       let cell = local_name name in
       let arg_name = Printf.sprintf "pia_args[%d]" index in
       emitf_aux ctx.emitter "    PValue *%s = pia_alloc();" cell;
-      emitf_aux ctx.emitter "    *%s = %s;" cell arg_name)
+      emitf_aux ctx.emitter "    *%s = %s;" cell arg_name;
+      emitf_aux ctx.emitter "    pia_gc_write_barrier(%s, sizeof(PValue));"
+        cell)
     param_names;
   List.iteri
     (fun index name ->

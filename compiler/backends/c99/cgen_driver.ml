@@ -56,13 +56,15 @@ let emit_function_named emitter registry current_module ~name checked_function =
     (fun param ->
       let cell = local_name param.Check_registry.param_name in
       emitf emitter "PValue *%s = pia_alloc();" cell;
-      emitf emitter "*%s = %s;" cell (cell ^ "_arg"))
+      emitf emitter "*%s = %s;" cell (cell ^ "_arg");
+      emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell)
     info.func_params;
   List.iter
     (fun requirement ->
       let cell = local_name requirement.Check_registry.dictionary_param_name in
       emitf emitter "PValue *%s = pia_alloc();" cell;
-      emitf emitter "*%s = %s;" cell (cell ^ "_arg"))
+      emitf emitter "*%s = %s;" cell (cell ^ "_arg");
+      emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell)
     dictionary_requirements;
   let result = temp emitter "result" in
   let previous_dictionary_params = emitter.current_dictionary_params in

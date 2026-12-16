@@ -138,6 +138,7 @@ PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t0_result = pia_unit();
 {
 PValue pia_t1_var = (*pia_var_value);
@@ -150,6 +151,7 @@ PIA_WEAK PValue pia_fn_std_io__print__mono_str(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t3_result = pia_unit();
 {
 PValue pia_t4_var = (*pia_var_value);
@@ -162,6 +164,7 @@ PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
+pia_gc_write_barrier(pia_var_value, sizeof(PValue));
 PValue pia_t6_result = pia_unit();
 {
 PValue pia_t7_var = (*pia_var_value);

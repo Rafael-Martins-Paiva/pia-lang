@@ -26,6 +26,7 @@ module Make (P : S) = struct
         let cell = local_name name in
         emitf emitter "PValue *%s = pia_alloc();" cell;
         emitf emitter "*%s = %s;" cell scrut;
+        emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell;
         success ()
     | Ast.LiteralPattern literal ->
         let literal_value =
@@ -135,6 +136,8 @@ module Make (P : S) = struct
                   emitf emitter "PValue *%s = pia_alloc();" cell;
                   emitf emitter "*%s = pia_list_rest(%s, %d);" cell scrut
                     prefix_length;
+                  emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+                    cell;
                   success ())
           | pattern :: rest ->
               let nested_scut = Printf.sprintf "%s.items[%d]" scrut index in
