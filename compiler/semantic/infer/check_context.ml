@@ -568,6 +568,111 @@ let coerce_ref_lifetime bounds actual expected =
       else actual
   | _ -> actual
 
+let is_lifetime_var_name name = String.starts_with ~prefix:"'" name
+
+(* Rewrite lifetime arguments along declared bounds anywhere in a
+   type: reference heads, bare lifetime variables and arguments of
+   named/structural types. Anything not provably shortening is
+   left unchanged for ordinary unification (call arguments
+   instantiate callee lifetimes by unification). *)
+let rec coerce_lifetime_types bounds actual expected =
+  let actual = Check_types.prune actual in
+  let expected = Check_types.prune expected in
+  match (ref_type_lifetime actual, ref_type_lifetime expected) with
+  | Some (actual_lt, actual_mut, _, element),
+    Some (expected_lt, expected_mut, expected_name, expected_element) ->
+      if
+        actual_mut = expected_mut
+        && lifetime_outlives bounds actual_lt expected_lt
+      then
+        Check_types.TNamed
+          ( expected_name,
+            [ coerce_lifetime_types bounds element expected_element ] )
+      else actual
+  | _ -> (
+      match (actual, expected) with
+      | Check_types.TVar actual_var, Check_types.TVar expected_var
+        when is_lifetime_var_name actual_var.name
+             && is_lifetime_var_name expected_var.name
+             && lifetime_outlives bounds actual_var.name expected_var.name ->
+          expected
+      | Check_types.TNamed (actual_name, actual_args),
+        Check_types.TNamed (expected_name, expected_args)
+        when actual_name = expected_name
+             && List.length actual_args = List.length expected_args ->
+          Check_types.TNamed
+            ( actual_name,
+              List.map2
+                (coerce_lifetime_types bounds)
+                actual_args expected_args )
+      | Check_types.TList actual_item, Check_types.TList expected_item ->
+          Check_types.TList
+            (coerce_lifetime_types bounds actual_item expected_item)
+      | Check_types.TOption actual_item, Check_types.TOption expected_item ->
+          Check_types.TOption
+            (coerce_lifetime_types bounds actual_item expected_item)
+      | Check_types.TTuple actual_items, Check_types.TTuple expected_items
+        when List.length actual_items = List.length expected_items ->
+          Check_types.TTuple
+            (List.map2
+               (coerce_lifetime_types bounds)
+               actual_items expected_items)
+      | Check_types.TResult (actual_ok, actual_err),
+        Check_types.TResult (expected_ok, expected_err) ->
+          Check_types.TResult
+            ( coerce_lifetime_types bounds actual_ok expected_ok,
+              coerce_lifetime_types bounds actual_err expected_err )
+      | _ -> actual)
+
+(* At fixed expected types (return, assignment, annotated let) a
+   declared lifetime that differs from the expected declared
+   lifetime without an outlives bound is an error, mirroring the
+   reference rule. Fresh inference variables and instantiable
+   callee lifetimes are not declared names on both sides and are
+   left to unification. *)
+let rec check_lifetime_types bounds actual expected =
+  let actual = Check_types.prune actual in
+  let expected = Check_types.prune expected in
+  let fail_bound actual_lt expected_lt =
+    Check_error.fail ~code:"E_BORROW"
+      ~message:
+        ("lifetime `" ^ actual_lt ^ "` does not outlive `" ^ expected_lt
+       ^ "`; declare a lifetime bound `" ^ actual_lt ^ ": "
+       ^ expected_lt ^ "`")
+      ()
+  in
+  (* Reference heads are left to unification/coercion above (their
+     mismatch diagnostic is E_TYPE_MISMATCH); strictness here is
+     for declared lifetime variables in named/structural types,
+     whose phantom variables would otherwise unify freely. *)
+  match (actual, expected) with
+      | Check_types.TVar actual_var, Check_types.TVar expected_var
+        when is_lifetime_var_name actual_var.name
+             && is_lifetime_var_name expected_var.name
+             && not (lifetime_outlives bounds actual_var.name expected_var.name) ->
+          fail_bound actual_var.name expected_var.name
+      | Check_types.TNamed (actual_name, actual_args),
+        Check_types.TNamed (expected_name, expected_args)
+        when actual_name = expected_name
+             && List.length actual_args = List.length expected_args ->
+          List.iter2
+            (check_lifetime_types bounds)
+            actual_args expected_args
+      | Check_types.TList actual_item, Check_types.TList expected_item ->
+          check_lifetime_types bounds actual_item expected_item
+      | Check_types.TOption actual_item, Check_types.TOption expected_item ->
+          check_lifetime_types bounds actual_item expected_item
+      | Check_types.TTuple actual_items, Check_types.TTuple expected_items
+        when List.length actual_items = List.length expected_items ->
+          List.iter2
+            (check_lifetime_types bounds)
+            actual_items expected_items
+      | Check_types.TResult (actual_ok, actual_err),
+        Check_types.TResult (expected_ok, expected_err) ->
+          check_lifetime_types bounds actual_ok expected_ok;
+          check_lifetime_types bounds actual_err expected_err
+      | _ -> ()
+
 let typed_borrowed_vars (ctx : t) =
   List.filter_map
     (fun (name, _, region) ->

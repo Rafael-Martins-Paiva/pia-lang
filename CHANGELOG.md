@@ -100,12 +100,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Concurrent GC finish: the stop-the-world pause moved to
+  marking start (snapshot of roots/stacks/registers only).
+  Marking stays incremental with write barriers, and the
+  finish no longer parks workers: unreachable blocks are
+  quarantined for one cycle and freed in the next only if
+  still unreachable, so freeing is safe while mutators run.
 - Lifetime bounds: `'a: 'b` in `def`/`fn` bracket lists and
   `where` clauses declare that `'a` outlives `'b`. References
   may shorten along declared bounds (transitively) at creation
   from a typed borrow, return, assignment, annotated let and
   call arguments; unknown/non-lifetime bound ends are
   `E_BORROW`. Contracts render/reconstruct `lifetime_bounds`.
+- Impl lifetime binders and constraint propagation: `impl`
+  headers follow the `def`/`fn` lifetime rules (duplicate
+  lifetimes and type constraints on lifetimes are `E_BORROW`;
+  `'a: 'b` bounds are accepted, stored and rendered as
+  `lifetime_params`/`lifetime_bounds` in impl contracts).
+  Lifetime arguments of named/structural types shorten along
+  declared bounds, with strict mismatch at fixed types
+  (return/assignment/annotated let). Impl header constraints
+  whose instantiated param type is still a caller type variable
+  are propagation obligations: the caller must declare the
+  constraint, otherwise `E_TYPE_CONSTRAINT` at the trait call.
 - Preemptive cancellation: `cancel` now also sends SIGURG to a
   running parallel worker; the handler unwinds to the task
   trampoline even from code that never reaches a safepoint

@@ -2637,6 +2637,22 @@ def run['a: 'b, 'b](x: int) -> int:
        check "contract renders lifetime bounds"
          (string_contains rendered
             "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"));
+  check_ok "lifetime bounds shorten named type arguments"
+    {pia|
+record Box['a, T]:
+    value: T
+
+def widen['long: 'short, 'short](box: Box['long, int]) -> Box['short, int]:
+    return box
+|pia};
+  expect_error "named lifetime mismatch without bound rejected" "E_BORROW"
+    {pia|
+record Box['a, T]:
+    value: T
+
+def widen['long, 'short](box: Box['long, int]) -> Box['short, int]:
+    return box
+|pia};
   check_ok "spawn of non-capturing thunk inside typed region"
     {pia|
 from std_io import print

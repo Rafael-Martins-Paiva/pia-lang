@@ -795,6 +795,20 @@ let impl_groups_json registry trait_key =
             ("target", json_string type_key);
             ( "type_params",
               json_string_list first.Check_registry.impl_type_params );
+            ( "lifetime_params",
+              json_string_list
+                (List.filter
+                   (fun name -> String.starts_with ~prefix:"'" name)
+                   first.Check_registry.impl_type_params) );
+            ( "lifetime_bounds",
+              json_list
+                (fun (source, target) ->
+                  json_object
+                    [
+                      ("from", json_string source);
+                      ("to", json_string target);
+                    ])
+                first.Check_registry.impl_lifetime_bounds );
             ( "type_param_constraints",
               json_list
                 (fun (param, constraints) ->

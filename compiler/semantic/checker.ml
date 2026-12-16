@@ -1408,8 +1408,30 @@ let expand_trait_impls registry modules =
                  unbound names in the target/trait arguments are
                  unknown-type errors. *)
               let impl_type_params = impl.type_params in
+              (* Lifetime parameters in the impl binder follow the
+                 same rules as in `def`/`fn` binders: duplicates are
+                 E_BORROW, type constraints on a lifetime are
+                 E_BORROW, and `'a: 'b` bounds are partitioned out
+                 into impl_lifetime_bounds. The unified name list is
+                 kept for target resolution, matching and contracts
+                 (records render lifetimes in type_params too). *)
+              let is_lifetime_name name =
+                String.starts_with ~prefix:"'" name
+              in
+              let impl_lifetime_params =
+                List.filter is_lifetime_name impl_type_params
+              in
+              check_duplicate_names ~code:"E_BORROW"
+                ~kind:"impl lifetime parameter" impl_lifetime_params;
               check_duplicate_names ~code:"E_TYPE_PARAM"
-                ~kind:"impl type parameter" impl_type_params;
+                ~kind:"impl type parameter"
+                (List.filter (fun name -> not (is_lifetime_name name))
+                   impl_type_params);
+              let impl_lifetime_bounds, impl_simple_constraints,
+                  impl_constraint_args =
+                Check_registry.extract_lifetime_bounds impl_lifetime_params
+                  impl.type_param_constraints impl.type_param_constraint_args
+              in
               let impl_vars = scheme_vars impl_type_params in
               let impl_env = scheme_env impl_type_params impl_vars in
               let method_type_params =
@@ -1517,7 +1539,7 @@ let expand_trait_impls registry modules =
                           ^ string_of_int (List.length checked_args))
                         ();
                     (type_param, constraint_name, checked_args))
-                  impl.type_param_constraint_args
+                  impl_constraint_args
               in
               List.iter
                 (fun (type_param, constraints) ->
@@ -1529,7 +1551,7 @@ let expand_trait_impls registry modules =
                       ();
                   check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
                     ~kind:"impl constraint" constraints)
-                impl.type_param_constraints;
+                impl_simple_constraints;
               (match Check_types.prune target_type with
               | Check_types.TFun _ | Check_types.TFunNamed _ | Check_types.TOption _
               | Check_types.TResult _
@@ -2011,7 +2033,10 @@ let expand_trait_impls registry modules =
                         impl_type_params
                         @ trait_method.trait_method_type_params;
                       type_param_constraints =
-                        trait_method.trait_method_type_constraints;
+                        List.map
+                          (fun (source, target) -> (source, [ target ]))
+                          impl_lifetime_bounds
+                        @ trait_method.trait_method_type_constraints;
                       type_param_constraint_args =
                         List.map
                           (fun (param, cname, tys) ->
@@ -2037,6 +2062,7 @@ let expand_trait_impls registry modules =
                       impl_type_key = type_key;
                       impl_type_params;
                       impl_constraints;
+                      impl_lifetime_bounds;
                       impl_target_type = target_type;
                       impl_trait_type_args = checked_trait_type_args;
                       impl_associated_types = checked_associated_types;

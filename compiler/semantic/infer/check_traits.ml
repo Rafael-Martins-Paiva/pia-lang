@@ -427,6 +427,13 @@ type impl_match = {
   impl_match_pattern_args : ty list;
   impl_match_trait_args : ty list;
   impl_match_assoc_types : (string * string list * ty) list;
+  (* Impl header constraints instantiated against this receiver:
+     (impl param, constraint name, substituted constraint args,
+     substituted param type). Concrete entries are enforced at
+     selection; still-variable entries are propagation obligations
+     checked against the caller's declared constraints at the
+     trait-call site (impl_match_constraints_ok). *)
+  impl_match_constraint_checks : (string * string * ty list * ty) list;
 }
 
 let impl_pattern_tys impl =
@@ -666,16 +673,20 @@ and check_type_satisfies_with_args registry current_function type_param_name
               List.filter_map
                 (fun impl ->
                   Option.map
-                    (fun matched ->
-                      (impl, matched.impl_match_trait_args))
+                    (fun matched -> (impl, matched))
                     (try_impl_match registry impl type_))
                 impls
+              |> List.filter (fun (_, matched) ->
+                     impl_match_constraints_ok registry current_function
+                       matched)
             in
             let matching_rendered =
               List.filter_map
-                (fun (impl, instantiated_args) ->
-                  if rendered_type_args instantiated_args = rendered_args then
-                    Some impl
+                (fun (impl, matched) ->
+                  if
+                    rendered_type_args matched.impl_match_trait_args
+                    = rendered_args
+                  then Some impl
                   else None)
                 matching_pairs
             in
@@ -684,10 +695,10 @@ and check_type_satisfies_with_args registry current_function type_param_name
               | _ :: _ as matching -> matching
               | [] when List.exists type_contains_vars type_args ->
                   List.filter_map
-                    (fun (impl, instantiated_args) ->
+                    (fun (impl, matched) ->
                       if
                         try_match_trait_impl_args type_args
-                          instantiated_args
+                          matched.impl_match_trait_args
                       then Some impl
                       else None)
                     matching_pairs
@@ -741,29 +752,35 @@ and try_impl_match registry impl receiver =
                  (fun index _ -> index >= List.length impl.impl_trait_type_args)
                  rest
              in
-             let constraints_ok =
-               List.for_all
+             let constraint_checks =
+               List.filter_map
                  (fun (param, cname, stored_tys) ->
                    match List.assoc_opt param replacements with
-                   | None -> true
-                   | Some fresh_ty -> (
-                       let param_ty = prune fresh_ty in
-                       match param_ty with
-                       | TVar _ -> true
-                       | _ ->
-                           let arg_tys =
-                             List.map
-                               (fun ty ->
-                                 prune (substitute_type replacements ty))
-                               stored_tys
-                           in
-                           (try
-                              check_type_satisfies_with_args registry
-                                dummy_current_function param cname arg_tys
-                                param_ty;
-                              true
-                            with Check_error _ -> false)))
+                   | None -> None
+                   | Some fresh_ty ->
+                       Some
+                         ( param,
+                           cname,
+                           List.map
+                             (fun ty ->
+                               prune (substitute_type replacements ty))
+                             stored_tys,
+                           prune fresh_ty ))
                  impl.impl_constraints
+             in
+             let constraints_ok =
+               List.for_all
+                 (fun (param, cname, arg_tys, param_ty) ->
+                   match param_ty with
+                   | TVar _ -> true
+                   | _ -> (
+                       try
+                         check_type_satisfies_with_args registry
+                           dummy_current_function param cname arg_tys
+                           param_ty;
+                         true
+                       with Check_error _ -> false))
+                 constraint_checks
              in
              let trait_args = List.map prune trait_args_fresh in
              let assoc_types =
@@ -779,6 +796,7 @@ and try_impl_match registry impl receiver =
                     impl_match_pattern_args = pattern_args;
                     impl_match_trait_args = trait_args;
                     impl_match_assoc_types = assoc_types;
+                    impl_match_constraint_checks = constraint_checks;
                   }
               else None)
          | [] ->
@@ -859,6 +877,26 @@ and select_impl_match registry trait_key receiver ~method_name
                 ^ "`: multiple equally specific implementations match")
               ()
           else Some best)
+
+(* Propagation obligations from a selected impl match: an entry
+   whose instantiated param type is still a variable of the
+   enclosing generic function holds only when that function
+   declares the constraint itself (checked-kind or supertrait
+   implication included). Fresh inference variables ("_") are
+   not yet determined and are deferred, mirroring named-type
+   constraint checking. *)
+and impl_match_constraints_ok registry current_function matched =
+  List.for_all
+    (fun (param, cname, arg_tys, param_ty) ->
+      match prune param_ty with
+      | TVar var when var.name = "_" -> true
+      | _ -> (
+          try
+            check_type_satisfies_with_args registry current_function param
+              cname arg_tys param_ty;
+            true
+          with Check_error _ -> false))
+    matched.impl_match_constraint_checks
 
 let user_trait_dictionary_arguments registry func type_args =
   List.map

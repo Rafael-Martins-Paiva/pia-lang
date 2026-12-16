@@ -52,6 +52,9 @@ let parser_is_ident_char c =
 let parser_ident parser =
   parser_skip_ws parser;
   let start = parser.index in
+  (* Lifetime arguments render with a leading apostrophe
+     (`Box['a, T]`); accept it as part of the identifier. *)
+  (if parser_peek parser = Some '\'' then parser.index <- parser.index + 1);
   let rec scan () =
     match parser_peek parser with
     | Some c when parser_is_ident_char c ->
@@ -1311,12 +1314,29 @@ let trait_items_of_json ~module_name obj =
                         let impl_constraints, impl_constraint_args =
                           parse_constraints ~module_name impl
                         in
+                        let impl_lifetime_bound_constraints =
+                          match get_list_opt impl "lifetime_bounds" with
+                          | None -> []
+                          | Some bounds ->
+                              List.filter_map
+                                (fun bound ->
+                                  match
+                                    ( get_string_opt bound "from",
+                                      get_string_opt bound "to" )
+                                  with
+                                  | Some source, Some target ->
+                                      Some (source, [ target ])
+                                  | _ -> None)
+                                bounds
+                        in
                         Some
                           (Ast.TraitImpl
                              {
                                type_params = string_list impl "type_params";
                                type_param_constraints =
-                                 merge_simple_constraints impl_constraints;
+                                 merge_simple_constraints
+                                   (impl_constraints
+                                    @ impl_lifetime_bound_constraints);
                                type_param_constraint_args =
                                  impl_constraint_args;
                                Ast.trait_name;

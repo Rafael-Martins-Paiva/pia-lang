@@ -2236,6 +2236,144 @@ impl[T: Show] Render for Box[T]:
     def render(value: Self) -> str:
         return to_str(value.value)
 |pia};
+  check_ok "impl lifetime bounds typecheck"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a: 'b, 'b, T] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "lt-box"
+|pia};
+  check_ok "impl lifetime bound where form typechecks"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a, 'b, T] Render for Box['a, T] where 'a: 'b:
+    def render(value: Self) -> str:
+        return "lt-box"
+|pia};
+  expect_error "impl lifetime with type constraint rejected" "E_BORROW"
+    {pia|
+record Box[T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a: Show, T] Render for Box[T]:
+    def render(value: Self) -> str:
+        return "x"
+|pia};
+  expect_error "impl lifetime bound where type constraint rejected"
+    "E_BORROW"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a, T] Render for Box['a, T] where 'a: Show:
+    def render(value: Self) -> str:
+        return "x"
+|pia};
+  expect_error "impl lifetime bound unknown lifetime rejected" "E_BORROW"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a: 'zzz, T] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "x"
+|pia};
+  expect_error "impl duplicate lifetime rejected" "E_BORROW"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a, 'a, T] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "x"
+|pia};
+  expect_error "generic caller without Show cannot use constrained impl"
+    "E_TYPE_CONSTRAINT"
+    {pia|
+from std_io import print
+
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a, T: Show] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "lt-show"
+
+def f['a, T](box: Box['a, T]) -> str:
+    return render(box)
+
+def main() -> unit:
+    print(f(Box(value=1)))
+|pia};
+  check_ok "generic caller with Show can use constrained impl"
+    {pia|
+from std_io import print
+
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a, T: Show] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "lt-show"
+
+def f['a, T: Show](box: Box['a, T]) -> str:
+    return render(box)
+
+def main() -> unit:
+    print(f(Box(value=1)))
+|pia};
+  (match
+     Pia.contract_source ~source_name:"test.pia" ~contents:
+       {pia|
+#[expose(Box, Render)]
+
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
+    def render(value: Self) -> str:
+        return "lt-box"
+|pia}
+       ~options:Pia.Driver.default_options ()
+   with
+   | Error _ -> check "contract renders impl lifetime bounds" false
+   | Ok rendered ->
+       check "contract renders impl lifetime bounds"
+         (string_contains rendered
+            "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"
+         && string_contains rendered
+              "\"lifetime_params\":[\"'a\",\"'b\"]"));
   let directory = Filename.temp_file "pia-specialization" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2269,6 +2407,16 @@ impl RenderOf[int] for Box[int]:
     def render_of(value: Self) -> str:
         return "int-of"
 
+record LtBox['a, T]:
+    value: T
+
+trait LtRender:
+    def lt_render(value: Self) -> str
+
+impl['a: 'b, 'b, T: Show] LtRender for LtBox['a, T]:
+    def lt_render(value: Self) -> str:
+        return "lt-box"
+
 def show_it[T: Render](value: T) -> str:
     return render(value)
 
@@ -2279,6 +2427,7 @@ def main() -> unit:
     print(show_it(Box(value="x")))
     print(render_of(Box(value=3)))
     print(render_of(Box(value="y")))
+    print(lt_render(LtBox(value=4)))
 |pia}
   in
   match
@@ -2309,6 +2458,7 @@ def main() -> unit:
              "generic-box";
              "int-of";
              "generic-of";
+             "lt-box";
              "";
            ])
         output;

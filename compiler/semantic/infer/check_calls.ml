@@ -899,6 +899,22 @@ and check_trait_method_call (ctx : Check_context.t)
             trait_type_args_for_type ctx trait
               trait_method.trait_method_name first_type
           in
+          (* Impl header constraints whose instantiated param type is
+             still a variable of this function are propagation
+             obligations: the enclosing function must declare the
+             constraint itself, exactly as for a bare type-parameter
+             receiver. Fresh inference variables are deferred. *)
+          (match selected_match with
+          | None -> ()
+          | Some matched ->
+              List.iter
+                (fun (param, cname, arg_tys, param_ty) ->
+                  match prune param_ty with
+                  | TVar var when var.name = "_" -> ()
+                  | _ ->
+                      check_type_satisfies_with_args ctx.registry
+                        ctx.function_info param cname arg_tys param_ty)
+                matched.impl_match_constraint_checks);
           let replacements =
             [ ("Self", first_type) ]
             @ List.combine trait.trait_type_params trait_type_args
@@ -946,7 +962,7 @@ and check_trait_method_call (ctx : Check_context.t)
                       ()
                 | param_type :: rest_params ->
                     let actual_type =
-                      Check_context.coerce_ref_lifetime
+                      Check_context.coerce_lifetime_types
                         ctx.function_info.func_lifetime_bounds actual_type
                         param_type
                     in
@@ -1280,7 +1296,7 @@ and check_arguments (ctx : Check_context.t) vars func
                 S.check_expression ctx vars argument.value
               in
               let actual_type =
-                Check_context.coerce_ref_lifetime
+                Check_context.coerce_lifetime_types
                   (func.func_lifetime_bounds
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
@@ -1295,7 +1311,7 @@ and check_arguments (ctx : Check_context.t) vars func
                     S.check_expression ctx vars argument.value
                   in
                   let actual_type =
-                Check_context.coerce_ref_lifetime
+                Check_context.coerce_lifetime_types
                   (func.func_lifetime_bounds
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
@@ -1313,7 +1329,7 @@ and check_arguments (ctx : Check_context.t) vars func
                 S.check_expression ctx vars argument.value
               in
               let actual_type =
-                Check_context.coerce_ref_lifetime
+                Check_context.coerce_lifetime_types
                   (func.func_lifetime_bounds
                    @ ctx.function_info.func_lifetime_bounds)
                   actual_type param.param_type
@@ -1337,7 +1353,7 @@ and check_arguments (ctx : Check_context.t) vars func
             default
         in
         let actual_type =
-          Check_context.coerce_ref_lifetime
+          Check_context.coerce_lifetime_types
             (func.func_lifetime_bounds
              @ ctx.function_info.func_lifetime_bounds)
             actual_type param.param_type
