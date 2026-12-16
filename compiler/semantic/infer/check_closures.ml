@@ -125,15 +125,24 @@ and check_recursive_closure (ctx : Check_context.t)
     fail ~code:"E_BORROW"
       ~message:"duplicate lifetime parameter"
       ();
+  let signature_lifetimes =
+    Check_registry.inferred_lifetime_params lifetime_params
+      (List.map (fun (_, type_expr, _) -> type_expr) closure.closure_params
+       @ (match closure.closure_return with
+          | Some return_type -> [ return_type ]
+          | None -> []))
+      closure.closure_type_param_constraints
+      closure.closure_type_param_constraint_args
+  in
   let lifetime_params =
-    lifetime_params
-    @ Check_registry.inferred_lifetime_params lifetime_params
-        (List.map (fun (_, type_expr, _) -> type_expr) closure.closure_params
-         @ (match closure.closure_return with
-            | Some return_type -> [ return_type ]
-            | None -> []))
-        closure.closure_type_param_constraints
-        closure.closure_type_param_constraint_args
+    lifetime_params @ signature_lifetimes
+    @ List.filter
+        (fun name ->
+          not
+            (List.mem name
+               (lifetime_params @ signature_lifetimes
+                @ ctx.function_info.func_lifetime_params)))
+        (Check_registry.lifetime_names_of_statements closure.closure_body)
   in
   let lifetime_bounds, closure_type_param_constraints,
       closure_type_param_constraint_args =
@@ -346,15 +355,24 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
     fail ~code:"E_BORROW"
       ~message:"duplicate lifetime parameter"
       ();
+  let signature_lifetimes =
+    Check_registry.inferred_lifetime_params lifetime_params
+      (List.map (fun (_, type_expr, _) -> type_expr) closure.closure_params
+       @ (match closure.closure_return with
+          | Some return_type -> [ return_type ]
+          | None -> []))
+      closure.closure_type_param_constraints
+      closure.closure_type_param_constraint_args
+  in
   let lifetime_params =
-    lifetime_params
-    @ Check_registry.inferred_lifetime_params lifetime_params
-        (List.map (fun (_, type_expr, _) -> type_expr) closure.closure_params
-         @ (match closure.closure_return with
-            | Some return_type -> [ return_type ]
-            | None -> []))
-        closure.closure_type_param_constraints
-        closure.closure_type_param_constraint_args
+    lifetime_params @ signature_lifetimes
+    @ List.filter
+        (fun name ->
+          not
+            (List.mem name
+               (lifetime_params @ signature_lifetimes
+                @ ctx.function_info.func_lifetime_params)))
+        (Check_registry.lifetime_names_of_statements closure.closure_body)
   in
   let lifetime_bounds, closure_type_param_constraints,
       closure_type_param_constraint_args =

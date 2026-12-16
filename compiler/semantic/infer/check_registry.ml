@@ -318,6 +318,112 @@ let inferred_lifetime_params ?(include_atoms = false) declared type_exprs
   in
   collect [] candidates
 
+(* Lifetime names used in a statement body, in first-appearance
+   order: borrow regions (borrow x as 'a:) and reference
+   creations (&'a x / &'a mut x, desugared to __ref calls with a
+   string-lifetime argument), plus lifetimes in let annotations.
+   Nested closures are a scope boundary: their bodies are
+   scanned by closure inference, never by the enclosing body. *)
+let lifetime_names_of_statements statements =
+  let found = ref [] in
+  let add name =
+    if is_lifetime_name name && not (List.mem name !found) then
+      found := !found @ [ name ]
+  in
+  let rec visit_expr = function
+    | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
+     | Ast.ConstructorValue _ -> ()
+    | Ast.Closure _ -> ()
+    | Ast.List items | Ast.SetLiteral items | Ast.ArrayLiteral items
+     | Ast.Tuple items ->
+        List.iter visit_expr items
+    | Ast.MapLiteral pairs ->
+        List.iter (fun (key, value) -> visit_expr key; visit_expr value) pairs
+    | Ast.Call (callee, arguments) ->
+        (match callee with
+         | Ast.Variable ("__ref" | "__ref_mut") -> (
+             match arguments with
+             | [
+                 _;
+                 {
+                   Ast.value = Ast.Literal (Ast.StringLiteral text);
+                   Ast.name = _;
+                 };
+               ] ->
+                 add text
+             | _ -> ())
+         | _ -> ());
+        visit_expr callee;
+        List.iter (fun (argument : Ast.argument) -> visit_expr argument.value) arguments
+    | Ast.CallIndirect (callee, arguments) ->
+        visit_expr callee;
+        List.iter (fun (argument : Ast.argument) -> visit_expr argument.value) arguments
+    | Ast.Field (expr, _) -> visit_expr expr
+    | Ast.Binary (_, left, right) -> visit_expr left; visit_expr right
+    | Ast.Unary (_, expr) -> visit_expr expr
+    | Ast.Conditional (cond, then_expr, else_expr) ->
+        visit_expr cond; visit_expr then_expr; visit_expr else_expr
+    | Ast.Match (expr, cases) ->
+        visit_expr expr; List.iter visit_case cases
+    | Ast.Raise expr -> visit_expr expr
+    | Ast.Try (body, cases) ->
+        visit_stmts body; List.iter visit_case cases
+    | Ast.TryFinally (body, cases, finally_body) ->
+        visit_stmts body; List.iter visit_case cases; visit_stmts finally_body
+    | Ast.FString parts ->
+        List.iter
+          (function Ast.FLiteral _ -> () | Ast.FExpression expr -> visit_expr expr)
+          parts
+    | Ast.Index (collection, index) -> visit_expr collection; visit_expr index
+  and visit_case (case : Ast.case) =
+    (match case.Ast.guard with Some guard -> visit_expr guard | None -> ());
+    visit_stmts case.Ast.body
+  and visit_stmt = function
+    | Ast.Expr expr -> visit_expr expr
+    | Ast.Let decl ->
+        (match decl.Ast.let_type with
+         | Some type_expr ->
+             List.iter add (lifetime_names_of_type_expr type_expr)
+         | None -> ());
+        visit_expr decl.Ast.let_value
+    | Ast.Assign (_, expr, _) | Ast.FieldAssign (_, _, expr, _)
+     | Ast.NestedFieldAssign (_, _, expr, _) ->
+        visit_expr expr
+    | Ast.IndexAssign (_, index, expr, _) ->
+        visit_expr index; visit_expr expr
+    | Ast.Return (Some expr, _) -> visit_expr expr
+    | Ast.Return (None, _) -> ()
+    | Ast.If stmt ->
+        visit_expr stmt.Ast.condition;
+        visit_stmts stmt.Ast.then_body;
+        List.iter
+          (fun (cond, body) -> visit_expr cond; visit_stmts body)
+          stmt.Ast.elifs;
+        (match stmt.Ast.else_body with
+         | Some body -> visit_stmts body
+         | None -> ())
+    | Ast.While (cond, body, _) -> visit_expr cond; visit_stmts body
+    | Ast.For (_, collection, body, _) ->
+        visit_expr collection; visit_stmts body
+    | Ast.With (_, body, _) -> visit_stmts body
+    | Ast.Borrow (_, _, region, body, _) ->
+        (match region with Some name -> add name | None -> ());
+        visit_stmts body
+    | Ast.SpawnScope (body, _) -> visit_stmts body
+    | Ast.Select (cases, _) ->
+        List.iter
+          (fun (case : Ast.select_case) ->
+            (match case.Ast.select_expr with
+             | Some expr -> visit_expr expr
+             | None -> ());
+            visit_stmts case.Ast.select_body)
+          cases
+    | Ast.Errdefer body -> visit_stmts body
+  and visit_stmts statements = List.iter visit_stmt statements
+  in
+  visit_stmts statements;
+  !found
+
 let extract_lifetime_bounds allowed constraints constraint_args =
   let is_lifetime name = String.starts_with ~prefix:"'" name in
   let bounds = ref [] in

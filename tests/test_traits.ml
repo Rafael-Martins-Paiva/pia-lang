@@ -2432,6 +2432,34 @@ def use_it['long: 'short, 'short](t: Token) -> int:
     let s = shorten(t, r)
     return s.raw
 |pia};
+  check_ok "impl method body lifetime inference matches trait binder"
+    {pia|
+record Token:
+    raw: int
+
+trait Reader:
+    def read['a](value: Self, t: Token) -> int
+
+impl Reader for Token:
+    def read(value: Self, t: Token) -> int:
+        let r = &'a t
+        return r.raw
+|pia};
+  check_ok "trait default body lifetime inference"
+    {pia|
+record Token:
+    raw: int
+
+trait Reader:
+    def read(value: Self, t: Token) -> int:
+        let r = &'a t
+        return r.raw
+    def label(value: Self) -> str
+
+impl Reader for Token:
+    def label(value: Self) -> str:
+        return "tok"
+|pia};
   check_ok "impl binder lifetime inference"
     {pia|
 record Box['a, T]:

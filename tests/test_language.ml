@@ -2541,15 +2541,15 @@ def main() -> unit:
     let t = Token(raw=9)
     print(run(t))
 |pia};
-  expect_error "unknown lifetime in borrow region is rejected" "E_BORROW"
+  check_ok "borrow region lifetime inferred from body"
     {pia|
-#[linear]
 record Token:
     raw: int
 
 def f(token: Token) -> int:
     borrow token as 'zzz:
-        return token.raw
+        let _ = token.raw
+    return token.raw
 |pia};
   expect_error "closure escaping typed borrow region is rejected"
     "E_BORROW"
@@ -2639,14 +2639,35 @@ def via_id['x: 'a, 'a](t: Token) -> int:
         return rr.raw
     return read_it(id_ref(r)) + g(id_ref(r))
 |pia};
-  expect_error "body-only lifetime is not inferred" "E_BORROW"
+  check_ok "body lifetime inference in def and closures"
     {pia|
 record Token:
     raw: int
 
 def f(token: Token) -> int:
     let r = &'a token
+    borrow token as 'b:
+        let _ = token.raw
     return r.raw
+
+def g(token: Token) -> int:
+    let inner = fn() -> int:
+        let r = &'z token
+        return r.raw
+    return inner()
+|pia};
+  expect_error "bare lifetime atom in body annotation is not inferred"
+    "E_TYPE_UNKNOWN"
+    {pia|
+record Box['a, T]:
+    value: T
+
+record Token:
+    raw: int
+
+def f(token: Token) -> int:
+    let b: Box['q, int] = Box(value=1)
+    return token.raw + b.value
 |pia};
   (match
      Pia.contract_source ~source_name:"test.pia" ~contents:
@@ -2754,9 +2775,8 @@ def bump['a](token: Token) -> int:
     m.raw = m.raw + 1
     return token.raw
 |pia};
-  expect_error "reference with unknown lifetime is rejected" "E_BORROW"
+  check_ok "reference lifetime inferred from body"
     {pia|
-#[linear]
 record Token:
     raw: int
 

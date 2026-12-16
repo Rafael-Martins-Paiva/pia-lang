@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Body lifetime inference: lifetimes used in bodies
+  (`&'a x`, `borrow x as 'a:`, ref heads in let annotations)
+  are inferred by scanning the body AST of `def`/`fn` (nested
+  closures are a scope boundary and infer their own), trait
+  method defaults and impl methods (matched by effective
+  name). Bare lifetime atoms in body annotations still
+  require declaration.
 - Signature lifetime inference: lifetimes used as reference
   heads (`&'a`) in `def`/`fn`/trait-method parameter and
   return annotations are inferred as parameters when absent

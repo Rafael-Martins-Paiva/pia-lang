@@ -542,18 +542,30 @@ let register_traits registry modules aliases =
                     trait_method_lifetime_params;
                   check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
                     trait_method_only_type_params;
+                  let signature_lifetimes =
+                    Check_registry.inferred_lifetime_params
+                      trait_method_lifetime_params
+                      (List.map
+                         (fun (param : Ast.parameter) -> param.type_expr)
+                         trait_method.params
+                       @ (match trait_method.return_type with
+                          | Some return_type -> [ return_type ]
+                          | None -> []))
+                      trait_method.type_param_constraints
+                      trait_method.type_param_constraint_args
+                  in
                   let trait_method_lifetime_params =
-                    trait_method_lifetime_params
-                    @ Check_registry.inferred_lifetime_params
-                        trait_method_lifetime_params
-                        (List.map
-                           (fun (param : Ast.parameter) -> param.type_expr)
-                           trait_method.params
-                         @ (match trait_method.return_type with
-                            | Some return_type -> [ return_type ]
-                            | None -> []))
-                        trait_method.type_param_constraints
-                        trait_method.type_param_constraint_args
+                    trait_method_lifetime_params @ signature_lifetimes
+                    @ List.filter
+                        (fun name ->
+                          not
+                            (List.mem name
+                               (trait_method_lifetime_params
+                                @ signature_lifetimes)))
+                        (match trait_method.default_body with
+                         | Some body ->
+                             Check_registry.lifetime_names_of_statements body
+                         | None -> [])
                   in
                   let effective_method_type_params =
                     trait_method_only_type_params
@@ -1895,20 +1907,31 @@ let expand_trait_impls registry modules =
                         (fun name -> String.starts_with ~prefix:"'" name)
                         implemented.type_params
                     in
+                    let signature_lifetimes =
+                      Check_registry.inferred_lifetime_params binder_lifetimes
+                        (List.map
+                           (fun (param : Ast.parameter) -> param.type_expr)
+                           implemented.params
+                         @ (match implemented.return_type with
+                            | Some return_type -> [ return_type ]
+                            | None -> []))
+                        implemented.type_param_constraints
+                        implemented.type_param_constraint_args
+                    in
+                    let body_lifetimes =
+                      List.filter
+                        (fun name ->
+                          not
+                            (List.mem name
+                               (binder_lifetimes @ signature_lifetimes)))
+                        (Check_registry.lifetime_names_of_statements
+                           implemented.body)
+                    in
                     List.filter
                       (fun name -> not (String.starts_with ~prefix:"'" name))
                       implemented.type_params
-                    @ (binder_lifetimes
-                       @ Check_registry.inferred_lifetime_params
-                           binder_lifetimes
-                           (List.map
-                              (fun (param : Ast.parameter) -> param.type_expr)
-                              implemented.params
-                            @ (match implemented.return_type with
-                               | Some return_type -> [ return_type ]
-                               | None -> []))
-                           implemented.type_param_constraints
-                           implemented.type_param_constraint_args)
+                    @ (binder_lifetimes @ signature_lifetimes
+                       @ body_lifetimes)
                   in
                   if
                     implemented_effective_params

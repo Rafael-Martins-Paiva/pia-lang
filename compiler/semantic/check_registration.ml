@@ -267,7 +267,14 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                   | None -> []))
               func.type_param_constraints func.type_param_constraint_args
           in
-          let lifetime_params = lifetime_params @ inferred_lifetimes in
+          let lifetime_params =
+            lifetime_params @ inferred_lifetimes
+            @ List.filter
+                (fun name ->
+                  not
+                    (List.mem name (lifetime_params @ inferred_lifetimes)))
+                (Check_registry.lifetime_names_of_statements func.body)
+          in
           let lifetime_bounds, type_param_constraints,
               type_param_constraint_args =
             Check_registry.extract_lifetime_bounds lifetime_params
