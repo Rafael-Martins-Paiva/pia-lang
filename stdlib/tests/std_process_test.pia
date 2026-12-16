@@ -1,0 +1,44 @@
+from std_process import command, run
+
+def main() -> unit:
+    match command("/bin/echo", ["hello-from-std-process"]):
+        case Err(error):
+            panic("command failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run(cmd):
+                case Err(error):
+                    panic("run failed: " + error)
+                    assert false
+                case Ok(code):
+                    assert code == 0
+    match command("/bin/false", []):
+        case Err(error):
+            panic("command failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run(cmd):
+                case Err(error):
+                    panic("run failed: " + error)
+                    assert false
+                case Ok(code):
+                    assert code == 1
+    match command("/nonexistent-program-pia-xyz", []):
+        case Err(error):
+            panic("command construction is not execution: " + error)
+            assert false
+        case Ok(cmd):
+            match run(cmd):
+                case Ok(_code):
+                    panic("missing program must not run")
+                    assert false
+                case Err(_error):
+                    assert true
+    assert command("", []) == Err("invalid program")
+    assert command("echo hi", []) == Err("invalid program")
+    match command("/bin/echo", ["a\tb"]):
+        case Ok(_cmd):
+            assert true
+        case Err(error):
+            panic("tab in argument is data, not syntax: " + error)
+            assert false

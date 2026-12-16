@@ -1,0 +1,5 @@
+status: 200
+reshaped: {"name":"pia","version":3,"tags":["a","b"]}
+Some(pia)
+Some(3)
+served: 200

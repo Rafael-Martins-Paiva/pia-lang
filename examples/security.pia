@@ -1,0 +1,31 @@
+#[expose(main)]
+
+from std_io import print, print_html, secure_log
+from std_security import secret, untrusted
+from std_html import escape_html
+from std_net import trust_url_text
+from std_sql import prepare
+from std_path import confine
+
+def main() -> unit:
+    let api_key = secret("s3cr3t-key")
+    secure_log(api_key)
+    print(declassify(len(api_key), "demo", "self"))
+    let user_input = untrusted("<script>alert(1)</script>")
+    print_html(escape_html(declassify(user_input, "demo", "self")))
+    match prepare("SELECT name FROM users WHERE id = ?", ["42"]):
+        case Ok(query):
+            print(to_str(query.sql))
+            print(query.params)
+        case Err(error):
+            print("sql: " + error)
+    match trust_url_text("http://127.0.0.1/admin", ["127.0.0.1"]):
+        case Ok(_url):
+            print("trusted loopback (unexpected)")
+        case Err(error):
+            print("blocked: " + error)
+    match confine("/srv/app", "static/index.html"):
+        case Ok(safe_path):
+            print(to_str(safe_path))
+        case Err(error):
+            print("confine: " + error)

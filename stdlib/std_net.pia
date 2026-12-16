@@ -1,0 +1,505 @@
+#[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, trust_url, trust_url_text, http_get_trusted)]
+
+from std_string import slice, split, join, trim, lower, starts_with
+
+record Socket:
+    fd: int
+
+record Url:
+    host: str
+    port: int
+    path: str
+
+record HttpRequest:
+    method: str
+    host: str
+    port: int
+    path: str
+    headers: list[(str, str)] = []
+    body: str = ""
+
+record HttpResponse:
+    status: int
+    status_text: str
+    headers: list[(str, str)]
+    body: str
+
+def _socket_result(value: result[int, str]) -> result[Socket, str]:
+    match value:
+        case Ok(fd):
+            return Ok(Socket(fd=fd))
+        case Err(error):
+            return Err(error)
+
+def tcp_connect(host: str, port: int) -> result[Socket, str]:
+    return _socket_result(__tcp_connect(host, port))
+
+def tcp_listen(host: str, port: int) -> result[Socket, str]:
+    return _socket_result(__tcp_listen(host, port))
+
+def tcp_accept(listener: Socket) -> result[Socket, str]:
+    return _socket_result(__tcp_accept(listener.fd))
+
+def tcp_send(socket: Socket, data: str) -> result[int, str]:
+    let mut offset = 0
+    while offset < len(data):
+        match __tcp_send(socket.fd, slice(data, offset, len(data))):
+            case Err(error):
+                return Err(error)
+            case Ok(sent):
+                if sent == 0:
+                    return Err("connection closed while sending")
+                offset = offset + sent
+    return Ok(offset)
+
+def tcp_recv(socket: Socket, max_bytes: int) -> result[str, str]:
+    return __tcp_recv(socket.fd, max_bytes)
+
+def tcp_recv_all(socket: Socket) -> result[str, str]:
+    let mut output = ""
+    let mut done = false
+    while not done:
+        match __tcp_recv(socket.fd, 8192):
+            case Err(error):
+                return Err(error)
+            case Ok(chunk):
+                if chunk == "":
+                    done = true
+                else:
+                    output = output + chunk
+                    if len(output) > 67108864:
+                        return Err("response too large")
+    return Ok(output)
+
+def tcp_close(socket: Socket) -> result[unit, str]:
+    return __tcp_close(socket.fd)
+
+def local_port(socket: Socket) -> result[int, str]:
+    return __tcp_local_port(socket.fd)
+
+def _is_digit(character: str) -> bool:
+    return character >= "0" and character <= "9"
+
+def _digit_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case _:
+            return -1
+
+def _hex_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case "a":
+            return 10
+        case "A":
+            return 10
+        case "b":
+            return 11
+        case "B":
+            return 11
+        case "c":
+            return 12
+        case "C":
+            return 12
+        case "d":
+            return 13
+        case "D":
+            return 13
+        case "e":
+            return 14
+        case "E":
+            return 14
+        case "f":
+            return 15
+        case "F":
+            return 15
+        case _:
+            return -1
+
+def _parse_uint(text: str) -> option[int]:
+    if len(text) == 0:
+        return None
+    let mut value = 0
+    let mut index = 0
+    while index < len(text):
+        let character = text[index]
+        if not _is_digit(character):
+            return None
+        let digit = _digit_value(character)
+        if value > (9223372036854775807 - digit) / 10:
+            return None
+        value = value * 10 + digit
+        index = index + 1
+    return Some(value)
+
+def _parse_hex(text: str) -> option[int]:
+    if len(text) == 0:
+        return None
+    let mut value = 0
+    let mut index = 0
+    while index < len(text):
+        let digit = _hex_value(text[index])
+        if digit < 0:
+            return None
+        if value > (2147483647 - digit) / 16:
+            return None
+        value = value * 16 + digit
+        index = index + 1
+    return Some(value)
+
+def _find_char(text: str, character: str, start: int) -> int:
+    let mut index = start
+    while index < len(text):
+        if text[index] == character:
+            return index
+        index = index + 1
+    return -1
+
+def _contains_char(text: str, character: str) -> bool:
+    return _find_char(text, character, 0) >= 0
+
+def _find_text(text: str, needle: str, start: int) -> int:
+    let mut index = start
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return index
+        index = index + 1
+    return -1
+
+def parse_url(text: str) -> result[Url, str]:
+    if not starts_with(text, "http://"):
+        return Err("only http:// urls are supported; https is not supported")
+    let rest = slice(text, 7, len(text))
+    let slash = _find_char(rest, "/", 0)
+    let mut authority_end = len(rest)
+    let mut path = "/"
+    if slash >= 0:
+        authority_end = slash
+        path = slice(rest, slash, len(rest))
+    let mut authority = slice(rest, 0, authority_end)
+    let mut at = _find_char(authority, "@", 0)
+    while at >= 0:
+        authority = slice(authority, at + 1, len(authority))
+        at = _find_char(authority, "@", 0)
+    let mut host = authority
+    let mut port = 80
+    if starts_with(authority, "["):
+        let close = _find_char(authority, "]", 0)
+        if close < 0:
+            return Err("invalid ipv6 host in url")
+        host = slice(authority, 1, close)
+        if close + 1 < len(authority):
+            if authority[close + 1] != ":":
+                return Err("invalid authority in url")
+            match _parse_uint(slice(authority, close + 2, len(authority))):
+                case None:
+                    return Err("invalid port in url")
+                case Some(parsed):
+                    port = parsed
+    else:
+        let colon = _find_char(authority, ":", 0)
+        if colon >= 0:
+            host = slice(authority, 0, colon)
+            match _parse_uint(slice(authority, colon + 1, len(authority))):
+                case None:
+                    return Err("invalid port in url")
+                case Some(parsed):
+                    port = parsed
+    if host == "":
+        return Err("missing host in url")
+    if port < 1 or port > 65535:
+        return Err("invalid port in url")
+    if _contains_char(path, " "):
+        return Err("invalid path in url")
+    return Ok(Url(host=host, port=port, path=path))
+
+def header_value(headers: list[(str, str)], name: str) -> option[str]:
+    let wanted = lower(name)
+    let mut index = 0
+    while index < len(headers):
+        match headers[index]:
+            case (entry_name, entry_value):
+                if lower(entry_name) == wanted:
+                    return Some(entry_value)
+        index = index + 1
+    return None
+
+def _is_chunked(encoding: str) -> bool:
+    let parts = split(encoding, ",")
+    let mut index = 0
+    while index < len(parts):
+        if lower(trim(parts[index])) == "chunked":
+            return true
+        index = index + 1
+    return false
+
+def _has_chunked(headers: list[(str, str)]) -> bool:
+    let mut index = 0
+    while index < len(headers):
+        match headers[index]:
+            case (entry_name, entry_value):
+                if lower(entry_name) == "transfer-encoding" and _is_chunked(entry_value):
+                    return true
+        index = index + 1
+    return false
+
+def _decode_chunked(text: str) -> result[str, str]:
+    let mut output = ""
+    let mut pos = 0
+    let mut done = false
+    while not done:
+        let line_end = _find_text(text, "\r\n", pos)
+        if line_end < 0:
+            return Err("unterminated chunk size")
+        let size_line = slice(text, pos, line_end)
+        let mut size_text = ""
+        match split(size_line, ";"):
+            case [first, ..._rest]:
+                size_text = trim(first)
+            case []:
+                return Err("invalid chunk size")
+        match _parse_hex(size_text):
+            case None:
+                return Err("invalid chunk size")
+            case Some(size):
+                pos = line_end + 2
+                if size == 0:
+                    return Ok(output)
+                if pos + size > len(text):
+                    return Err("truncated chunk")
+                output = output + slice(text, pos, pos + size)
+                pos = pos + size
+                if slice(text, pos, pos + 2) != "\r\n":
+                    return Err("missing chunk terminator")
+                pos = pos + 2
+    return Ok(output)
+
+def _response_body(headers: list[(str, str)], rest: str) -> result[str, str]:
+    if _has_chunked(headers):
+        return _decode_chunked(rest)
+    match header_value(headers, "content-length"):
+        case None:
+            return Ok(rest)
+        case Some(text):
+            match _parse_uint(trim(text)):
+                case None:
+                    return Err("invalid content-length")
+                case Some(expected):
+                    if len(rest) < expected:
+                        return Err("truncated http body")
+                    return Ok(slice(rest, 0, expected))
+
+def _parse_status_line(line: str) -> result[(int, str), str]:
+    let parts = split(line, " ")
+    if len(parts) < 2:
+        return Err("malformed status line")
+    if not starts_with(parts[0], "HTTP/"):
+        return Err("malformed status line")
+    match _parse_uint(parts[1]):
+        case None:
+            return Err("malformed status code")
+        case Some(status):
+            let mut status_text = ""
+            match parts:
+                case [_version, _code, ...rest]:
+                    status_text = join(rest, " ")
+                case _:
+                    status_text = ""
+            return Ok((status, status_text))
+
+def _parse_headers(lines: list[str], start: int) -> result[list[(str, str)], str]:
+    let mut headers: list[(str, str)] = []
+    let mut index = start
+    while index < len(lines):
+        let line = lines[index]
+        if starts_with(line, " ") or starts_with(line, "\t"):
+            if len(headers) == 0:
+                return Err("malformed header continuation")
+            let last = len(headers) - 1
+            match headers[last]:
+                case (name, value):
+                    headers[last] = (name, value + " " + trim(line))
+        else:
+            let colon = _find_char(line, ":", 0)
+            if colon < 0:
+                return Err("malformed header line")
+            let name = trim(slice(line, 0, colon))
+            let value = trim(slice(line, colon + 1, len(line)))
+            if name == "":
+                return Err("malformed header line")
+            headers = headers + [(name, value)]
+        index = index + 1
+    return Ok(headers)
+
+def _parse_response(raw: str) -> result[HttpResponse, str]:
+    let split_at = _find_text(raw, "\r\n\r\n", 0)
+    if split_at < 0:
+        return Err("malformed http response")
+    let head = slice(raw, 0, split_at)
+    let rest = slice(raw, split_at + 4, len(raw))
+    let lines = split(head, "\r\n")
+    match _parse_status_line(lines[0]):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            match parsed:
+                case (status, status_text):
+                    match _parse_headers(lines, 1):
+                        case Err(error):
+                            return Err(error)
+                        case Ok(headers):
+                            match _response_body(headers, rest):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(body):
+                                    return Ok(HttpResponse(status=status, status_text=status_text, headers=headers, body=body))
+
+def _build_request(request: HttpRequest) -> result[str, str]:
+    let mut path = request.path
+    if path == "":
+        path = "/"
+    if not starts_with(path, "/"):
+        return Err("request path must start with /")
+    if _contains_char(path, " ") or _contains_char(path, "\r") or _contains_char(path, "\n"):
+        return Err("invalid request path")
+    if request.method == "" or _contains_char(request.method, " ") or _contains_char(request.method, "\r") or _contains_char(request.method, "\n"):
+        return Err("invalid request method")
+    let mut has_host = false
+    let mut has_length = false
+    let mut index = 0
+    while index < len(request.headers):
+        match request.headers[index]:
+            case (name, value):
+                if name == "" or _contains_char(name, ":") or _contains_char(name, " ") or _contains_char(name, "\r") or _contains_char(name, "\n"):
+                    return Err("invalid header name")
+                if _contains_char(value, "\r") or _contains_char(value, "\n"):
+                    return Err("invalid header value")
+                if lower(name) == "host":
+                    has_host = true
+                if lower(name) == "content-length":
+                    has_length = true
+        index = index + 1
+    let mut host_header = request.host
+    if _contains_char(host_header, ":") and not starts_with(host_header, "["):
+        host_header = "[" + host_header + "]"
+    if request.port != 80:
+        host_header = host_header + ":" + to_str(request.port)
+    let mut output = request.method + " " + path + " HTTP/1.1\r\n"
+    if not has_host:
+        output = output + "Host: " + host_header + "\r\n"
+    let mut header_index = 0
+    while header_index < len(request.headers):
+        match request.headers[header_index]:
+            case (name, value):
+                output = output + name + ": " + value + "\r\n"
+        header_index = header_index + 1
+    let needs_length = len(request.body) > 0 or request.method == "POST" or request.method == "PUT" or request.method == "PATCH"
+    if needs_length and not has_length:
+        output = output + "Content-Length: " + to_str(len(request.body)) + "\r\n"
+    match header_value(request.headers, "connection"):
+        case None:
+            output = output + "Connection: close\r\n"
+        case Some(_given):
+            output = output
+    output = output + "\r\n" + request.body
+    return Ok(output)
+
+def http_request(request: HttpRequest) -> result[HttpResponse, str]:
+    match _build_request(request):
+        case Err(error):
+            return Err(error)
+        case Ok(built):
+            match tcp_connect(request.host, request.port):
+                case Err(error):
+                    return Err(error)
+                case Ok(socket):
+                    match tcp_send(socket, built):
+                        case Err(error):
+                            tcp_close(socket)
+                            return Err(error)
+                        case Ok(_sent):
+                            match tcp_recv_all(socket):
+                                case Err(error):
+                                    tcp_close(socket)
+                                    return Err(error)
+                                case Ok(raw):
+                                    tcp_close(socket)
+                                    return _parse_response(raw)
+
+def http_get(host: str, port: int, path: str) -> result[HttpResponse, str]:
+    return http_request(HttpRequest(method="GET", host=host, port=port, path=path))
+
+def http_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
+    let mut headers: list[(str, str)] = []
+    if content_type != "":
+        headers = headers + [("Content-Type", content_type)]
+    return http_request(HttpRequest(method="POST", host=host, port=port, path=path, headers=headers, body=body))
+
+def http_get_url(url: str) -> result[HttpResponse, str]:
+    match parse_url(url):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return http_get(parsed.host, parsed.port, parsed.path)
+
+def http_post_url(url: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
+    match parse_url(url):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return http_post(parsed.host, parsed.port, parsed.path, body, content_type)
+
+def trust_url(url: Url, allowed_hosts: list[str]) -> result[UrlTrusted, str]:
+    return __trust_url(url.host, url.port, url.path, allowed_hosts)
+
+def trust_url_text(text: str, allowed_hosts: list[str]) -> result[UrlTrusted, str]:
+    match parse_url(text):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return trust_url(parsed, allowed_hosts)
+
+def http_get_trusted(url: UrlTrusted) -> result[HttpResponse, str]:
+    match parse_url(__url_trusted_text(url)):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return http_get(parsed.host, parsed.port, parsed.path)

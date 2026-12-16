@@ -1,0 +1,33 @@
+from std_sql import prepare
+
+def main() -> unit:
+    match prepare("SELECT name FROM users WHERE id = ?", ["42"]):
+        case Err(error):
+            panic("prepare failed: " + error)
+            assert false
+        case Ok(query):
+            assert to_str(query.sql) == "SELECT name FROM users WHERE id = ?"
+            assert query.params == ["42"]
+    match prepare("SELECT * FROM t WHERE a = ? AND b = ?", ["1", "2"]):
+        case Err(error):
+            panic("prepare failed: " + error)
+            assert false
+        case Ok(query):
+            assert query.params == ["1", "2"]
+    match prepare("SELECT * FROM t", []):
+        case Ok(query):
+            assert to_str(query.sql) == "SELECT * FROM t"
+            assert query.params == []
+        case Err(error):
+            panic("prepare failed: " + error)
+            assert false
+    assert prepare("SELECT ?", []) == Err("placeholder count does not match parameter count")
+    assert prepare("SELECT ?", ["1", "2"]) == Err("placeholder count does not match parameter count")
+    assert prepare("DELETE FROM users; DROP TABLE users", []) == Err("multiple statements not allowed")
+    assert prepare("SELECT name -- comment", []) == Err("sql comments not allowed")
+    match prepare("SELECT ?; DROP TABLE users", ["1"]):
+        case Ok(_query):
+            panic("multi-statement template must be rejected")
+            assert false
+        case Err(error):
+            assert error == "multiple statements not allowed"

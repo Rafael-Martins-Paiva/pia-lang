@@ -1,0 +1,64 @@
+# A tiny self-contained HTTP round-trip: std_net serves one JSON document
+# on an ephemeral localhost port and fetches it back with std_net, then
+# std_json parses and reshapes it. No external server or network needed.
+#[expose(main)]
+
+from std_io import print
+from std_json import parse, dumps, field, as_str, as_int
+from std_net import Socket, tcp_listen, tcp_accept, tcp_recv, tcp_send, tcp_close, local_port, http_get_url
+
+def _serve_json(listener: Socket) -> int:
+    match tcp_accept(listener):
+        case Err(_error):
+            return 500
+        case Ok(connection):
+            match tcp_recv(connection, 4096):
+                case Err(_error):
+                    tcp_close(connection)
+                    return 501
+                case Ok(_request):
+                    let body = "{\"name\":\"pia\",\"version\":3,\"tags\":[\"a\",\"b\"]}"
+                    let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + to_str(len(body)) + "\r\nConnection: close\r\n\r\n" + body
+                    match tcp_send(connection, response):
+                        case Ok(_sent):
+                            tcp_close(connection)
+                            return 200
+                        case Err(_error):
+                            tcp_close(connection)
+                            return 502
+
+def main() -> unit:
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            print("listen error: " + error)
+        case Ok(listener):
+            match local_port(listener):
+                case Err(error):
+                    print("local_port error: " + error)
+                    tcp_close(listener)
+                    assert true
+                case Ok(port):
+                    let server = spawn_value(fn() -> int: _serve_json(listener))
+                    match http_get_url("http://127.0.0.1:" + to_str(port) + "/data.json"):
+                        case Err(error):
+                            print("network error: " + error)
+                        case Ok(response):
+                            print("status: " + to_str(response.status))
+                            match parse(response.body):
+                                case Err(error):
+                                    print("json error: " + error)
+                                case Ok(value):
+                                    print("reshaped: " + dumps(value))
+                                    match field(value, "name"):
+                                        case Some(name):
+                                            print(as_str(name))
+                                        case None:
+                                            print("no name field")
+                                    match field(value, "version"):
+                                        case Some(version):
+                                            print(as_int(version))
+                                        case None:
+                                            print("no version field")
+                    print("served: " + to_str(await(server)))
+                    tcp_close(listener)
+                    assert true

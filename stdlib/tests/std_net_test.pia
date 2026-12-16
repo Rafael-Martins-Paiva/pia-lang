@@ -1,0 +1,238 @@
+from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, parse_url, header_value, http_get, http_post, trust_url_text, trust_url
+from std_string import split
+
+def _must_port(socket: Socket) -> int:
+    match local_port(socket):
+        case Ok(port):
+            return port
+        case Err(error):
+            panic("local_port failed: " + error)
+            return 0
+
+def _send_response(connection: Socket, response: str) -> int:
+    match tcp_send(connection, response):
+        case Ok(_sent):
+            tcp_close(connection)
+            return 200
+        case Err(_error):
+            tcp_close(connection)
+            return 502
+
+def _recv_http_request(connection: Socket) -> str:
+    let mut data = ""
+    let mut done = false
+    while not done:
+        match tcp_recv(connection, 4096):
+            case Err(_error):
+                done = true
+            case Ok(chunk):
+                if chunk == "":
+                    done = true
+                else:
+                    data = data + chunk
+                    if len(split(data, "\r\n\r\n")) >= 2:
+                        done = true
+    return data
+
+def _serve_text(listener: Socket) -> int:
+    match tcp_accept(listener):
+        case Err(_error):
+            return 500
+        case Ok(connection):
+            let request = _recv_http_request(connection)
+            if request == "":
+                tcp_close(connection)
+                return 501
+            let body = "hello from pia net"
+            return _send_response(connection, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + to_str(len(body)) + "\r\nConnection: close\r\n\r\n" + body)
+
+def _serve_chunked(listener: Socket) -> int:
+    match tcp_accept(listener):
+        case Err(_error):
+            return 500
+        case Ok(connection):
+            let request = _recv_http_request(connection)
+            if request == "":
+                tcp_close(connection)
+                return 501
+            return _send_response(connection, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\n5\r\nhello\r\n8\r\n chunked\r\n1\r\n!\r\n0\r\n\r\n")
+
+def _serve_echo(listener: Socket) -> int:
+    match tcp_accept(listener):
+        case Err(_error):
+            return 500
+        case Ok(connection):
+            let request = _recv_http_request(connection)
+            if request == "":
+                tcp_close(connection)
+                return 501
+            match split(request, "\r\n\r\n"):
+                case [_head, echoed, ..._rest]:
+                    return _send_response(connection, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + to_str(len(echoed)) + "\r\nConnection: close\r\n\r\n" + echoed)
+                case [_head]:
+                    tcp_close(connection)
+                    return 503
+                case []:
+                    tcp_close(connection)
+                    return 503
+
+def _serve_raw(listener: Socket) -> int:
+    match tcp_accept(listener):
+        case Err(_error):
+            return 500
+        case Ok(connection):
+            match tcp_recv(connection, 4096):
+                case Err(_error):
+                    tcp_close(connection)
+                    return 501
+                case Ok(_request):
+                    return _send_response(connection, "pong")
+
+def main() -> unit:
+    match parse_url("http://example.com/path?q=1"):
+        case Err(error):
+            panic("parse_url failed: " + error)
+            assert false
+        case Ok(url):
+            assert url.host == "example.com"
+            assert url.port == 80
+            assert url.path == "/path?q=1"
+    match parse_url("http://127.0.0.1:8080"):
+        case Err(error):
+            panic("parse_url failed: " + error)
+            assert false
+        case Ok(url):
+            assert url.host == "127.0.0.1"
+            assert url.port == 8080
+            assert url.path == "/"
+    match parse_url("http://[::1]:9000/x"):
+        case Err(error):
+            panic("parse_url failed: " + error)
+            assert false
+        case Ok(url):
+            assert url.host == "::1"
+            assert url.port == 9000
+            assert url.path == "/x"
+    match parse_url("https://example.com/"):
+        case Ok(_url):
+            panic("https url must be rejected")
+            assert false
+        case Err(_error):
+            assert true
+    match parse_url("http://example.com:notaport/"):
+        case Ok(_url):
+            panic("invalid port must be rejected")
+            assert false
+        case Err(_error):
+            assert true
+    assert header_value([("Content-Type", "text/plain")], "content-type") == Some("text/plain")
+    assert header_value([("Content-Type", "text/plain")], "x-missing") == None
+    assert trust_url_text("http://127.0.0.1:8000/data", ["127.0.0.1"]) == Err("host is not allowed")
+    assert trust_url_text("http://localhost/data", ["localhost"]) == Err("host is not allowed")
+    assert trust_url_text("http://[::1]/data", ["::1"]) == Err("host is not allowed")
+    assert trust_url_text("http://10.0.0.5/data", ["10.0.0.5"]) == Err("host is not allowed")
+    assert trust_url_text("http://169.254.169.254/latest", ["169.254.169.254"]) == Err("host is not allowed")
+    assert trust_url_text("http://evil.com/", ["example.com"]) == Err("host not in allowlist")
+    match trust_url_text("http://api.example.com/v1/data", ["*.example.com"]):
+        case Err(error):
+            panic("wildcard trust failed: " + error)
+            assert false
+        case Ok(trusted_url):
+            assert to_str(trusted_url) == "http://api.example.com/v1/data"
+    match trust_url_text("http://EXAMPLE.com:8080/x", ["example.com"]):
+        case Err(error):
+            panic("case-insensitive trust failed: " + error)
+            assert false
+        case Ok(trusted_url):
+            assert to_str(trusted_url) == "http://EXAMPLE.com:8080/x"
+    match parse_url("http://service.internal:9000/health"):
+        case Err(error):
+            panic("parse_url failed: " + error)
+            assert false
+        case Ok(parsed_url):
+            assert trust_url(parsed_url, ["other.com"]) == Err("host not in allowlist")
+
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("tcp_listen failed: " + error)
+            assert false
+        case Ok(listener):
+            let port = _must_port(listener)
+            assert port > 0
+
+            let text_server = spawn_value(fn() -> int: _serve_text(listener))
+            match http_get("127.0.0.1", port, "/hello"):
+                case Err(error):
+                    panic("http_get failed: " + error)
+                    assert false
+                case Ok(response):
+                    assert response.status == 200
+                    assert response.body == "hello from pia net"
+                    assert header_value(response.headers, "content-type") == Some("text/plain")
+            assert await(text_server) == 200
+
+            let chunked_server = spawn_value(fn() -> int: _serve_chunked(listener))
+            match http_get("127.0.0.1", port, "/chunked"):
+                case Err(error):
+                    panic("chunked http_get failed: " + error)
+                    assert false
+                case Ok(response):
+                    assert response.status == 200
+                    assert response.body == "hello chunked!"
+            assert await(chunked_server) == 200
+
+            let echo_server = spawn_value(fn() -> int: _serve_echo(listener))
+            match http_post("127.0.0.1", port, "/echo", "{\"a\":1}"):
+                case Err(error):
+                    panic("http_post failed: " + error)
+                    assert false
+                case Ok(response):
+                    assert response.status == 200
+                    assert response.body == "{\"a\":1}"
+            assert await(echo_server) == 200
+
+            let raw_server = spawn_value(fn() -> int: _serve_raw(listener))
+            match tcp_connect("127.0.0.1", port):
+                case Err(error):
+                    panic("tcp_connect failed: " + error)
+                    assert false
+                case Ok(connection):
+                    match tcp_send(connection, "ping"):
+                        case Err(error):
+                            panic("tcp_send failed: " + error)
+                            assert false
+                        case Ok(_sent):
+                            match tcp_recv_all(connection):
+                                case Err(error):
+                                    panic("tcp_recv_all failed: " + error)
+                                    assert false
+                                case Ok(data):
+                                    assert data == "pong"
+                    tcp_close(connection)
+                    assert true
+            assert await(raw_server) == 200
+
+            match tcp_close(listener):
+                case Err(error):
+                    panic("tcp_close failed: " + error)
+                    assert false
+                case Ok(_unit):
+                    assert true
+
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("tcp_listen failed: " + error)
+            assert false
+        case Ok(ephemeral):
+            let dead_port = _must_port(ephemeral)
+            match tcp_close(ephemeral):
+                case Err(error):
+                    panic("tcp_close failed: " + error)
+                    assert false
+                case Ok(_unit):
+                    match http_get("127.0.0.1", dead_port, "/"):
+                        case Ok(_response):
+                            panic("connecting to a closed port must fail")
+                            assert false
+                        case Err(error):
+                            assert len(error) > 0

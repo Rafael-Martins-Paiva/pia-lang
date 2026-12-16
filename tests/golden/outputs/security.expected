@@ -1,0 +1,6 @@
+10
+&lt;script&gt;alert(1)&lt;/script&gt;
+SELECT name FROM users WHERE id = ?
+[42]
+blocked: host is not allowed
+/srv/app/static/index.html

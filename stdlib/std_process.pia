@@ -1,0 +1,7 @@
+#[expose(command, run)]
+
+def command(program: str, args: list[str]) -> result[ShellCommand, str]:
+    return __shell_command(program, args)
+
+def run(cmd: ShellCommand) -> result[int, str]:
+    return __exec_argv(cmd)

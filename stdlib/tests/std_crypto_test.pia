@@ -1,0 +1,171 @@
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64
+from std_string import repeat, starts_with, slice
+
+def main() -> unit:
+    assert sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256_hex(repeat("a", 1000)) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+    assert len(sha256("abc")) == 32
+    assert to_hex(hmac_sha256("key", "The quick brown fox jumps over the lazy dog")) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+    match from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"):
+        case Err(error):
+            panic("from_hex failed: " + error)
+            assert false
+        case Ok(key20):
+            assert len(key20) == 20
+            assert to_hex(hmac_sha256(key20, "Hi There")) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+
+    match pbkdf2_sha256("password", "salt", 1, 32):
+        case Ok(derived):
+            assert to_hex(derived) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        case Err(error):
+            panic("pbkdf2 failed: " + error)
+            assert false
+    match pbkdf2_sha256("password", "salt", 2, 32):
+        case Ok(derived):
+            assert to_hex(derived) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+        case Err(error):
+            panic("pbkdf2 failed: " + error)
+            assert false
+    match pbkdf2_sha256("password", "salt", 4096, 32):
+        case Ok(derived):
+            assert to_hex(derived) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        case Err(error):
+            panic("pbkdf2 failed: " + error)
+            assert false
+    assert pbkdf2_sha256("password", "salt", 0, 32) == Err("invalid iteration count")
+    assert pbkdf2_sha256("password", "salt", 1, 0) == Err("invalid derived key length")
+    assert pbkdf2_sha256("password", "salt", 10000001, 32) == Err("invalid iteration count")
+    match derive_key("password", "salt", 4096):
+        case Ok(derived):
+            assert to_hex(derived) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        case Err(error):
+            panic("derive_key failed: " + error)
+            assert false
+
+    assert to_hex("") == ""
+    assert to_base64("") == ""
+    assert to_base64("h") == "aA=="
+    assert to_base64("hi") == "aGk="
+    assert to_base64("hello") == "aGVsbG8="
+    assert to_base64("hello world") == "aGVsbG8gd29ybGQ="
+    assert from_base64("") == Ok("")
+    assert from_base64("aA==") == Ok("h")
+    assert from_base64("aGk=") == Ok("hi")
+    assert from_base64("aGVsbG8=") == Ok("hello")
+    assert from_base64("aGVsbG8") == Ok("hello")
+    assert from_base64("aGk") == Ok("hi")
+    assert from_base64("a") == Err("invalid base64 length")
+    assert from_base64("####") == Err("invalid base64 character")
+    assert from_base64("a===") == Err("invalid base64 character")
+    assert from_base64("ab=c") == Err("invalid base64 padding")
+    assert from_base64("aGk=aGk=") == Err("base64 padding in middle of input")
+    match from_hex("00ff41"):
+        case Ok(bytes3):
+            assert to_base64(bytes3) == "AP9B"
+            assert from_base64("AP9B") == Ok(bytes3)
+        case Err(error):
+            panic("from_hex failed: " + error)
+            assert false
+    assert from_hex("AB") == Ok(_byte_char_ab())
+    assert from_hex("abc") == Err("odd-length hex string")
+    assert from_hex("zz") == Err("invalid hex character")
+
+    assert secure_eq("abc", "abc")
+    assert secure_eq("", "")
+    assert not secure_eq("abc", "abd")
+    assert not secure_eq("abc", "ab")
+    assert not secure_eq("", "a")
+
+    match random_bytes(16):
+        case Ok(first):
+            assert len(first) == 16
+            match random_bytes(16):
+                case Ok(second):
+                    assert len(second) == 16
+                    assert first != second
+                case Err(error):
+                    panic("random_bytes failed: " + error)
+                    assert false
+        case Err(error):
+            panic("random_bytes failed: " + error)
+            assert false
+    assert random_bytes(0) == Ok("")
+    assert random_bytes(-1) == Err("invalid random byte count")
+
+    match from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"):
+        case Err(error):
+            panic("key from_hex failed: " + error)
+            assert false
+        case Ok(key):
+            match from_hex("070000004041424344454647"):
+                case Err(error):
+                    panic("nonce from_hex failed: " + error)
+                    assert false
+                case Ok(nonce):
+                    match from_hex("50515253c0c1c2c3c4c5c6c7"):
+                        case Err(error):
+                            panic("aad from_hex failed: " + error)
+                            assert false
+                        case Ok(aad):
+                            let plaintext = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
+                            match encrypt_with_nonce(key, nonce, plaintext, aad):
+                                case Err(error):
+                                    panic("encrypt_with_nonce failed: " + error)
+                                    assert false
+                                case Ok(ciphertext):
+                                    assert to_hex(ciphertext) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
+                                    assert decrypt_with_nonce(key, nonce, ciphertext, aad) == Ok(plaintext)
+                                    assert decrypt_with_nonce(key, nonce, ciphertext, "") == Err("authentication failed")
+                                    assert decrypt_with_nonce(key, nonce, slice(ciphertext, 0, len(ciphertext) - 1), aad) == Err("authentication failed")
+                            assert decrypt_with_nonce(key, "shortnonce", plaintext, aad) == Err("nonce must be 12 bytes")
+                            assert encrypt_with_nonce("shortkey", nonce, plaintext, aad) == Err("key must be 32 bytes")
+
+    match new_key():
+        case Err(error):
+            panic("new_key failed: " + error)
+            assert false
+        case Ok(key):
+            assert len(key) == 32
+            match encrypt(key, "secret message", "context"):
+                case Err(error):
+                    panic("encrypt failed: " + error)
+                    assert false
+                case Ok(blob):
+                    assert len(blob) == 28 + 14
+                    assert decrypt(key, blob, "context") == Ok("secret message")
+                    assert decrypt(key, blob) == Err("authentication failed")
+                    assert decrypt(key, blob, "other context") == Err("authentication failed")
+                    match encrypt(key, "secret message", "context"):
+                        case Ok(blob2):
+                            assert blob != blob2
+                            assert decrypt(key, blob2, "context") == Ok("secret message")
+                        case Err(error):
+                            panic("encrypt failed: " + error)
+                            assert false
+            assert decrypt(key, "short") == Err("ciphertext too short")
+            assert encrypt("shortkey", "x") == Err("key must be 32 bytes")
+
+    match hash_password("hunter2", 1000):
+        case Err(error):
+            panic("hash_password failed: " + error)
+            assert false
+        case Ok(encoded):
+            assert starts_with(encoded, "pbkdf2-sha256$1000$")
+            assert verify_password("hunter2", encoded)
+            assert not verify_password("hunter3", encoded)
+            assert not verify_password("hunter2", "")
+            assert not verify_password("hunter2", "garbage")
+            assert not verify_password("hunter2", "pbkdf2-sha1$1000$00$00")
+            assert not verify_password("hunter2", "pbkdf2-sha256$0$00$00")
+            assert not verify_password("hunter2", "pbkdf2-sha256$99999999$00$00")
+            assert not verify_password("hunter2", "pbkdf2-sha256$1000$zz$00")
+            assert not verify_password("hunter2", "pbkdf2-sha256$1000$00$00$extra")
+    assert hash_password("hunter2", 0) == Err("invalid iteration count")
+
+def _byte_char_ab() -> str:
+    match from_hex("ab"):
+        case Ok(value):
+            return value
+        case Err(_error):
+            return ""

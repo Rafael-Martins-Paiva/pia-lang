@@ -1,0 +1,23 @@
+#[expose(SqlQuery, prepare)]
+
+record SqlQuery:
+    sql: TrustedSqlString
+    params: list[str]
+
+def _count_placeholders(template: str) -> int:
+    let mut count = 0
+    let mut index = 0
+    while index < len(template):
+        if template[index] == "?":
+            count = count + 1
+        index = index + 1
+    return count
+
+def prepare(template: str, params: list[str]) -> result[SqlQuery, str]:
+    match __sql_template(template):
+        case Err(error):
+            return Err(error)
+        case Ok(sql):
+            if _count_placeholders(template) != len(params):
+                return Err("placeholder count does not match parameter count")
+            return Ok(SqlQuery(sql=sql, params=params))

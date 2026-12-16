@@ -1,0 +1,107 @@
+from std_json import Json, Null, Bool, Int, Float, Str, List, Object, parse, dumps, dumps_pretty, is_null, as_bool, as_int, as_float, as_str, as_list, as_object, field
+
+def main() -> unit:
+    assert parse("null") == Ok(Null)
+    assert parse("true") == Ok(Bool(true))
+    assert parse("false") == Ok(Bool(false))
+    assert parse("42") == Ok(Int(42))
+    assert parse("-17") == Ok(Int(-17))
+    assert parse("0") == Ok(Int(0))
+    assert parse("9223372036854775807") == Ok(Int(9223372036854775807))
+    assert parse("1.5") == Ok(Float(1.5))
+    assert parse("1e3") == Ok(Float(1000.0))
+    assert parse("-0.25") == Ok(Float(-0.25))
+    assert parse("\"hello\"") == Ok(Str("hello"))
+    assert parse("\"héllo\"") == Ok(Str("héllo"))
+    assert parse("[1, 2.5, null, \"x\"]") == Ok(List([Int(1), Float(2.5), Null, Str("x")]))
+    assert parse("{\"a\": 1, \"b\": [true, null]}") == Ok(Object([("a", Int(1)), ("b", List([Bool(true), Null]))]))
+    assert parse("  { \"x\" : 1 }  ") == Ok(Object([("x", Int(1))]))
+    assert parse("[]") == Ok(List([]))
+    assert parse("{}") == Ok(Object([]))
+    assert parse("\"a\\nb\\t\\\"q\\\"\"") == Ok(Str("a\nb\t\"q\""))
+    assert parse("\"\\u0041\\u00e9\\u4e2d\"") == Ok(Str("Aé中"))
+    assert parse("\"\\ud83d\\ude00\"") == Ok(Str("😀"))
+    assert parse("\"\\u0061\\/b\\\\c\"") == Ok(Str("a/b\\c"))
+
+    match parse(""):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("empty input must not parse")
+    match parse("[1,]"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("trailing comma must not parse")
+    match parse("{\"a\":}"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("missing value must not parse")
+    match parse("\"unterminated"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("unterminated string must not parse")
+    match parse("tru"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("partial literal must not parse")
+    match parse("01"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("leading zero must not parse")
+    match parse("[1 2]"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("missing comma must not parse")
+    match parse("\"bad \\q escape\""):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("invalid escape must not parse")
+    match parse("\"\\ud83d lone\""):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("unpaired surrogate must not parse")
+    match parse("1."):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("missing fraction digits must not parse")
+    match parse("nulll"):
+        case Err(_error):
+            assert true
+        case Ok(_value):
+            panic("trailing characters must not parse")
+
+    let value = Object([("name", Str("pia")), ("n", Int(3)), ("pi", Float(3.5)), ("ok", Bool(true)), ("none", Null), ("arr", List([Int(1), Str("é")]))])
+    assert dumps(value) == "{\"name\":\"pia\",\"n\":3,\"pi\":3.5,\"ok\":true,\"none\":null,\"arr\":[1,\"é\"]}"
+    assert parse(dumps(value)) == Ok(value)
+    assert dumps(Null) == "null"
+    assert dumps(List([])) == "[]"
+    assert dumps(Object([])) == "{}"
+    assert dumps(Str("a\"b\\c\nd")) == "\"a\\\"b\\\\c\\nd\""
+    assert dumps_pretty(List([Int(1), Int(2)])) == "[\n  1,\n  2\n]"
+    assert dumps_pretty(Object([("a", Int(1))])) == "{\n  \"a\": 1\n}"
+    assert dumps_pretty(value) == "{\n  \"name\": \"pia\",\n  \"n\": 3,\n  \"pi\": 3.5,\n  \"ok\": true,\n  \"none\": null,\n  \"arr\": [\n    1,\n    \"é\"\n  ]\n}"
+
+    assert is_null(Null)
+    assert not is_null(Int(0))
+    assert as_bool(Bool(true)) == Some(true)
+    assert as_bool(Int(1)) == None
+    assert as_int(Int(7)) == Some(7)
+    assert as_int(Float(7.0)) == None
+    assert as_float(Float(7.5)) == Some(7.5)
+    assert as_float(Int(7)) == Some(7.0)
+    assert as_str(Str("x")) == Some("x")
+    assert as_str(Null) == None
+    assert as_list(List([Int(1)])) == Some([Int(1)])
+    assert as_object(Object([("a", Int(1))])) == Some([("a", Int(1))])
+    assert field(value, "name") == Some(Str("pia"))
+    assert field(value, "missing") == None
+    assert field(List([]), "name") == None

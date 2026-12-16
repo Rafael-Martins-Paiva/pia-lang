@@ -1,0 +1,86 @@
+from std_security import secret, untrusted, tenant_scoped, trusted
+from std_env import get_secret
+from std_fs import read_file_secret, write_file_safe
+from std_path import confine
+
+record Config:
+    host: str
+    port: int
+
+def add_one(value: Secret[int]) -> Secret[int]:
+    return value + 1
+
+def main() -> unit:
+    let key = secret(41)
+    let bumped = add_one(key) + 1
+    assert declassify(bumped, "test", "self") == 43
+    assert declassify(to_str(secret("abc")), "test", "self") == "abc"
+    assert declassify(len(secret("abcd")), "test", "self") == 4
+    assert declassify(clone(key), "test", "self") == 41
+    assert declassify(secret(1) + secret(2) * 10, "test", "self") == 21
+    assert declassify(secret(10) - 4, "test", "self") == 6
+    assert declassify(-secret(5), "test", "self") == -5
+    assert declassify(secret(7) % 3, "test", "self") == 1
+    assert declassify(secret(3) > 2, "test", "self")
+    assert declassify(not secret(false), "test", "self")
+    assert declassify(secret(true) and false, "test", "self") == false
+
+    let values: list[Secret[int]] = [secret(1), secret(2)]
+    assert declassify(values[0] + values[1], "test", "self") == 3
+    let wrapped: Secret[list[int]] = secret([10, 20, 30])
+    assert declassify(wrapped[2], "test", "self") == 30
+    assert declassify(len(wrapped), "test", "self") == 3
+    let config = secret(Config(host="db.local", port=5432))
+    assert declassify(config.host, "test", "self") == "db.local"
+    assert declassify(config.port + 1, "test", "self") == 5433
+
+    let maybe: Secret[option[int]] = secret(Some(7))
+    match maybe:
+        case Some(number):
+            assert declassify(number + 1, "test", "self") == 8
+        case None:
+            panic("expected Some")
+    let nothing: Untrusted[option[str]] = untrusted(None)
+    match nothing:
+        case Some(_text):
+            panic("expected None")
+        case None:
+            assert true
+
+    let combined: Secret[str] = secret("ab") + "cd" + secret("ef")
+    assert declassify(combined, "test", "self") == "abcdef"
+    let formatted: Secret[str] = f"key={secret(9)}"
+    assert declassify(formatted, "test", "self") == "key=9"
+    let picked = "plain" if secret(true) else "other"
+    assert declassify(picked, "test", "self") == "plain"
+
+    assert declassify(untrusted("input"), "test", "self") == "input"
+    assert declassify(tenant_scoped("tenant-data"), "test", "self") == "tenant-data"
+    assert declassify(trusted("validated"), "test", "self") == "validated"
+    assert declassify(to_int(secret("42")), "test", "self") == 42
+    assert declassify(to_float(secret("1.5")), "test", "self") == 1.5
+
+    assert get_secret("PIA_TEST_SECRET_DEFINITELY_ABSENT") == None
+    match read_file_secret("/tmp/pia_security_absent_9f3k2.txt"):
+        case Ok(_content):
+            panic("missing file must not read as secret")
+            assert false
+        case Err(_error):
+            assert true
+
+    match confine("/tmp", "pia_security_test.txt"):
+        case Err(error):
+            panic("confine failed: " + error)
+            assert false
+        case Ok(safe_path):
+            match write_file_safe(safe_path, "confined secret body"):
+                case Err(error):
+                    panic("write_file_safe failed: " + error)
+                    assert false
+                case Ok(_unit):
+                    match read_file_secret(to_str(safe_path)):
+                        case Ok(content):
+                            assert declassify(content, "test", "self") == "confined secret body"
+                        case Err(error):
+                            panic("read_file_secret failed: " + error)
+                            assert false

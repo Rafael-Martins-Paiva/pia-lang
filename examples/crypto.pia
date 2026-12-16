@@ -1,0 +1,23 @@
+#[expose(main)]
+
+from std_io import print
+from std_crypto import sha256_hex, new_key, encrypt, decrypt, hash_password, verify_password
+
+def main() -> unit:
+    print(sha256_hex("pia"))
+    match hash_password("correct horse battery staple", 1000):
+        case Err(error):
+            print("hash error: " + error)
+        case Ok(encoded):
+            print(verify_password("correct horse battery staple", encoded))
+            print(verify_password("wrong", encoded))
+    match new_key():
+        case Err(error):
+            print("key error: " + error)
+        case Ok(key):
+            match encrypt(key, "secret message", "example"):
+                case Err(error):
+                    print("encrypt error: " + error)
+                case Ok(blob):
+                    print(decrypt(key, blob, "example"))
+                    print(decrypt(key, blob, "other"))

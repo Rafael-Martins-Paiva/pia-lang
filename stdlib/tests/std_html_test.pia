@@ -1,0 +1,14 @@
+from std_html import escape_html
+from std_io import print_html
+
+def main() -> unit:
+    assert to_str(escape_html("")) == ""
+    assert to_str(escape_html("plain text")) == "plain text"
+    assert to_str(escape_html("<b>bold</b>")) == "&lt;b&gt;bold&lt;/b&gt;"
+    assert to_str(escape_html("a & b")) == "a &amp; b"
+    assert to_str(escape_html("\"quoted\"")) == "&quot;quoted&quot;"
+    assert to_str(escape_html("it's")) == "it&#39;s"
+    assert to_str(escape_html("<script>alert('x' & \"y\")</script>")) == "&lt;script&gt;alert(&#39;x&#39; &amp; &quot;y&quot;)&lt;/script&gt;"
+    let page = escape_html("<p>hi</p>") + escape_html("<b>there</b>")
+    assert to_str(page) == "&lt;p&gt;hi&lt;/p&gt;&lt;b&gt;there&lt;/b&gt;"
+    print_html(page)
