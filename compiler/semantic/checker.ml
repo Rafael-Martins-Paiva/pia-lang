@@ -1927,15 +1927,22 @@ let expand_trait_impls registry modules =
                         implemented.type_params
                     in
                     let signature_lifetimes =
-                      Check_registry.inferred_lifetime_params binder_lifetimes
-                        (List.map
-                           (fun (param : Ast.parameter) -> param.type_expr)
-                           implemented.params
-                         @ (match implemented.return_type with
-                            | Some return_type -> [ return_type ]
-                            | None -> []))
-                        implemented.type_param_constraints
-                        implemented.type_param_constraint_args
+                      (* Bare atoms belonging to the impl header
+                         binder (e.g. from the substituted target
+                         type) are not method inference. *)
+                      List.filter
+                        (fun name ->
+                          not (List.mem name impl_lifetime_params))
+                        (Check_registry.inferred_lifetime_params
+                           binder_lifetimes
+                           (List.map
+                              (fun (param : Ast.parameter) -> param.type_expr)
+                              implemented.params
+                            @ (match implemented.return_type with
+                               | Some return_type -> [ return_type ]
+                               | None -> []))
+                           implemented.type_param_constraints
+                           implemented.type_param_constraint_args)
                     in
                     let body_lifetimes =
                       List.filter

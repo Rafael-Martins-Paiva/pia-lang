@@ -117,6 +117,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Bare lifetime atoms in signature annotations infer as
+  parameters (`Box['zzz, T]` in a parameter), matching the
+  existing reference-head inference in def/fn/trait/impl
+  signatures. Bound ends still never infer from bounds.
 - Elided lifetimes and declaration inference: `&T`/`&mut T`
   annotations and `&x`/`&mut x` creation accept a fresh
   synthetic lifetime per occurrence (inferred as a parameter,

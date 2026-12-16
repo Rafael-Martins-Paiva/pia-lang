@@ -297,11 +297,11 @@ let lifetime_names_of_type_expr ?(include_atoms = false) type_expr =
 (* Signature lifetime inference: lifetime names used in the
    given type expressions or as bound ends, minus [declared],
    in first-appearance order. *)
-let inferred_lifetime_params ?(include_atoms = false) declared type_exprs
+let inferred_lifetime_params ?(include_atoms = true) declared type_exprs
     constraints constraint_args =
   (* Bounds ends are never inferred: a bound may only relate
      lifetimes declared in the binder or inferred from the
-     signature's references. ([constraints]/[constraint_args]
+     signature's annotations. ([constraints]/[constraint_args]
      are accepted for signature symmetry.) *)
   let _ = (constraints, constraint_args) in
   let candidates =

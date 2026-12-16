@@ -2912,7 +2912,7 @@ def make(token: int):
         return Box(value=token)
     return g()
 |pia};
-  expect_error "unknown lifetime argument is rejected" "E_TYPE_UNKNOWN"
+  check_ok "bare lifetime atom in signature annotation inferred"
     {pia|
 record Box['a, T]:
     value: T
