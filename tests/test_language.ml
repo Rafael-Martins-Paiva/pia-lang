@@ -3613,6 +3613,49 @@ def main() -> unit:
       run_spin "" "parallel";
       run_spin "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
+  let rec_source =
+    {pia|from std_io import print
+
+
+def spin(n: int) -> int:
+    return spin(n + 1)
+
+def main() -> unit:
+    let fut = spawn_value(fn() -> int: return spin(0))
+    cancel(fut)
+    block_on(fut)
+    print("cancelled-ok")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:rec_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "recursive spin cancel builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_rec env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("recursive spin cancel output (" ^ name ^ ")")
+          (String.concat "\n" [ "cancelled-ok"; "" ]) output;
+        check ("recursive spin cancel run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_rec "" "parallel";
+      run_rec "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
   let sel_source =
     {pia|from std_io import print
 

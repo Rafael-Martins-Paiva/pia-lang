@@ -100,6 +100,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Call-boundary safepoints: generated functions start with a
+  `pia_gc_safepoint()` call so recursive compute-only code
+  observes cancellation and stop-the-world requests promptly.
 - Impl parameter constraints: `impl[T: Show] Trait for Box[T]:`
   and `where` clauses in impl headers act as applicability
   conditions at dispatch selection (candidates whose constraints

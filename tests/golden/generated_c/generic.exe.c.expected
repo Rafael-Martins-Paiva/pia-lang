@@ -189,6 +189,7 @@ PIA_WEAK PValue pia_fnptr_std_io__secure_log(PValue *pia_args, void *pia_env) {
 void pia_init_std_io(void);
 void pia_init_generic(void);
 PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t0_result = pia_unit();
@@ -200,6 +201,7 @@ pia_t0_result = pia_t2_call;
 return pia_t0_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_int(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t3_result = pia_unit();
@@ -211,6 +213,7 @@ pia_t3_result = pia_t5_call;
 return pia_t3_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_str(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t6_result = pia_unit();
@@ -222,6 +225,7 @@ pia_t6_result = pia_t8_call;
 return pia_t6_result;
 }
 PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t9_result = pia_unit();
@@ -233,6 +237,7 @@ pia_t9_result = pia_t11_call;
 return pia_t9_result;
 }
 PIA_WEAK PValue pia_fn_std_io__read_line(void) {
+pia_gc_safepoint();
 PValue pia_t12_result = pia_unit();
 {
 PValue pia_t13_call = pia_read_line();
@@ -241,6 +246,7 @@ pia_t12_result = pia_t13_call;
 return pia_t12_result;
 }
 PIA_WEAK PValue pia_fn_generic__id(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t14_result = pia_unit();
@@ -252,6 +258,7 @@ pia_t14_result = pia_unit();
 return pia_t14_result;
 }
 PIA_WEAK PValue pia_fn_generic__id__mono_int(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t16_result = pia_unit();
@@ -263,6 +270,7 @@ pia_t16_result = pia_unit();
 return pia_t16_result;
 }
 PIA_WEAK PValue pia_fn_generic__id__mono_str(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t18_result = pia_unit();
@@ -274,6 +282,7 @@ pia_t18_result = pia_unit();
 return pia_t18_result;
 }
 PIA_WEAK PValue pia_fn_generic__choose(PValue pia_var_condition_arg, PValue pia_var_left_arg, PValue pia_var_right_arg) {
+pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
 PValue *pia_var_left = pia_alloc();
@@ -295,6 +304,7 @@ pia_t20_result = pia_unit();
 return pia_t20_result;
 }
 PIA_WEAK PValue pia_fn_generic__choose__mono_int(PValue pia_var_condition_arg, PValue pia_var_left_arg, PValue pia_var_right_arg) {
+pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
 PValue *pia_var_left = pia_alloc();
@@ -316,6 +326,7 @@ pia_t24_result = pia_unit();
 return pia_t24_result;
 }
 PIA_WEAK PValue pia_fn_generic__choose__mono_str(PValue pia_var_condition_arg, PValue pia_var_left_arg, PValue pia_var_right_arg) {
+pia_gc_safepoint();
 PValue *pia_var_condition = pia_alloc();
 *pia_var_condition = pia_var_condition_arg;
 PValue *pia_var_left = pia_alloc();
@@ -337,6 +348,7 @@ pia_t28_result = pia_unit();
 return pia_t28_result;
 }
 PIA_WEAK PValue pia_fn_generic__wrap(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t32_result = pia_unit();
@@ -350,6 +362,7 @@ pia_t32_result = pia_unit();
 return pia_t32_result;
 }
 PIA_WEAK PValue pia_fn_generic__wrap__mono_int(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t36_result = pia_unit();
@@ -363,6 +376,7 @@ pia_t36_result = pia_unit();
 return pia_t36_result;
 }
 PIA_WEAK PValue pia_fn_generic__main(void) {
+pia_gc_safepoint();
 PValue pia_t40_result = pia_unit();
 {
 PValue pia_t41_literal = pia_int(1LL);

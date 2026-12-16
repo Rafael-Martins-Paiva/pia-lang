@@ -153,6 +153,7 @@ PIA_WEAK PValue pia_fnptr_std_io__secure_log(PValue *pia_args, void *pia_env) {
 void pia_init_std_io(void);
 void pia_init_mutation(void);
 PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t0_result = pia_unit();
@@ -164,6 +165,7 @@ pia_t0_result = pia_t2_call;
 return pia_t0_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_list__int(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t3_result = pia_unit();
@@ -175,6 +177,7 @@ pia_t3_result = pia_t5_call;
 return pia_t3_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_mutation__Outer(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t6_result = pia_unit();
@@ -186,6 +189,7 @@ pia_t6_result = pia_t8_call;
 return pia_t6_result;
 }
 PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
+pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
 PValue pia_t9_result = pia_unit();
@@ -197,6 +201,7 @@ pia_t9_result = pia_t11_call;
 return pia_t9_result;
 }
 PIA_WEAK PValue pia_fn_std_io__read_line(void) {
+pia_gc_safepoint();
 PValue pia_t12_result = pia_unit();
 {
 PValue pia_t13_call = pia_read_line();
@@ -205,6 +210,7 @@ pia_t12_result = pia_t13_call;
 return pia_t12_result;
 }
 PIA_WEAK PValue pia_fn_mutation__main(void) {
+pia_gc_safepoint();
 PValue pia_t14_result = pia_unit();
 {
 PValue pia_t15_literal = pia_int(1LL);

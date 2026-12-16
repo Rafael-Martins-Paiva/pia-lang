@@ -51,6 +51,7 @@ let emit_function_named emitter registry current_module ~name checked_function =
     if rendered_params = [] then "void" else String.concat ", " rendered_params
   in
   emitf emitter "PIA_WEAK PValue %s(%s) {" (func_name name) params;
+  emit emitter "pia_gc_safepoint();";
   List.iter
     (fun param ->
       let cell = local_name param.Check_registry.param_name in
