@@ -130,6 +130,7 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement);
 PValue pia_index(PValue collection, PValue index_value);
 PValue pia_to_str(PValue value);
 PValue pia_gc_safepoint(void);
+PValue pia_spin_forever(void);
 void pia_gc_write_barrier(const void *start, size_t length);
 PValue pia_serialize(PValue value);
 PValue pia_deserialize_with_schema(PValue text, PValue schema);

@@ -21,6 +21,11 @@ void pia_gc_register_worker(void);
 void pia_gc_unregister_worker(void);
 void pia_gc_worker_blocked(int blocked);
 void pia_task_check_cancel(void);
+/* TLS critical-section depth: the preemption signal handler
+   refuses to unwind while > 0 (runtime mutexes, malloc, GC and
+   park locks); the next safepoint is the backstop there. */
+void pia_enter_critical(void);
+void pia_exit_critical(void);
 size_t pia_len(PValue value);
 
 typedef struct {

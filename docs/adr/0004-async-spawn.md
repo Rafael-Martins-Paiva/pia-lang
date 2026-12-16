@@ -170,3 +170,19 @@ incrementais. A pausa final fica curta de verdade: semeia apenas
 raízes/stacks/registradores, aplica as barreiras pendentes e
 drena blocos marcados não escaneados antes de varrer. Coleta
 concorrente sem pausa alguma continua fora de escopo.
+
+## Adendo 7 — cancelamento preemptivo via SIGURG
+
+`cancel` passou a preemptar workers paralelos com SIGURG
+(handler instalado uma única vez via `pthread_once`): o handler
+desenrola direto para o trampolim `setjmp` da tarefa, cobrindo
+loops apertados e chamadas FFI longas que nunca passam por um
+safepoint. Para nunca desenrolar segurando lock, cada thread
+mantém uma profundidade de seção crítica (TLS) incrementada em
+torno das regiões com mutex do runtime (tarefas, canais, GC,
+park, barreiras) e dos `malloc`/`realloc`; nessas regiões o
+handler retorna e o próximo safepoint é o backstop. Um sinal
+entregue antes de a thread instalar o trampolim é perdido, mas
+a flag `cancelled` é rechecada logo após o `setjmp` na entrada
+da thread. Comportamento inalterado no modo cooperativo (tarefas
+enfileiradas são marcadas done sem rodar).

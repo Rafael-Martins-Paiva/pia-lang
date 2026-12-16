@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Preemptive cancellation: `cancel` now also sends SIGURG to a
+  running parallel worker; the handler unwinds to the task
+  trampoline even from code that never reaches a safepoint
+  (tight loops, long FFI calls such as the new
+  `pia_spin_forever` helper), except inside runtime critical
+  sections (mutexes/malloc/GC locks) where the next safepoint
+  remains the backstop.
 - GC write barriers: generated cell stores and runtime setters
   (`pia_field_set`/`pia_index_set`/`pia_set_deref`, constructors,
   closures, channel queues, dictionaries) record dirty ranges

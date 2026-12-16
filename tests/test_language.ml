@@ -3656,6 +3656,52 @@ def main() -> unit:
       run_rec "" "parallel";
       run_rec "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
+  let preempt_source =
+    {pia|from std_io import print
+
+
+#[extern(pia_spin_forever)]
+extern def spin_forever() -> int
+
+def main() -> unit:
+    let work = fn() -> int:
+        with unsafe: Unsafe:
+            return spin_forever()
+    let fut = spawn_value(work)
+    cancel(fut)
+    block_on(fut)
+    print("preempted-ok")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:preempt_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "preemptive spin cancel builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_preempt env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("preemptive spin cancel output (" ^ name ^ ")")
+          (String.concat "\n" [ "preempted-ok"; "" ]) output;
+        check ("preemptive spin cancel run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_preempt "" "parallel";
+      run_preempt "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
   let sel_source =
     {pia|from std_io import print
 

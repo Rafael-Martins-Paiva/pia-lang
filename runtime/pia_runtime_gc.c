@@ -130,6 +130,7 @@ void pia_gc_register_worker(void) {
         pthread_attr_getstack(&attr, &stack_addr, &stack_size);
         pthread_attr_destroy(&attr);
     }
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     PiaGcWorker *slot = pia_gc_worker_slot(self, 1);
     if (slot != NULL) {
@@ -141,24 +142,29 @@ void pia_gc_register_worker(void) {
         slot->active = 1;
     }
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
 }
 
 void pia_gc_unregister_worker(void) {
     pthread_t self = pthread_self();
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     PiaGcWorker *slot = pia_gc_worker_slot(self, 0);
     if (slot != NULL) slot->active = 0;
     pthread_cond_broadcast(&pia_gc_park_cond);
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
 }
 
 void pia_gc_worker_blocked(int blocked) {
     if (pthread_equal(pthread_self(), pia_gc_main_thread)) return;
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     PiaGcWorker *slot = pia_gc_worker_slot(pthread_self(), 0);
     if (slot != NULL) slot->blocked = blocked;
     pthread_cond_broadcast(&pia_gc_park_cond);
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
 }
 
 static void pia_gc_mark_work_chunk(void);
@@ -178,6 +184,7 @@ PValue pia_gc_safepoint(void) {
     }
     jmp_buf registers;
     (void)setjmp(registers);
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     PiaGcWorker *slot = pia_gc_worker_slot(pthread_self(), 0);
     if (slot != NULL) {
@@ -190,10 +197,12 @@ PValue pia_gc_safepoint(void) {
     }
     if (slot != NULL) slot->parked = 0;
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
     return pia_unit();
 }
 
 static void pia_gc_wait_workers_parked(void) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     for (;;) {
         int done = 1;
@@ -215,13 +224,16 @@ static void pia_gc_wait_workers_parked(void) {
         pthread_cond_timedwait(&pia_gc_park_cond, &pia_gc_park_lock, &deadline);
     }
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
 }
 
 static void pia_gc_resume_workers(void) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
     __atomic_store_n(&pia_gc_stop_requested, 0, __ATOMIC_RELEASE);
     pthread_cond_broadcast(&pia_gc_resume_cond);
     pthread_mutex_unlock(&pia_gc_park_lock);
+    pia_exit_critical();
 }
 
 
@@ -248,6 +260,7 @@ void pia_gc_init(void) { pia_gc_ensure_init(); }
 
 void pia_gc_register_root(void *slot, size_t size) {
     pia_gc_ensure_init();
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_root_count == pia_gc_root_capacity) {
         size_t next_capacity = pia_gc_root_capacity == 0 ? 16 : pia_gc_root_capacity * 2;
@@ -260,6 +273,7 @@ void pia_gc_register_root(void *slot, size_t size) {
     pia_gc_roots[pia_gc_root_count].size = size;
     pia_gc_root_count++;
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
 }
 
 static PiaGcHeader *pia_gc_header_of(void *base) {
@@ -292,9 +306,11 @@ static void pia_gc_register(void *base, size_t size) {
 
 static void pia_gc_register_locked(void *base, size_t size) {
     pia_gc_worker_blocked(1);
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     pia_gc_register(base, size);
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
     pia_gc_worker_blocked(0);
 }
 
@@ -312,10 +328,12 @@ static void pia_gc_unregister_index(size_t index) {
 void pia_gc_free(void *memory) {
     if (memory == NULL) return;
     pia_gc_worker_blocked(1);
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     PiaGcHeader *header = pia_gc_header_of(memory);
     pia_gc_unregister_index(header->index);
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
     pia_gc_worker_blocked(0);
 }
 
@@ -354,6 +372,7 @@ static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
 void pia_gc_write_barrier(const void *start, size_t length) {
     if (start == NULL || length == 0) return;
     if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) != 1) return;
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_barrier_lock);
     if (pia_gc_barrier_count == pia_gc_barrier_capacity) {
         size_t next_capacity = pia_gc_barrier_capacity == 0 ? 256 : pia_gc_barrier_capacity * 2;
@@ -366,6 +385,7 @@ void pia_gc_write_barrier(const void *start, size_t length) {
     pia_gc_barriers[pia_gc_barrier_count].length = length;
     pia_gc_barrier_count++;
     pthread_mutex_unlock(&pia_gc_barrier_lock);
+    pia_exit_critical();
 }
 
 static void pia_gc_mark_from_words(const char *start, size_t length) {
@@ -522,9 +542,11 @@ static void pia_gc_finish_collect_locked(void) {
    marking start marked-but-unscanned. */
 static void pia_gc_collect(void) {
     if (!pthread_equal(pthread_self(), pia_gc_main_thread)) return;
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_collecting || pia_gc_count == 0) {
         pthread_mutex_unlock(&pia_gc_lock);
+        pia_exit_critical();
         return;
     }
     pia_gc_collecting = 1;
@@ -536,22 +558,27 @@ static void pia_gc_collect(void) {
     }
     pia_gc_collecting = 0;
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
 }
 
 void pia_gc_mark_work_chunk(void) {
     if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 0) return;
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_phase == 1 && !pia_gc_collecting) {
         pia_gc_apply_barriers_locked();
         pia_gc_do_mark_work_locked(256);
     }
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
 }
 
 static void pia_gc_free_all_at_exit(void) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_collecting) {
         pthread_mutex_unlock(&pia_gc_lock);
+        pia_exit_critical();
         return;
     }
     pia_gc_collecting = 1;
@@ -574,6 +601,7 @@ static void pia_gc_free_all_at_exit(void) {
     pia_gc_live_bytes = 0;
     pia_gc_collecting = 0;
     pthread_mutex_unlock(&pia_gc_lock);
+    pia_exit_critical();
 }
 
 void *pia_xmalloc(size_t size) {
@@ -581,7 +609,9 @@ void *pia_xmalloc(size_t size) {
     pia_gc_safepoint();
     size_t requested = size == 0 ? 1 : size;
     size_t total = pia_checked_size_add(sizeof(PiaGcHeader), requested);
+    pia_enter_critical();
     PiaGcHeader *header = (PiaGcHeader *)malloc(total);
+    pia_exit_critical();
     if (header == NULL) pia_fail("out of memory");
     header->size = requested;
     header->index = 0;
@@ -607,7 +637,9 @@ void *pia_xrealloc(void *pointer, size_t size) {
     PiaGcHeader *old_header = pia_gc_header_of(pointer);
     size_t old_size = old_header->size;
     size_t total = pia_checked_size_add(sizeof(PiaGcHeader), requested);
+    pia_enter_critical();
     PiaGcHeader *header = (PiaGcHeader *)malloc(total);
+    pia_exit_critical();
     if (header == NULL) pia_fail("out of memory");
     header->size = requested;
     header->index = 0;

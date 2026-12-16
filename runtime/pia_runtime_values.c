@@ -3,6 +3,7 @@
 #include "pia_runtime_internal.h"
 #include <pthread.h>
 #include <time.h>
+#include <signal.h>
 
 PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
 
@@ -67,6 +68,48 @@ static int pia_cooperative(void) {
     return pia_cooperative_mode;
 }
 
+/* Preemptive cancellation (ADR 0004 addendum 7): pia_cancel also
+   delivers SIGURG to the target worker thread. The handler
+   unwinds straight to the task's cancel trampoline, so even code
+   that never reaches a safepoint (tight loops, long FFI calls)
+   stops promptly. Unwinding is refused inside critical sections
+   (runtime mutexes, malloc, GC/park locks) tracked by the TLS
+   depth below; there the next safepoint remains the backstop. */
+static __thread int pia_critical_depth = 0;
+
+void pia_enter_critical(void) { pia_critical_depth++; }
+
+void pia_exit_critical(void) {
+    if (pia_critical_depth > 0) pia_critical_depth--;
+}
+
+static void pia_preempt_handler(int signal_number) {
+    (void)signal_number;
+    if (pia_critical_depth > 0) return;
+    if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
+    if (__atomic_load_n(&pia_tasks[pia_current_task].cancelled, __ATOMIC_ACQUIRE))
+        longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
+}
+
+static pthread_once_t pia_preempt_once = PTHREAD_ONCE_INIT;
+
+static void pia_install_preempt_handler(void) {
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = pia_preempt_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    (void)sigaction(SIGURG, &action, NULL);
+}
+
+static void pia_request_preempt(size_t id) {
+    PiaTask *task = &pia_tasks[id];
+    pthread_once(&pia_preempt_once, pia_install_preempt_handler);
+    if (task->started && !task->joined
+        && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE))
+        pthread_kill(task->thread, SIGURG);
+}
+
 void pia_task_check_cancel(void) {
     if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
     if (__atomic_load_n(&pia_tasks[pia_current_task].cancelled, __ATOMIC_ACQUIRE))
@@ -79,6 +122,10 @@ static void *pia_task_thread(void *argument) {
     pia_gc_register_worker();
     if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
         pia_cancel_depth++;
+        /* A preemption signal delivered before the trampoline was
+           installed is lost; the flag check here catches it before
+           any user code runs. */
+        pia_task_check_cancel();
         pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
         pia_cancel_depth--;
     } else {
@@ -112,9 +159,11 @@ static void pia_join_task(size_t index) {
     PiaTask *task = &pia_tasks[index];
     if (task->started && !task->joined) {
         if (pia_current_task == index) pia_fail("task cannot await itself");
+        pia_enter_critical();
         pia_gc_worker_blocked(1);
         pthread_join(task->thread, NULL);
         pia_gc_worker_blocked(0);
+        pia_exit_critical();
         task->joined = 1;
         __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
     }
@@ -136,6 +185,7 @@ static void pia_run_through(size_t target) {
 
 static PValue pia_enqueue(PValue thunk) {
     if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
+    pia_enter_critical();
     pthread_mutex_lock(&pia_task_lock);
     if (!pia_tasks_rooted) {
         pia_gc_register_root(pia_tasks, sizeof(pia_tasks));
@@ -159,6 +209,7 @@ static PValue pia_enqueue(PValue thunk) {
         }
     }
     pthread_mutex_unlock(&pia_task_lock);
+    pia_exit_critical();
     return pia_int((long long)id);
 }
 
@@ -206,6 +257,7 @@ PValue pia_await(PValue future_id) {
 
 PValue pia_cancel(PValue task_id) {
     size_t target = pia_task_id_checked(task_id, "cancel");
+    pia_enter_critical();
     pthread_mutex_lock(&pia_task_lock);
     PiaTask *task = &pia_tasks[target];
     int running = (task->started && !task->joined) || pia_current_task == target;
@@ -216,7 +268,13 @@ PValue pia_cancel(PValue task_id) {
             __atomic_store_n(&task->done, 1, __ATOMIC_RELEASE);
         }
     }
+    int started_thread = task->started && !task->joined;
     pthread_mutex_unlock(&pia_task_lock);
+    pia_exit_critical();
+    /* Preempt a running worker thread so compute-only code (no
+       safepoint reached) unwinds promptly; queued cooperative
+       tasks are marked done above without running. */
+    if (started_thread) pia_request_preempt(target);
     return pia_unit();
 }
 
@@ -272,6 +330,7 @@ PValue pia_channel_new(void) {
 }
 
 PValue pia_channel_send(PValue channel_id, PValue value) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "send");
     PiaChannel *channel = &pia_channels[id];
@@ -298,15 +357,18 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
     }
     pthread_cond_signal(&channel->has_item);
     pthread_mutex_unlock(&pia_channel_lock);
+    pia_exit_critical();
     return pia_unit();
 }
 
 PValue pia_channel_recv(PValue channel_id) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "recv");
     PiaChannel *channel = &pia_channels[id];
     if (channel->head >= channel->count) {
         pthread_mutex_unlock(&pia_channel_lock);
+        pia_exit_critical();
         return pia_enum_new("None", 0, NULL);
     }
     PValue value = channel->items[channel->head++];
@@ -315,12 +377,14 @@ PValue pia_channel_recv(PValue channel_id) {
         channel->count = 0;
     }
     pthread_mutex_unlock(&pia_channel_lock);
+    pia_exit_critical();
     return pia_enum_new("Some", 1, &value);
 }
 
 PValue pia_channel_recv_blocking(PValue channel_id) {
     size_t id = pia_channel_id_checked(channel_id, "recv_blocking");
     PiaChannel *channel = &pia_channels[id];
+    pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     for (;;) {
         if (channel->head < channel->count) {
@@ -330,10 +394,12 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
                 channel->count = 0;
             }
             pthread_mutex_unlock(&pia_channel_lock);
+            pia_exit_critical();
             return pia_enum_new("Some", 1, &value);
         }
         if (channel->closed) {
             pthread_mutex_unlock(&pia_channel_lock);
+            pia_exit_critical();
             return pia_enum_new("None", 0, NULL);
         }
         if (pia_cooperative()) {
@@ -349,7 +415,9 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
                 pia_fail("deadlock: recv_blocking on empty channel with no pending tasks");
             }
             pthread_mutex_unlock(&pia_channel_lock);
+            pia_exit_critical();
             pia_run_task_inline(next);
+            pia_enter_critical();
             pthread_mutex_lock(&pia_channel_lock);
         } else {
             pia_gc_worker_blocked(1);
@@ -360,20 +428,24 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
 }
 
 PValue pia_channel_close(PValue channel_id) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "close");
     pia_channels[id].closed = 1;
     pthread_cond_broadcast(&pia_channels[id].has_item);
     pthread_mutex_unlock(&pia_channel_lock);
+    pia_exit_critical();
     return pia_unit();
 }
 
 int pia_channel_try_recv(PValue channel_id, PValue *out) {
+    pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "recv");
     PiaChannel *channel = &pia_channels[id];
     if (channel->head >= channel->count) {
         pthread_mutex_unlock(&pia_channel_lock);
+        pia_exit_critical();
         return 0;
     }
     *out = channel->items[channel->head++];
@@ -382,6 +454,7 @@ int pia_channel_try_recv(PValue channel_id, PValue *out) {
         channel->count = 0;
     }
     pthread_mutex_unlock(&pia_channel_lock);
+    pia_exit_critical();
     return 1;
 }
 
@@ -423,6 +496,15 @@ void pia_scope_exit(void) {
 }
 
 PValue pia_unit(void) { return pia_make(P_UNIT); }
+
+/* FFI helper for exercising preemptive cancellation across an
+   FFI boundary: spins forever in a tight loop with no safepoint,
+   so only the SIGURG preemption trampoline (or process exit)
+   stops it. Exposed for `#[extern(pia_spin_forever)]` programs. */
+PValue pia_spin_forever(void) {
+    volatile unsigned long long counter = 0;
+    for (;;) counter++;
+}
 
 PValue *pia_alloc(void) { PValue *cell = (PValue *)pia_xmalloc(sizeof(PValue)); *cell = pia_make(P_UNIT); return cell; }
 PValue pia_bool(int value) { PValue result = pia_make(P_BOOL); result.bool_value = value != 0; return result; }
