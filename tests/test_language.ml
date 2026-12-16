@@ -2936,6 +2936,12 @@ enum Shape:
     Dot
     Circle(radius: int)
 
+enum Weird:
+    Some(v: int)
+    None
+    Ok(v: str)
+    Err(code: int)
+
 def show_point(p: Point) -> str:
     return to_str(p.x) + ":" + p.label
 
@@ -2988,6 +2994,21 @@ def main() -> unit:
             print("bad")
     let empty_text: option[int] = deserialize("not-valid")
     print(empty_text)
+    let parsed_weird: option[Weird] = deserialize("{\"$enum\":\"Some\",\"args\":[i:41]}")
+    match parsed_weird:
+        case Some(restored):
+            print(to_str(restored))
+            print(serialize(restored))
+        case None:
+            print("bad")
+    let parsed_ok: option[Weird] = deserialize("{\"$enum\":\"Ok\",\"args\":[s:\"fine\"]}")
+    match parsed_ok:
+        case Some(restored):
+            print(to_str(restored))
+        case None:
+            print("bad")
+    let legacy_opt: option[option[int]] = deserialize("{\"$some\":i:3}")
+    print(legacy_opt)
 |pia}
   in
   match
@@ -3018,13 +3039,17 @@ def main() -> unit:
              "[i:1,i:2,i:3]";
              "[1, 2, 3]";
              "rejected";
-             "{\"$some\":s:\"hey\"}";
+             "{\"$enum\":\"Some\",\"args\":[s:\"hey\"]}";
              "Some(hey)";
              "{\"$map\":[[s:\"ana\",i:10]]}";
              "10";
              "{\"$enum\":\"Circle\",\"args\":[i:5]}";
              "true";
              "None";
+             "Some(41)";
+             "{\"$enum\":\"Some\",\"args\":[i:41]}";
+             "Ok(fine)";
+             "Some(Some(3))";
              "";
            ])
         output;

@@ -398,29 +398,11 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
             pia_buf_char(buffer, '}');
             return;
         case P_ENUM: {
+            /* Always the tagged $enum form: option/result schemas
+               accept it too, so user enum cases named Some/None/
+               Ok/Err round-trip unambiguously (the legacy
+               $some/$none/$ok/$err forms remain parseable). */
             const char *name = value.name == NULL ? "" : value.name;
-            if (strcmp(name, "Some") == 0 && value.item_count == 1) {
-                pia_buf_add(buffer, "{\"$some\":");
-                pia_serialize_value(buffer, value.items[0]);
-                pia_buf_char(buffer, '}');
-                return;
-            }
-            if (strcmp(name, "None") == 0 && value.item_count == 0) {
-                pia_buf_add(buffer, "{\"$none\":0}");
-                return;
-            }
-            if (strcmp(name, "Ok") == 0 && value.item_count == 1) {
-                pia_buf_add(buffer, "{\"$ok\":");
-                pia_serialize_value(buffer, value.items[0]);
-                pia_buf_char(buffer, '}');
-                return;
-            }
-            if (strcmp(name, "Err") == 0 && value.item_count == 1) {
-                pia_buf_add(buffer, "{\"$err\":");
-                pia_serialize_value(buffer, value.items[0]);
-                pia_buf_char(buffer, '}');
-                return;
-            }
             pia_buf_add(buffer, "{\"$enum\":");
             pia_serialize_escape(buffer, name, strlen(name));
             pia_buf_add(buffer, ",\"args\":[");
@@ -604,6 +586,37 @@ static PValue pia_ser_parse_list_like(PiaSerParser *parser, PValue element_schem
     return pia_list(items.count, items.items);
 }
 
+/* Try parsing the $enum form for one expected case name. Returns 1
+   on success (out set), 0 when the input is a different form
+   (position and failure flag restored). Payload parse errors after
+   the case name matched leave parser->failed set. */
+static int pia_ser_try_enum_form(PiaSerParser *parser, const char *case_name, PValue payload_schema, size_t payload_count, PValue *out) {
+    size_t saved = parser->pos;
+    if (!pia_ser_expect(parser, "{\"$enum\":")) {
+        parser->failed = 0;
+        parser->pos = saved;
+        return 0;
+    }
+    PiaBuf name;
+    pia_ser_parse_json_string(parser, &name);
+    if (parser->failed || name.len != strlen(case_name) || (name.len && memcmp(name.data, case_name, name.len) != 0)) {
+        parser->failed = 0;
+        parser->pos = saved;
+        return 0;
+    }
+    if (!pia_ser_expect(parser, ",\"args\":[")) return 0;
+    PiaSerItems items;
+    memset(&items, 0, sizeof(items));
+    for (size_t index = 0; index < payload_count; index++) {
+        if (index && !pia_ser_expect_char(parser, ',')) return 0;
+        pia_ser_items_push(&items, pia_ser_parse_typed(parser, payload_schema));
+        if (parser->failed) return 0;
+    }
+    if (!pia_ser_expect(parser, "]}")) return 0;
+    *out = pia_enum_new(case_name, items.count, items.items);
+    return 1;
+}
+
 static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
     if (parser->failed) return pia_unit();
     if (schema.tag == P_STR) {
@@ -741,7 +754,18 @@ static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
             }
             parser->failed = 0;
             parser->pos = saved;
+            {
+                PValue value;
+                if (pia_ser_try_enum_form(parser, "Some", schema.items[1], 1, &value)) return value;
+                if (parser->failed) return pia_unit();
+            }
             if (pia_ser_expect(parser, "{\"$none\":0}")) return pia_enum_new("None", 0, NULL);
+            parser->failed = 0;
+            parser->pos = saved;
+            {
+                PValue value;
+                if (pia_ser_try_enum_form(parser, "None", pia_unit(), 0, &value)) return value;
+            }
             return pia_unit();
         }
         if (pia_ser_str_matches(tag, "result") && schema.item_count == 3) {
@@ -754,11 +778,22 @@ static PValue pia_ser_parse_typed(PiaSerParser *parser, PValue schema) {
             }
             parser->failed = 0;
             parser->pos = saved;
+            {
+                PValue value;
+                if (pia_ser_try_enum_form(parser, "Ok", schema.items[1], 1, &value)) return value;
+                if (parser->failed) return pia_unit();
+            }
             if (pia_ser_expect(parser, "{\"$err\":")) {
                 PValue inner = pia_ser_parse_typed(parser, schema.items[2]);
                 if (parser->failed) return pia_unit();
                 if (!pia_ser_expect(parser, "}")) return pia_unit();
                 return pia_enum_new("Err", 1, &inner);
+            }
+            parser->failed = 0;
+            parser->pos = saved;
+            {
+                PValue value;
+                if (pia_ser_try_enum_form(parser, "Err", schema.items[2], 1, &value)) return value;
             }
             return pia_unit();
         }

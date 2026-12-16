@@ -100,6 +100,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Serialization round-trip for `Some`/`None`/`Ok`/`Err`-named
+  enum cases: the writer always emits the tagged `$enum` form
+  and option/result schemas accept both `$enum` and the legacy
+  `$some`/`$none`/`$ok`/`$err` forms.
 - `select` statement over channels and futures: cases
   `v = recv(ch)`, `v = await(f)`, and an optional `default:`
   pick the first ready case in declaration order. Without a
