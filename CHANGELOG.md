@@ -100,6 +100,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Lifetimes in type positions: lifetime arguments on generic
+  named types (`Box['a, int]` with `record Box['a, T]`) must be
+  declared in the enclosing function, and returning a type
+  carrying an undeclared lifetime is rejected (`E_BORROW`).
 - Whole-value assignment through mutable references: `*r = v`
   desugars to a `__set_deref` builtin that writes the reference
   snapshot slot (shared refs are rejected with `E_MUTABILITY`;

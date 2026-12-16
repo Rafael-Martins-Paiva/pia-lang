@@ -33,7 +33,9 @@ module Make (P : S) = struct
 
   let rec parse_type state =
     let atom () =
-      if match_op state "&" then (
+      if match_op state "'" then
+        Ast.Named ("'" ^ expect_ident state "lifetime")
+      else if match_op state "&" then (
         if not (match_op state "'") then
           fail ~code:"E_PARSE_EXPECTED_LIFETIME"
             ~message:"reference types require a lifetime, e.g. &'a T"

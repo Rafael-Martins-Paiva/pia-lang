@@ -506,6 +506,9 @@ let rec type_contains_undeclared_ref lifetimes type_ =
              List.exists (type_contains_undeclared_ref lifetimes) tys)
            generic.Check_types.generic_constraint_args
       || type_contains_undeclared_ref lifetimes generic.Check_types.generic_return
+  | Check_types.TVar var ->
+      String.starts_with ~prefix:"'" var.name
+      && not (List.mem var.name lifetimes)
   | _ -> false
 
 let typed_borrowed_vars (ctx : t) =

@@ -324,13 +324,15 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
             projection_type_params registry module_name aliases func
           in
           let projection_vars = scheme_vars projection_params in
+          let lifetime_vars = scheme_vars lifetime_params in
           let func_type_env =
             scheme_env func.type_params func_scheme_vars
             @ scheme_env projection_params projection_vars
+            @ scheme_env lifetime_params lifetime_vars
           in
           let check_type type_expr =
             Check_resolve.check_type_known_with_params module_name aliases registry
-              (func.type_params @ projection_params)
+              (func.type_params @ projection_params @ lifetime_params)
               type_expr
           in
           let type_of type_expr =

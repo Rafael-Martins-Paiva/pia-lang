@@ -141,8 +141,12 @@ and check_recursive_closure (ctx : Check_context.t)
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
   in
+  let lifetime_env =
+    scheme_env lifetime_params (scheme_vars lifetime_params)
+  in
   let known_names =
     func_type_param_names ctx.function_info @ closure.closure_type_params
+    @ lifetime_params
   in
   if
     List.sort_uniq String.compare closure.closure_type_params
@@ -194,7 +198,7 @@ and check_recursive_closure (ctx : Check_context.t)
       closure.closure_type_param_constraint_args
   in
   let type_param_env =
-    closure_env @ func_type_param_env ctx.function_info in
+    closure_env @ func_type_param_env ctx.function_info @ lifetime_env in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->
@@ -343,8 +347,12 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
   let closure_env =
     scheme_env closure.closure_type_params generic_vars
   in
+  let lifetime_env =
+    scheme_env lifetime_params (scheme_vars lifetime_params)
+  in
   let known_names =
     func_type_param_names ctx.function_info @ closure.closure_type_params
+    @ lifetime_params
   in
   if
     List.sort_uniq String.compare closure.closure_type_params
@@ -396,7 +404,7 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
       closure.closure_type_param_constraint_args
   in
   let type_param_env =
-    closure_env @ func_type_param_env ctx.function_info in
+    closure_env @ func_type_param_env ctx.function_info @ lifetime_env in
   let checked_params =
     List.map
       (fun (name, type_expr, _default) ->

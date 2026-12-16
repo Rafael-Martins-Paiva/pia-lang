@@ -2733,6 +2733,39 @@ def f['a](token: Token):
         *m = fn(_u: unit) -> int: return token.raw
     return slot
 |pia};
+  check_ok "lifetime arguments on named types typecheck"
+    {pia|
+from std_io import print
+
+record Box['a, T]:
+    value: T
+
+def unwrap['a](box: Box['a, int]) -> int:
+    return box.value
+
+def main() -> unit:
+    let b = Box(value=42)
+    print(unwrap(b))
+|pia};
+  expect_error "lifetime argument outliving declared lifetimes is rejected"
+    "E_BORROW"
+    {pia|
+record Box['a, T]:
+    value: T
+
+def make(token: int):
+    let g = fn['b]() -> Box['b, int]:
+        return Box(value=token)
+    return g()
+|pia};
+  expect_error "unknown lifetime argument is rejected" "E_TYPE_UNKNOWN"
+    {pia|
+record Box['a, T]:
+    value: T
+
+def f(box: Box['zzz, int]) -> int:
+    return box.value
+|pia};
   let directory = Filename.temp_file "pia-linear" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
