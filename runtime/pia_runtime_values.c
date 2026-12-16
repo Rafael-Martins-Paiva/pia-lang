@@ -33,9 +33,10 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
    runs pending tasks FIFO through the target id. The task table
    is a fixed, GC-rooted array shared across threads; enqueue and
    channel operations are serialized by mutexes, and the GC
-   snapshots roots at marking start, then marks incrementally
-   at safepoints and finishes without parking workers (sweep
-   deferred one cycle via quarantine). */
+   snapshots roots at marking start via signal register
+   capture, then marks incrementally at safepoints and finishes
+   without parking workers (sweep deferred one cycle via
+   quarantine). */
 typedef struct {
     PValue thunk;
     PValue result;

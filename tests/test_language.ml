@@ -3828,6 +3828,62 @@ def main() -> unit:
       run_preempt "" "parallel";
       run_preempt "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
+  let snapshot_source =
+    {pia|from std_io import print
+
+
+#[extern(pia_spin_forever)]
+extern def spin_forever() -> int
+
+def main() -> unit:
+    let work = fn() -> int:
+        with unsafe: Unsafe:
+            return spin_forever()
+    let fut = spawn_value(work)
+    let churn = fn() -> int:
+        let mut total = 0
+        let mut i = 0
+        while i < 6000:
+            let text = to_str(i) + ":" + to_str([i, i + 1, i + 2]) + to_str(i * 7)
+            total = total + len(text)
+            i = i + 1
+        return total
+    print(churn() > 0)
+    print(churn() > 0)
+    cancel(fut)
+    block_on(fut)
+    print("snapshot-ok")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:snapshot_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "signal snapshot builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_snapshot env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("signal snapshot output (" ^ name ^ ")")
+          (String.concat "\n" [ "true"; "true"; "snapshot-ok"; "" ]) output;
+        check ("signal snapshot run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_snapshot "" "parallel";
+      run_snapshot "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
   let sel_source =
     {pia|from std_io import print
 

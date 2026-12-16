@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Pauseless GC snapshot: cycle-start snapshots no longer park
+  workers. The collector signals each worker (SIGUSR2) to flush
+  its registers into its registry slot and seeds stacks/register
+  dumps while mutators keep running, so even workers spinning
+  in FFI without safepoints are captured. Combined with the
+  concurrent finish, a full cycle now runs without stopping
+  any mutator.
 - Body lifetime inference: lifetimes used in bodies
   (`&'a x`, `borrow x as 'a:`, ref heads in let annotations)
   are inferred by scanning the body AST of `def`/`fn` (nested

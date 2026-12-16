@@ -2,6 +2,8 @@
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
 #include <pthread.h>
+#include <signal.h>
+#include <sched.h>
 
 size_t pia_checked_size_add(size_t left, size_t right) {
     if (left > SIZE_MAX - right) pia_fail("allocation size overflow");
@@ -81,17 +83,14 @@ static size_t pia_gc_barrier_capacity = 0;
 static pthread_mutex_t pia_gc_barrier_lock = PTHREAD_MUTEX_INITIALIZER;
 static uintptr_t pia_gc_tail_min = ~(uintptr_t)0;
 static uintptr_t pia_gc_tail_max = 0;
-/* ---- stop-the-world worker parking (ADR 0004 addendum) ----
-   Collection runs only on the main thread. When it starts, it
-   sets pia_gc_stop_requested; worker threads park at safepoints
-   (allocation entry, await/block_on joins, channel waits) or are
-   marked blocked while inside joins/condvars/register locks.
-   The collector waits until every registered worker is parked or
-   blocked, scans their registered stack ranges plus register
-   dumps flushed at park time, sweeps, then resumes everyone.
-   Workers that never reach a safepoint delay collection (they
-   hold no locks the collector needs, and allocation by other
-   threads registers under the GC mutex as blocked). */
+/* ---- worker registry for the snapshot (ADR 0004 addenda) ----
+   Collection runs only on the main thread. The cycle-start
+   snapshot no longer parks workers: it signals each registered
+   worker (SIGUSR2) to flush its registers into its slot, then
+   seeds stack ranges and captured registers while mutators run.
+   The safepoint parking path below (pia_gc_stop_requested) is
+   retained but no longer driven by snapshots; blocked flags
+   still record workers inside runtime calls for diagnostics. */
 static pthread_mutex_t pia_gc_park_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t pia_gc_park_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t pia_gc_resume_cond = PTHREAD_COND_INITIALIZER;
@@ -105,11 +104,29 @@ typedef struct {
     jmp_buf registers;
     volatile int parked;
     volatile int blocked;
+    int captured;
     int active;
 } PiaGcWorker;
 
 #define PIA_GC_MAX_WORKERS 256
 static PiaGcWorker pia_gc_workers[PIA_GC_MAX_WORKERS];
+static __thread PiaGcWorker *pia_gc_self_slot = NULL;
+
+/* Signal-assisted register capture for the cycle-start
+   snapshot: the collector sends SIGUSR2 to each worker; the
+   handler flushes the interrupted thread's registers into its
+   slot and flags completion, then execution resumes at once.
+   No mutator parking: stacks are seeded below while workers
+   run (snapshot words are conservative: any value read was a
+   valid pointer at read time, and heap edges are covered by
+   marking plus write barriers). */
+static void pia_gc_capture_handler(int signal_number) {
+    (void)signal_number;
+    if (pia_gc_self_slot != NULL) {
+        (void)sigsetjmp(pia_gc_self_slot->registers, 0);
+        __atomic_store_n(&pia_gc_self_slot->captured, 1, __ATOMIC_RELEASE);
+    }
+}
 
 static PiaGcWorker *pia_gc_worker_slot(pthread_t self, int create) {
     PiaGcWorker *free_slot = NULL;
@@ -140,13 +157,16 @@ void pia_gc_register_worker(void) {
         slot->stack_size = stack_size;
         slot->parked = 0;
         slot->blocked = 0;
+        slot->captured = 0;
         slot->active = 1;
+        pia_gc_self_slot = slot;
     }
     pthread_mutex_unlock(&pia_gc_park_lock);
     pia_exit_critical();
 }
 
 void pia_gc_unregister_worker(void) {
+    pia_gc_self_slot = NULL;
     pthread_t self = pthread_self();
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
@@ -202,39 +222,29 @@ PValue pia_gc_safepoint(void) {
     return pia_unit();
 }
 
-static void pia_gc_wait_workers_parked(void) {
-    pia_enter_critical();
-    pthread_mutex_lock(&pia_gc_park_lock);
+static void pia_gc_capture_workers(void) {
+    for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
+        PiaGcWorker *slot = &pia_gc_workers[index];
+        if (slot->active)
+            __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
+    }
+    for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
+        PiaGcWorker *slot = &pia_gc_workers[index];
+        if (slot->active) (void)pthread_kill(slot->thread, SIGUSR2);
+    }
     for (;;) {
         int done = 1;
         for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
             PiaGcWorker *slot = &pia_gc_workers[index];
-            if (slot->active && !slot->parked && !slot->blocked) {
+            if (slot->active
+                && !__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE)) {
                 done = 0;
                 break;
             }
         }
         if (done) break;
-        struct timespec deadline;
-        clock_gettime(CLOCK_REALTIME, &deadline);
-        deadline.tv_nsec += 1000000;
-        if (deadline.tv_nsec >= 1000000000L) {
-            deadline.tv_sec += 1;
-            deadline.tv_nsec -= 1000000000L;
-        }
-        pthread_cond_timedwait(&pia_gc_park_cond, &pia_gc_park_lock, &deadline);
+        sched_yield();
     }
-    pthread_mutex_unlock(&pia_gc_park_lock);
-    pia_exit_critical();
-}
-
-static void pia_gc_resume_workers(void) {
-    pia_enter_critical();
-    pthread_mutex_lock(&pia_gc_park_lock);
-    __atomic_store_n(&pia_gc_stop_requested, 0, __ATOMIC_RELEASE);
-    pthread_cond_broadcast(&pia_gc_resume_cond);
-    pthread_mutex_unlock(&pia_gc_park_lock);
-    pia_exit_critical();
 }
 
 
@@ -244,6 +254,12 @@ static volatile char *pia_gc_stack_bottom = NULL;
 static void pia_gc_free_all_at_exit(void);
 
 static void pia_gc_init_once(void) {
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = pia_gc_capture_handler;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    (void)sigaction(SIGUSR2, &action, NULL);
     pia_gc_main_thread = pthread_self();
     __atomic_store_n(&pia_gc_stop_requested, 0, __ATOMIC_RELEASE);
     pia_gc_initialized = 1;
@@ -444,7 +460,8 @@ static void pia_gc_seed_locked(void) {
         if (!slot->active) continue;
         if (slot->stack_lo != NULL && slot->stack_size > 0)
             pia_gc_mark_from_words(slot->stack_lo, slot->stack_size);
-        pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf));
+        if (__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE))
+            pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf));
     }
 }
 
@@ -460,20 +477,15 @@ static void pia_gc_start_marking_locked(void) {
     pia_gc_tail_min = ~(uintptr_t)0;
     pia_gc_tail_max = 0;
     pia_gc_phase = 1;
-    /* Snapshot-at-the-beginning: the one stop-the-world moment of
-       the cycle. Workers park (or report blocked) so every stack
-       range and park-time register dump can be seeded while no
-       mutator runs; marking then proceeds incrementally and the
-       finish needs no pause (see pia_gc_finish_collect_locked).
-       Workers that never reach a safepoint delay the snapshot,
-       as before. */
+    /* Snapshot-at-the-beginning without parking: workers flush
+       their registers on SIGUSR2 and keep running; their stacks
+       and captured registers are seeded while mutators run.
+       Marking then proceeds incrementally and the finish needs
+       no pause either (see pia_gc_finish_collect_locked), so a
+       whole cycle runs without stopping any mutator. */
     int had_workers = __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
-    if (had_workers) {
-        __atomic_store_n(&pia_gc_stop_requested, 1, __ATOMIC_RELEASE);
-        pia_gc_wait_workers_parked();
-    }
+    if (had_workers) pia_gc_capture_workers();
     pia_gc_seed_locked();
-    if (had_workers) pia_gc_resume_workers();
 }
 
 static void pia_gc_do_mark_work_locked(size_t budget) {

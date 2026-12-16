@@ -204,3 +204,22 @@ inicial ou barreira, liberar mortos de um ciclo inteiro é seguro
 com mutadores rodando. Workers que nunca alcançam safepoint
 atrasam o snapshot inicial (mesma limitação de antes); o custo é
 um ciclo de retenção extra do lixo.
+
+## Adendo 9 — snapshot sem pausa por captura via sinal
+
+O snapshot stop-the-world do início do ciclo (adendo 8) foi
+substituído por captura assistida por sinal: o coletor envia
+SIGUSR2 a cada worker registrado; o handler descarrega os
+registradores interrompidos no slot do worker (sigsetjmp) e
+sinaliza conclusão, retomando a execução imediatamente. Com
+registradores capturados e stacks semeadas durante a execução
+(valores lidos de stacks são conservativos — qualquer palavra
+lida era um ponteiro válido no momento da leitura, e arestas do
+heap seguem cobertas por marcação incremental + barreiras), um
+ciclo inteiro de coleta roda sem estacionar mutador algum —
+inclusive workers girando em FFI sem safepoints, que antes
+travavam o snapshot. Resta como janela aceita: um worker pode
+terminar entre o envio do sinal e a leitura da sua stack (a
+varredura então lê memória de stack cacheada/reciclada, apenas
+conservativa), e workers registrados após o início do snapshot
+dependem de alocação marcada-ao-nascer + barreiras.
