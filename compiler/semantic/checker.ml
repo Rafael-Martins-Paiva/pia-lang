@@ -153,13 +153,18 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
           let qualified_name = Check_registry.qualified module_name record.name in
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             record.type_params;
-          let vars = scheme_vars record.type_params in
-          let type_env = scheme_env record.type_params vars in
+          let type_params =
+            record.type_params
+            @ Check_registry.inferred_decl_lifetime_params record.type_params
+                (List.map (fun (field : Ast.field) -> field.type_expr) record.fields)
+          in
+          let vars = scheme_vars type_params in
+          let type_env = scheme_env type_params vars in
           let fields =
             List.map
               (fun (field : Ast.field) ->
                 check_known_with_params registry module_name aliases
-                  record.type_params field.type_expr;
+                  type_params field.type_expr;
                 {
                   Check_patterns.field_name = field.name;
                   field_type =
@@ -182,14 +187,19 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             enum.type_params;
           let type_info = Hashtbl.find registry.Check_registry.types qualified_name in
-          let vars = scheme_vars enum.type_params in
-          let type_env = scheme_env enum.type_params vars in
+          let type_params =
+            enum.type_params
+            @ Check_registry.inferred_decl_lifetime_params enum.type_params
+                (List.concat_map (fun (case : Ast.enum_case) -> case.payload) enum.cases)
+          in
+          let vars = scheme_vars type_params in
+          let type_env = scheme_env type_params vars in
           let cases =
             List.map
               (fun (case : Ast.enum_case) ->
                 List.iter
                   (check_known_with_params registry module_name aliases
-                     enum.type_params)
+                     type_params)
                   case.payload;
                 if
                   case.payload_names <> []
@@ -222,10 +232,15 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
               Hashtbl.replace registry.Check_registry.types qualified_name
                 { type_info with kind = Check_patterns.EnumType cases })
       | Ast.TypeAlias type_alias ->
+          let type_params =
+            type_alias.type_params
+            @ Check_registry.inferred_decl_lifetime_params type_alias.type_params
+                [ type_alias.target ]
+          in
           check_known_with_params registry module_name aliases
-            type_alias.type_params type_alias.target;
-          let vars = scheme_vars type_alias.type_params in
-          let type_env = scheme_env type_alias.type_params vars in
+            type_params type_alias.target;
+          let vars = scheme_vars type_params in
+          let type_env = scheme_env type_params vars in
           let _expanded =
             type_of_with_params registry module_name aliases type_env
               type_alias.target
@@ -234,11 +249,15 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
       | Ast.Exception exception_ ->
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             exception_.type_params;
-          let vars = scheme_vars exception_.type_params in
-          let type_env = scheme_env exception_.type_params vars in
+          let type_params =
+            exception_.type_params
+            @ Check_registry.inferred_decl_lifetime_params
+                exception_.type_params exception_.payload
+          in
+          let vars = scheme_vars type_params in
+          let type_env = scheme_env type_params vars in
           List.iter
-            (check_known_with_params registry module_name aliases
-               exception_.type_params)
+            (check_known_with_params registry module_name aliases type_params)
             exception_.payload;
           let payload =
             List.map

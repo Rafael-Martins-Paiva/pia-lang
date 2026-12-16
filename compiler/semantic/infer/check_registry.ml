@@ -383,7 +383,8 @@ let lifetime_names_of_statements statements =
     | Ast.Let decl ->
         (match decl.Ast.let_type with
          | Some type_expr ->
-             List.iter add (lifetime_names_of_type_expr type_expr)
+             List.iter add
+               (lifetime_names_of_type_expr ~include_atoms:true type_expr)
          | None -> ());
         visit_expr decl.Ast.let_value
     | Ast.Assign (_, expr, _) | Ast.FieldAssign (_, _, expr, _)
@@ -423,6 +424,12 @@ let lifetime_names_of_statements statements =
   in
   visit_stmts statements;
   !found
+
+(* Type-declaration inference: lifetimes mentioned anywhere in
+   field/payload/target types (bare atoms and ref heads) become
+   parameters of the declaration when absent from its binder. *)
+let inferred_decl_lifetime_params declared type_exprs =
+  inferred_lifetime_params ~include_atoms:true declared type_exprs [] []
 
 let extract_lifetime_bounds allowed constraints constraint_args =
   let is_lifetime name = String.starts_with ~prefix:"'" name in

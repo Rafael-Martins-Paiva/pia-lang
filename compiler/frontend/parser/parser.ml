@@ -4,7 +4,19 @@ exception Parse_error of error
 
 let fail ~code ~message span = raise (Parse_error { code; message; span })
 
-type state = { tokens : Token.t array; mutable position : int; file : string }
+type state = {
+  tokens : Token.t array;
+  mutable position : int;
+  file : string;
+  mutable elided_counter : int;
+}
+
+(* Fresh synthetic lifetime for elided references (&T, &mut T,
+   &x): unique per occurrence file-wide so each elided position
+   infers its own parameter. *)
+let fresh_elided_lifetime state =
+  state.elided_counter <- state.elided_counter + 1;
+  "'__elided" ^ string_of_int state.elided_counter
 
 let current state =
   if state.position < Array.length state.tokens then
@@ -156,6 +168,7 @@ module Types = Parser_types.Make (struct
   let skip_newlines = skip_newlines
   let get_position state = state.position
   let set_position state position = state.position <- position
+  let fresh_elided_lifetime = fresh_elided_lifetime
 end)
 
 let rec parse_expression state = parse_conditional state
@@ -383,12 +396,15 @@ and parse_primary state =
           first)
   | Token.Op "&" ->
       ignore (advance state);
-      if not (match_op state "'") then
-        fail ~code:"E_PARSE_EXPECTED_LIFETIME"
-          ~message:"references require a lifetime, e.g. &'a x"
-          token.span;
-      let lifetime = "'" ^ expect_ident state "lifetime name" in
-      let mutable_ = match_keyword state "mut" in
+      let lifetime, mutable_ =
+        if match_op state "'" then begin
+          let name = "'" ^ expect_ident state "lifetime name" in
+          let mutable_ = match_keyword state "mut" in
+          (name, mutable_)
+        end else if match_keyword state "mut" then
+          (fresh_elided_lifetime state, true)
+        else (fresh_elided_lifetime state, false)
+      in
       let name = expect_ident state "referenced variable" in
       Ast.Call
         ( Ast.Variable (if mutable_ then "__ref_mut" else "__ref"),
@@ -434,7 +450,9 @@ and parse_fstring_parts raw_parts =
 
 and parse_expression_string source =
   let tokens = Lexer.lex ~file:"" source in
-  let parser = { tokens = Array.of_list tokens; position = 0; file = "" } in
+  let parser =
+    { tokens = Array.of_list tokens; position = 0; file = ""; elided_counter = 0 }
+  in
   let expression = parse_expression parser in
   (match (current parser).kind with
   | Token.Eof | Token.Newline -> ()
@@ -1777,7 +1795,9 @@ let rec parse_items state module_attributes items seen_item =
       parse_items state module_attributes (item :: items) true
 
 let parse ~file tokens =
-  let parser = { tokens = Array.of_list tokens; position = 0; file } in
+  let parser =
+    { tokens = Array.of_list tokens; position = 0; file; elided_counter = 0 }
+  in
   let module_attributes, items = parse_items parser [] [] false in
   { Ast.name = None; attributes = module_attributes; items; span = None }
 

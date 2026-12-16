@@ -14,6 +14,7 @@ module type S = sig
   val skip_newlines : state -> unit
   val get_position : state -> int
   val set_position : state -> int -> unit
+  val fresh_elided_lifetime : state -> string
 end
 
 module Make (P : S) = struct
@@ -24,6 +25,7 @@ module Make (P : S) = struct
   let match_op = P.match_op
   let match_keyword = P.match_keyword
   let match_indent = P.match_indent
+  let fresh_elided_lifetime = P.fresh_elided_lifetime
   let expect_op = P.expect_op
   let expect_type_ident = P.expect_type_ident
   let expect_ident = P.expect_ident
@@ -36,12 +38,15 @@ module Make (P : S) = struct
       if match_op state "'" then
         Ast.Named ("'" ^ expect_ident state "lifetime")
       else if match_op state "&" then (
-        if not (match_op state "'") then
-          fail ~code:"E_PARSE_EXPECTED_LIFETIME"
-            ~message:"reference types require a lifetime, e.g. &'a T"
-            (current_span state);
-        let lifetime = "'" ^ expect_ident state "lifetime name" in
-        let mutable_ = match_keyword state "mut" in
+        let lifetime, mutable_ =
+          if match_op state "'" then begin
+            let name = "'" ^ expect_ident state "lifetime name" in
+            let mutable_ = match_keyword state "mut" in
+            (name, mutable_)
+          end else if match_keyword state "mut" then
+            (fresh_elided_lifetime state, true)
+          else (fresh_elided_lifetime state, false)
+        in
         let inner = parse_type state in
         Ast.Apply
           ( "&" ^ lifetime ^ (if mutable_ then " mut" else ""),

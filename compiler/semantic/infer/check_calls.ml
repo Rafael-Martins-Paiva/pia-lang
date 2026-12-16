@@ -1582,9 +1582,10 @@ and check_builtin_call_regular (ctx : Check_context.t)
                 | Some region_name ->
                     String.starts_with ~prefix:"'" region_name
                     && not
-                         (Check_context.lifetime_outlives
-                            ctx.function_info.func_lifetime_bounds
-                            region_name lifetime)
+                         (String.starts_with ~prefix:"'__elided" lifetime
+                          || Check_context.lifetime_outlives
+                               ctx.function_info.func_lifetime_bounds
+                               region_name lifetime)
                 | None -> false))
           ctx.borrows
       then

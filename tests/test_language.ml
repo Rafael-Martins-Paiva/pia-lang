@@ -2656,8 +2656,7 @@ def g(token: Token) -> int:
         return r.raw
     return inner()
 |pia};
-  expect_error "bare lifetime atom in body annotation is not inferred"
-    "E_TYPE_UNKNOWN"
+  check_ok "bare lifetime atom in body annotation is inferred"
     {pia|
 record Box['a, T]:
     value: T
@@ -2668,6 +2667,35 @@ record Token:
 def f(token: Token) -> int:
     let b: Box['q, int] = Box(value=1)
     return token.raw + b.value
+|pia};
+  check_ok "elided lifetimes in annotations and creation"
+    {pia|
+record Token:
+    raw: int
+
+def read_it(r: &Token) -> int:
+    return r.raw
+
+def bump(r: &mut Token) -> int:
+    r.raw = r.raw + 1
+    return r.raw
+
+def main() -> unit:
+    let mut t = Token(raw=5)
+    let m = &mut t
+    let _ = read_it(&t)
+    let _ = bump(m)
+|pia};
+  check_ok "lifetime inference in type declarations"
+    {pia|
+record Box['a, T]:
+    value: T
+
+record Holder:
+    item: Box['q, int]
+
+def f(h: Holder) -> int:
+    return h.item.value
 |pia};
   (match
      Pia.contract_source ~source_name:"test.pia" ~contents:

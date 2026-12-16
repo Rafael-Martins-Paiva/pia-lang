@@ -117,6 +117,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Elided lifetimes and declaration inference: `&T`/`&mut T`
+  annotations and `&x`/`&mut x` creation accept a fresh
+  synthetic lifetime per occurrence (inferred as a parameter,
+  unifying as a wildcard). Bare lifetime atoms in type
+  declaration fields/payloads and in body let annotations
+  infer as declaration-local phantom parameters (not counted
+  in registered type arity); bare atoms in signature
+  annotations still require declaration.
 - Pauseless GC snapshot: cycle-start snapshots no longer park
   workers. The collector signals each worker (SIGUSR2) to flush
   its registers into its registry slot and seeds stacks/register

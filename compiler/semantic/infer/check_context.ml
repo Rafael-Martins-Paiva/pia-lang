@@ -563,7 +563,9 @@ let coerce_ref_lifetime bounds actual expected =
   | Some (actual_lt, actual_mut, _, element), Some (expected_lt, expected_mut, expected_name, _) ->
       if
         actual_mut = expected_mut
-        && lifetime_outlives bounds actual_lt expected_lt
+        && (lifetime_outlives bounds actual_lt expected_lt
+            || String.starts_with ~prefix:"'__elided" actual_lt
+            || String.starts_with ~prefix:"'__elided" expected_lt)
       then Check_types.TNamed (expected_name, [ element ])
       else actual
   | _ -> actual
@@ -583,7 +585,9 @@ let rec coerce_lifetime_types bounds actual expected =
     Some (expected_lt, expected_mut, expected_name, expected_element) ->
       if
         actual_mut = expected_mut
-        && lifetime_outlives bounds actual_lt expected_lt
+        && (lifetime_outlives bounds actual_lt expected_lt
+            || String.starts_with ~prefix:"'__elided" actual_lt
+            || String.starts_with ~prefix:"'__elided" expected_lt)
       then
         Check_types.TNamed
           ( expected_name,
@@ -594,7 +598,9 @@ let rec coerce_lifetime_types bounds actual expected =
       | Check_types.TVar actual_var, Check_types.TVar expected_var
         when is_lifetime_var_name actual_var.name
              && is_lifetime_var_name expected_var.name
-             && lifetime_outlives bounds actual_var.name expected_var.name ->
+             && (lifetime_outlives bounds actual_var.name expected_var.name
+                 || String.starts_with ~prefix:"'__elided" actual_var.name
+                 || String.starts_with ~prefix:"'__elided" expected_var.name) ->
           expected
       | Check_types.TNamed (actual_name, actual_args),
         Check_types.TNamed (expected_name, expected_args)

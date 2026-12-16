@@ -95,7 +95,7 @@ let func_projection_scheme_vars func =
   drop (List.length func.func_type_params) func.func_scheme_vars
 
 let func_type_param_names func =
-  func.func_type_params
+  func.func_type_params @ func.func_lifetime_params
   @ List.map (fun var -> var.name) (func_projection_scheme_vars func)
 
 let func_type_param_env func =

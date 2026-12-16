@@ -14,6 +14,7 @@ module type S = sig
   val skip_newlines : state -> unit
   val get_position : state -> int
   val set_position : state -> int -> unit
+  val fresh_elided_lifetime : state -> string
 end
 
 module Make : functor (P : S) -> sig
