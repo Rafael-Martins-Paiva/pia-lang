@@ -20,7 +20,6 @@ extern int pia_gc_workers_active;
 void pia_gc_register_worker(void);
 void pia_gc_unregister_worker(void);
 void pia_gc_worker_blocked(int blocked);
-void pia_gc_safepoint(void);
 void pia_task_check_cancel(void);
 size_t pia_len(PValue value);
 

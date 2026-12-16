@@ -41,6 +41,7 @@ let call_instantiation_key callee arguments =
             "__set_index";
             "__set_deref";
             "pia_iter_items";
+            "pia_gc_safepoint";
             "to_str";
             "to_int";
             "to_float";

@@ -3488,6 +3488,51 @@ def main() -> unit:
       in
       check "parallel cancel exits cleanly" (status = 0);
       Sys.remove artifact;
+  let spin_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let spin = fn() -> int:
+        let mut n = 0
+        while true:
+            n = n + 1
+        return n
+    let fut = spawn_value(spin)
+    cancel(fut)
+    block_on(fut)
+    print("cancelled-ok")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:spin_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "spin cancel builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_spin env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("spin cancel output (" ^ name ^ ")")
+          (String.concat "\n" [ "cancelled-ok"; "" ]) output;
+        check ("spin cancel run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_spin "" "parallel";
+      run_spin "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
   let press_source =
     {pia|from std_io import print
 

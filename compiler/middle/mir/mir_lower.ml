@@ -4,6 +4,11 @@ open Mir_analysis
 let fresh_temp = Check_session.fresh_temp
 let with_fresh_counter = Check_session.with_fresh_counter
 
+(* Loop back-edge safepoint: lets compute-only loops observe task
+   cancellation and stop-the-world collection requests. *)
+let safepoint_statement =
+  Expr (mir_call (mir_var "pia_gc_safepoint") [])
+
 let rec lower_mir_expression (expression : mir_expression) =
   match expression.node with
   | Binary (Ast.And, left, right) ->
@@ -131,7 +136,10 @@ and lower_mir_statement = function
   | Return (value, span) -> Return (Option.map lower_mir_expression value, span)
   | If if_stmt -> lower_mir_if if_stmt
   | While (condition, body, span) ->
-      While (lower_mir_expression condition, lower_mir_block body, span)
+      While
+        ( lower_mir_expression condition,
+          safepoint_statement :: lower_mir_block body,
+          span )
   | For (name, collection, body, span) ->
       For (name, lower_mir_expression collection, lower_mir_block body, span)
   | With (capabilities, body, span) ->
@@ -203,7 +211,8 @@ and desugar_mir_for name collection body span =
   [
     temp_let list_name iterated false;
     temp_let index_name (mir_int_literal "0") true;
-    While (condition, [ item ] @ body @ [ increment ], span);
+    While
+      (condition, safepoint_statement :: item :: body @ [ increment ], span);
   ]
 
 and is_simple (expression : mir_expression) =

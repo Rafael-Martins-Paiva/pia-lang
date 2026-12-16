@@ -138,10 +138,10 @@ void pia_gc_worker_blocked(int blocked) {
     pthread_mutex_unlock(&pia_gc_park_lock);
 }
 
-void pia_gc_safepoint(void) {
+PValue pia_gc_safepoint(void) {
     pia_task_check_cancel();
-    if (pthread_equal(pthread_self(), pia_gc_main_thread)) return;
-    if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE)) return;
+    if (pthread_equal(pthread_self(), pia_gc_main_thread)) return pia_unit();
+    if (!__atomic_load_n(&pia_gc_stop_requested, __ATOMIC_ACQUIRE)) return pia_unit();
     jmp_buf registers;
     (void)setjmp(registers);
     pthread_mutex_lock(&pia_gc_park_lock);
@@ -156,6 +156,7 @@ void pia_gc_safepoint(void) {
     }
     if (slot != NULL) slot->parked = 0;
     pthread_mutex_unlock(&pia_gc_park_lock);
+    return pia_unit();
 }
 
 static void pia_gc_wait_workers_parked(void) {

@@ -388,6 +388,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_len_value(%s);" result
         (String.concat ", " argument_names);
       result
+  | "pia_gc_safepoint" ->
+      emitf ctx.emitter "pia_gc_safepoint();";
+      emitf ctx.emitter "PValue %s = pia_unit();" result;
+      result
   | "pia_iter_items" ->
       emitf ctx.emitter "PValue %s = pia_iter_items(%s);" result
         (String.concat ", " argument_names);

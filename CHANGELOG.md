@@ -100,6 +100,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Loop back-edge safepoints: MIR lowering inserts
+  `pia_gc_safepoint()` calls at `while`/`for` loop heads so
+  compute-only loops observe cancellation and stop-the-world
+  collection requests without allocating.
 - Lifetimes in type positions: lifetime arguments on generic
   named types (`Box['a, int]` with `record Box['a, T]`) must be
   declared in the enclosing function, and returning a type
