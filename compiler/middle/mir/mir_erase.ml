@@ -121,6 +121,18 @@ and erase_statement_types = function
       Borrow (name, mutable_, region, List.map erase_statement_types body, span)
   | SpawnScope (body, span) ->
       SpawnScope (List.map erase_statement_types body, span)
+  | Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                case with
+                select_expr =
+                  Option.map erase_expression_types case.select_expr;
+                select_body = List.map erase_statement_types case.select_body;
+              })
+            cases,
+          span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (List.map erase_statement_types body)
 

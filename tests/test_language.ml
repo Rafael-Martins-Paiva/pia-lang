@@ -3153,6 +3153,35 @@ def main() -> unit:
     cancel(fut)
     cancel(0)
 |pia};
+  check_ok "select over channel, future, and default typechecks"
+    {pia|
+def main() -> unit:
+    let ch: channel[int] = channel()
+    let fut = spawn_value(fn() -> int: 1)
+    select:
+        case v = recv(ch):
+            let _ = v
+        case w = await(fut):
+            let _ = w
+        case default:
+            unit
+|pia};
+  expect_error "select with duplicate default is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    select:
+        case default:
+            unit
+        case default:
+            unit
+|pia};
+  expect_error "select recv on non-variable is rejected" "E_ASYNC"
+    {pia|
+def main() -> unit:
+    select:
+        case v = recv(channel()):
+            let _ = v
+|pia};
   let directory = Filename.temp_file "pia-async-spawn" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -3532,6 +3561,60 @@ def main() -> unit:
       in
       run_spin "" "parallel";
       run_spin "PIA_COOPERATIVE=1 " "cooperative";
+      Sys.remove artifact;
+  let sel_source =
+    {pia|from std_io import print
+
+
+def main() -> unit:
+    let ch: channel[int] = channel()
+    let send_work = fn() -> unit:
+        send(ch, 41)
+    let producer = spawn(send_work)
+    select:
+        case v = recv(ch):
+            print(v + 1)
+    block_on(producer)
+    let fut = spawn_value(fn() -> int: 7)
+    select:
+        case v = await(fut):
+            print(v)
+    let empty_ch: channel[int] = channel()
+    select:
+        case v = recv(empty_ch):
+            print(v)
+        case default:
+            print("empty-default")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:sel_source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "select builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let run_sel env_prefix name =
+        let log_path = artifact ^ "." ^ name ^ ".log" in
+        let status =
+          Sys.command
+            (env_prefix ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () -> really_input_string channel (in_channel_length channel))
+        in
+        check_string ("select output (" ^ name ^ ")")
+          (String.concat "\n" [ "42"; "7"; "empty-default"; "" ]) output;
+        check ("select run (" ^ name ^ ")") (status = 0);
+        if status <> 0 then prerr_endline output
+      in
+      run_sel "" "parallel";
+      run_sel "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
   let press_source =
     {pia|from std_io import print

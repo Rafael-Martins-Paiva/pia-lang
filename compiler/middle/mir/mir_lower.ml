@@ -147,6 +147,18 @@ and lower_mir_statement = function
   | Borrow (name, mutable_, region, body, span) ->
       Borrow (name, mutable_, region, lower_mir_block body, span)
   | SpawnScope (body, span) -> SpawnScope (lower_mir_block body, span)
+  | Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                case with
+                select_expr =
+                  Option.map lower_mir_expression case.select_expr;
+                select_body = lower_mir_block case.select_body;
+              })
+            cases,
+          span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (lower_mir_block body)
 

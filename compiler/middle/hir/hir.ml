@@ -59,7 +59,16 @@ and statement =
   | With of (Ast.ident * Ast.type_expr) list * statement list * Span.t option
   | Borrow of Ast.ident * bool * Ast.ident option * statement list * Span.t option
   | SpawnScope of statement list * Span.t option
+  | Select of select_case list * Span.t option
   | Errdefer of statement list
+
+and select_case = {
+  select_kind : Ast.select_kind;
+  select_name : Ast.ident option;
+  select_expr : expression option;
+  select_body : statement list;
+  select_span : Span.t option;
+}
 
 and let_decl = {
   let_name : Ast.ident;
@@ -195,6 +204,19 @@ and lower_statement = function
       Borrow (name, mutable_, region, List.map lower_statement body, span)
   | Ast.SpawnScope (body, span) ->
       SpawnScope (List.map lower_statement body, span)
+  | Ast.Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : Ast.select_case) ->
+              {
+                select_kind = case.Ast.select_kind;
+                select_name = case.Ast.select_name;
+                select_expr = Option.map lower case.Ast.select_expr;
+                select_body = List.map lower_statement case.Ast.select_body;
+                select_span = case.Ast.select_span;
+              })
+            cases,
+          span )
   | Ast.Errdefer body -> Errdefer (List.map lower_statement body)
 
 let lower_with_type type_ expression =
@@ -320,6 +342,19 @@ and to_ast_statement = function
       Ast.Borrow (name, mutable_, region, List.map to_ast_statement body, span)
   | SpawnScope (body, span) ->
       Ast.SpawnScope (List.map to_ast_statement body, span)
+  | Select (cases, span) ->
+      Ast.Select
+        ( List.map
+            (fun (case : select_case) ->
+              {
+                Ast.select_kind = case.select_kind;
+                Ast.select_name = case.select_name;
+                Ast.select_expr = Option.map to_ast case.select_expr;
+                Ast.select_body = List.map to_ast_statement case.select_body;
+                Ast.select_span = case.select_span;
+              })
+            cases,
+          span )
   | Errdefer body -> Ast.Errdefer (List.map to_ast_statement body)
 
 let roundtrip expression = to_ast (lower expression)

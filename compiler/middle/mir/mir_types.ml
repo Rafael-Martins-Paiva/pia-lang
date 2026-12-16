@@ -67,7 +67,16 @@ and mir_statement =
       (Ast.ident * Ast.type_expr) list * mir_statement list * Span.t option
   | Borrow of Ast.ident * bool * Ast.ident option * mir_statement list * Span.t option
   | SpawnScope of mir_statement list * Span.t option
+  | Select of mir_select_case list * Span.t option
   | Errdefer of mir_statement list
+
+and mir_select_case = {
+  select_kind : Ast.select_kind;
+  select_name : Ast.ident option;
+  select_expr : mir_expression option;
+  select_body : mir_statement list;
+  select_span : Span.t option;
+}
 
 and mir_let_decl = {
   let_name : Ast.ident;

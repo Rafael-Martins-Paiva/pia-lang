@@ -1234,6 +1234,17 @@ let substitute_trait_exprs replacements =
         Ast.Borrow (name, mutable_, region, List.map go_stmt body, span)
     | Ast.SpawnScope (body, span) ->
         Ast.SpawnScope (List.map go_stmt body, span)
+    | Ast.Select (cases, span) ->
+        Ast.Select
+          ( List.map
+              (fun (case : Ast.select_case) ->
+                {
+                  case with
+                  Ast.select_expr = Option.map go_expr case.Ast.select_expr;
+                  Ast.select_body = List.map go_stmt case.Ast.select_body;
+                })
+              cases,
+            span )
     | Ast.Errdefer body -> Ast.Errdefer (List.map go_stmt body)
   in
   (go_expr, go_stmt)

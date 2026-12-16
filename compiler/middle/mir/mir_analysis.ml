@@ -125,6 +125,19 @@ and free_statement bound = function
         @ free_block bound body,
         bound )
   | SpawnScope (body, _) -> (free_block bound body, bound)
+  | Select (cases, _) ->
+      ( List.concat_map
+          (fun (case : mir_select_case) ->
+            (match case.select_expr with
+            | Some expr -> free_expression bound expr
+            | None -> [])
+            @ free_block
+                (match case.select_name with
+                | Some name -> name :: bound
+                | None -> bound)
+                case.select_body)
+          cases,
+        bound )
   | Phi phi ->
       ( List.filter
           (fun name -> not (List.mem name bound))
@@ -212,6 +225,12 @@ and bound_names_statement = function
   | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
   | SpawnScope (body, _) | Errdefer body ->
       bound_names_block body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_name with Some name -> [ name ] | None -> [])
+          @ bound_names_block case.select_body)
+        cases
   | For (name, _, body, _) -> name :: bound_names_block body
   | Phi _ -> []
 

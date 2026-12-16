@@ -543,6 +543,14 @@ let test_synthetic_type_coverage () =
     | Hir.With (_, body, _) | Hir.Borrow (_, _, _, body, _)
     | Hir.SpawnScope (body, _) ->
         count_missing_block body
+    | Hir.Select (cases, _) ->
+        List.concat_map
+          (fun (case : Hir.select_case) ->
+            (match case.Hir.select_expr with
+            | Some expr -> count_missing_expression expr
+            | None -> [])
+            @ count_missing_block case.Hir.select_body)
+          cases
     | Hir.Errdefer body -> count_missing_block body
   and count_missing_block statements =
     List.fold_left

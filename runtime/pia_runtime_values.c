@@ -1,6 +1,7 @@
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
 #include <pthread.h>
+#include <time.h>
 
 PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
 
@@ -357,6 +358,52 @@ PValue pia_channel_close(PValue channel_id) {
     pthread_cond_broadcast(&pia_channels[id].has_item);
     pthread_mutex_unlock(&pia_channel_lock);
     return pia_unit();
+}
+
+int pia_channel_try_recv(PValue channel_id, PValue *out) {
+    pthread_mutex_lock(&pia_channel_lock);
+    size_t id = pia_channel_id_checked(channel_id, "recv");
+    PiaChannel *channel = &pia_channels[id];
+    if (channel->head >= channel->count) {
+        pthread_mutex_unlock(&pia_channel_lock);
+        return 0;
+    }
+    *out = channel->items[channel->head++];
+    if (channel->head == channel->count) {
+        channel->head = 0;
+        channel->count = 0;
+    }
+    pthread_mutex_unlock(&pia_channel_lock);
+    return 1;
+}
+
+int pia_future_ready(PValue future_id) {
+    size_t id = pia_task_id_checked(future_id, "await");
+    return __atomic_load_n(&pia_tasks[id].done, __ATOMIC_ACQUIRE);
+}
+
+PValue pia_future_result(PValue future_id) {
+    size_t id = pia_task_id_checked(future_id, "await");
+    if (!__atomic_load_n(&pia_tasks[id].done, __ATOMIC_ACQUIRE))
+        pia_fail("future not ready");
+    return pia_tasks[id].result;
+}
+
+void pia_select_wait(void) {
+    if (pia_cooperative()) {
+        size_t next = pia_task_count;
+        for (size_t index = 0; index < pia_task_count; index++) {
+            if (!pia_tasks[index].started && !pia_tasks[index].done) {
+                next = index;
+                break;
+            }
+        }
+        if (next >= pia_task_count) pia_fail("deadlock: select with no ready cases and no pending tasks");
+        pia_run_task_inline(next);
+        return;
+    }
+    struct timespec pause = { 0, 1000000 };
+    nanosleep(&pause, NULL);
 }
 
 void pia_scope_exit(void) {

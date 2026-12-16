@@ -324,6 +324,12 @@ and stmt_references_var name statement =
   | Ast.Borrow (_, _, _, body, _) ->
       List.exists (stmt_references_var name) body
   | Ast.SpawnScope (body, _) -> List.exists (stmt_references_var name) body
+  | Ast.Select (cases, _) ->
+      List.exists
+        (fun (case : Ast.select_case) ->
+          opt_exists (expr_references_var name) case.Ast.select_expr
+          || List.exists (stmt_references_var name) case.Ast.select_body)
+        cases
   | Ast.Errdefer body -> List.exists (stmt_references_var name) body
 
 let rec expr_contains_escaping_closure typed_borrowed_vars expression =
@@ -463,6 +469,16 @@ and stmt_contains_escaping_closure typed_borrowed_vars statement =
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
   | Ast.SpawnScope (body, _) ->
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
+  | Ast.Select (cases, _) ->
+      List.exists
+        (fun (case : Ast.select_case) ->
+          opt_exists
+            (expr_contains_escaping_closure typed_borrowed_vars)
+            case.Ast.select_expr
+          || List.exists
+               (stmt_contains_escaping_closure typed_borrowed_vars)
+               case.Ast.select_body)
+        cases
   | Ast.Errdefer body ->
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
 

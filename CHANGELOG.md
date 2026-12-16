@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `select` statement over channels and futures: cases
+  `v = recv(ch)`, `v = await(f)`, and an optional `default:`
+  pick the first ready case in declaration order. Without a
+  default it blocks (condvar/poll in parallel mode, pending-task
+  draining with deadlock detection in cooperative mode); with a
+  default it is non-blocking. Case expressions must be channel
+  or future variables.
 - Loop back-edge safepoints: MIR lowering inserts
   `pia_gc_safepoint()` calls at `while`/`for` loop heads so
   compute-only loops observe cancellation and stop-the-world

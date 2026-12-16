@@ -115,7 +115,18 @@ and statement =
   | With of (ident * type_expr) list * statement list * Span.t option
   | Borrow of ident * bool * ident option * statement list * Span.t option
   | SpawnScope of statement list * Span.t option
+  | Select of select_case list * Span.t option
   | Errdefer of statement list
+
+and select_kind = RecvCase | AwaitCase | DefaultCase
+
+and select_case = {
+  select_kind : select_kind;
+  select_name : ident option;
+  select_expr : expression option;
+  select_body : statement list;
+  select_span : Span.t option;
+}
 
 and let_decl = {
   let_name : ident;

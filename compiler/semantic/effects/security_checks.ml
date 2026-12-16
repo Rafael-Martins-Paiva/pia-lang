@@ -164,6 +164,16 @@ and scan_statement requirements statement =
   | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
   | Ast.SpawnScope (body, _) ->
       scan_block requirements body
+  | Ast.Select (cases, _) ->
+      List.fold_left
+        (fun requirements (case : Ast.select_case) ->
+          let requirements =
+            match case.Ast.select_expr with
+            | Some expr -> scan_expression requirements expr
+            | None -> requirements
+          in
+          scan_block requirements case.Ast.select_body)
+        requirements cases
   | Ast.Errdefer body -> scan_block requirements body
 
 let called_functions_in_block statements =
@@ -296,6 +306,16 @@ let called_functions_in_block statements =
         | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
         | Ast.SpawnScope (body, _) ->
             scan_block accumulated body
+        | Ast.Select (cases, _) ->
+            List.fold_left
+              (fun accumulated (case : Ast.select_case) ->
+                let accumulated =
+                  match case.Ast.select_expr with
+                  | Some expr -> scan_expression accumulated expr
+                  | None -> accumulated
+                in
+                scan_block accumulated case.Ast.select_body)
+              accumulated cases
         | Ast.Errdefer body -> scan_block accumulated body)
       accumulated statements
   in
@@ -634,6 +654,15 @@ let check ~registry (checked_modules : Checker.checked_module list) =
           body
     | Ast.Borrow (_, _, _, body, _) | Ast.SpawnScope (body, _) ->
         check_block checked_module checked_function with_caps body
+    | Ast.Select (cases, _) ->
+        List.iter
+          (fun (case : Ast.select_case) ->
+            Option.iter
+              (check_expression checked_module checked_function with_caps)
+              case.Ast.select_expr;
+            check_block checked_module checked_function with_caps
+              case.Ast.select_body)
+          cases
     | Ast.Errdefer body ->
         check_block checked_module checked_function with_caps body
   in

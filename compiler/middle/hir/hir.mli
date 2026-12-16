@@ -59,7 +59,16 @@ and statement =
   | With of (Ast.ident * Ast.type_expr) list * statement list * Span.t option
   | Borrow of Ast.ident * bool * Ast.ident option * statement list * Span.t option
   | SpawnScope of statement list * Span.t option
+  | Select of select_case list * Span.t option
   | Errdefer of statement list
+
+and select_case = {
+  select_kind : Ast.select_kind;
+  select_name : Ast.ident option;
+  select_expr : expression option;
+  select_body : statement list;
+  select_span : Span.t option;
+}
 
 and let_decl = {
   let_name : Ast.ident;

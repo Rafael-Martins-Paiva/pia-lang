@@ -249,7 +249,7 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
   | Mir_types.While (_, _, span)
   | Mir_types.For (_, _, _, span)
   | Mir_types.With (_, _, span) | Mir_types.Borrow (_, _, _, _, span)
-  | Mir_types.SpawnScope (_, span) ->
+  | Mir_types.SpawnScope (_, span) | Mir_types.Select (_, span) ->
       span
   | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _ -> None)
   |> Option.iter (Cgen_emitter.record_span ctx.emitter);
@@ -361,5 +361,65 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       emit ctx.emitter "pia_scope_enter();";
       emit_mir_block_ast ctx body;
       emit ctx.emitter "pia_scope_exit();"
+  | Mir_types.Select (cases, _) ->
+      let done_name = temp ctx.emitter "select_done" in
+      emitf ctx.emitter "int %s = 0;" done_name;
+      emitf ctx.emitter "while (!%s) {" done_name;
+      emit ctx.emitter "pia_gc_safepoint();";
+      let has_default =
+        List.exists
+          (fun (case : Mir_types.mir_select_case) ->
+            case.Mir_types.select_kind = Ast.DefaultCase)
+          cases
+      in
+      List.iter
+        (fun (case : Mir_types.mir_select_case) ->
+          match (case.Mir_types.select_kind, case.Mir_types.select_expr) with
+          | Ast.RecvCase, Some expr ->
+              let channel_name = S.gen_mir_expression ctx expr in
+              let value_name = temp ctx.emitter "select_value" in
+              emitf ctx.emitter "PValue %s;" value_name;
+              emitf ctx.emitter
+                "if (!%s && pia_channel_try_recv(%s, &%s)) {"
+                done_name channel_name value_name;
+              (match case.Mir_types.select_name with
+              | Some binding ->
+                  let cell = local_name binding in
+                  emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
+                  emitf ctx.emitter "*%s = %s;" cell value_name
+              | None -> ());
+              emit_mir_block_ast ctx case.Mir_types.select_body;
+              emitf ctx.emitter "%s = 1;" done_name;
+              emit ctx.emitter "}"
+          | Ast.AwaitCase, Some expr ->
+              let future_name = S.gen_mir_expression ctx expr in
+              emitf ctx.emitter "if (!%s && pia_future_ready(%s)) {" done_name
+                future_name;
+              (match case.Mir_types.select_name with
+              | Some binding ->
+                  let cell = local_name binding in
+                  emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
+                  emitf ctx.emitter "*%s = pia_future_result(%s);" cell
+                    future_name
+              | None -> ());
+              emit_mir_block_ast ctx case.Mir_types.select_body;
+              emitf ctx.emitter "%s = 1;" done_name;
+              emit ctx.emitter "}"
+          | Ast.DefaultCase, _ -> ()
+          | _, _ -> ())
+        cases;
+      if has_default then begin
+        emitf ctx.emitter "if (!%s) {" done_name;
+        List.iter
+          (fun (case : Mir_types.mir_select_case) ->
+            if case.Mir_types.select_kind = Ast.DefaultCase then
+              emit_mir_block_ast ctx case.Mir_types.select_body)
+          cases;
+        emitf ctx.emitter "%s = 1;" done_name;
+        emit ctx.emitter "}";
+        emitf ctx.emitter "if (!%s) pia_select_wait();" done_name
+      end else
+        emitf ctx.emitter "if (!%s) pia_select_wait();" done_name;
+      emit ctx.emitter "}"
   | Mir_types.Errdefer _ -> ()
 end

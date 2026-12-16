@@ -135,6 +135,20 @@ and of_hir_statement = function
       Borrow (name, mutable_, region, List.map of_hir_statement body, span)
   | Hir.SpawnScope (body, span) ->
       SpawnScope (List.map of_hir_statement body, span)
+  | Hir.Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : Hir.select_case) ->
+              {
+                select_kind = case.Hir.select_kind;
+                select_name = case.Hir.select_name;
+                select_expr =
+                  Option.map of_hir_expression case.Hir.select_expr;
+                select_body = List.map of_hir_statement case.Hir.select_body;
+                select_span = case.Hir.select_span;
+              })
+            cases,
+          span )
   | Hir.Errdefer body -> Errdefer (List.map of_hir_statement body)
 
 let rec to_hir_mir_expression (expression : mir_expression) : Hir.expression =
@@ -275,6 +289,21 @@ and to_hir_mir_statement = function
       Hir.Borrow (name, mutable_, region, List.map to_hir_mir_statement body, span)
   | SpawnScope (body, span) ->
       Hir.SpawnScope (List.map to_hir_mir_statement body, span)
+  | Select (cases, span) ->
+      Hir.Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                Hir.select_kind = case.select_kind;
+                Hir.select_name = case.select_name;
+                Hir.select_expr =
+                  Option.map to_hir_mir_expression case.select_expr;
+                Hir.select_body =
+                  List.map to_hir_mir_statement case.select_body;
+                Hir.select_span = case.select_span;
+              })
+            cases,
+          span )
   | Phi phi -> Hir.Expr { type_ = None; node = Hir.Variable phi.phi_target }
   | Errdefer body -> Hir.Errdefer (List.map to_hir_mir_statement body)
 

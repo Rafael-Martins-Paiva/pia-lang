@@ -669,6 +669,19 @@ and fixup_deserialize_stmt registry (statement : Hir.statement) =
           span )
   | Hir.SpawnScope (body, span) ->
       Hir.SpawnScope (List.map (fixup_deserialize_stmt registry) body, span)
+  | Hir.Select (cases, span) ->
+      Hir.Select
+        ( List.map
+            (fun (case : Hir.select_case) ->
+              {
+                case with
+                Hir.select_expr =
+                  Option.map (fixup_deserialize_expr registry) case.Hir.select_expr;
+                Hir.select_body =
+                  List.map (fixup_deserialize_stmt registry) case.Hir.select_body;
+              })
+            cases,
+          span )
   | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
 
 let fixup_deserialize_statements registry statements =
@@ -1424,6 +1437,53 @@ and typed_statement registry aliases current_module type_env vars return_type
           return_type body
       in
       (TUnit, Hir.SpawnScope (body_hir, span), vars)
+  | Ast.Select (cases, span) ->
+      let checked_cases =
+        List.map
+          (fun (case : Ast.select_case) ->
+            let case_vars, checked_expr =
+              match
+                (case.Ast.select_kind, case.Ast.select_name, case.Ast.select_expr)
+              with
+              | Ast.DefaultCase, _, _ -> (vars, None)
+              | Ast.RecvCase, Some binding, Some expr ->
+                  let expr_type, hir_expr =
+                    fill_value_with vars (fresh_var ()) expr
+                  in
+                  let element_type =
+                    match prune expr_type with
+                    | TNamed ("channel", [ element ]) -> element
+                    | _ -> fresh_var ()
+                  in
+                  ( (binding, (element_type, false, None)) :: vars,
+                    Some hir_expr )
+              | Ast.AwaitCase, Some binding, Some expr ->
+                  let expr_type, hir_expr =
+                    fill_value_with vars (fresh_var ()) expr
+                  in
+                  let element_type =
+                    match prune expr_type with
+                    | TNamed ("future", [ element ]) -> element
+                    | _ -> fresh_var ()
+                  in
+                  ( (binding, (element_type, false, None)) :: vars,
+                    Some hir_expr )
+              | _, _, _ -> (vars, None)
+            in
+            let _, body_hir =
+              typed_statements registry aliases current_module type_env
+                case_vars return_type case.Ast.select_body
+            in
+            {
+              Hir.select_kind = case.Ast.select_kind;
+              Hir.select_name = case.Ast.select_name;
+              Hir.select_expr = checked_expr;
+              Hir.select_body = body_hir;
+              Hir.select_span = case.Ast.select_span;
+            })
+          cases
+      in
+      (TUnit, Hir.Select (checked_cases, span), vars)
   | Ast.Errdefer body ->
       let _, body_hir =
         typed_statements registry aliases current_module type_env vars

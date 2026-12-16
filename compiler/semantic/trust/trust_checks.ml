@@ -236,6 +236,15 @@ and scan_block registry (checked_module : Checker.checked_module)
       | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
       | Ast.SpawnScope (body, _) ->
           scan_block registry checked_module checked_function body
+      | Ast.Select (cases, _) ->
+          List.iter
+            (fun (case : Ast.select_case) ->
+              Option.iter
+                (scan_expression registry checked_module checked_function)
+                case.Ast.select_expr;
+              scan_block registry checked_module checked_function
+                case.Ast.select_body)
+            cases
       | Ast.Errdefer body ->
           scan_block registry checked_module checked_function body)
     statements

@@ -327,6 +327,28 @@ and inline_named_statement bound named current_module = function
   | SpawnScope (body, span) ->
       ( SpawnScope (inline_named_block bound named current_module body, span),
         bound )
+  | Select (cases, span) ->
+      ( Select
+          ( List.map
+              (fun (case : mir_select_case) ->
+                let bound =
+                  match case.select_name with
+                  | Some name -> name :: bound
+                  | None -> bound
+                in
+                {
+                  case with
+                  select_expr =
+                    Option.map
+                      (inline_named_expression_rec bound named current_module)
+                      case.select_expr;
+                  select_body =
+                    inline_named_block bound named current_module
+                      case.select_body;
+                })
+              cases,
+            span ),
+        bound )
   | Phi phi -> (Phi phi, bound)
   | Errdefer body ->
       (Errdefer (inline_named_block bound named current_module body), bound)

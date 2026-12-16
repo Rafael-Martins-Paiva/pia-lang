@@ -104,6 +104,14 @@ and collect_closure_captures_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       collect_closure_captures_block body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_expr with
+          | Some expression -> collect_closure_captures_expression expression
+          | None -> [])
+          @ collect_closure_captures_block case.select_body)
+        cases
 
 and collect_closure_captures_block statements =
   List.concat_map collect_closure_captures_statement statements
@@ -286,6 +294,18 @@ and scoped_assign_targets_statement bound = function
   | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
   | SpawnScope (body, _) | Errdefer body ->
       scoped_assign_targets_block bound body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_expr with
+          | Some expression -> scoped_assign_targets_expression bound expression
+          | None -> [])
+          @ scoped_assign_targets_block
+              (match case.select_name with
+              | Some name -> name :: bound
+              | None -> bound)
+              case.select_body)
+        cases
   | For (name, collection, body, _) ->
       scoped_assign_targets_expression bound collection
       @ scoped_assign_targets_block (name :: bound) body
@@ -1067,6 +1087,29 @@ and ssa_rename_statement_list ctx = function
   | SpawnScope (body, span) ->
       let shared = { ctx with ssa_versioning = false } in
       ([ SpawnScope (ssa_rename_block_only shared body, span) ], ctx)
+  | Select (cases, span) ->
+      let shared = { ctx with ssa_versioning = false } in
+      ( [
+          Select
+            ( List.map
+                (fun (case : mir_select_case) ->
+                  let shared =
+                    match case.select_name with
+                    | Some name -> ssa_unbind shared name
+                    | None -> shared
+                  in
+                  {
+                    case with
+                    select_expr =
+                      Option.map
+                        (ssa_rename_expression_shared shared)
+                        case.select_expr;
+                    select_body = ssa_rename_block_only shared case.select_body;
+                  })
+                cases,
+              span );
+        ],
+        ctx )
   | Phi phi ->
       ( [
           Phi

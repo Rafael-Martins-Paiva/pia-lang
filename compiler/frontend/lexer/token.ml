@@ -45,6 +45,7 @@ let keywords =
     "extern";
     "borrow";
     "spawn_scope";
+    "select";
     "async";
     "let";
     "mut";

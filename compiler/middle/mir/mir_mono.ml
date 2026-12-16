@@ -207,6 +207,14 @@ and monomorphization_keys_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       monomorphization_keys_block body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_expr with
+          | Some expr -> monomorphization_keys_expression expr
+          | None -> [])
+          @ monomorphization_keys_block case.select_body)
+        cases
 
 and monomorphization_keys_block statements =
   List.concat_map monomorphization_keys_statement statements
@@ -380,6 +388,14 @@ and call_instantiations_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       call_instantiations_block body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_expr with
+          | Some expr -> call_instantiations_expression expr
+          | None -> [])
+          @ call_instantiations_block case.select_body)
+        cases
 
 and call_instantiations_block statements =
   List.concat_map call_instantiations_statement statements
@@ -518,6 +534,14 @@ and value_instantiations_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       value_instantiations_block body
+  | Select (cases, _) ->
+      List.concat_map
+        (fun (case : mir_select_case) ->
+          (match case.select_expr with
+          | Some expr -> (value_instantiations_expression true) expr
+          | None -> [])
+          @ value_instantiations_block case.select_body)
+        cases
 
 and value_instantiations_block statements =
   List.concat_map value_instantiations_statement statements
@@ -708,6 +732,20 @@ and rewrite_mir_statement callback = function
       Borrow (name, mutable_, region, rewrite_mir_block callback body, span)
   | SpawnScope (body, span) ->
       SpawnScope (rewrite_mir_block callback body, span)
+  | Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                case with
+                select_expr =
+                  Option.map
+                    (rewrite_mir_expression callback)
+                    case.select_expr;
+                select_body = rewrite_mir_block callback case.select_body;
+              })
+            cases,
+          span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_mir_block callback body)
 
@@ -879,6 +917,20 @@ and rewrite_value_statement callback = function
       Borrow (name, mutable_, region, rewrite_value_block callback body, span)
   | SpawnScope (body, span) ->
       SpawnScope (rewrite_value_block callback body, span)
+  | Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                case with
+                select_expr =
+                  Option.map
+                    (rewrite_value_expression callback)
+                    case.select_expr;
+                select_body = rewrite_value_block callback case.select_body;
+              })
+            cases,
+          span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_value_block callback body)
 
@@ -1119,6 +1171,21 @@ and aliased_traverse_statement mode env = function
       ( Borrow (name, mutable_, region, aliased_traverse_block mode env body, span), env )
   | SpawnScope (body, span) ->
       ( SpawnScope (aliased_traverse_block mode env body, span), env )
+  | Select (cases, span) ->
+      ( Select
+          ( List.map
+              (fun (case : mir_select_case) ->
+                {
+                  case with
+                  select_expr =
+                    Option.map
+                      (aliased_traverse_expression mode env)
+                      case.select_expr;
+                  select_body = aliased_traverse_block mode env case.select_body;
+                })
+              cases,
+            span ),
+        env )
   | Phi phi -> (Phi phi, env)
   | Errdefer body ->
       (Errdefer (aliased_traverse_block mode env body), env)

@@ -144,6 +144,18 @@ and eliminate_dead_code_statement = function
       Borrow (name, mutable_, region, eliminate_dead_code_block body, span)
   | SpawnScope (body, span) ->
       SpawnScope (eliminate_dead_code_block body, span)
+  | Select (cases, span) ->
+      Select
+        ( List.map
+            (fun (case : mir_select_case) ->
+              {
+                case with
+                select_expr =
+                  Option.map eliminate_dead_code_expression case.select_expr;
+                select_body = eliminate_dead_code_block case.select_body;
+              })
+            cases,
+          span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (eliminate_dead_code_block body)
 

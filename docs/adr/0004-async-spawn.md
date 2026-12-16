@@ -128,3 +128,14 @@ são marcadas concluídas sem executar). `await` em tarefa
 cancelada é erro fatal de runtime; `block_on` em cancelada é
 sucesso (join idempotente). Não há preempção: tarefa sem
 alocações não observa o cancelamento até o próximo safepoint.
+
+## Adendo 4 — select sobre canais/futuros
+
+`select:` com cases `v = recv(ch)`, `v = await(f)` e `default:`
+(escolhe o primeiro case pronto em ordem de declaração). Sem
+`default`, o select bloqueia: no modo paralelo espera por
+condvar/checagem de conclusão; no cooperativo drena tarefas
+pendentes (deadlock sem pendentes é erro fatal). Com `default`,
+nada pronto no instante vira o ramo default (semântica
+não-bloqueante à la Rust). Exprs de case devem ser variáveis
+canal/futuro (restrição da fatia).

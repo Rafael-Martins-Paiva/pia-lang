@@ -781,6 +781,63 @@ and parse_statement state =
     expect_op state ":";
     let body = parse_block state in
     Ast.SpawnScope (body, Some span))
+  else if match_keyword state "select" then (
+    expect_op state ":";
+    expect_newline state;
+    if not (match_indent state) then
+      fail ~code:"E_PARSE_EXPECTED_INDENT"
+        ~message:"expected indented select cases" (current_span state);
+    let rec cases accumulated =
+      skip_newlines state;
+      if match_dedent state then List.rev accumulated
+      else if check_eof state then List.rev accumulated
+      else (
+        expect_keyword state "case";
+        let case_span = current_span state in
+        (* `default:` or `<name> = recv(expr)` / `<name> = await(expr)` *)
+        let kind, name, expr =
+          if
+            check_keyword state "default"
+            || (match (current state).kind with
+                | Token.Ident "default" -> true
+                | _ -> false)
+          then (
+            ignore (advance state);
+            (Ast.DefaultCase, None, None))
+          else
+            let binding = expect_ident state "select case binding" in
+            expect_op state "=";
+            let head = expect_ident state "select operation" in
+            expect_op state "(";
+            let argument = parse_expression state in
+            expect_op state ")";
+            let kind =
+              match head with
+              | "recv" -> Ast.RecvCase
+              | "await" -> Ast.AwaitCase
+              | _ ->
+                  fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
+                    ~message:
+                      "select cases must be recv(...) or await(...)"
+                    case_span
+            in
+            (kind, Some binding, Some argument)
+        in
+        expect_op state ":";
+        let body = parse_block state in
+        cases
+          ({ Ast.select_kind = kind;
+             select_name = name;
+             select_expr = expr;
+             select_body = body;
+             select_span = Some case_span }
+           :: accumulated))
+    in
+    let cases = cases [] in
+    if cases = [] then
+      fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
+        ~message:"select requires at least one case" span;
+    Ast.Select (cases, Some span))
   else if match_keyword state "match" then
     Ast.Expr (parse_match_after_keyword state)
   else if match_keyword state "errdefer" then (

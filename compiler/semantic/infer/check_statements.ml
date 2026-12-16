@@ -856,6 +856,82 @@ and check_statement (ctx : Check_context.t) vars
              ^ "` created inside spawn_scope was not awaited before scope exit")
             ?span ());
       (Ast.SpawnScope (checked_body, span), TUnit, vars)
+  | Ast.Select (cases, span) ->
+      if
+        List.length
+          (List.filter
+             (fun (case : Ast.select_case) ->
+               case.Ast.select_kind = Ast.DefaultCase)
+             cases)
+        > 1
+      then
+        fail ~code:"E_ASYNC"
+          ~message:"select allows at most one default case"
+          ?span ();
+      let checked_cases =
+        List.map
+          (fun (case : Ast.select_case) ->
+            Check_context.linear_push_frame ctx;
+            let case_vars, checked_expr =
+              match (case.Ast.select_kind, case.Ast.select_name, case.Ast.select_expr) with
+              | Ast.DefaultCase, _, _ -> (vars, None)
+              | Ast.RecvCase, Some binding, Some expr ->
+                  let expr_type, checked =
+                    S.check_expression ctx vars expr
+                  in
+                  (match checked with
+                  | Ast.Variable _ -> ()
+                  | _ ->
+                      fail ~code:"E_ASYNC"
+                        ~message:"select recv cases require a channel variable"
+                        ?span ());
+                  let element_type = fresh_var () in
+                  unify expr_type (TNamed ("channel", [ element_type ]));
+                  Check_context.linear_bind ctx binding element_type;
+                  if Check_context.is_future_type element_type then
+                    Check_context.register_scope_future ctx binding;
+                  ((binding, (element_type, false, None)) :: vars, Some checked)
+              | Ast.AwaitCase, Some binding, Some expr ->
+                  let expr_type, checked =
+                    S.check_expression ctx vars expr
+                  in
+                  (match checked with
+                  | Ast.Variable _ -> ()
+                  | _ ->
+                      fail ~code:"E_ASYNC"
+                        ~message:"select await cases require a future variable"
+                        ?span ());
+                  let element_type =
+                    match prune expr_type with
+                    | TNamed ("future", [ element ]) -> element
+                    | _ ->
+                        fail ~code:"E_ASYNC"
+                          ~message:"select await case requires a future"
+                          ?span ()
+                  in
+                  (match checked with
+                  | Ast.Variable source ->
+                      Check_context.mark_future_awaited ctx source
+                  | _ -> ());
+                  Check_context.linear_bind ctx binding element_type;
+                  ((binding, (element_type, false, None)) :: vars, Some checked)
+              | _, _, _ ->
+                  fail ~code:"E_ASYNC"
+                    ~message:"malformed select case"
+                    ?span ()
+            in
+            let _, checked_body =
+              check_block ctx case_vars case.Ast.select_body
+            in
+            Check_context.linear_pop_frame ctx;
+            {
+              case with
+              Ast.select_expr = checked_expr;
+              Ast.select_body = checked_body;
+            })
+          cases
+      in
+      (Ast.Select (checked_cases, span), TUnit, vars)
   | Ast.Errdefer _ ->
       fail ~code:"E_TYPE_MISMATCH"
         ~message:"`errdefer` is only valid as a block statement" ()

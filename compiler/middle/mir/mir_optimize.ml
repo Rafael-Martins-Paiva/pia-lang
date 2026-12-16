@@ -119,6 +119,18 @@ and inline_statement_size = function
       + List.fold_left
           (fun total statement -> total + inline_statement_size statement)
           0 body
+  | Select (cases, _) ->
+      List.fold_left
+        (fun total (case : mir_select_case) ->
+          total
+          + (match case.select_expr with
+            | Some expr -> inline_expression_size expr
+            | None -> 0)
+          + List.fold_left
+              (fun inner statement ->
+                inner + inline_statement_size statement)
+              0 case.select_body)
+        0 cases
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       List.fold_left
@@ -396,6 +408,32 @@ and inline_subst_statement subs = function
       match inline_subst_block subs body with
       | Some body -> Some (SpawnScope (body, span))
       | None -> None)
+  | Select (cases, span) -> (
+      let rec subst_cases = function
+        | [] -> Some []
+        | (case : mir_select_case) :: rest -> (
+            let expr_ok = true in
+            let _ = expr_ok in
+            match
+              ( (match case.select_expr with
+                | None -> Some None
+                | Some expr ->
+                    Option.map
+                      (fun expr -> Some expr)
+                      (inline_subst_expression subs expr)),
+                inline_subst_block subs case.select_body )
+            with
+            | Some expr, Some body ->
+                Option.map
+                  (fun rest ->
+                    { case with select_expr = expr; select_body = body }
+                    :: rest)
+                  (subst_cases rest)
+            | _ -> None)
+      in
+      match subst_cases cases with
+      | Some cases -> Some (Select (cases, span))
+      | None -> None)
   | Phi _ -> None
   | Errdefer body -> (
       match inline_subst_block subs body with
@@ -468,6 +506,11 @@ and inline_statement_has_return = function
       | Some body -> inline_block_has_return body)
   | While (condition, body, _) ->
       inline_expression_has_return condition || inline_block_has_return body
+  | Select (cases, _) ->
+      List.exists
+        (fun (case : mir_select_case) ->
+          inline_block_has_return case.select_body)
+        cases
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       inline_block_has_return body
@@ -748,6 +791,23 @@ and optimize_statement_with_env env inline_env = function
         inline_env )
   | SpawnScope (body, span) ->
       ( SpawnScope (optimize_block_only env inline_env body, span),
+        env,
+        inline_env )
+  | Select (cases, span) ->
+      ( Select
+          ( List.map
+              (fun (case : mir_select_case) ->
+                {
+                  case with
+                  select_expr =
+                    Option.map
+                      (optimize_expression_with_env env inline_env)
+                      case.select_expr;
+                  select_body =
+                    optimize_block_only env inline_env case.select_body;
+                })
+              cases,
+            span ),
         env,
         inline_env )
   | Phi phi -> (Phi phi, env, inline_env)
