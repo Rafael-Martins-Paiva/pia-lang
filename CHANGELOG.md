@@ -100,6 +100,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Signature lifetime inference: lifetimes used as reference
+  heads (`&'a`) in `def`/`fn`/trait-method parameter and
+  return annotations are inferred as parameters when absent
+  from the binder (bare atoms also infer in `impl` targets);
+  bound ends are never inferred and body-only lifetimes
+  still require declaration. Impl methods match trait
+  methods on effective (declared + inferred) parameters.
 - Lifetimes on trait methods: `def m['a: 'b, 'b](value: Self, ...)`
   in traits, with impls required to declare the same lifetime
   parameters by name and every trait-method lifetime bound

@@ -2622,6 +2622,32 @@ def shorten['long, 'short](r: &'long Token) -> &'short Token:
 def f['a: 'zzz](x: int) -> int:
     return x
 |pia};
+  check_ok "signature lifetime inference in def and closures"
+    {pia|
+record Token:
+    raw: int
+
+def read_it(r: &'a Token) -> int:
+    return r.raw
+
+def id_ref(r: &'x Token) -> &'a Token where 'x: 'a:
+    return r
+
+def via_id['x: 'a, 'a](t: Token) -> int:
+    let r = &'x t
+    let g = fn(rr: &'a Token) -> int:
+        return rr.raw
+    return read_it(id_ref(r)) + g(id_ref(r))
+|pia};
+  expect_error "body-only lifetime is not inferred" "E_BORROW"
+    {pia|
+record Token:
+    raw: int
+
+def f(token: Token) -> int:
+    let r = &'a token
+    return r.raw
+|pia};
   (match
      Pia.contract_source ~source_name:"test.pia" ~contents:
        {pia|

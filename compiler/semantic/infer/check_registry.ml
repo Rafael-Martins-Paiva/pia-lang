@@ -261,6 +261,63 @@ let validate_derive = Check_attributes.validate_derive
    lifetimes and return (bounds, filtered constraints,
    filtered constraint args). [allowed] lists every lifetime
    name in scope (own params plus enclosing ones for closures). *)
+let is_lifetime_name name = String.starts_with ~prefix:"'" name
+
+(* Lifetime names mentioned in a type expression, in
+   first-appearance order: bare atoms ('a), reference heads
+   (&'a / &'a mut), and nested arguments. *)
+let lifetime_names_of_type_expr ?(include_atoms = false) type_expr =
+  let found = ref [] in
+  let add name =
+    if is_lifetime_name name && not (List.mem name !found) then
+      found := !found @ [ name ]
+  in
+  let rec visit = function
+    | Ast.Named name -> if include_atoms then add name
+    | Ast.Apply (name, args) ->
+        if String.starts_with ~prefix:"&'" name then (
+          (* head is "&'a" or "&'a mut"; strip the leading & *)
+          let head = String.sub name 1 (String.length name - 1) in
+          add
+            (match String.split_on_char ' ' head with
+             | lifetime :: _ -> lifetime
+             | [] -> ""));
+        List.iter visit args
+    | Ast.TypeProjection (_, _, args) -> List.iter visit args
+    | Ast.ListOf inner | Ast.OptionOf inner -> visit inner
+    | Ast.ResultOf (ok, error) -> visit ok; visit error
+    | Ast.TupleOf items -> List.iter visit items
+    | Ast.FunctionOf (params, return_type) ->
+        List.iter visit params; visit return_type
+    | Ast.Unit | Ast.Bool | Ast.Int | Ast.Float | Ast.Str | Ast.Bytes -> ()
+  in
+  visit type_expr;
+  !found
+
+(* Signature lifetime inference: lifetime names used in the
+   given type expressions or as bound ends, minus [declared],
+   in first-appearance order. *)
+let inferred_lifetime_params ?(include_atoms = false) declared type_exprs
+    constraints constraint_args =
+  (* Bounds ends are never inferred: a bound may only relate
+     lifetimes declared in the binder or inferred from the
+     signature's references. ([constraints]/[constraint_args]
+     are accepted for signature symmetry.) *)
+  let _ = (constraints, constraint_args) in
+  let candidates =
+    List.concat_map
+      (lifetime_names_of_type_expr ~include_atoms)
+      type_exprs
+  in
+  let rec collect seen = function
+    | [] -> List.rev seen
+    | name :: rest ->
+        if List.mem name declared || List.mem name seen then
+          collect seen rest
+        else collect (name :: seen) rest
+  in
+  collect [] candidates
+
 let extract_lifetime_bounds allowed constraints constraint_args =
   let is_lifetime name = String.starts_with ~prefix:"'" name in
   let bounds = ref [] in

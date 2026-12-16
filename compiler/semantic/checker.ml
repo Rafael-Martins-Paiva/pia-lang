@@ -542,6 +542,23 @@ let register_traits registry modules aliases =
                     trait_method_lifetime_params;
                   check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
                     trait_method_only_type_params;
+                  let trait_method_lifetime_params =
+                    trait_method_lifetime_params
+                    @ Check_registry.inferred_lifetime_params
+                        trait_method_lifetime_params
+                        (List.map
+                           (fun (param : Ast.parameter) -> param.type_expr)
+                           trait_method.params
+                         @ (match trait_method.return_type with
+                            | Some return_type -> [ return_type ]
+                            | None -> []))
+                        trait_method.type_param_constraints
+                        trait_method.type_param_constraint_args
+                  in
+                  let effective_method_type_params =
+                    trait_method_only_type_params
+                    @ trait_method_lifetime_params
+                  in
                   let trait_method_lifetime_bounds,
                       method_type_param_constraints,
                       method_type_param_constraint_args =
@@ -563,8 +580,8 @@ let register_traits registry modules aliases =
                         "trait method type parameter conflicts with trait                          type parameters, `Self` or associated types"
                       ();
                   let method_env =
-                    scheme_env trait_method.type_params
-                      (scheme_vars trait_method.type_params)
+                    scheme_env effective_method_type_params
+                      (scheme_vars effective_method_type_params)
                     @ type_env
                   in
                   let check_method_type type_expr =
@@ -572,7 +589,7 @@ let register_traits registry modules aliases =
                       aliases registry
                       (("Self" :: trait_type_params)
                       @ associated_names
-                      @ trait_method.type_params)
+                      @ effective_method_type_params)
                       type_expr;
                     Check_resolve.type_of_with_params module_name aliases
                       registry method_env type_expr
@@ -693,7 +710,7 @@ let register_traits registry modules aliases =
                   in
                   {
                     Check_registry.trait_method_name = trait_method.name;
-                    trait_method_type_params = trait_method.type_params;
+                    trait_method_type_params = effective_method_type_params;
                     trait_method_lifetime_params;
                     trait_method_lifetime_bounds;
                     trait_method_type_constraints;
@@ -1437,6 +1454,18 @@ let expand_trait_impls registry modules =
                 ~kind:"impl type parameter"
                 (List.filter (fun name -> not (is_lifetime_name name))
                    impl_type_params);
+              let impl_inferred_lifetimes =
+                Check_registry.inferred_lifetime_params ~include_atoms:true
+                  impl_lifetime_params
+                  (impl.target :: impl.trait_type_args)
+                  impl.type_param_constraints impl.type_param_constraint_args
+              in
+              let impl_lifetime_params =
+                impl_lifetime_params @ impl_inferred_lifetimes
+              in
+              let impl_type_params =
+                impl_type_params @ impl_inferred_lifetimes
+              in
               let impl_lifetime_bounds, impl_simple_constraints,
                   impl_constraint_args =
                 Check_registry.extract_lifetime_bounds impl_lifetime_params
@@ -1860,8 +1889,29 @@ let expand_trait_impls registry modules =
                               span = None;
                             })
                   in
+                  let implemented_effective_params =
+                    let binder_lifetimes =
+                      List.filter
+                        (fun name -> String.starts_with ~prefix:"'" name)
+                        implemented.type_params
+                    in
+                    List.filter
+                      (fun name -> not (String.starts_with ~prefix:"'" name))
+                      implemented.type_params
+                    @ (binder_lifetimes
+                       @ Check_registry.inferred_lifetime_params
+                           binder_lifetimes
+                           (List.map
+                              (fun (param : Ast.parameter) -> param.type_expr)
+                              implemented.params
+                            @ (match implemented.return_type with
+                               | Some return_type -> [ return_type ]
+                               | None -> []))
+                           implemented.type_param_constraints
+                           implemented.type_param_constraint_args)
+                  in
                   if
-                    implemented.type_params
+                    implemented_effective_params
                     <> trait_method.trait_method_type_params
                   then
                     Check_error.fail ~code:"E_TRAIT_METHOD"

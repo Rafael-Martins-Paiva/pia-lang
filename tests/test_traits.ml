@@ -2415,6 +2415,35 @@ impl Shorten2 for Token:
     def shorten['long, 'short](value: Self, r: &'long Token) -> &'short Token:
         return r
 |pia};
+  check_ok "trait method signature lifetime inference"
+    {pia|
+record Token:
+    raw: int
+
+trait Shorten2:
+    def shorten(value: Self, r: &'long Token) -> &'short Token where 'long: 'short
+
+impl Shorten2 for Token:
+    def shorten(value: Self, r: &'long Token) -> &'short Token where 'long: 'short:
+        return r
+
+def use_it['long: 'short, 'short](t: Token) -> int:
+    let r = &'long t
+    let s = shorten(t, r)
+    return s.raw
+|pia};
+  check_ok "impl binder lifetime inference"
+    {pia|
+record Box['a, T]:
+    value: T
+
+trait Render:
+    def render(value: Self) -> str
+
+impl Render for Box['a, int]:
+    def render(value: Self) -> str:
+        return "box"
+|pia};
   expect_error "trait method lifetime with type constraint" "E_BORROW"
     {pia|
 record Token:

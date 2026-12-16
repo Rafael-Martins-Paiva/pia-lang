@@ -257,6 +257,17 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
           in
           check_duplicate_names ~code:"E_BORROW" ~kind:"lifetime parameter"
             lifetime_params;
+          let inferred_lifetimes =
+            Check_registry.inferred_lifetime_params lifetime_params
+              (List.map
+                 (fun (param : Ast.parameter) -> param.type_expr)
+                 func.params
+               @ (match func.return_type with
+                  | Some return_type -> [ return_type ]
+                  | None -> []))
+              func.type_param_constraints func.type_param_constraint_args
+          in
+          let lifetime_params = lifetime_params @ inferred_lifetimes in
           let lifetime_bounds, type_param_constraints,
               type_param_constraint_args =
             Check_registry.extract_lifetime_bounds lifetime_params
