@@ -1,4 +1,5 @@
 #[expose(command, run)]
+#[privileges(process.exec)]
 
 def command(program: str, args: list[str]) -> result[ShellCommand, str]:
     return __shell_command(program, args)

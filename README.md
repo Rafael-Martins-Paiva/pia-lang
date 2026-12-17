@@ -36,6 +36,13 @@ Capabilities      #[cap], per-function overrides, transitive inference,
 Effects           #[effect(pure|io|fs|net|crypto|rng|env|stdio|time|fail|async|spawn|unsafe)],
                   transitive inference, caller checks, module envelope,
                   pure verification; verification applies when declared
+Privileges        #[privileges(domain.operation(param=bound), ...)] at
+                  library/file, (nested) module and function levels:
+                  bounded parameters (max_bytes, max_open_files, hosts,
+                  names, commands, ranges), narrowing-only declarations,
+                  transitive inference, caller + literal checks, `with`
+                  domain grants, `.piai` schema 0.3, pia.toml grants;
+                  verification applies when declared
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
                   module→exposed propagation, caller checks; `.piai` Ed25519
@@ -184,6 +191,7 @@ dune exec bin/main.exe -- run examples/ownership.pia
 dune exec bin/main.exe -- run examples/basics.pia
 dune exec bin/main.exe -- run examples/refs.pia
 dune exec bin/main.exe -- run examples/declared.pia
+dune exec bin/main.exe -- run examples/privileges.pia
 dune exec bin/main.exe -- run examples/traits_advanced.pia
 dune exec bin/main.exe -- run examples/io.pia
 dune exec bin/main.exe -- run examples/args.pia
@@ -214,6 +222,7 @@ dune exec bin/main.exe -- run examples/args.pia
 | `basics.pia` | `while`, `elif`/`else`, `not`, `!=`/`>=`, `float`/`to_float`, `bytes` literals, conditional expressions, tuples + tuple patterns |
 | `refs.pia` | references passed/returned (`&'a T`, `&'a mut T`), elided lifetimes (`&T`, `&mut t`), lifetime bounds (`'long: 'short`), phantom lifetimes (`Box['a, T]`), deref reads (`*r`), snapshot-visibility limits of `*r = v` |
 | `declared.pia` | declared `#[cap]`/`#[effect]`/`#[data]`/`#[policy]` envelopes, `with fs: Fs:` capability blocks, `extern def` FFI inside `with unsafe: Unsafe:` |
+| `privileges.pia` | granular `#[privileges(...)]`: `FileSystem` library module ceiling (`filesystem.write(max_bytes=1048576)`, `filesystem.max_open_files(10)`) narrowed per-function (`max_bytes=4096`) over `std_fs` |
 | `traits_advanced.pia` | associated types (`Self::Item`/`X::Item`, `trait Container[T]`), supertraits (`extends` + propagation), trait default methods, `Num`/`Clone` constraints |
 | `io.pia` | `std_fs`/`std_env`/`std_time`/`std_rng`/`std_process` happy + error paths |
 | `args.pia` | `main(argv: list[str])`, top-level value declarations, list rest patterns over `argv` |

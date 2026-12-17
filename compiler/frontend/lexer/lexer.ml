@@ -218,29 +218,6 @@ let scan_string ~file ~line ~column ~start_index ~source ~bytes_mode ~fstring =
     if bytes_mode then (Token.BytesLit decoded, consumed)
     else (Token.StrLit decoded, consumed)
 
-let scan_attribute ~file ~line ~column ~start_index ~source =
-  let length = String.length source in
-  let error_span = span ~file ~line ~column ~offset:0 ~width:1 in
-  let rec find_close cursor in_string escape =
-    if cursor >= length then
-      fail ~code:"E_PARSE_BAD_ATTRIBUTE"
-        ~message:"unterminated `#[...]` attribute" error_span
-    else
-      let current = source.[cursor] in
-      if in_string then
-        if escape then find_close (cursor + 1) true false
-        else if current = '\\' then find_close (cursor + 1) true false
-        else if current = '"' then find_close (cursor + 1) false false
-        else find_close (cursor + 1) true false
-      else if current = '"' then find_close (cursor + 1) true false
-      else if current = ']' then cursor
-      else find_close (cursor + 1) false false
-  in
-  let close = find_close start_index false false in
-  let raw = String.sub source start_index (close - start_index) in
-  let consumed = close + 1 - start_index + 1 in
-  (Token.Attribute raw, consumed + 1)
-
 let is_ident_start = function
   | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
   | _ -> false
@@ -312,8 +289,31 @@ let scan_number ~file ~line ~column ~source ~start_index =
     let raw = String.sub source start_index (exponent_end - start_index) in
     (exponent_end - start_index, Token.FloatLit raw)
 
+let find_attribute_close ~line ~start_index =
+  let length = String.length line in
+  (* `]` closes the attribute only at depth zero: list parameters such
+     as `names=["HOME"]` carry their own brackets. *)
+  let rec scan index in_string escape depth =
+    if index >= length then None
+    else
+      let current = line.[index] in
+      if in_string then
+        if escape then scan (index + 1) true false depth
+        else if current = '\\' then scan (index + 1) true true depth
+        else if current = '"' then scan (index + 1) false false depth
+        else scan (index + 1) true false depth
+      else if current = '"' then scan (index + 1) true false depth
+      else if current = '[' || current = '(' then
+        scan (index + 1) false false (depth + 1)
+      else if current = ')' then scan (index + 1) false false (max 0 (depth - 1))
+      else if current = ']' then
+        if depth = 0 then Some index else scan (index + 1) false false (depth - 1)
+      else scan (index + 1) false false depth
+  in
+  scan start_index false false 0
+
 let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
-    =
+    ~attribute_pending =
   let length = String.length contents in
   let tokens = ref [] in
   let bracket_depth = ref bracket_depth in
@@ -328,6 +328,38 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
       }
       :: !tokens
   in
+  (* A multiline attribute (`#[privileges(...)]` over several lines)
+     resumes here: consume up to its closing `]`, emitting the buffered
+     attribute token at its original span, then lex the rest of the
+     closing line normally. *)
+  (match !attribute_pending with
+  | None -> ()
+  | Some (buffer, start_line, start_column, start_offset) -> (
+      match find_attribute_close ~line:contents ~start_index:0 with
+      | None ->
+          attribute_pending :=
+            Some (buffer ^ " " ^ contents, start_line, start_column, start_offset);
+          index := length
+      | Some close ->
+          let raw = buffer ^ " " ^ String.sub contents 0 close in
+          attribute_pending := None;
+          tokens :=
+            {
+              Token.kind = Token.Attribute raw;
+              span =
+                Span.make ~file
+                  ~start_pos:
+                    { offset = start_offset; line = start_line; column = start_column }
+                  ~end_pos:
+                    {
+                      offset = abs_offset + close + 1;
+                      line = line_no;
+                      column = column_offset + close + 2;
+                    };
+            }
+            :: !tokens;
+          index := close + 1;
+          column := column_offset + 1 + close + 1));
   while !index < length do
     let current = contents.[!index] in
     let start_column = !column in
@@ -336,14 +368,24 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
         incr index;
         incr column
     | '#' when !index + 1 < length && contents.[!index + 1] = '[' ->
-        let attribute, consumed =
-          scan_attribute ~file ~line:line_no ~column:start_column
-            ~start_index:(!index + 2) ~source:contents
-        in
-        let raw = match attribute with Token.Attribute raw -> raw | _ -> "" in
-        push (Token.Attribute raw) start_column consumed;
-        index := !index + consumed;
-        column := !column + consumed
+        (match find_attribute_close ~line:contents ~start_index:(!index + 2) with
+        | Some close ->
+            let raw = String.sub contents (!index + 2) (close - (!index + 2)) in
+            let consumed = close + 1 - !index in
+            push (Token.Attribute raw) start_column consumed;
+            index := !index + consumed;
+            column := !column + consumed
+        | None ->
+            let start_offset =
+              abs_offset + max 0 (start_column - column_offset - 1)
+            in
+            attribute_pending :=
+              Some
+                ( String.sub contents (!index + 2) (length - (!index + 2)),
+                  line_no,
+                  start_column,
+                  start_offset );
+            index := length)
     | '#' -> index := length
     | '"' ->
         let token, consumed =
@@ -452,6 +494,7 @@ let lex ~file contents =
   let indents = ref [ 0 ] in
   let bracket_depth = ref 0 in
   let abs_offset = ref 0 in
+  let attribute_pending = ref None in
   let push kind line column offset width =
     tokens :=
       { Token.kind; span = span ~file ~line ~column ~offset ~width } :: !tokens
@@ -471,10 +514,11 @@ let lex ~file contents =
           else raw_line
         in
         let line_start_offset = !abs_offset in
-        (if !bracket_depth > 0 then (
+        (if !bracket_depth > 0 || Option.is_some !attribute_pending then (
            let line_tokens, new_depth =
              lex_line ~file ~line_no ~abs_offset:line_start_offset
                ~contents:line ~bracket_depth:!bracket_depth ~column_offset:0
+               ~attribute_pending
            in
            append_line_tokens line_tokens;
            bracket_depth := new_depth)
@@ -509,6 +553,7 @@ let lex ~file contents =
                  lex_line ~file ~line_no
                    ~abs_offset:(line_start_offset + indent)
                    ~contents:rest_of_line ~bracket_depth:0 ~column_offset:indent
+                   ~attribute_pending
                in
                append_line_tokens line_tokens;
                bracket_depth := new_depth;
@@ -521,6 +566,13 @@ let lex ~file contents =
         process_lines (line_no + 1) rest
   in
   process_lines 1 lines;
+  (match !attribute_pending with
+  | Some (_, start_line, start_column, start_offset) ->
+      fail ~code:"E_PARSE_BAD_ATTRIBUTE"
+        ~message:"unterminated `#[...]` attribute"
+        (span ~file ~line:start_line ~column:start_column
+           ~offset:start_offset ~width:1)
+  | None -> ());
   if !bracket_depth > 0 then
     fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
       ~message:"unclosed bracket at end of file"

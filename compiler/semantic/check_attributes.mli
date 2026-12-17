@@ -24,6 +24,32 @@ val check_values :
 
 val caps_of : Ast.attribute list -> Ast.ident -> string list option
 val effects_of : Ast.attribute list -> Ast.ident -> string list option
+
+type privilege_param_value =
+  | PInt of int
+  | PStr of string
+  | PIntList of int list
+  | PStrList of string list
+
+type privilege = { priv_name : string; priv_params : (string * privilege_param_value) list }
+
+val known_privileges : string list
+val privileges_of : Ast.attribute list -> privilege list option
+val privileges_of_string_opt : string -> privilege list option
+val privilege_string : privilege -> string
+val sort_privileges : privilege list -> privilege list
+val merge_privileges : privilege list -> privilege list -> privilege list
+val call_missing : privilege list -> privilege list -> privilege list
+val narrowing_ok : privilege list -> privilege list -> bool
+val privilege_names_subset : privilege list -> privilege list -> bool
+val privileges_for_cap : string -> privilege list
+
+val check_privilege_consistency :
+  ?span:Span.t ->
+  caps:string list option ->
+  effects:string list option ->
+  privilege list ->
+  unit
 val quoted_after : string -> string -> (string * string) option
 val quoted_required : string -> string -> string
 val parse_trust_clause : string -> trust_clause list

@@ -1,4 +1,5 @@
 #[expose(get_env, get_secret)]
+#[privileges(env.read)]
 
 from std_security import secret
 

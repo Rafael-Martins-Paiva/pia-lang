@@ -1,4 +1,5 @@
 #[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe)]
+#[privileges(filesystem.read, filesystem.write)]
 
 from std_security import secret
 

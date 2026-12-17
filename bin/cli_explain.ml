@@ -83,6 +83,51 @@ let diagnostic_explanation code =
       Some
         "A trust requirement cannot be established from checked module + \
          caller trust. No cryptographic trust root is implied."
+  | "E_PRIVILEGE_UNKNOWN" | "E_PRIVILEGE_PARAM" | "E_PRIVILEGE_VALUE"
+  | "E_PRIVILEGE_DUPLICATE" ->
+      Some
+        "A #[privileges(...)] entry is unknown or malformed. Use catalog \
+         entries such as `filesystem.read`, `filesystem.write(max_bytes=N)`, \
+         `filesystem.max_open_files(N)`, `net.connect(hosts=[...])`, \
+         `env.read(names=[...])`, or a domain wildcard `filesystem.*`."
+  | "E_PRIVILEGE_MISSING" ->
+      Some
+        "Code uses a privileged operation that its declared \
+         #[privileges(...)] (function, module, or library) does not grant. \
+         Declare the operation, widen its bound, or remove the use."
+  | "E_PRIVILEGE_MISSING_CALLER" ->
+      Some
+        "A called function's required privileges exceed the caller's \
+         declared privileges. Widen the caller's #[privileges(...)] (or \
+         grant via `with`), or call a narrower exposed wrapper."
+  | "E_PRIVILEGE_OUTSIDE_MODULE" ->
+      Some
+        "Declared privileges exceed the enclosing module/library ceiling. \
+         Functions and nested modules may only narrow (smaller bounds, \
+         fewer operations), never widen past the ceiling."
+  | "E_PRIVILEGE_LIMIT" ->
+      Some
+        "A statically known literal argument exceeds a declared privilege \
+         bound (`max_bytes`, `names`, `hosts`, `ports`, `commands`, range). \
+         Pass a smaller/included value or widen the bound."
+  | "E_PRIVILEGE_CONFLICT" ->
+      Some
+        "A privilege contradicts the declared #[cap]/#[effect] set on the \
+         same item (e.g. `filesystem.read` without the `fs` capability, or \
+         any privilege under #[effect(pure)]). Align both declarations."
+  | "E_PRIVILEGE_NOT_GRANTED" ->
+      Some
+        "A path dependency requires a privilege that pia.toml \
+         [permissions.<dep>] does not grant. Grant the privilege (optionally \
+         bounded, e.g. `\"filesystem.write(max_bytes=N)\"`) or remove the \
+         dependency feature."
+  | "E_FFI" ->
+      Some
+        "An extern/native declaration is malformed or outside the isolated \
+         FFI layer. Declare `extern def` only in a module with \
+         #[privileges(ffi.native)], call it only inside \
+         `with unsafe: Unsafe:` there, and expose safe wrappers plus opaque \
+         handles — the language has no raw pointer type."
   | "E_SECRET_PUBLIC" ->
       Some
         "Secret-derived data cannot flow to a public output. Use \

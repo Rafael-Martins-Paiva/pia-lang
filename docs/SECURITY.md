@@ -407,11 +407,16 @@ Regras:
 
 > **Fatia implementada:** `extern def nome(params) -> ret` (símbolo C
 > igual ao nome ou `#[extern(simbolo)]`, ABI `PValue`, sem corpo e
-> sem type params) chamável apenas diretamente dentro de
-> `with unsafe: Unsafe:`; fora do bloco ou como valor first-class,
-> `E_UNSAFE`. Handles são tipos `opaque` (valores só via retorno
-> extern). Contratos carregam `extern` por função. Serialização de
-> valores obtidos via FFI e ponteiros expostos permanecem fora.
+> sem type params) só pode ser declarado em módulo com
+> `#[privileges(ffi.native)]` no nível do módulo (camada FFI isolada,
+> ex. `module UnsafeFFI:`); fora dela, `E_FFI`. Dentro da camada,
+> chamável apenas diretamente dentro de `with unsafe: Unsafe:`; fora
+> do bloco ou como valor first-class, `E_UNSAFE`. Não há tipo ponteiro
+> cru na linguagem: memória externa fica atrás de handles `opaque`
+> (valores só via retorno extern/wrappers da camada, não forjáveis
+> fora dela). Contratos carregam `extern` + `ffi.native` por função e
+> `module_privileges` do módulo. Serialização de valores obtidos via
+> FFI/handles permanece rejeitada.
 
 ```python
 #[expose(...)]

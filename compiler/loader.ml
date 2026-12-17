@@ -118,12 +118,13 @@ let contract_stage trust_config path : source_module stage_result =
                   ~span:(Span.empty ~file:path) ();
               ])
 
-let imported_module_names (module_ : Ast.module_) =
-  List.filter_map
+let rec imported_module_names (module_ : Ast.module_) =
+  List.concat_map
     (fun item ->
       match item with
-      | Ast.Import import_ -> Some import_.module_name
-      | _ -> None)
+      | Ast.Import import_ -> [ import_.module_name ]
+      | Ast.Submodule nested -> imported_module_names nested
+      | _ -> [])
     module_.items
 
 let stdlib_roots =
@@ -353,15 +354,94 @@ let validate_dep_caps project_opt checked =
           "crypto"; "process"; "unsafe"; "root_capability";
         ]
       in
+      let normalize_grant_verb verb =
+        let verb = String.trim verb in
+        let length = String.length verb in
+        if length >= 2 && verb.[0] = '"' && verb.[length - 1] = '"' then
+          String.sub verb 1 (length - 2)
+        else verb
+      in
       let granted_caps dep_name =
         match List.assoc_opt dep_name project.Project.grants with
         | None -> []
         | Some grants ->
             List.filter_map
               (fun grant ->
-                match String.split_on_char '.' grant.Project.grant_verb with
+                match
+                  String.split_on_char '.'
+                    (normalize_grant_verb grant.Project.grant_verb)
+                with
+                | "filesystem" :: _ -> Some "fs"
                 | cap :: _ when List.mem cap known_caps -> Some cap
                 | _ -> None)
+              grants
+      in
+      (* Library-level privilege grants: a `[permissions.<dep>]` verb
+         names a privilege (`filesystem.write`), a legacy cap-dotted
+         verb (`fs.read`), a whole domain (`filesystem`), or a full
+         bounded entry (`"filesystem.write(max_bytes=4096)"`). Scope
+         strings fill string-list parameters (`names`, `hosts`,
+         `commands`) the required privilege declares. *)
+      let privilege_domain name =
+        match String.split_on_char '.' name with domain :: _ -> domain | [] -> ""
+      in
+      let grant_covers (verb, scopes) required =
+        let verb = normalize_grant_verb verb in
+        let head =
+          match String.split_on_char '(' verb with h :: _ -> h | [] -> verb
+        in
+        let canonical =
+          match String.split_on_char '.' (String.trim head) with
+          | [ domain; operation ] ->
+              let domain = if domain = "fs" then "filesystem" else domain in
+              domain ^ "." ^ operation
+          | [ domain ] -> if domain = "fs" then "filesystem" else domain
+          | _ -> String.trim head
+        in
+        if
+          canonical <> required.Check_attributes.priv_name
+          && canonical <> privilege_domain required.Check_attributes.priv_name
+        then false
+        else
+          let parsed_params =
+            match Check_attributes.privileges_of_string_opt verb with
+            | Some [ grant ]
+              when grant.Check_attributes.priv_name
+                   = required.Check_attributes.priv_name ->
+                grant.Check_attributes.priv_params
+            | _ -> []
+          in
+          let scope_params =
+            if scopes = [] then []
+            else
+              List.filter_map
+                (fun (param_name, value) ->
+                  if List.mem_assoc param_name parsed_params then None
+                  else
+                    match value with
+                    | Check_attributes.PStrList _ ->
+                        Some
+                          ( param_name,
+                            Check_attributes.PStrList scopes )
+                    | _ -> None)
+                required.Check_attributes.priv_params
+          in
+          Check_attributes.call_missing
+            [ required ]
+            [
+              {
+                Check_attributes.priv_name = required.Check_attributes.priv_name;
+                priv_params = parsed_params @ scope_params;
+              };
+            ]
+          = []
+      in
+      let granted_privileges dep_name =
+        match List.assoc_opt dep_name project.Project.grants with
+        | None -> []
+        | Some grants ->
+            List.map
+              (fun grant -> (grant.Project.grant_verb, grant.Project.grant_scopes))
               grants
       in
       let violations = ref [] in
@@ -378,6 +458,7 @@ let validate_dep_caps project_opt checked =
           | None -> ()
           | Some dep ->
               let allowed = granted_caps dep.Project.dep_name in
+              let allowed_privileges = granted_privileges dep.Project.dep_name in
               List.iter
                 (fun checked_function ->
                   let qualified =
@@ -389,6 +470,43 @@ let validate_dep_caps project_opt checked =
                     | Some requirements -> requirements.Security_checks.caps
                     | None -> []
                   in
+                  let required_privileges =
+                    match
+                      checked_function.Checker.checked_function_info
+                        .func_privileges
+                    with
+                    | Some declared -> declared
+                    | None -> (
+                        match Hashtbl.find_opt inferred qualified with
+                        | Some requirements -> requirements.Security_checks.privs
+                        | None -> [])
+                  in
+                  List.iter
+                    (fun required ->
+                      if
+                        not
+                          (List.exists
+                             (fun grant -> grant_covers grant required)
+                             allowed_privileges)
+                      then
+                        violations :=
+                          Diagnostic.error ~code:"E_PRIVILEGE_NOT_GRANTED"
+                            ~message:
+                              ("dependency `" ^ dep.Project.dep_name
+                              ^ "` requires privilege `"
+                              ^ Check_attributes.privilege_string required
+                              ^ "` not granted in pia.toml [permissions."
+                              ^ dep.Project.dep_name
+                              ^ "] (grant `"
+                              ^ required.Check_attributes.priv_name ^ "`)"
+                              ^ "")
+                            ~span:
+                              (Span.point
+                                 ~file:checked_module.Checker.checked_module_path
+                                 ~line:1 ~column:1 ~offset:0)
+                            ()
+                          :: !violations)
+                    required_privileges;
                   List.iter
                     (fun cap ->
                       if not (List.mem cap allowed) then

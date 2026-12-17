@@ -1751,7 +1751,10 @@ let rec parse_items state module_attributes items seen_item =
           @ List.filter
               (fun (attribute : Ast.attribute) ->
                 List.mem attribute.Ast.name
-                  [ "expose"; "cap"; "effect"; "trust"; "policy"; "confirm" ])
+                  [
+                    "expose"; "cap"; "effect"; "privileges"; "trust"; "policy";
+                    "confirm";
+                  ])
               attributes
         else module_attributes
       in
@@ -1782,7 +1785,7 @@ let rec parse_items state module_attributes items seen_item =
       parse_items state module_attributes (nested :: items) true)
     else
       let module_attr_names =
-        [ "expose"; "cap"; "effect"; "trust"; "policy"; "confirm" ]
+        [ "expose"; "cap"; "effect"; "privileges"; "trust"; "policy"; "confirm" ]
       in
       let module_attributes, attributes =
         if (not seen_item) && items = [] then

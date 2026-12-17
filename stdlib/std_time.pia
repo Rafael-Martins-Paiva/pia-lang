@@ -1,4 +1,5 @@
 #[expose(now_unix)]
+#[privileges(time.read)]
 
 def now_unix() -> int:
     __now()

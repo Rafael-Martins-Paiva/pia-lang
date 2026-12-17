@@ -21,6 +21,7 @@ type checked_module = {
   checked_exposed_all : bool;
   checked_module_caps : string list option;
   checked_module_effects : string list option;
+  checked_module_privileges : Check_attributes.privilege list option;
   checked_module_trust : Check_attributes.trust_clause list;
   checked_module_policy : string list;
   checked_module_confirmations : string list;

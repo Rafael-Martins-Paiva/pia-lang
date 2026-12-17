@@ -75,6 +75,20 @@ let indent_of_line tokens line_count =
           | Token.Op (")" | "]" | "}") -> max 0 (bracket - 1)
           | _ -> bracket
         in
+        (* Lines strictly inside a multiline attribute indent one level
+           past the attribute's own line. *)
+        (match kind with
+        | Token.Attribute _ ->
+            let first = token.Token.span.start_pos.line in
+            let last = token.Token.span.end_pos.line in
+            for span_line = first + 1 to last - 1 do
+              let target = span_line - 1 in
+              if target >= 0 && target < line_count then
+                match depths.(target) with
+                | Some _ -> ()
+                | None -> depths.(target) <- Some (depth + 1)
+            done
+        | _ -> ());
         let line_index = token.Token.span.start_pos.line - 1 in
         if line_index >= 0 && line_index < line_count then
           (match depths.(line_index) with

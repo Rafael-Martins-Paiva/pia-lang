@@ -20,6 +20,7 @@ let dummy_function module_name return_type =
     func_attributes = [];
     func_caps = None;
     func_effects = None;
+    func_privileges = None;
     func_trust = [];
     func_secret_return = false;
     func_exposed = false;

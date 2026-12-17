@@ -1,6 +1,18 @@
-type requirements = { caps : string list; effects : string list }
+type requirements = {
+  caps : string list;
+  effects : string list;
+  privs : Check_attributes.privilege list;
+}
 
-let empty = { caps = []; effects = [] }
+let empty = { caps = []; effects = []; privs = [] }
+
+let add_privilege requirements name =
+  {
+    requirements with
+    privs =
+      Check_attributes.merge_privileges requirements.privs
+        [ { Check_attributes.priv_name = name; priv_params = [] } ];
+  }
 let merge_unique left right = List.sort_uniq String.compare (left @ right)
 
 let add_cap requirements cap =
@@ -117,35 +129,90 @@ and scan_call requirements callee =
   match callee with
   | Ast.Variable name | Ast.Constructor name -> (
       match name with
-      | "__print" | "__secure_log" | "__read_line" ->
+      | "__print" | "__secure_log" ->
           add_effect requirements "stdio" |> fun requirements ->
-          add_cap requirements "stdio"
-      | "__read_file" | "__write_file" ->
+          add_cap requirements "stdio" |> fun requirements ->
+          add_privilege requirements "stdio.print"
+      | "__read_line" ->
+          add_effect requirements "stdio" |> fun requirements ->
+          add_cap requirements "stdio" |> fun requirements ->
+          add_privilege requirements "stdio.read"
+      | "__read_file" ->
           add_effect requirements "fs" |> fun requirements ->
-          add_cap requirements "fs"
+          add_cap requirements "fs" |> fun requirements ->
+          add_privilege requirements "filesystem.read"
+      | "__write_file" ->
+          add_effect requirements "fs" |> fun requirements ->
+          add_cap requirements "fs" |> fun requirements ->
+          add_privilege requirements "filesystem.write"
       | "__get_env" ->
           add_effect requirements "env" |> fun requirements ->
-          add_cap requirements "env"
+          add_cap requirements "env" |> fun requirements ->
+          add_privilege requirements "env.read"
       | "__now" ->
           add_effect requirements "time" |> fun requirements ->
-          add_cap requirements "time"
+          add_cap requirements "time" |> fun requirements ->
+          add_privilege requirements "time.read"
       | "__random_int" ->
           add_effect requirements "rng" |> fun requirements ->
-          add_cap requirements "rng"
-      | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
-      | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
+          add_cap requirements "rng" |> fun requirements ->
+          add_privilege requirements "rng.int"
+      | "__tcp_connect" ->
           add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net"
-      | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
-      | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.connect"
+      | "__tcp_listen" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.listen"
+      | "__tcp_accept" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.accept"
+      | "__tcp_send" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.send"
+      | "__tcp_recv" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.recv"
+      | "__tcp_close" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.close"
+      | "__tcp_local_port" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.local_port"
+      | "__sha256" ->
           add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto"
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.hash"
+      | "__hmac_sha256" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.mac"
+      | "__pbkdf2_sha256" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.kdf"
+      | "__chacha20_poly1305_encrypt" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.encrypt"
+      | "__chacha20_poly1305_decrypt" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.decrypt"
       | "__random_bytes" ->
           add_effect requirements "rng" |> fun requirements ->
-          add_cap requirements "rng"
+          add_cap requirements "rng" |> fun requirements ->
+          add_privilege requirements "rng.bytes"
       | "__exec_argv" ->
           add_effect requirements "process" |> fun requirements ->
-          add_cap requirements "process"
+          add_cap requirements "process" |> fun requirements ->
+          add_privilege requirements "process.exec"
       | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
       | "send" | "recv" | "recv_blocking" | "close" | "cancel" ->
           add_effect requirements "spawn" |> fun requirements ->
@@ -1275,13 +1342,35 @@ let check ~registry (checked_modules : Checker.checked_module list) =
           List.fold_left
             (fun accumulated called ->
               match Hashtbl.find_opt inferred called with
-              | None -> accumulated
               | Some requirements ->
                   {
                     caps = merge_unique accumulated.caps requirements.caps;
                     effects =
                       merge_unique accumulated.effects requirements.effects;
-                  })
+                    privs =
+                      Check_attributes.merge_privileges accumulated.privs
+                        requirements.privs;
+                  }
+              | None -> (
+                  (* Extern declarations are not checked functions, so
+                     they never enter [inferred]; seed their declared
+                     privileges (the `ffi.native` default) so a safe
+                     wrapper propagates the requirement to its callers. *)
+                  match
+                    Hashtbl.find_opt registry.Check_registry.functions
+                      called
+                  with
+                  | Some info -> (
+                      match info.Check_registry.func_privileges with
+                      | Some declared ->
+                          {
+                            accumulated with
+                            privs =
+                              Check_attributes.merge_privileges
+                                accumulated.privs declared;
+                          }
+                      | None -> accumulated)
+                  | None -> accumulated))
             empty called_names
         in
         (* Body-less declarations (functions reconstructed from a .piai
@@ -1301,6 +1390,11 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                   ~default:[]
                   checked_function.Checker.checked_function_info
                     .func_effects;
+              privs =
+                Option.value
+                  ~default:[]
+                  checked_function.Checker.checked_function_info
+                    .func_privileges;
             }
           else empty
         in
@@ -1312,6 +1406,10 @@ let check ~registry (checked_modules : Checker.checked_module list) =
             effects =
               merge_unique (merge_unique own.effects declared.effects)
                 called_requirements.effects;
+            privs =
+              Check_attributes.merge_privileges
+                (Check_attributes.merge_privileges own.privs declared.privs)
+                called_requirements.privs;
           }
         in
         let current = Hashtbl.find inferred name in
@@ -1364,31 +1462,318 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | Some requirements -> requirements
     | None -> empty
   in
+  let builtin_privilege name =
+    let make priv_name =
+      { Check_attributes.priv_name = priv_name; priv_params = [] }
+    in
+    match name with
+    | "__print" | "__secure_log" -> [ make "stdio.print" ]
+    | "__read_line" -> [ make "stdio.read" ]
+    | "__read_file" -> [ make "filesystem.read" ]
+    | "__write_file" -> [ make "filesystem.write" ]
+    | "__get_env" -> [ make "env.read" ]
+    | "__now" -> [ make "time.read" ]
+    | "__random_int" -> [ make "rng.int" ]
+    | "__random_bytes" -> [ make "rng.bytes" ]
+    | "__tcp_connect" -> [ make "net.connect" ]
+    | "__tcp_listen" -> [ make "net.listen" ]
+    | "__tcp_accept" -> [ make "net.accept" ]
+    | "__tcp_send" -> [ make "net.send" ]
+    | "__tcp_recv" -> [ make "net.recv" ]
+    | "__tcp_close" -> [ make "net.close" ]
+    | "__tcp_local_port" -> [ make "net.local_port" ]
+    | "__sha256" -> [ make "crypto.hash" ]
+    | "__hmac_sha256" -> [ make "crypto.mac" ]
+    | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
+    | "__chacha20_poly1305_encrypt" -> [ make "crypto.encrypt" ]
+    | "__chacha20_poly1305_decrypt" -> [ make "crypto.decrypt" ]
+    | "__exec_argv" -> [ make "process.exec" ]
+    | _ -> []
+  in
   let builtin_requirements name =
+    let privs = builtin_privilege name in
     match name with
     | "__print" | "__secure_log" | "__read_line" ->
-        { caps = [ "stdio" ]; effects = [ "stdio" ] }
+        { caps = [ "stdio" ]; effects = [ "stdio" ]; privs }
     | "__read_file" | "__write_file" ->
-        { caps = [ "fs" ]; effects = [ "fs" ] }
-    | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ] }
-    | "__now" -> { caps = [ "time" ]; effects = [ "time" ] }
-    | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ] }
+        { caps = [ "fs" ]; effects = [ "fs" ]; privs }
+    | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ]; privs }
+    | "__now" -> { caps = [ "time" ]; effects = [ "time" ]; privs }
+    | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
     | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
-        { caps = [ "net" ]; effects = [ "net" ] }
+        { caps = [ "net" ]; effects = [ "net" ]; privs }
     | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
     | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
-        { caps = [ "crypto" ]; effects = [ "crypto" ] }
-    | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ] }
-    | "__exec_argv" -> { caps = [ "process" ]; effects = [ "process" ] }
+        { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
+    | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
+    | "__exec_argv" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
     | "spawn" | "block_on" | "spawn_value" | "await" | "channel" | "send"
     | "recv" | "recv_blocking" | "close" | "cancel" ->
-        { caps = [ "spawn" ]; effects = [ "spawn" ] }
-    | "panic" | "assert" -> { caps = []; effects = [ "fail" ] }
+        { caps = [ "spawn" ]; effects = [ "spawn" ]; privs = [] }
+    | "panic" | "assert" -> { caps = []; effects = [ "fail" ]; privs = [] }
     | _ -> empty
   in
+  (* Module-chain helpers: a nested module (`outer::inner`) narrows its
+     ancestors, and the file-level module is the library ceiling. *)
+  let split_module_name name =
+    let rec scan segment_start index segments =
+      if index >= String.length name then
+        List.rev
+          (String.sub name segment_start (index - segment_start) :: segments)
+      else if
+        name.[index] = ':'
+        && index + 1 < String.length name
+        && name.[index + 1] = ':'
+      then
+        scan (index + 2) (index + 2)
+          (String.sub name segment_start (index - segment_start) :: segments)
+      else scan segment_start (index + 1) segments
+    in
+    scan 0 0 []
+  in
+  let module_prefixes name =
+    (* Longest (most specific) prefix first: the module itself, then
+       each ancestor up to the file-level library module. *)
+    let rec collect current accumulated = function
+      | [] -> accumulated
+      | segment :: rest ->
+          let current =
+            if current = "" then segment else current ^ "::" ^ segment
+          in
+          collect current (current :: accumulated) rest
+    in
+    collect "" [] (split_module_name name)
+  in
+  let chain_privileges module_name =
+    List.filter_map
+      (fun prefix ->
+        match Hashtbl.find_opt registry.Check_registry.modules prefix with
+        | Some info ->
+            Option.map (fun privs -> (prefix, privs)) info.module_privileges
+        | None -> None)
+      (module_prefixes module_name)
+  in
+  let module_ceiling_privileges checked_module =
+    let own = checked_module.Checker.checked_module_privileges in
+    let ancestors =
+      match chain_privileges checked_module.Checker.checked_module_name with
+      | (_, privs) :: _ -> Some privs
+      | [] -> None
+    in
+    match own with Some _ as declared -> declared | None -> ancestors
+  in
+  let effective_privileges checked_module checked_function =
+    match checked_function.Checker.checked_function_info.func_privileges with
+    | Some _ as declared -> declared
+    | None -> module_ceiling_privileges checked_module
+  in
+  let required_privileges called_name =
+    let builtin = builtin_requirements called_name in
+    if builtin.privs <> [] then builtin.privs
+    else
+      match func_info called_name with
+      | Some info -> (
+          match info.Check_registry.func_privileges with
+          | Some declared -> declared
+          | None -> (required called_name).privs)
+      | None -> (required called_name).privs
+  in
+  let with_privileges with_caps =
+    List.concat_map Check_attributes.privileges_for_cap with_caps
+  in
+  (* Literal-size/name checks: statically known call arguments must fit
+     the caller's declared bounds. Dynamic values are the declaring
+     function's obligation, exactly as for `#[cap]` today. *)
+  let literal_int_of_expr = function
+    | Ast.Literal (Ast.IntLiteral raw) ->
+        let cleaned = String.split_on_char '_' raw |> String.concat "" in
+        int_of_string_opt cleaned
+    | Ast.Unary (Ast.Negate, Ast.Literal (Ast.IntLiteral raw)) ->
+        let cleaned = String.split_on_char '_' raw |> String.concat "" in
+        Option.map (fun value -> -value) (int_of_string_opt cleaned)
+    | _ -> None
+  in
+  let rec literal_size_of_expr = function
+    | Ast.Literal (Ast.StringLiteral text) -> Some (String.length text)
+    | Ast.Literal (Ast.BytesLiteral text) -> Some (String.length text)
+    | Ast.Binary (Ast.Add, left, right) -> (
+        match (literal_size_of_expr left, literal_size_of_expr right) with
+        | Some a, Some b -> Some (a + b)
+        | _ -> None)
+    | Ast.FString parts ->
+        let rec total = function
+          | [] -> Some 0
+          | Ast.FLiteral text :: rest -> (
+              match total rest with Some n -> Some (n + String.length text) | None -> None)
+          | Ast.FExpression _ :: _ -> None
+        in
+        total parts
+    | Ast.Conditional (_, then_value, else_value) -> (
+        match (literal_size_of_expr then_value, literal_size_of_expr else_value) with
+        | Some a, Some b when a = b -> Some a
+        | _ -> None)
+    | _ -> None
+  in
+  let argument_at arguments name index =
+    match
+      List.find_opt (fun (a : Ast.argument) -> a.name = Some name) arguments
+    with
+    | Some argument -> Some argument.value
+    | None -> Option.map (fun (a : Ast.argument) -> a.value) (List.nth_opt arguments index)
+  in
+  let check_literal_privileges allowed called_name arguments =
+    let find_privilege priv_name =
+      List.find_opt (fun p -> p.Check_attributes.priv_name = priv_name) allowed
+    in
+    let limit_fail message =
+      Check_error.fail ~code:"E_PRIVILEGE_LIMIT" ~message
+        ~hints:
+          [
+            "widen the declared bound in #[privileges(...)] or pass a \
+             smaller value";
+          ]
+        ()
+    in
+    let bound_of priv_name param_name =
+      match find_privilege priv_name with
+      | Some privilege -> (
+          match List.assoc_opt param_name privilege.Check_attributes.priv_params with
+          | Some (Check_attributes.PInt bound) -> Some bound
+          | _ -> None)
+      | None -> None
+    in
+    let list_of priv_name param_name =
+      match find_privilege priv_name with
+      | Some privilege -> (
+          match List.assoc_opt param_name privilege.Check_attributes.priv_params with
+          | Some (Check_attributes.PStrList values) -> Some values
+          | Some (Check_attributes.PIntList values) ->
+              Some (List.map string_of_int values)
+          | _ -> None)
+      | None -> None
+    in
+    let check_size priv_name argument_name index =
+      match bound_of priv_name "max_bytes" with
+      | None -> ()
+      | Some bound -> (
+          match argument_at arguments argument_name index with
+          | Some expr -> (
+              match literal_size_of_expr expr with
+              | Some size when size > bound ->
+                  limit_fail
+                    (("literal argument to `" ^ called_name ^ "` is "
+                     ^ string_of_int size
+                     ^ " bytes, exceeding declared `"
+                     ^ Check_attributes.privilege_string
+                         (Option.get (find_privilege priv_name))
+                     ^ "`"))
+              | _ -> ())
+          | None -> ())
+    in
+    let check_int_bound priv_name param_name argument_name index =
+      match bound_of priv_name param_name with
+      | None -> ()
+      | Some bound -> (
+          match argument_at arguments argument_name index with
+          | Some expr -> (
+              match literal_int_of_expr expr with
+              | Some value when value > bound ->
+                  limit_fail
+                    (("literal argument " ^ string_of_int value ^ " to `"
+                     ^ called_name ^ "` exceeds declared bound " ^ param_name
+                     ^ "=" ^ string_of_int bound))
+              | _ -> ())
+          | None -> ())
+    in
+    let check_name_in_list priv_name param_name argument_name index =
+      match list_of priv_name param_name with
+      | None -> ()
+      | Some allowed_values -> (
+          match argument_at arguments argument_name index with
+          | Some (Ast.Literal (Ast.StringLiteral text)) ->
+              if not (List.mem text allowed_values) then
+                limit_fail
+                  (("literal `" ^ text ^ "` passed to `" ^ called_name
+                  ^ "` is not in declared `" ^ priv_name ^ "(" ^ param_name
+                  ^ "=[...])` (allowed: "
+                  ^ String.concat ", " allowed_values ^ ")"))
+          | Some (Ast.List (head :: _)) when param_name = "commands" -> (
+              match head with
+              | Ast.Literal (Ast.StringLiteral text) ->
+                  if not (List.mem text allowed_values) then
+                    limit_fail
+                      (("literal command `" ^ text ^ "` passed to `"
+                      ^ called_name ^ "` is not in declared `process.exec(commands=[...])`"))
+              | _ -> ())
+          | _ -> ())
+    in
+    let check_int_in_list priv_name param_name argument_name index =
+      match list_of priv_name param_name with
+      | None -> ()
+      | Some allowed_values -> (
+          match argument_at arguments argument_name index with
+          | Some expr -> (
+              match literal_int_of_expr expr with
+              | Some value ->
+                  if not (List.mem (string_of_int value) allowed_values) then
+                    limit_fail
+                      (("literal port " ^ string_of_int value ^ " passed to `"
+                      ^ called_name ^ "` is not in declared `" ^ priv_name
+                      ^ "(" ^ param_name ^ "=[...])`"))
+              | _ -> ())
+          | None -> ())
+    in
+    let check_range () =
+      let lo = bound_of "rng.int" "min" in
+      let hi = bound_of "rng.int" "max" in
+      let check_one bound_opt index is_min =
+        match (bound_opt, argument_at arguments "" index) with
+        | Some bound, Some expr -> (
+            match literal_int_of_expr expr with
+            | Some value ->
+                if (is_min && value < bound) || ((not is_min) && value > bound) then
+                  limit_fail
+                    (("literal argument " ^ string_of_int value ^ " to `"
+                     ^ called_name ^ "` is outside declared `rng.int` range"))
+            | None -> ())
+        | _ -> ()
+      in
+      check_one lo 0 true;
+      check_one hi 1 false
+    in
+    match called_name with
+    | "__write_file" | "std_fs::write_file" | "std_fs::write_file_safe" ->
+        check_size "filesystem.write" "content" 1
+    | "__tcp_send" | "std_net::tcp_send" -> check_size "net.send" "data" 1
+    | "__print" | "__secure_log" | "std_io::print" | "std_io::secure_log"
+    | "std_io::print_html" ->
+        check_size "stdio.print" "value" 0
+    | "__get_env" | "std_env::get_env" | "std_env::get_secret" ->
+        check_name_in_list "env.read" "names" "name" 0
+    | "__tcp_connect" | "std_net::tcp_connect" ->
+        check_name_in_list "net.connect" "hosts" "host" 0
+    | "__tcp_listen" | "std_net::tcp_listen" ->
+        check_name_in_list "net.listen" "hosts" "host" 0;
+        check_int_in_list "net.listen" "ports" "port" 1
+    | "__tcp_recv" | "std_net::tcp_recv" ->
+        check_int_bound "net.recv" "max_bytes" "max_bytes" 1
+    | "__random_bytes" | "std_crypto::random_bytes" ->
+        check_int_bound "rng.bytes" "max_bytes" "count" 0
+    | "__random_int" | "std_rng::random_int" -> check_range ()
+    | "__exec_argv" | "std_process::command" ->
+        check_name_in_list "process.exec" "commands" "program" 0
+    | "__pbkdf2_sha256" | "std_crypto::pbkdf2_sha256"
+    | "std_crypto::derive_key" ->
+        check_int_bound "crypto.kdf" "max_iterations" "iterations" 2
+    | "__chacha20_poly1305_encrypt" | "std_crypto::encrypt_with_nonce" ->
+        check_size "crypto.encrypt" "plaintext" 2
+    | "__chacha20_poly1305_decrypt" | "std_crypto::decrypt_with_nonce" ->
+        check_size "crypto.decrypt" "ciphertext" 2
+    | _ -> ()
+  in
   let check_call ~checked_module ~checked_function ~with_caps ~with_effects
-      ~called_name ~span () =
+      ~called_name ~arguments ~span () =
     let called_requirements =
       let builtins = builtin_requirements called_name in
       if builtins <> empty then builtins else required called_name
@@ -1437,7 +1822,39 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "declare `#[effect(...)]`, enable module envelope, or \
                  encapsulate in a safe wrapper";
               ]
-            ())
+            ());
+    (match effective_privileges checked_module checked_function with
+    | None -> ()
+    | Some declared ->
+        let allowed =
+          Check_attributes.merge_privileges declared
+            (with_privileges with_caps)
+        in
+        let required_privs = required_privileges called_name in
+        let missing = Check_attributes.call_missing required_privs allowed in
+        if missing <> [] then
+          let is_primitive = (builtin_requirements called_name).privs <> [] in
+          Check_error.fail
+            ~code:
+              (if is_primitive then "E_PRIVILEGE_MISSING"
+              else "E_PRIVILEGE_MISSING_CALLER")
+            ~message:
+              ("caller privileges "
+              ^ String.concat ", "
+                  (List.map Check_attributes.privilege_string allowed)
+              ^ " do not cover required privileges "
+              ^ String.concat ", "
+                  (List.map Check_attributes.privilege_string missing)
+              ^ " for `" ^ called_name ^ "`")
+            ?span
+            ~hints:
+              [
+                "declare the missing privilege with #[privileges(...)] at \
+                 the function or module level, widen its bound, or call a \
+                 narrower exposed wrapper";
+              ]
+            ()
+        else check_literal_privileges allowed called_name arguments)
   in
   let rec check_expression checked_module checked_function with_caps with_effects aliases expression
       =
@@ -1455,7 +1872,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         (match callee with
         | Ast.Variable name when String.contains name ':' ->
             check_call ~checked_module ~checked_function ~with_caps
-              ~with_effects ~called_name:name ~span:None ()
+              ~with_effects ~called_name:name ~arguments ~span:None ()
         | Ast.Variable name
           when
             List.mem name
@@ -1496,12 +1913,12 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 "cancel";
               ] ->
             check_call ~checked_module ~checked_function ~with_caps
-              ~with_effects ~called_name:name ~span:None ()
+              ~with_effects ~called_name:name ~arguments ~span:None ()
         | Ast.Variable name -> (
             match List.assoc_opt name aliases with
             | Some target ->
                 check_call ~checked_module ~checked_function ~with_caps
-                  ~with_effects ~called_name:target ~span:None ()
+                  ~with_effects ~called_name:target ~arguments ~span:None ()
             | None -> ())
         | _ -> recurse callee);
         List.iter
@@ -1511,7 +1928,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
         (match List.assoc_opt name aliases with
         | Some target ->
             check_call ~checked_module ~checked_function ~with_caps
-              ~with_effects ~called_name:target ~span:None ()
+              ~with_effects ~called_name:target ~arguments ~span:None ()
         | None -> recurse (Ast.Variable name));
         List.iter
           (fun (argument : Ast.argument) -> recurse argument.value)
@@ -1688,8 +2105,80 @@ let check ~registry (checked_modules : Checker.checked_module list) =
       let module_name = checked_module.Checker.checked_module_name in
       let _module_info = module_info module_name in
       check_module_policies registry checked_module;
+      (* Nested modules narrow their ancestors: each level's declared
+         privileges must fit inside the next declared ancestor. *)
+      let chain = chain_privileges module_name in
+      let rec check_chain = function
+        | (name, privs) :: ((ancestor_name, ancestor_privs) :: _ as rest) ->
+            if not (Check_attributes.narrowing_ok privs ancestor_privs) then
+              Check_error.fail ~code:"E_PRIVILEGE_OUTSIDE_MODULE"
+                ~message:
+                  ("module `" ^ name ^ "` privileges ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string privs)
+                  ^ "] exceed the ceiling of ancestor module `"
+                  ^ ancestor_name ^ "` ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string ancestor_privs)
+                  ^ "]")
+                ~hints:
+                  [
+                    "narrow the inner module declaration, or widen the \
+                     ancestor (library) declaration";
+                  ]
+                ();
+            check_chain rest
+        | _ -> ()
+      in
+      check_chain chain;
       List.iter
         (check_value_flow registry checked_module)
+        checked_module.Checker.checked_values;
+      List.iter
+        (fun checked_value ->
+          let info = checked_value.Checker.checked_value_info in
+          let inferred_value =
+            scan_expression empty checked_value.Checker.checked_value_expression
+          in
+          let ceiling = module_ceiling_privileges checked_module in
+          (match info.Check_registry.value_privileges with
+          | Some declared -> (
+              match ceiling with
+              | Some ceiling_privs
+                when not
+                       (Check_attributes.narrowing_ok declared ceiling_privs) ->
+                  Check_error.fail ~code:"E_PRIVILEGE_OUTSIDE_MODULE"
+                    ~message:
+                      ("value `" ^ info.Check_registry.value_short_name
+                      ^ "` privileges exceed the module ceiling")
+                    ()
+              | _ -> ())
+          | None -> ());
+          let effective =
+            match info.Check_registry.value_privileges with
+            | Some _ as declared -> declared
+            | None -> ceiling
+          in
+          match effective with
+          | None -> ()
+          | Some declared ->
+              if
+                not
+                  (Check_attributes.privilege_names_subset inferred_value.privs
+                     declared)
+              then
+                Check_error.fail ~code:"E_PRIVILEGE_MISSING"
+                  ~message:
+                    ("value `" ^ info.Check_registry.value_short_name
+                    ^ "` uses privileges ["
+                    ^ String.concat ", "
+                        (List.map Check_attributes.privilege_string
+                           inferred_value.privs)
+                    ^ "] outside its declared privileges ["
+                    ^ String.concat ", "
+                        (List.map Check_attributes.privilege_string declared)
+                    ^ "]")
+                  ())
         checked_module.Checker.checked_values;
       List.iter
         (fun checked_function ->
@@ -1775,6 +2264,50 @@ let check ~registry (checked_modules : Checker.checked_module list) =
                 ("required effects exceed module envelope for `"
                ^ checked_function.checked_function_info.func_short_name ^ "`")
               ();
+          let privilege_ceiling = module_ceiling_privileges checked_module in
+          (match
+             ( checked_function.checked_function_info.func_privileges,
+               privilege_ceiling )
+           with
+          | Some declared, Some ceiling
+            when not (Check_attributes.narrowing_ok declared ceiling) ->
+              Check_error.fail ~code:"E_PRIVILEGE_OUTSIDE_MODULE"
+                ~message:
+                  ("explicit function privileges ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string declared)
+                  ^ "] exceed module ceiling ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string ceiling)
+                  ^ "] for `"
+                  ^ checked_function.checked_function_info.func_short_name
+                  ^ "`")
+                ~hints:
+                  [
+                    "narrow the function declaration to fit the module \
+                     ceiling, or widen the module declaration";
+                  ]
+                ()
+          | _ -> ());
+          (match privilege_ceiling with
+          | Some ceiling
+            when not
+                   (Check_attributes.privilege_names_subset
+                      inferred_requirements.privs ceiling) ->
+              Check_error.fail ~code:"E_PRIVILEGE_OUTSIDE_MODULE"
+                ~message:
+                  ("required privileges ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string
+                         inferred_requirements.privs)
+                  ^ "] exceed module ceiling ["
+                  ^ String.concat ", "
+                      (List.map Check_attributes.privilege_string ceiling)
+                  ^ "] for `"
+                  ^ checked_function.checked_function_info.func_short_name
+                  ^ "`")
+                ()
+          | _ -> ());
           ignore (check_block checked_module checked_function [] [] []
             checked_function.checked_function_body);
           check_function_flow registry checked_module checked_function)

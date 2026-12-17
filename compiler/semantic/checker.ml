@@ -21,6 +21,7 @@ type checked_module = {
   checked_exposed_all : bool;
   checked_module_caps : string list option;
   checked_module_effects : string list option;
+  checked_module_privileges : Check_attributes.privilege list option;
   checked_module_trust : Check_attributes.trust_clause list;
   checked_module_policy : string list;
   checked_module_confirmations : string list;
@@ -456,6 +457,7 @@ let validate_type_param_constraints registry modules =
                   func_attributes = [];
                   func_caps = None;
                   func_effects = None;
+                  func_privileges = None;
                   func_trust = [];
                   func_secret_return = false;
                   func_exposed = false;
@@ -2420,6 +2422,7 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
           checked_exposed_all = exposed_all;
           checked_module_caps = module_info.module_caps;
           checked_module_effects = module_info.module_effects;
+          checked_module_privileges = module_info.module_privileges;
           checked_module_trust = module_info.module_trust;
           checked_module_policy = module_info.module_policy;
           checked_module_confirmations = module_info.module_confirmations;

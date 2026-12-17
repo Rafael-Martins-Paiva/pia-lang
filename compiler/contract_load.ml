@@ -551,6 +551,51 @@ let attribute ~name ~payload = { Ast.name; payload; span = None }
 let list_attribute kind payload =
   match payload with [] -> [] | _ -> [ attribute ~name:kind ~payload ]
 
+let privilege_param_of_json param =
+  match (get_string_opt param "name", Json.get "value" param) with
+  | Some param_name, Some value -> (
+      match (get_string_opt value "kind", Json.get "value" value) with
+      | Some "int", Some (Json.Int number) ->
+          Some (param_name, Check_attributes.PInt number)
+      | Some "str", Some (Json.Str text) ->
+          Some (param_name, Check_attributes.PStr text)
+      | Some "int_list", Some (Json.Arr items) ->
+          let numbers = List.filter_map Json.as_int items in
+          if List.length numbers = List.length items then
+            Some (param_name, Check_attributes.PIntList numbers)
+          else None
+      | Some "str_list", Some (Json.Arr items) ->
+          let texts = List.filter_map Json.as_string items in
+          if List.length texts = List.length items then
+            Some (param_name, Check_attributes.PStrList texts)
+          else None
+      | _ -> None)
+  | _ -> None
+
+let privilege_of_json entry =
+  match (get_string_opt entry "name", get_list_opt entry "params") with
+  | Some name, Some params ->
+      Some
+        {
+          Check_attributes.priv_name = name;
+          priv_params = List.filter_map privilege_param_of_json params;
+        }
+  | _ -> None
+
+(* Present-but-empty is meaningful (`#[privileges()]` forbids every
+   privilege), so presence in the JSON yields an attribute even when
+   the list is empty; an absent field (schema 0.1/0.2) yields none. *)
+let privileges_attribute_of_json obj key =
+  match Json.get key obj with
+  | Some (Json.Arr entries) ->
+      [
+        attribute ~name:"privileges"
+          ~payload:
+            (List.filter_map privilege_of_json entries
+            |> List.map Check_attributes.privilege_string);
+      ]
+  | _ -> []
+
 let parse_constraints ~module_name obj =
   match get_list_opt obj "type_param_constraints" with
   | None -> ([], [])
@@ -873,7 +918,8 @@ let item_of_json ~module_name obj =
                      (string_list obj "required_cap")
                    @ list_attribute "effect"
                        (string_list obj "effects")
-                   @ data_attributes
+                   @ privileges_attribute_of_json obj "privileges"
+                    @ data_attributes
                    @ (match get_string_opt obj "extern" with
                      | Some symbol ->
                          [ attribute ~name:"extern" ~payload:[ symbol ] ]
@@ -1393,11 +1439,11 @@ let load ~contents =
       fail ("invalid .piai contract: " ^ message)
   in
   (match get_string_opt contract "schema_version" with
-  | Some "0.1" | Some "0.2" -> ()
+  | Some "0.1" | Some "0.2" | Some "0.3" -> ()
   | Some other ->
       fail
         ("unsupported .piai schema_version `" ^ other
-        ^ "` (expected 0.1 or 0.2)")
+        ^ "` (expected 0.1, 0.2 or 0.3)")
    | None -> fail "missing schema_version in .piai contract");
   let module_object =
     match Json.get "module" contract with
@@ -1415,6 +1461,24 @@ let load ~contents =
     | None -> fail "missing exposed_items in .piai contract"
   in
   let expose_payload = string_list contract "expose_list" in
+  (* Schema 0.1/0.2 contracts have no module-privilege field; an exposed
+     extern declaration in one implies the FFI layer declaration the
+     current checker requires. *)
+  let legacy_ffi_attribute =
+    if Json.get "module_privileges" contract <> None then []
+    else
+      let has_extern =
+        match get_list_opt contract "exposed_items" with
+        | Some entries ->
+            List.exists
+              (fun entry -> Option.is_some (get_string_opt entry "extern"))
+              entries
+        | None -> false
+      in
+      if has_extern then
+        [ attribute ~name:"privileges" ~payload:[ "ffi.native" ] ]
+      else []
+  in
   let module_ =
     {
       Ast.name = Some module_name;
@@ -1423,7 +1487,9 @@ let load ~contents =
         | [] -> []
         | _ -> [ attribute ~name:"expose" ~payload:expose_payload ])
         @ list_attribute "cap" (string_list contract "module_cap_ceiling")
-        @ list_attribute "effect" (string_list contract "module_effects");
+        @ list_attribute "effect" (string_list contract "module_effects")
+        @ privileges_attribute_of_json contract "module_privileges"
+        @ legacy_ffi_attribute;
       items;
       span = None;
     }

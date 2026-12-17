@@ -1,4 +1,5 @@
 #[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, trust_url, trust_url_text, http_get_trusted)]
+#[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port)]
 
 from std_string import slice, split, join, trim, lower, starts_with
 

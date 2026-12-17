@@ -244,7 +244,18 @@ let parse_toml path contents =
             current := Some entry;
             process (index + 1))
       else
-        match String.index_opt line '=' with
+        let eq_index =
+          let rec scan index in_string =
+            if index >= String.length line then None
+            else
+              match line.[index] with
+              | '"' -> scan (index + 1) (not in_string)
+              | '=' when not in_string -> Some index
+              | _ -> scan (index + 1) in_string
+          in
+          scan 0 false
+        in
+        match eq_index with
         | None -> error_at line_no "expected `key = value`"
         | Some eq_index ->
             let key = String.sub line 0 eq_index |> String.trim in

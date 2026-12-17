@@ -123,6 +123,7 @@ type function_info = {
   func_attributes : Ast.attribute list;
   func_caps : string list option;
   func_effects : string list option;
+  func_privileges : Check_attributes.privilege list option;
   func_trust : trust_clause list;
   func_secret_return : bool;
   func_exposed : bool;
@@ -138,6 +139,7 @@ type value_info = {
   value_type : ty;
   value_attributes : Ast.attribute list;
   value_secret : bool;
+  value_privileges : Check_attributes.privilege list option;
 }
 
 type trait_method_info = {
@@ -208,6 +210,7 @@ and module_info = {
   defined_names : string list;
   module_caps : string list option;
   module_effects : string list option;
+  module_privileges : Check_attributes.privilege list option;
   module_trust : trust_clause list;
   module_policy : string list;
   module_confirmations : string list;
@@ -244,6 +247,7 @@ let check_unknown_attributes = Check_attributes.check_unknown_attributes
 let check_values = Check_attributes.check_values
 let caps_of = Check_attributes.caps_of
 let effects_of = Check_attributes.effects_of
+let privileges_of = Check_attributes.privileges_of
 let quoted_after = Check_attributes.quoted_after
 let quoted_required = Check_attributes.quoted_required
 let parse_trust_clause = Check_attributes.parse_trust_clause

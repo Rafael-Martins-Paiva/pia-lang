@@ -1,4 +1,5 @@
 #[expose(random_int)]
+#[privileges(rng.int)]
 
 def random_int(minimum: int, maximum: int) -> int:
     __random_int(minimum, maximum)

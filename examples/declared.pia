@@ -1,6 +1,8 @@
 # Declared envelopes: caps/effects/policies are checked, not decoration.
-# `with` grants a capability inside a block; FFI calls additionally
-# require `with unsafe: Unsafe:`.
+# `with` grants a capability inside a block; FFI additionally requires
+# `with unsafe: Unsafe:` inside an isolated #[privileges(ffi.native)]
+# layer — no raw pointers in the language, external memory only behind
+# opaque handles owned by that module.
 #[expose(main)]
 #[cap(stdio, fs, unsafe)]
 #[effect(stdio, fs, unsafe)]
@@ -17,8 +19,16 @@ def inc(value: int) -> int:
 def answer() -> int:
     return 40 + inc(1)
 
-#[extern(pia_len_value)]
-extern def c_len(values: list[int]) -> int
+module UnsafeFFI:
+    #[expose(len_value)]
+    #[privileges(ffi.native)]
+    #[extern(pia_len_value)]
+    extern def c_len(values: list[int]) -> int
+
+    def len_value(values: list[int]) -> int:
+        with unsafe: Unsafe:
+            let count = c_len(values)
+            return count
 
 def main() -> unit:
     print(answer())
@@ -28,5 +38,4 @@ def main() -> unit:
                 print("missing as expected")
             case Ok(_content):
                 print("unexpected content")
-    with unsafe: Unsafe:
-        print(c_len([1, 2, 3]))
+    print(UnsafeFFI.len_value([1, 2, 3]))

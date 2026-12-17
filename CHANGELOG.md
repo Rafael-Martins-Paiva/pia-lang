@@ -57,6 +57,31 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Granular privileges: `#[privileges(domain.operation(param=bound), ...)]`
+  at library/file, (nested) module, value and function levels — e.g.
+  `filesystem.write(max_bytes=1048576)`, `filesystem.max_open_files(10)`,
+  `filesystem.*` domain wildcards, `env.read(names=[...])`,
+  `net.connect(hosts=[...])`, `process.exec(commands=[...])`,
+  `rng.int(min=..., max=...)`, `crypto.kdf(max_iterations=N)`,
+  `ffi.native` (default for `extern`; legacy alias `unsafe.ffi`;
+  `extern` declarations must live in a module declaring it — an
+  isolated FFI layer with no raw pointers in the language and external
+  memory only behind opaque handles). Declarations only narrow
+  (library → module → function), transitive per-call caller checks,
+  literal-size/name/range checks (`E_PRIVILEGE_LIMIT`), `with <cap>:`
+  domain grants inside blocks, consistency with declared
+  `#[cap]`/`#[effect]`, and `extern` defaults. Multiline `#[...]`
+  attributes are now lexed across lines (formatter indents their
+  continuation lines), and imports inside nested modules join
+  dependency collection. Contracts bump to schema 0.3
+  (`module_privileges`, per-function `privileges` /
+  `caller_required_privileges` / `module_privilege_ceiling`; loader
+  still accepts 0.1/0.2), all goldens regenerated, shipped `std_*`
+  modules declare their module privileges, and `pia.toml`
+  `[permissions.<dep>]` grants also validate required privileges
+  (`E_PRIVILEGE_NOT_GRANTED`; quoted keys with `=` now parse).
+  New diagnostic codes `E_PRIVILEGE_*` registered in `pia explain`;
+  see `examples/privileges.pia` and `docs/PROFILE.md` §Privilégios.
 - Advanced LSP (`pia lsp`): incremental document sync (ranged edits with
   UTF-16 positions, stale-version rejection, full-text changes still
   accepted) and a checker-backed symbol index shared by completion,

@@ -1,0 +1,36 @@
+# Granular privileges: the FileSystem library module declares a ceiling
+# (read + write up to 1 MiB, at most 10 open files); update_config narrows
+# its own write bound to 4096 bytes. Functions may only narrow, never widen.
+#[expose(main)]
+
+from std_io import print
+
+module FileSystem:
+    #[expose(read_config, update_config)]
+    #[privileges(
+        filesystem.read,
+        filesystem.write(max_bytes=1048576),
+        filesystem.max_open_files(10)
+    )]
+    from std_fs import read_file, write_file
+
+    def read_config(path: str) -> result[str, str]:
+        return read_file(path)
+
+    #[privileges(
+        filesystem.read,
+        filesystem.write(max_bytes=4096)
+    )]
+    def update_config(path: str, content: str) -> result[unit, str]:
+        return write_file(path, content)
+
+def main() -> unit:
+    match FileSystem.update_config("privileges-example.txt", "host=example"):
+        case Err(_error):
+            print("write failed")
+        case Ok(_):
+            match FileSystem.read_config("privileges-example.txt"):
+                case Ok(content):
+                    print(content)
+                case Err(_error):
+                    print("read failed")

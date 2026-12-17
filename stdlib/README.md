@@ -33,18 +33,18 @@ def main() -> unit:
 | `std_result` | checked generic `result[T,E]` is_ok/is_err/unwrap_or/map/map_err/flatten/ok/err |
 | `std_set` | `Set[T]` (unique-list invariant) empty/from_list/to_list/contains/insert/remove/union/intersect/difference/is_subset/size/is_empty |
 | `std_map` | `Map[K,V]` (association-list) empty/get/put/remove/contains_key/keys/values/from_pairs/size/is_empty |
-| `std_fs` | `read_file`/`write_file` over gated runtime primitives (`result[str,str]` / `result[unit,str]`); cap/effect `fs` |
-| `std_env` | `get_env -> option[str]`; cap/effect `env` |
-| `std_time` | `now_unix -> int` (seconds since epoch); cap/effect `time` |
-| `std_rng` | `random_int(min, max) -> int` inclusive; cap/effect `rng` |
+| `std_fs` | `read_file`/`write_file` over gated runtime primitives (`result[str,str]` / `result[unit,str]`); cap/effect `fs`; module privileges `filesystem.read`, `filesystem.write` |
+| `std_env` | `get_env -> option[str]`; cap/effect `env`; module privilege `env.read` |
+| `std_time` | `now_unix -> int` (seconds since epoch); cap/effect `time`; module privilege `time.read` |
+| `std_rng` | `random_int(min, max) -> int` inclusive; cap/effect `rng`; module privilege `rng.int` |
 | `std_json` | `Json` enum (`Null`/`Bool`/`Int`/`Float`/`Str`/`List`/`Object`) with `parse -> result[Json, str]`, `dumps`/`dumps_pretty`, and accessors (`is_null`, `as_bool`/`as_int`/`as_float`/`as_str`/`as_list`/`as_object`, `field`); pure Pia, nesting depth-limited |
-| `std_net` | TCP client/server (`tcp_connect`/`tcp_listen`/`tcp_accept`/`tcp_send`/`tcp_recv`/`tcp_recv_all`/`tcp_close`/`local_port`) and HTTP/1.1 client (`http_request`/`http_get`/`http_post`/`http_get_url`/`http_post_url`, chunked + Content-Length bodies) over gated runtime primitives; cap/effect `net`; `http://` only (no TLS) |
-| `std_crypto` | SHA-256 (`sha256`/`sha256_hex`), HMAC-SHA256, PBKDF2-HMAC-SHA256 (`pbkdf2_sha256`/`derive_key`), password hashing (`hash_password`/`verify_password`), ChaCha20-Poly1305 AEAD (`encrypt`/`decrypt` with random nonce, `encrypt_with_nonce`/`decrypt_with_nonce`), OS random bytes/keys (`random_bytes`/`new_key`), `secure_eq`, hex/base64 codecs; cap/effect `crypto` (`rng` for randomness) over gated runtime primitives |
+| `std_net` | TCP client/server (`tcp_connect`/`tcp_listen`/`tcp_accept`/`tcp_send`/`tcp_recv`/`tcp_recv_all`/`tcp_close`/`local_port`) and HTTP/1.1 client (`http_request`/`http_get`/`http_post`/`http_get_url`/`http_post_url`, chunked + Content-Length bodies) over gated runtime primitives; cap/effect `net`; module privileges `net.*`; `http://` only (no TLS) |
+| `std_crypto` | SHA-256 (`sha256`/`sha256_hex`), HMAC-SHA256, PBKDF2-HMAC-SHA256 (`pbkdf2_sha256`/`derive_key`), password hashing (`hash_password`/`verify_password`), ChaCha20-Poly1305 AEAD (`encrypt`/`decrypt` with random nonce, `encrypt_with_nonce`/`decrypt_with_nonce`), OS random bytes/keys (`random_bytes`/`new_key`), `secure_eq`, hex/base64 codecs; cap/effect `crypto` (`rng` for randomness) over gated runtime primitives; module privileges `crypto.*`, `rng.bytes` |
 | `std_security` | IFC labeled types `secret`/`untrusted`/`tenant_scoped`/`trusted` (`Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]`, checker-propagated, erased at runtime); labeled sources live in the owning modules (`std_env.get_secret`, `std_fs.read_file_secret`, `std_io.read_line_untrusted`) |
 | `std_html` | `escape_html(text) -> SafeHtml` (body context); sink `std_io.print_html` |
 | `std_sql` | `prepare(template, params) -> SqlQuery` parameterized builder producing `TrustedSqlString` + separate params (no DB executor) |
-| `std_process` | `command(program, args) -> ShellCommand` (argv, no shell) + `run(cmd) -> result[int, str]` via fork/execvp; cap/effect `process` |
-| `std_io` | `print`/`secure_log`/`read_line` over the stdio primitives; cap/effect `stdio` |
+| `std_process` | `command(program, args) -> ShellCommand` (argv, no shell) + `run(cmd) -> result[int, str]` via fork/execvp; cap/effect `process`; module privilege `process.exec` |
+| `std_io` | `print`/`secure_log`/`read_line` over the stdio primitives; cap/effect `stdio`; module privileges `stdio.print`, `stdio.read` |
 | `std_io` | process output: generic `print[T]` (value + newline) and `secure_log` (str), over the internal `__print`/`__secure_log` primitives — import explicitly, as with C's `stdio.h`; `print` without import is an unknown name |
 
 User-defined **generic functions + records + enums** are supported. `std_list`, `std_option`, `std_result` expose checked generic APIs where no typeclass constraints are required; `sum`, `product`, `max_value`, `min_value`, `range`, integer `std_math` remain type-specific. String handling is byte-length preserving but these convenience operations are not full Unicode text processing.

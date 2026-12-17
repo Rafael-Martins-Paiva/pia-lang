@@ -2023,6 +2023,7 @@ def main() -> unit:
 let test_unsafe_ffi () =
   check_ok "extern call inside unsafe block typechecks"
     {pia|
+#[privileges(ffi.native)]
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
 
@@ -2032,6 +2033,7 @@ def main() -> unit:
 |pia};
   expect_error "extern call outside unsafe block is rejected" "E_UNSAFE"
     {pia|
+#[privileges(ffi.native)]
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
 
@@ -2040,6 +2042,7 @@ def main() -> unit:
 |pia};
   expect_error "extern function as value is rejected" "E_UNSAFE"
     {pia|
+#[privileges(ffi.native)]
 extern def c_len(values: list[int]) -> int
 
 def main() -> unit:
@@ -2050,13 +2053,67 @@ def main() -> unit:
     {pia|
 extern def c_id[T](value: T) -> T
 |pia};
+  expect_error "extern declaration outside ffi layer is rejected" "E_FFI"
+    {pia|
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    unit
+|pia};
+  check_ok "ffi layer safe wrapper callable outside unsafe block"
+    {pia|
+module UnsafeFFI:
+    #[expose(len_value)]
+    #[privileges(ffi.native)]
+    #[extern(pia_len_value)]
+    extern def c_len(values: list[int]) -> int
+
+    def len_value(values: list[int]) -> int:
+        with unsafe: Unsafe:
+            let count = c_len(values)
+            return count
+
+def main() -> unit:
+    let _ = UnsafeFFI.len_value([1, 2, 3])
+    unit
+|pia};
+  check_ok "legacy unsafe.ffi alias satisfies ffi layer"
+    {pia|
+#[privileges(unsafe.ffi)]
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    with unsafe: Unsafe:
+        let _ = c_len([1])
+|pia};
+  expect_error "caller without ffi.native cannot call ffi wrapper"
+    "E_PRIVILEGE_MISSING_CALLER"
+    {pia|
+module UnsafeFFI:
+    #[expose(len_value)]
+    #[privileges(ffi.native)]
+    #[extern(pia_len_value)]
+    extern def c_len(values: list[int]) -> int
+
+    def len_value(values: list[int]) -> int:
+        with unsafe: Unsafe:
+            let count = c_len(values)
+            return count
+
+#[privileges(stdio.print)]
+def main() -> unit:
+    let _ = UnsafeFFI.len_value([1])
+    unit
+|pia};
   let directory = Filename.temp_file "pia-ffi" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
   let source_name = Filename.concat directory "ffi.pia" in
   let source =
-    {pia|from std_io import print
-
+    {pia|#[privileges(ffi.native, stdio.print)]
+from std_io import print
 
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
@@ -2106,6 +2163,7 @@ def main() -> unit:
          Pia.contract_source ~source_name ~contents:
            {pia|
 #[expose(c_len)]
+#[privileges(ffi.native)]
 
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
@@ -3886,8 +3944,8 @@ def main() -> unit:
       run_rec "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
   let preempt_source =
-    {pia|from std_io import print
-
+    {pia|#[privileges(ffi.native, stdio.print)]
+from std_io import print
 
 #[extern(pia_spin_forever)]
 extern def spin_forever() -> int
@@ -3932,8 +3990,8 @@ def main() -> unit:
       run_preempt "PIA_COOPERATIVE=1 " "cooperative";
       Sys.remove artifact;
   let snapshot_source =
-    {pia|from std_io import print
-
+    {pia|#[privileges(ffi.native, stdio.print)]
+from std_io import print
 
 #[extern(pia_spin_forever)]
 extern def spin_forever() -> int

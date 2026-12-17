@@ -1,4 +1,5 @@
 #[expose(print, secure_log, read_line, read_line_untrusted, print_html)]
+#[privileges(stdio.print, stdio.read)]
 
 from std_security import untrusted
 

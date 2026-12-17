@@ -521,6 +521,7 @@ let dummy_current_function : function_info =
     func_attributes = [];
     func_caps = None;
     func_effects = None;
+    func_privileges = None;
     func_trust = [];
     func_secret_return = false;
     func_exposed = false;

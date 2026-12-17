@@ -1523,6 +1523,7 @@ and check_declassify (ctx : Check_context.t) vars
       func_attributes = [];
       func_caps = None;
       func_effects = None;
+      func_privileges = None;
       func_trust = [];
       func_secret_return = false;
       func_exposed = true;

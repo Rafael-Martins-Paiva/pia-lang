@@ -1,4 +1,5 @@
 #[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64)]
+#[privileges(crypto.hash, crypto.mac, crypto.kdf, crypto.encrypt, crypto.decrypt, rng.bytes)]
 
 from std_string import slice, split, trim
 

@@ -215,7 +215,7 @@ version = 1
   | Ok rendered ->
       check "contract generated" true;
       check "contract includes schema"
-        (string_contains rendered "\"schema_version\":\"0.2\"");
+        (string_contains rendered "\"schema_version\":\"0.3\"");
       check "contract includes exposed only"
         (string_contains rendered "\"name\":\"make\"");
       check "contract excludes internals"
@@ -520,7 +520,7 @@ let test_cli_tools () =
   check "pia doc checked contract markdown"
     (string_contains doc_output "# run"
     && string_contains doc_output "```json"
-    && string_contains doc_output "\"schema_version\":\"0.2\"");
+    && string_contains doc_output "\"schema_version\":\"0.3\"");
   write run_source
     "#[expose(inc, main)]\n\n# Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
   let doc_comment_status, doc_comment_output =
@@ -2334,6 +2334,254 @@ let test_build_cache () =
   (try Sys.rmdir cache_dir with Sys_error _ -> ());
   (try Sys.rmdir directory with Sys_error _ -> ())
 
+let test_privileges () =
+  check_ok "privileges: nested module ceiling with narrowed function"
+    {pia|#[expose(main)]
+
+from std_io import print
+
+module FileSystem:
+    #[expose(read_config, update_config)]
+    #[privileges(
+        filesystem.read,
+        filesystem.write(max_bytes=1048576),
+        filesystem.max_open_files(10)
+    )]
+    from std_fs import read_file, write_file
+
+    def read_config(path: str) -> result[str, str]:
+        return read_file(path)
+
+    #[privileges(
+        filesystem.read,
+        filesystem.write(max_bytes=4096)
+    )]
+    def update_config(path: str, content: str) -> result[unit, str]:
+        return write_file(path, content)
+
+def main() -> unit:
+    match FileSystem.update_config("x.txt", "host=example"):
+        case Err(_error):
+            print("write failed")
+        case Ok(_):
+            match FileSystem.read_config("x.txt"):
+                case Ok(content):
+                    print(content)
+                case Err(_error):
+                    print("read failed")
+|pia};
+  check_ok "privileges: file-level ceiling and narrower function"
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write(max_bytes=1048576))]\n\n\
+     from std_fs import write_file\n\n\
+     #[privileges(filesystem.write(max_bytes=4096))]\n\
+     def update_config(path: str, content: str) -> result[unit, str]:\n\
+     \    return write_file(path, content)\n\n\
+     def main() -> unit:\n\
+     \    let _ = update_config(\"x.txt\", \"y\")";
+  check_ok "privileges: with fs grants inside empty declaration"
+    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+     #[privileges()]\ndef main() -> unit:\n    \
+     with fs: Fs:\n        \
+     match write_file(\"x.txt\", \"y\"):\n            \
+     case Ok(_):\n                unit\n            \
+     case Err(_):\n                unit";
+  check_ok "privileges: domain wildcard"
+    "#[expose(main)]\n\n#[privileges(filesystem.*)]\ndef main() -> unit:\n\
+     \    unit";
+  expect_error "privileges: unknown privilege" "E_PRIVILEGE_UNKNOWN"
+    "#[expose(main)]\n#[privileges(filesystem.nope)]\ndef main() -> unit:\n\
+     \    unit";
+  expect_error "privileges: duplicate privilege" "E_PRIVILEGE_DUPLICATE"
+    "#[expose(main)]\n\
+     #[privileges(filesystem.read, filesystem.read)]\ndef main() -> unit:\n\
+     \    unit";
+  expect_error "privileges: unknown parameter" "E_PRIVILEGE_PARAM"
+    "#[expose(main)]\n#[privileges(filesystem.write(maxbytes=1))]\n\
+     def main() -> unit:\n    unit";
+  expect_error "privileges: non-positive bound" "E_PRIVILEGE_VALUE"
+    "#[expose(main)]\n#[privileges(filesystem.write(max_bytes=0))]\n\
+     def main() -> unit:\n    unit";
+  expect_error "privileges: function exceeds module ceiling"
+    "E_PRIVILEGE_OUTSIDE_MODULE"
+    "#[expose(main)]\n#[privileges(filesystem.write(max_bytes=1048576))]\n\n\
+     from std_fs import write_file\n\n\
+     #[privileges(filesystem.write(max_bytes=2097152))]\n\
+     def update_config(path: str, content: str) -> result[unit, str]:\n\
+     \    return write_file(path, content)\n\n\
+     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")";
+  expect_error "privileges: nested module exceeds library ceiling"
+    "E_PRIVILEGE_OUTSIDE_MODULE"
+    {pia|#[expose(main, base)]
+#[privileges(filesystem.write(max_bytes=100))]
+
+def base() -> int:
+    return 0
+
+module Inner:
+    #[expose(wider)]
+    #[privileges(filesystem.write(max_bytes=200))]
+    def wider() -> int:
+        return base() + 1
+
+def main() -> unit:
+    let _ = Inner.wider()
+    unit
+|pia};
+  expect_error "privileges: undeclared operation" "E_PRIVILEGE_MISSING_CALLER"
+    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+     #[privileges(filesystem.read)]\n\
+     def update_config(path: str, content: str) -> result[unit, str]:\n\
+     \    return write_file(path, content)\n\n\
+     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")";
+  expect_error "privileges: caller bound narrower than callee"
+    "E_PRIVILEGE_MISSING_CALLER"
+    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+     #[privileges(filesystem.write(max_bytes=4096))]\n\
+     def update_config(path: str, content: str) -> result[unit, str]:\n\
+     \    return write_file(path, content)\n\n\
+     #[privileges(filesystem.write(max_bytes=1024))]\n\
+     def caller(path: str, content: str) -> result[unit, str]:\n\
+     \    return update_config(path, content)\n\n\
+     def main() -> unit:\n    let _ = caller(\"x.txt\", \"y\")";
+  expect_error "privileges: literal exceeds max_bytes" "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+     #[privileges(filesystem.write(max_bytes=4))]\n\
+     def update_config(path: str) -> result[unit, str]:\n\
+     \    return write_file(path, \"12345\")\n\n\
+     def main() -> unit:\n    let _ = update_config(\"x.txt\")";
+  expect_error "privileges: literal env name outside names"
+    "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n\nfrom std_env import get_env\n\n\
+     #[privileges(env.read(names=[\"HOME\"]))]\n\
+     def home() -> option[str]:\n    return get_env(\"PATH\")\n\n\
+     def main() -> unit:\n    let _ = home()";
+  expect_error "privileges: contradicts declared cap" "E_PRIVILEGE_CONFLICT"
+    "#[expose(main)]\n#[cap(stdio)]\n#[privileges(filesystem.read)]\n\
+     def main() -> unit:\n    unit";
+  expect_error "privileges: contradicts pure effect" "E_PRIVILEGE_CONFLICT"
+    "#[expose(main)]\n#[effect(pure)]\n#[privileges(stdio.print)]\n\
+     def main() -> unit:\n    unit";
+  (* Contract rendering + consumable boundary *)
+  let directory = Filename.temp_file "pia-privileges" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "dep.pia" in
+  let dep_source =
+    {pia|#[expose(update_config)]
+#[privileges(filesystem.write(max_bytes=1048576))]
+
+from std_fs import write_file
+
+#[privileges(filesystem.write(max_bytes=4096))]
+def update_config(path: str, content: str) -> result[unit, str]:
+    return write_file(path, content)
+|pia}
+  in
+  write_text dep_path dep_source;
+  (match
+     Pia.contract_source ~source_name:dep_path ~contents:dep_source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Error diagnostics ->
+      check "privileges: contract generation" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok rendered ->
+      check "privileges: contract carries module ceiling"
+        (string_contains rendered
+           "\"module_privileges\":[{\"name\":\"filesystem.write\"");
+      check "privileges: contract carries caller privileges"
+        (string_contains rendered "\"caller_required_privileges\"");
+      write_text (Filename.concat directory "dep.piai") rendered);
+  Sys.remove dep_path;
+  let main_path = Filename.concat directory "main.pia" in
+  let narrow_source =
+    "#[expose(main)]\nfrom dep import update_config\n\n\
+     #[privileges(filesystem.write(max_bytes=1024))]\n\
+     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+  in
+  write_text main_path narrow_source;
+  (match
+     Pia.check_source ~source_name:main_path ~contents:narrow_source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Ok () -> check "privileges: contract bound enforced on importer" false
+  | Error diagnostics ->
+      check "privileges: contract bound enforced on importer"
+        (List.exists
+           (fun diagnostic ->
+             diagnostic.Diagnostic.code = "E_PRIVILEGE_MISSING_CALLER")
+           diagnostics));
+  let wide_source =
+    "#[expose(main)]\nfrom dep import update_config\n\n\
+     #[privileges(filesystem.write(max_bytes=8192))]\n\
+     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+  in
+  (match
+     Pia.check_source ~source_name:main_path ~contents:wide_source
+       ~options:Pia.Driver.default_options ()
+   with
+  | Ok () -> check "privileges: wider caller accepted through contract" true
+  | Error diagnostics ->
+      check "privileges: wider caller accepted through contract" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  (* Library grants in pia.toml *)
+  let project_dir = Filename.concat directory "proj" in
+  Sys.mkdir project_dir 0o700;
+  Sys.mkdir (Filename.concat project_dir "deps") 0o700;
+  let dep_dir = Filename.concat project_dir "deps/dep" in
+  Sys.mkdir dep_dir 0o700;
+  write_text (Filename.concat dep_dir "dep.pia") dep_source;
+  let toml_path = Filename.concat project_dir "pia.toml" in
+  let write_toml verb =
+    write_text toml_path
+      ("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+        [dependencies]\ndep = { path = \"deps/dep\" }\n\n\
+        [permissions.dep]\n" ^ verb ^ " = []\n")
+  in
+  write_toml "filesystem.write";
+  (match Pia.Project.load_project_at project_dir with
+  | Error diagnostics ->
+      check "privileges: project loads for grants" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok project ->
+      (match Pia.Project.write_lock project with
+       | Ok () -> check "privileges: lock writes for grants" true
+       | Error diagnostics ->
+           check "privileges: lock writes for grants" false;
+           prerr_endline (Diagnostic.render_all diagnostics));
+      let grant_main = Filename.concat project_dir "main.pia" in
+      let grant_source =
+        "#[expose(main)]\nfrom dep import update_config\n\n\
+         def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+      in
+      (match
+         Pia.check_source ~source_name:grant_main ~contents:grant_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "privileges: library grant file-level covers dep" true
+      | Error diagnostics ->
+          check "privileges: library grant file-level covers dep" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
+      write_toml "\"filesystem.write(max_bytes=1024)\"";
+      (match
+         Pia.check_source ~source_name:grant_main ~contents:grant_source
+           ~options:Pia.Driver.default_options ()
+       with
+      | Ok () -> check "privileges: bounded library grant rejects wider dep" false
+      | Error diagnostics ->
+          check "privileges: bounded library grant rejects wider dep"
+            (List.exists
+               (fun diagnostic ->
+                 diagnostic.Diagnostic.code = "E_PRIVILEGE_NOT_GRANTED")
+               diagnostics)))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -2361,4 +2609,5 @@ let () =
     test_piai_lifetime_linking;
     test_pia_lockfile;
     test_source_map;
+    test_privileges;
   ]

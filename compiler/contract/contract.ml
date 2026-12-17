@@ -92,6 +92,43 @@ let trust_clause_json clause =
 
 let trust_clause_name = Check_attributes.trust_clause_name
 
+let privilege_param_value_json = function
+  | Check_attributes.PInt value ->
+      json_object
+        [ ("kind", json_string "int"); ("value", string_of_int value) ]
+  | Check_attributes.PStr value ->
+      json_object [ ("kind", json_string "str"); ("value", json_string value) ]
+  | Check_attributes.PIntList values ->
+      json_object
+        [
+          ("kind", json_string "int_list");
+          ("value", json_list string_of_int values);
+        ]
+  | Check_attributes.PStrList values ->
+      json_object
+        [
+          ("kind", json_string "str_list");
+          ("value", json_list json_string values);
+        ]
+
+let privilege_json privilege =
+  json_object
+    [
+      ("name", json_string privilege.Check_attributes.priv_name);
+      ( "params",
+        json_list
+          (fun (param_name, value) ->
+            json_object
+              [
+                ("name", json_string param_name);
+                ("value", privilege_param_value_json value);
+              ])
+          privilege.Check_attributes.priv_params );
+    ]
+
+let privileges_json privileges =
+  json_list privilege_json (Check_attributes.sort_privileges privileges)
+
 let inferred name inferred_requirements =
   match Hashtbl.find_opt inferred_requirements name with
   | Some requirements -> requirements
@@ -350,6 +387,16 @@ let function_json_of_info (checked_module : Checker.checked_module)
     | Some effects -> effects
     | None -> inferred_requirements.effects
   in
+  let required_privileges =
+    match info.func_privileges with
+    | Some privileges -> privileges
+    | None -> inferred_requirements.privs
+  in
+  let module_privilege_ceiling =
+    match checked_module.checked_module_privileges with
+    | Some privileges -> privileges
+    | None -> []
+  in
   let module_cap_ceiling =
     match checked_module.checked_module_caps with
     | Some caps -> caps
@@ -405,6 +452,11 @@ let function_json_of_info (checked_module : Checker.checked_module)
       ("caller_required_effect", json_string_list (sorted_strings effects));
       ( "effect_module_ceiling",
         json_string_list (sorted_strings module_effect_ceiling) );
+      ("privileges", privileges_json required_privileges);
+      ( "caller_required_privileges",
+        privileges_json required_privileges );
+      ( "module_privilege_ceiling",
+        privileges_json module_privilege_ceiling );
       ("trust", json_list trust_clause_json trust);
       ("trust_inherited", "true");
       ( "data",
@@ -1108,7 +1160,7 @@ let generate ?sign_seed ~registry ~checked_modules
   in
   json_object
     [
-      ("schema_version", json_string "0.2");
+      ("schema_version", json_string "0.3");
       ( "module",
         json_object
           [
@@ -1182,6 +1234,10 @@ let generate ?sign_seed ~registry ~checked_modules
           (match checked_module.checked_module_effects with
           | Some effects -> effects
           | None -> []) );
+      ( "module_privileges",
+        match checked_module.checked_module_privileges with
+        | Some privileges -> privileges_json privileges
+        | None -> "null" );
       ("trust", json_list trust_clause_json trust);
       ("exposed_items", json_list (fun value -> value) exposed_items);
       ( "dependencies",

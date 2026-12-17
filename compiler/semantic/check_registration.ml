@@ -29,6 +29,16 @@ let register_module_shell registry module_name module_path
     (module_ : Ast.module_) =
   let exposed_all, exposed_names = expose_spec module_.attributes in
   Check.check_module_attribute module_.attributes;
+  let module_caps = Check_attributes.caps_of module_.attributes "cap" in
+  let module_effects =
+    Check_attributes.effects_of module_.attributes "effect"
+  in
+  let module_privileges = Check_attributes.privileges_of module_.attributes in
+  (match module_privileges with
+  | None -> ()
+  | Some privileges ->
+      Check_attributes.check_privilege_consistency ~caps:module_caps
+        ~effects:module_effects privileges);
   let module_info =
     {
       Check_registry.module_name;
@@ -36,8 +46,9 @@ let register_module_shell registry module_name module_path
       exposed_names;
       exposed_all;
       defined_names = [];
-      module_caps = Check_attributes.caps_of module_.attributes "cap";
-      module_effects = Check_attributes.effects_of module_.attributes "effect";
+      module_caps;
+      module_effects;
+      module_privileges;
       module_trust = Check_attributes.trust_of module_.attributes "trust";
       module_policy = Check_attributes.attribute_payload "policy" module_.attributes;
       module_confirmations = Check_attributes.validate_confirm module_.attributes;
@@ -185,6 +196,7 @@ let check_item_attributes attributes =
   Check_attributes.validate_derive attributes;
   let _ = Check_attributes.caps_of attributes "cap" in
   let _ = Check_attributes.effects_of attributes "effect" in
+  let _ = Check_attributes.privileges_of attributes in
   let _ = Check_attributes.trust_of attributes "trust" in
   let _ = Check_attributes.secret_of attributes "data" in
   let _ = Check_attributes.validate_confirm attributes in
@@ -484,6 +496,44 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                         "#[extern(symbol)] expects exactly one C symbol"
                       ())
           in
+          (* FFI isolation: native declarations live only in a module
+             declaring `ffi.native` — an isolated layer whose safe
+             wrappers are the exposed API. The language has no raw
+             pointer type; external memory is reached only through
+             opaque handles owned by that module. *)
+          (match func_extern with
+          | None -> ()
+          | Some _ ->
+              let module_declares_ffi =
+                match
+                  Hashtbl.find_opt registry.Check_registry.modules
+                    module_name
+                with
+                | Some info ->
+                    (match info.Check_registry.module_privileges with
+                    | Some privileges ->
+                        List.exists
+                          (fun p ->
+                            p.Check_attributes.priv_name = "ffi.native")
+                          privileges
+                    | None -> false)
+                | None -> false
+              in
+              if not module_declares_ffi then
+                Check_error.fail ~code:"E_FFI"
+                  ~message:
+                    ("extern declaration `" ^ func.name
+                   ^ "` must live in a module declaring \
+                      #[privileges(ffi.native)] (isolated FFI layer); \
+                      wrap native calls behind safe exposed functions")
+                  ~hints:
+                    [
+                      "module UnsafeFFI:\n    \
+                       #[privileges(ffi.native)]\n    …";
+                      "expose only safe wrappers and opaque handles, \
+                       never raw pointers";
+                    ]
+                  ());
           let info =
             {
               Check_registry.func_qualified_name = qualified_name;
@@ -510,6 +560,20 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                  with
                 | Some _, None -> Some [ "unsafe" ]
                 | _, effects -> effects);
+              func_privileges =
+                (match
+                   ( func_extern,
+                     Check_attributes.privileges_of func.attributes )
+                 with
+                | Some _, None ->
+                    Some
+                      [
+                        {
+                          Check_attributes.priv_name = "ffi.native";
+                          priv_params = [];
+                        };
+                      ]
+                | _, privileges -> privileges);
               func_trust = Check_attributes.trust_of func.attributes "trust";
               func_secret_return = Check_attributes.secret_of func.attributes "data";
               func_exposed =
@@ -520,6 +584,12 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               func_lifetime_bounds = lifetime_bounds;
             }
           in
+          (match info.Check_registry.func_privileges with
+          | None -> ()
+          | Some privileges ->
+              Check_attributes.check_privilege_consistency
+                ~caps:info.Check_registry.func_caps
+                ~effects:info.Check_registry.func_effects privileges);
           Hashtbl.replace registry.Check_registry.functions qualified_name
             info;
           (* Signature propagation: instantiations of constrained
@@ -564,6 +634,8 @@ let register_values registry module_name (module_ : Ast.module_) aliases =
               value_type;
               value_attributes = value.attributes;
               value_secret = Check_attributes.secret_of value.attributes "data";
+              value_privileges =
+                Check_attributes.privileges_of value.attributes;
             }
       | _ -> ())
     module_.items

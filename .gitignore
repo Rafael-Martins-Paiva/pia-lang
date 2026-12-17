@@ -9,6 +9,8 @@ _build/
 *.exe.c
 *.exe.c.map.json
 *.build.log
+# Written by examples/privileges.pia when it runs
+privileges-example.txt
 *.so
 *.dll
 *.dylib

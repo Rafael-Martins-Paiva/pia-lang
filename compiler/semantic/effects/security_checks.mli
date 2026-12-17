@@ -1,4 +1,8 @@
-type requirements = { caps : string list; effects : string list }
+type requirements = {
+  caps : string list;
+  effects : string list;
+  privs : Check_attributes.privilege list;
+}
 
 val empty : requirements
 val merge_unique : String.t list -> String.t list -> String.t list
