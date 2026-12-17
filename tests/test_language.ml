@@ -2861,6 +2861,30 @@ def replace['a](token: Token) -> int:
     print(m.raw)
     return token.raw
 |pia};
+  check_ok "deref read expression typechecks"
+    {pia|
+record Token:
+    raw: int
+
+def f['a](token: Token) -> int:
+    let r = &'a token
+    return (*r).raw
+|pia};
+  expect_error "reference to a field is rejected" "E_BORROW"
+    {pia|
+record Token:
+    raw: int
+
+def f['a](token: Token) -> int:
+    let r = &'a token.raw
+    return r
+|pia};
+  expect_error "reference to an index is rejected" "E_BORROW"
+    {pia|
+def f['a](values: list[int]) -> int:
+    let r = &'a values[0]
+    return r
+|pia};
   expect_error "deref assignment through shared reference is rejected"
     "E_MUTABILITY"
     {pia|
@@ -3007,6 +3031,57 @@ def main() -> unit:
            [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "42"; "7"; "" ])
         output;
       check "linear types run" (status = 0);
+      if status <> 0 then prerr_endline output;
+      Sys.remove artifact;
+  let deref_directory = Filename.temp_file "pia-deref" ".pia" in
+  Sys.remove deref_directory;
+  Sys.mkdir deref_directory 0o700;
+  let deref_source_name = Filename.concat deref_directory "deref.pia" in
+  let deref_source =
+    {pia|from std_io import print
+
+record Token:
+    raw: int
+
+def replace_and_read['a](token: Token) -> int:
+    let m = &'a mut token
+    print((*m).raw)
+    *m = Token(raw=42)
+    print((*m).raw)
+    print(token.raw)
+    m.raw = 9
+    return token.raw
+
+def main() -> unit:
+    let mut n = 41
+    let r = &'a mut n
+    print(*r + 1)
+    print(replace_and_read(Token(raw=1)))
+|pia}
+  in
+  match
+    Pia.build_source ~source_name:deref_source_name
+      ~contents:deref_source ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "deref read builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check_string "deref read output"
+        (String.concat "\n" [ "42"; "1"; "42"; "1"; "1"; "" ])
+        output;
+      check "deref read run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact
 

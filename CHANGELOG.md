@@ -40,6 +40,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Checker: direct function-call callees now register a synthetic type
   (previously missing for cross-module generic calls such as the new
   `std_io::print`, which the synthetic-coverage test now verifies).
+- Parser (references): `&'a t.field` and `&'a xs[i]` no longer parse
+  silently as field/index access on the reference (which changed the
+  resulting type from `&'a T` to the field/element type). The operand
+  of `&` is now a full postfix expression and the checker rejects
+  non-variable operands with `E_BORROW` ("references require a
+  variable"): references to fields/elements do not exist (nor does a
+  raw pointer type). Parenthesised auto-deref (`(&'a t).field`,
+  `(&'a xs)[i]`) is unchanged.
+- Docs: README no longer lists async/spawn and ownership/borrow as
+  wholly unimplemented; the implemented minimum (real-thread
+  spawn/cancel/channels/select, `#[linear]`, borrow regions, typed
+  lifetimes) and its remaining limits are stated where the profile is
+  described (`docs/PROFILE.md` now also documents `*r` reads and the
+  snapshot visibility limits of `*r = v`).
 
 ### Added
 
@@ -182,6 +196,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Constructors of contract-only modules are declared by prototype in
   importers (definitions stay in the linked `.o`). Contract goldens
   regenerated for schema 0.2.
+- Deref reads: `*r` is now an expression (desugars to the existing
+  `__deref`/`pia_deref` path; `**rr` dereferences a reference to a
+  reference). Previously only `*r = v` assignment and field/index
+  auto-deref existed, so a scalar reference could not be read at all.
+  No raw pointer type is introduced: `*` in expression position is
+  dereference, never a pointer type or address-of-general-expression.
+- New examples: `basics.pia` (`while`/`elif`/`else`/`not`, `float`,
+  `bytes`, conditional expressions, tuples), `refs.pia` (references
+  as parameters/returns, elided lifetimes, bounds, phantom lifetimes,
+  `*r` reads, snapshot visibility), `declared.pia`
+  (`#[cap]`/`#[effect]`/`#[data]`/`#[policy]`, `with` capability
+  blocks, `extern def` under `with unsafe:`), `traits_advanced.pia`
+  (associated types, supertraits, trait default methods,
+  `Num`/`Clone`), `io.pia` (`std_fs`/`std_env`/`std_time`/`std_rng`/
+  `std_process`), and `args.pia` (`main(argv)`, top-level values).
+  `generic.pia` and `concurrency.pia` gained `Clone`/`Num`, generic
+  exceptions, compact records, `cancel`/`block_on`, and
+  `select`/`await` coverage. Golden contracts/outputs added or
+  regenerated for all of them.
 
 ### Changed
 

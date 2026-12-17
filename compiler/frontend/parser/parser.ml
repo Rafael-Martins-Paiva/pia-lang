@@ -248,6 +248,10 @@ and parse_multiplicative state =
 and parse_unary state =
   if match_op state "-" then Ast.Unary (Ast.Negate, parse_unary state)
   else if match_keyword state "not" then Ast.Unary (Ast.Not, parse_unary state)
+  else if match_op state "*" then
+    Ast.Call
+      ( Ast.Variable "__deref",
+        [ { Ast.name = None; Ast.value = parse_unary state } ] )
   else parse_postfix state
 
 and parse_postfix state =
@@ -405,11 +409,11 @@ and parse_primary state =
           (fresh_elided_lifetime state, true)
         else (fresh_elided_lifetime state, false)
       in
-      let name = expect_ident state "referenced variable" in
+      let operand = parse_postfix state in
       Ast.Call
         ( Ast.Variable (if mutable_ then "__ref_mut" else "__ref"),
           [
-            { Ast.name = None; Ast.value = Ast.Variable name };
+            { Ast.name = None; Ast.value = operand };
             {
               Ast.name = None;
               Ast.value = Ast.Literal (Ast.StringLiteral lifetime);

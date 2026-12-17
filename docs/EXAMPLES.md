@@ -413,6 +413,12 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/concurrency.pia`: `async def`, `spawn_value`/`await` (idempotente), `spawn_scope`, canais (`send`/`recv`/`close`/`recv_blocking`) e `select` com `default:`.
 - `examples/serialization.pia`: round-trips `serialize`/`deserialize` de records, enums e `map`; entrada malformada ou incompatível vira `None`.
 - `examples/ownership.pia`: `#[linear]` (move exatamente uma vez), regiões `borrow`/`borrow mut`, referências `&'a T`/`&'a mut T` e borrows tipados por lifetime (`borrow t as 'a:`).
+- `examples/basics.pia`: `while`, `elif`/`else`, `not`, `!=`/`>=`, literais `1_000`, `float`/`to_float`, `bytes` (`b"..."`, `len`, índice, `==`, `+`), expressão condicional `a if c else b`, tuplas + tuple patterns.
+- `examples/refs.pia`: refs como parâmetros/retorno, lifetimes elididos (`&T`, `&mut t`), bounds `'long: 'short`, lifetime fantasma em `Box['a, T]`, leitura `*r`/`**rr`, e a visibilidade real do snapshot (`*r = v` não muda a variável original; escrita de campo/índice via `&mut` muda). Não há tipo ponteiro cru nem ref-para-campo/índice (`&'a t.field`/`&'a xs[i]` → `E_BORROW`).
+- `examples/declared.pia`: envelopes declarados `#[cap]`/`#[effect]` (incl. `pure`)/`#[data]`/`#[policy]`, bloco `with fs: Fs:`, FFI mínimo `extern def` + `#[extern(...)]` dentro de `with unsafe: Unsafe:`.
+- `examples/traits_advanced.pia`: tipos associados (`trait Container[T]`, `Self::Item`, `X::Item`, `type Item = int` no impl), supertraits `extends` com propagação, método de trait com corpo default, constraints `Num`/`Clone`.
+- `examples/io.pia`: `std_fs` (`read_file` → `Err` determinístico), `std_env`, `std_time`, `std_rng`, `std_process` (`command`/`run`).
+- `examples/args.pia`: `main(argv: list[str])`, declaração de valor top-level, pattern `[...rest]` sobre `argv`.
 
 Run every example except library-only `token.pia`, which needs no `main`, with `pia run <file>`. `pia check examples/token.pia` verifies the opaque type + exposed wrappers. `stdlib/` contains implementações Pia independentes do compiler core; ver `stdlib/README.md`.
 

@@ -90,7 +90,14 @@ Modules include `std_io`, `std_list`, `std_string`, `std_path`, `std_math`, `std
 The long documents in [`docs/`](docs/) also describe a broader target. The following are **not implemented**, not silently approximated:
 
 ```text
-async / spawn runtime           linearity                    ownership/borrow checking
+full ownership/borrow proving   async effect handlers
+  (minimal #[linear] move-once tracking + lexical borrow regions + typed
+   lifetimes &'a/&'a mut are implemented — see examples/ownership.pia and
+   examples/refs.pia — but there is no ref-to-field/index, no scope-tied
+   liveness proof, no exclusivity between live references, and no raw
+   pointer type; `*r = v` changes only the reference's snapshot view)
+  (async/spawn runs on real threads with cancel + channels + select —
+   see examples/concurrency.pia; there is no effect-handler runtime)
 runtime capability grants       no-ambient-capabilities hard enforcement unless checked profile requires it
 cross-tenant identity types (TenantScoped[T] is a single label; per-tenant isolation needs TenantId-indexed types), implicit-flow IFC beyond labeled conditions, a DB executor for TrustedSqlString (parameterized builder only), TLS in std_net, key rotation beyond revocation lists
 advanced `unsafe`, `migration`, `legacy` proof obligations beyond parsing/checks listed above
@@ -174,6 +181,12 @@ dune exec bin/main.exe -- run examples/traits.pia
 dune exec bin/main.exe -- run examples/concurrency.pia
 dune exec bin/main.exe -- run examples/serialization.pia
 dune exec bin/main.exe -- run examples/ownership.pia
+dune exec bin/main.exe -- run examples/basics.pia
+dune exec bin/main.exe -- run examples/refs.pia
+dune exec bin/main.exe -- run examples/declared.pia
+dune exec bin/main.exe -- run examples/traits_advanced.pia
+dune exec bin/main.exe -- run examples/io.pia
+dune exec bin/main.exe -- run examples/args.pia
 ```
 
 | Example | Features |
@@ -198,6 +211,12 @@ dune exec bin/main.exe -- run examples/ownership.pia
 | `concurrency.pia` | `async def`, `spawn_value`/`await`, `spawn_scope`, channels, `select`, `close`/`recv_blocking` |
 | `serialization.pia` | `serialize`/`deserialize` round-trips (records, enums, maps), malformed input → `None` |
 | `ownership.pia` | `#[linear]` values, `borrow`/`borrow mut` regions, `&'a`/`&'a mut` references, lifetime-typed borrows (`'a`) |
+| `basics.pia` | `while`, `elif`/`else`, `not`, `!=`/`>=`, `float`/`to_float`, `bytes` literals, conditional expressions, tuples + tuple patterns |
+| `refs.pia` | references passed/returned (`&'a T`, `&'a mut T`), elided lifetimes (`&T`, `&mut t`), lifetime bounds (`'long: 'short`), phantom lifetimes (`Box['a, T]`), deref reads (`*r`), snapshot-visibility limits of `*r = v` |
+| `declared.pia` | declared `#[cap]`/`#[effect]`/`#[data]`/`#[policy]` envelopes, `with fs: Fs:` capability blocks, `extern def` FFI inside `with unsafe: Unsafe:` |
+| `traits_advanced.pia` | associated types (`Self::Item`/`X::Item`, `trait Container[T]`), supertraits (`extends` + propagation), trait default methods, `Num`/`Clone` constraints |
+| `io.pia` | `std_fs`/`std_env`/`std_time`/`std_rng`/`std_process` happy + error paths |
+| `args.pia` | `main(argv: list[str])`, top-level value declarations, list rest patterns over `argv` |
 
 ```python
 #[expose(main)]
