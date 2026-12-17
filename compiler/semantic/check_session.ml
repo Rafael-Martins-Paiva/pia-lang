@@ -7,6 +7,8 @@ type options = {
   trust_roots : string list;
   trust_revocations : string list;
   sign_key_path : string option;
+  cache_enabled : bool;
+  cache_dir : string option;
 }
 
 let default_options =
@@ -19,6 +21,8 @@ let default_options =
     trust_roots = [];
     trust_revocations = [];
     sign_key_path = None;
+    cache_enabled = true;
+    cache_dir = None;
   }
 
 (* Single owner of the mutable state that used to be scattered as

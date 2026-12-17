@@ -1,3 +1,4 @@
+module Build_cache = Build_cache
 module Diagnostic = Diagnostic
 module Json = Json
 module Driver = Driver
@@ -14,6 +15,13 @@ val check_source :
   ?options:Driver.options ->
   unit ->
   (unit, Diagnostic.t list) result
+
+val check_source_checked :
+  source_name:string ->
+  contents:string ->
+  ?options:Driver.options ->
+  unit ->
+  (Checker.result, Diagnostic.t list) result
 
 val contract_source :
   source_name:string ->

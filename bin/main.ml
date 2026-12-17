@@ -8,6 +8,7 @@ open Cli_scaffold
 open Cli_explain
 open Cli_repl
 open Cli_lsp
+open Cli_cache
 open Cli_test
 open Cli_watch
 open Cli_pion
@@ -117,6 +118,12 @@ let main argv =
       run_repl ();
       0
   | Ok Lsp -> run_lsp ()
+  | Ok (Cache (action, dir)) -> (
+      match run_cache action dir with
+      | Ok () -> 0
+      | Error diagnostics ->
+          print_diagnostics diagnostics;
+          1)
   | Ok (Pion (action, directory)) -> (
       match run_pion action directory with
       | Ok () -> 0

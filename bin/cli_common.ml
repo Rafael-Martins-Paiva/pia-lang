@@ -9,10 +9,13 @@ let usage =
        <file>] <file.pia>";
       "  pia contract [--release] [--unseal=module|*] [--sign-key <keyfile>] \
        <file.pia>";
-      "  pia build [--release] [--unseal=module|*] [--object] [--trust-root \
-       <file>] [--trust-revoke <file>] <file.pia>";
-      "  pia run [--release] [--unseal=module|*] [--trust-root <file>] \
-       [--trust-revoke <file>] <file.pia>";
+      "  pia build [--release] [--unseal=module|*] [--object] [--no-cache] \
+       [--cache-dir <dir>] [--trust-root <file>] [--trust-revoke <file>] \
+       <file.pia>";
+      "  pia run [--release] [--unseal=module|*] [--no-cache] \
+       [--cache-dir <dir>] [--trust-root <file>] [--trust-revoke <file>] \
+       <file.pia>";
+      "  pia cache info|clear [--cache-dir <dir>]";
       "  pia keygen <keyfile>";
       "  pia test [file-or-directory] [--snapshot|--update-snapshots]";
       "  pia fmt [--check|--write] <file.pia>";

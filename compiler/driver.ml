@@ -2,6 +2,8 @@ type options = Check_session.options
 
 let default_options = Check_session.default_options
 
+let version = "0.1.0"
+
 (* Typed pipeline: each stage (check, contract, compile) is a function
    returning a stage_result; stages compose with bind/map and no
    exception crosses a stage boundary except through the single
@@ -175,11 +177,91 @@ let contract_modules_of (checked : Checker.result) =
         checked_module.Checker.checked_module_path)
     checked.modules
 
+let runtime_fingerprint () =
+  match Cgen.find_runtime_dir () with
+  | None -> None
+  | Some dir ->
+      let buffer = Buffer.create 1024 in
+      List.iter
+        (fun name ->
+          Buffer.add_string buffer name;
+          Buffer.add_char buffer '\000';
+          Buffer.add_string buffer
+            (Build_cache.file_hash (Filename.concat dir name));
+          Buffer.add_char buffer '\n')
+        [
+          "pia_runtime.h";
+          "pia_runtime.c";
+          "pia_runtime_gc.c";
+          "pia_runtime_dict.c";
+          "pia_runtime_values.c";
+          "pia_runtime_strings.c";
+        ];
+      Some (dir ^ "\000" ^ Sha256.hex (Buffer.contents buffer))
+
 let compile_stage source (checked : Checker.result) warnings ~options :
     (string * Diagnostic.t list) stage_result =
   let compile ~object_mode ~extra_objects ~output_path =
-    stage source (fun () ->
-        (compile_c checked ~output_path ~object_mode ~extra_objects, warnings))
+    (* The content-addressed cache is consulted only after checking:
+       the fingerprint covers the exact checked module graph, so a
+       hit implies identical generated C and artifact. Failures are
+       never stored, and any cache IO problem falls back to a real
+       compile instead of failing an otherwise good build. *)
+    let runtime = runtime_fingerprint () in
+    let cache_config =
+      {
+        Build_cache.enabled =
+          options.Check_session.cache_enabled && runtime <> None;
+        dir = options.Check_session.cache_dir;
+      }
+    in
+    let fingerprint =
+      match runtime with
+      | None -> None
+      | Some runtime_fingerprint ->
+          Some
+            (Build_cache.fingerprint ~version ~options
+               ~modules:
+                 (List.map
+                    (fun (module_ : Checker.checked_module) ->
+                      ( module_.Checker.checked_module_name,
+                        module_.Checker.checked_module_path,
+                        module_.Checker.checked_module_source ))
+                    checked.modules)
+               ~object_mode ~extra_objects ~runtime_fingerprint)
+    in
+    let restored =
+      match fingerprint with
+      | None -> false
+      | Some key -> (
+          match
+            Build_cache.lookup_entry cache_config
+              ~source_name:source.Source_file.name key ~object_mode
+          with
+          | None -> false
+          | Some entry -> (
+              try
+                Build_cache.restore entry ~object_mode ~output_path;
+                true
+              with Sys_error _ | Unix.Unix_error _ -> false))
+    in
+    if restored then Ok (output_path, warnings)
+    else
+      let result =
+        stage source (fun () ->
+            ( compile_c checked ~output_path ~object_mode ~extra_objects,
+              warnings ))
+      in
+      (match (result, fingerprint) with
+      | Ok _, Some key ->
+          let generated_c = output_path ^ ".c" in
+          ignore
+            (Build_cache.store cache_config
+               ~source_name:source.Source_file.name key ~object_mode
+               ~artifact:output_path ~generated_c
+               ~generated_map:(generated_c ^ ".map.json"));
+          result
+      | _ -> result)
   in
   let contract_modules = contract_modules_of checked in
   if options.Check_session.emit_object then

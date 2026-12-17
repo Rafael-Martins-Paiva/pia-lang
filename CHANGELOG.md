@@ -43,6 +43,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Advanced LSP (`pia lsp`): incremental document sync (ranged edits with
+  UTF-16 positions, stale-version rejection, full-text changes still
+  accepted) and a checker-backed symbol index shared by completion,
+  hover, definition and signature help. Completion resolves
+  cross-module signatures with exposure honoured, offers submodule
+  members, imported enum constructors, record fields and trait-impl
+  methods after `.`, and falls back to a syntactic index of the current
+  file plus its imports while a document is mid-edit. Hover renders the
+  resolved signature with its origin module; definition jumps across
+  files; signature help tracks the active parameter.
+- Incremental build cache: `pia build`/`run` (including `--object`)
+  key artifacts by per-module source hashes plus options, `CC` and the
+  C runtime sources, restoring generated C, source map and artifact on
+  a hit without re-running `cc`. New `--no-cache` / `--cache-dir`
+  flags, `PIA_CACHE_DIR` / `PIA_NO_CACHE` / `PIA_CACHE_DEBUG`, and
+  `pia cache info|clear`. Entries are verified against their manifest
+  hashes, written atomically, and never cached on failure.
+- REPL multiline entries: unbalanced brackets, open strings, trailing
+  operators/commas and indented blocks continue at the `.. ` prompt;
+  statement blocks (`if`/`match`/`try`/...) execute as typed instead of
+  being wrapped in `print(...)`.
 - Updated examples: new runnable `collections` (native `map`/`set`/`array`
   + comprehensions), `traits` (user traits/impls, checked kinds, derive),
   `concurrency` (`async def`, spawn/futures, channels, `select`),

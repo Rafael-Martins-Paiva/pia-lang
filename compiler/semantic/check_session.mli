@@ -7,6 +7,8 @@ type options = {
   trust_roots : string list;
   trust_revocations : string list;
   sign_key_path : string option;
+  cache_enabled : bool;
+  cache_dir : string option;
 }
 
 val default_options : options

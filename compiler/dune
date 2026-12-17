@@ -2,4 +2,5 @@
 
 (library
  (name pia)
- (wrapped true))
+ (wrapped true)
+ (libraries unix))

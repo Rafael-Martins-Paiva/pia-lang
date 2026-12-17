@@ -112,7 +112,7 @@ dune exec bin/main.exe -- run example.pia
 dune exec bin/main.exe -- version
 ```
 
-`build` writes `<name>.exe`, `<name>.exe.c`, and temporary `<name>.exe.build.log` only on failure; generated C remains available for inspection. The output executable receives ordinary process arguments when `main(argv: list[str])` is used.
+`build` writes `<name>.exe`, `<name>.exe.c`, and temporary `<name>.exe.build.log` only on failure; generated C remains available for inspection. The output executable receives ordinary process arguments when `main(argv: list[str])` is used. Builds are cached by a per-module source-hash fingerprint (see `docs/PROFILE.md`): an unchanged module graph restores the artifact without re-running `cc` — use `--no-cache` or `PIA_NO_CACHE=1` to bypass, `--cache-dir`/`PIA_CACHE_DIR` to relocate, and `pia cache info|clear` to inspect or empty the cache. The REPL supports multiline entries (unbalanced brackets, open strings, trailing operators and indented blocks), and `pia lsp` provides incremental sync with cross-module completion, hover, definition and signature help.
 
 Baseline gate for any change (build + full tests + contract reproducibility + strict C99):
 
@@ -136,8 +136,9 @@ pia run examples/hello.pia
 ```text
 pia check [--release] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
 pia contract [--release] [--unseal=module|*] <file.pia>
-pia build [--release] [--unseal=module|*] <file.pia>
-pia run [--release] [--unseal=module|*] <file.pia>
+pia build [--release] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
+pia run [--release] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
+pia cache info|clear [--cache-dir <dir>]
 pia test [file-or-directory] [--snapshot|--update-snapshots]
 pia fmt [--check|--write] <file.pia>
 pia doc <file.pia>

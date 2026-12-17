@@ -1,5 +1,6 @@
 module Driver = Pia.Driver
 module Diagnostic = Pia.Diagnostic
+module Check_session = Pia__Check_session
 
 open Cli_common
 
@@ -81,7 +82,12 @@ let run_repl () =
     let ran =
       match
         Pia.build_source ~source_name ~contents:source
-          ~options:Driver.default_options ()
+          ~options:
+            {
+              Driver.default_options with
+              Check_session.cache_enabled = false;
+            }
+          ()
       with
       | Error diagnostics ->
           print_diagnostics diagnostics;
@@ -147,6 +153,131 @@ let run_repl () =
   let read_line_raw () =
     try Some (input_line stdin) with End_of_file -> None
   in
+  (* Multiline continuation is decided by scanning the accumulated
+     lines, never by parsing: unbalanced brackets, an open string,
+     a trailing operator/comma, or an indented block opener (`...:`)
+     since the last blank line all mean the entry is incomplete. A
+     blank line submits a block entry but is kept inside brackets
+     or strings, where it carries no meaning. This mirrors how
+     Python-style REPLs delimit entries without needing the parser
+     to accept partial programs. *)
+  let code_part line =
+    let length = String.length line in
+    let rec scan index in_string escaped =
+      if index >= length then length
+      else
+        let c = line.[index] in
+        if in_string then
+          if escaped then scan (index + 1) true false
+          else if c = '\\' then scan (index + 1) true true
+          else if c = '"' then scan (index + 1) false false
+          else scan (index + 1) true false
+        else if c = '"' then scan (index + 1) true false
+        else if c = '#' then index
+        else scan (index + 1) false false
+    in
+    rtrim (String.sub line 0 (scan 0 false false))
+  in
+  let scan_state lines =
+    let text = String.concat "\n" lines in
+    let length = String.length text in
+    let rec scan index depth in_string escaped =
+      if index >= length then (depth, in_string)
+      else
+        let c = text.[index] in
+        if in_string then
+          if escaped then scan (index + 1) depth true false
+          else if c = '\\' then scan (index + 1) depth true true
+          else if c = '"' then scan (index + 1) depth false false
+          else scan (index + 1) depth true false
+        else
+          match c with
+          | '#' ->
+              let rec to_eol i =
+                if i >= length || text.[i] = '\n' then i else to_eol (i + 1)
+              in
+              scan (to_eol index) depth false false
+          | '"' -> scan (index + 1) depth true false
+          | '(' | '[' | '{' -> scan (index + 1) (depth + 1) false false
+          | ')' | ']' | '}' -> scan (index + 1) (max 0 (depth - 1)) false false
+          | _ -> scan (index + 1) depth false false
+    in
+    scan 0 0 false false
+  in
+  let ends_with_word word line =
+    let wlen = String.length word in
+    let llen = String.length line in
+    llen > wlen
+    && String.sub line (llen - wlen) wlen = word
+    &&
+    let before = line.[llen - wlen - 1] in
+    not
+      ((before >= 'a' && before <= 'z')
+       || (before >= 'A' && before <= 'Z')
+       || (before >= '0' && before <= '9')
+       || before = '_')
+  in
+  let trailing_continuation lines =
+    let rec last_code = function
+      | [] -> None
+      | [ line ] -> Some (code_part line)
+      | _line :: rest -> (
+          match last_code rest with
+          | Some code when code <> "" -> Some code
+          | _ -> Some (code_part _line))
+    in
+    match last_code lines with
+    | None -> false
+    | Some code ->
+        let ends suffix = String.ends_with ~suffix code in
+        code <> ""
+        && (List.exists ends [ ","; "+"; "-"; "*"; "/"; "%" ]
+            || List.exists ends [ "=="; "!="; "<="; ">="; "="; "." ]
+            || ends_with_word "and" code
+            || ends_with_word "or" code)
+  in
+  let bracket_or_string lines =
+    let depth, in_string = scan_state lines in
+    depth > 0 || in_string
+  in
+  let in_block lines =
+    let rec segment acc = function
+      | [] -> List.rev acc
+      | line :: rest ->
+          if String.trim line = "" then segment [] rest
+          else segment (line :: acc) rest
+    in
+    List.exists
+      (fun line -> String.ends_with ~suffix:":" (code_part line))
+      (segment [] lines)
+  in
+  let incomplete lines =
+    bracket_or_string lines || trailing_continuation lines || in_block lines
+  in
+  let first_word line =
+    let trimmed = String.trim line in
+    let length = String.length trimmed in
+    let rec scan index =
+      if index >= length then index
+      else
+        let c = trimmed.[index] in
+        if
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9')
+          || c = '_'
+        then scan (index + 1)
+        else index
+    in
+    String.sub trimmed 0 (scan 0)
+  in
+  let is_statement_start first =
+    List.mem (first_word first)
+      [
+        "if"; "while"; "for"; "match"; "try"; "with"; "borrow"; "select";
+        "errdefer";
+      ]
+  in
   let rec loop decls =
     print_string "pia> ";
     flush stdout;
@@ -157,33 +288,75 @@ let run_repl () =
         if first = "quit" || first = "exit" then ()
         else if first = "" then loop decls
         else (
-          (* A declaration block continues over following lines until a
-             blank line: openers end with `:` or are attributes. *)
-          let needs_block =
-            String.ends_with ~suffix:":" first
-            || String.starts_with ~prefix:"#[" first
-          in
           let rec collect acc =
-            if not needs_block then acc
+            if not (incomplete acc) then acc
             else (
               print_string ".. ";
               flush stdout;
               match read_line_raw () with
               | None -> acc
               | Some raw ->
-                  if String.trim raw = "" then acc
+                  if
+                    String.trim raw = ""
+                    && not (bracket_or_string acc || trailing_continuation acc)
+                  then acc
                   else collect (acc @ [ raw ]))
           in
           let block_lines = collect [ first_raw ] in
-          let block =
-            String.concat "\n" (List.map rtrim block_lines) ^ "\n"
+          let trimmed_lines = List.map rtrim block_lines in
+          (* Pia statements are line-oriented outside brackets: a
+             newline after a binary operator is a parse error even
+             when the continuation line is indented. Joining such a
+             continuation onto its logical line is a REPL-level
+             convenience; bracketed continuations are left alone
+             because the parser already accepts newlines there.
+             Block body lines keep the indentation the user typed. *)
+          let rec join_continuations = function
+            | [] -> []
+            | [ line ] -> [ line ]
+            | first :: second :: rest ->
+                if
+                  String.trim second <> ""
+                  && trailing_continuation [ first ]
+                  && not (bracket_or_string [ first ])
+                then
+                  join_continuations
+                    ((rtrim first ^ " " ^ String.trim second) :: rest)
+                else first :: join_continuations (second :: rest)
           in
-          if
-            is_declaration_start first || is_assignment first
-          then (
+          let trimmed_lines = join_continuations trimmed_lines in
+          let block = String.concat "\n" trimmed_lines ^ "\n" in
+          if is_declaration_start first || is_assignment first then (
             let candidate = decls ^ block in
             if check_program candidate [ "unit" ] then loop candidate
             else loop decls)
+          else if is_statement_start first then (
+            let _ = build_and_run decls trimmed_lines in
+            loop decls)
+          else if List.length trimmed_lines > 1 then (
+            (* A multiline expression keeps its own indentation under
+               the wrapping print call; the closing paren gets its
+               own line so block-shaped expressions stay aligned. *)
+            let body =
+              match trimmed_lines with
+              | [] -> []
+              | first_line :: rest ->
+                  let last =
+                    match List.rev rest with
+                    | [] -> first_line
+                    | last_line :: _ -> last_line
+                  in
+                  let init =
+                    match rest with
+                    | [] -> []
+                    | _ ->
+                        let keep = List.length rest - 1 in
+                        List.filteri (fun index _ -> index < keep) rest
+                  in
+                  ("print(" ^ first_line) :: (init @ [ last ^ ")" ])
+            in
+            let _ = build_and_run decls body in
+            loop decls)
           else
             let _ = build_and_run decls [ "print(" ^ first ^ ")" ] in
             loop decls)

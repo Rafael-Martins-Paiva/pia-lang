@@ -574,7 +574,7 @@ let test_cli_tools () =
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
-    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\n";
+    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\n";
   let repl_status =
     Sys.command
       (Filename.quote executable ^ " repl < " ^ Filename.quote repl_input
@@ -590,7 +590,14 @@ let test_cli_tools () =
     && string_contains repl_contents "2"
     && string_contains repl_contents "x");
   check "pia repl bindings and definitions persist across lines"
-    (string_contains repl_contents "42")
+    (string_contains repl_contents "42");
+  check "pia repl multiline brackets and trailing operators"
+    (string_contains repl_contents "[1, 2, 3]"
+     && string_contains repl_contents "15"
+     && string_contains repl_contents "abcd");
+  check "pia repl multiline statement blocks"
+    (string_contains repl_contents "branch-yes"
+     && string_contains repl_contents "matched-one")
 
 let test_generic_stdlib () =
   check_ok "shipped generic std_option std_result std_list APIs"
@@ -1141,12 +1148,31 @@ let test_lsp_protocol () =
     | None -> Sys.getcwd ()
   in
   let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let directory = Filename.temp_file "pia-lsp" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let helper_source =
+    "#[expose(add, Config)]\n\nrecord Config:\n    host: str\n    port: int = 443\n\ndef add(left: int, right: int) -> int:\n    return left + right\n"
+  in
+  let helper_path = Filename.concat directory "helper.pia" in
+  write_text helper_path helper_source;
+  let main_source =
+    "from std_io import print\nfrom helper import add, Config\n\nmodule Math:\n    #[expose(inc)]\n\n    def inc(value: int) -> int:\n        return value + 1\n\ndef main() -> unit:\n    let cfg = Config(host=\"example\")\n    print(add(1, 2))\n    print(Math.inc(41))\n    print(cfg.host)\n"
+  in
+  let main_path = Filename.concat directory "main.pia" in
+  write_text main_path main_source;
+  let uri = "file://" ^ main_path in
+  let bad_uri = "file://" ^ Filename.concat directory "bad.pia" in
+  let bad_source = "def main() -> int:\n    return \"x\"\n" in
   let frame payload =
     Printf.sprintf "Content-Length: %d\r\n\r\n%s" (String.length payload) payload
   in
-  let uri = "file:///tmp/pia-lsp-doc.pia" in
-  let bad_source = "def main() -> int:\n    return \"x\"\n" in
-  let good_source = "def main() -> int:\n    return 1\n" in
   let json_escape value =
     let buffer = Buffer.create (String.length value) in
     String.iter
@@ -1156,44 +1182,81 @@ let test_lsp_protocol () =
         | '\\' -> Buffer.add_string buffer "\\\\"
         | '\n' -> Buffer.add_string buffer "\\n"
         | '\r' -> Buffer.add_string buffer "\\r"
+        | '\t' -> Buffer.add_string buffer "\\t"
         | c -> Buffer.add_char buffer c)
       value;
     Buffer.contents buffer
   in
+  let request id method_name params =
+    frame
+      (Printf.sprintf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}"
+         id method_name params)
+  in
+  let notification method_name params =
+    frame
+      (Printf.sprintf "{\"jsonrpc\":\"2.0\",\"method\":\"%s\",\"params\":%s}"
+         method_name params)
+  in
   let messages =
     [
-      frame
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
-      frame
+      frame "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+      notification "textDocument/didOpen"
         (Printf.sprintf
-           "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}}"
-           uri (json_escape bad_source));
-      frame
+           "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
+           uri (json_escape main_source));
+      notification "textDocument/didOpen"
         (Printf.sprintf
-           "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"%s\",\"version\":2},\"contentChanges\":[{\"text\":\"%s\"}]}}"
-           uri (json_escape good_source));
-      frame
+           "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
+           bad_uri (json_escape bad_source));
+      (* Incremental edit: replace `"x"` with `1`, fixing the document. *)
+      notification "textDocument/didChange"
         (Printf.sprintf
-           "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":0,\"character\":5}}}"
+           "{\"textDocument\":{\"uri\":\"%s\",\"version\":2},\"contentChanges\":[{\"range\":{\"start\":{\"line\":1,\"character\":11},\"end\":{\"line\":1,\"character\":14}},\"text\":\"1\"}]}"
+           bad_uri);
+      (* A stale version must not be applied. *)
+      notification "textDocument/didChange"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\",\"version\":1},\"contentChanges\":[{\"range\":{\"start\":{\"line\":1,\"character\":11},\"end\":{\"line\":1,\"character\":12}},\"text\":\"2\"}]}"
+           bad_uri);
+      request 2 "textDocument/completion"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":12}}"
            uri);
-      frame
+      request 3 "textDocument/completion"
         (Printf.sprintf
-           "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":1,\"character\":4}}}"
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":12,\"character\":15}}"
            uri);
-      frame "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\",\"params\":null}";
+      request 4 "textDocument/completion"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":13,\"character\":14}}"
+           uri);
+      request 5 "textDocument/completion"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":2,\"character\":0}}"
+           uri);
+      request 6 "textDocument/hover"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":11}}"
+           uri);
+      request 7 "textDocument/definition"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":11}}"
+           uri);
+      request 8 "textDocument/signatureHelp"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":17}}"
+           uri);
+      frame "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
       frame "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
     ]
   in
   let input_path = Filename.temp_file "pia-lsp-input" ".txt" in
   let output_path = Filename.temp_file "pia-lsp-output" ".txt" in
-  let channel = open_out_bin input_path in
-  Fun.protect
-    ~finally:(fun () -> close_out_noerr channel)
-    (fun () -> output_string channel (String.concat "" messages));
+  write_text input_path (String.concat "" messages);
   let status =
     Sys.command
       (Filename.quote executable ^ " lsp < " ^ Filename.quote input_path
-     ^ " > " ^ Filename.quote output_path ^ " 2>&1")
+      ^ " > " ^ Filename.quote output_path ^ " 2>&1")
   in
   let output =
     let channel = open_in_bin output_path in
@@ -1203,18 +1266,38 @@ let test_lsp_protocol () =
   in
   (try Sys.remove input_path with Sys_error _ -> ());
   (try Sys.remove output_path with Sys_error _ -> ());
+  (try Sys.remove main_path with Sys_error _ -> ());
+  (try Sys.remove helper_path with Sys_error _ -> ());
+  (try Sys.rmdir directory with Sys_error _ -> ());
   check "pia lsp initialize and shutdown lifecycle"
-    (status = 0 && string_contains output "\"textDocumentSync\":1");
+    (status = 0
+     && string_contains output
+          "\"textDocumentSync\":{\"openClose\":true,\"change\":2"
+     && string_contains output "\"definitionProvider\":true"
+     && string_contains output "\"signatureHelpProvider\"");
   check "pia lsp publishes checker diagnostics on open"
     (string_contains output "E_TYPE_MISMATCH");
-  check "pia lsp clears diagnostics after fix"
+  check "pia lsp incremental sync clears diagnostics and ignores stale versions"
     (string_contains output "\"diagnostics\":[]");
-  check "pia lsp hover returns declaration signature"
-    (string_contains output "def main() -> int");
-  check "pia lsp completion lists declarations and keywords"
-    (string_contains output "\"label\":\"main\""
-    && string_contains output "\"label\":\"def\"")
-
+  check "pia lsp hover returns resolved cross-module signature"
+    (string_contains output "def add(left: int, right: int) -> int"
+     && string_contains output "from `helper`");
+  check "pia lsp completion resolves imported signatures"
+    (string_contains output "\"label\":\"add\""
+     && string_contains output "def add(left: int, right: int) -> int");
+  check "pia lsp completion offers submodule members"
+    (string_contains output "\"label\":\"inc\"");
+  check "pia lsp completion offers record fields after dot"
+    (string_contains output "\"label\":\"host\""
+     && string_contains output "\"label\":\"port\"");
+  check "pia lsp completion lists keywords at empty prefix"
+    (string_contains output "\"label\":\"def\"");
+  check "pia lsp definition jumps to the imported declaration file"
+    (string_contains output "helper.pia"
+     && string_contains output "\"start\":{\"line\":6");
+  check "pia lsp signature help tracks the active parameter"
+    (string_contains output "\"activeParameter\":1"
+     && string_contains output "\"label\":\"left: int\"")
 
 let test_gc_stress () =
   let directory = Filename.temp_file "pia-gc" ".pia" in
@@ -2127,6 +2210,130 @@ let test_pia_lockfile () =
            check "lockfile: verify passes after restore" false;
            prerr_endline (Diagnostic.render_all diagnostics))))
 
+let test_build_cache () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let directory = Filename.temp_file "pia-cache" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    if not (Sys.file_exists path) then ""
+    else
+      let channel = open_in_bin path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let helper_path = Filename.concat directory "helper.pia" in
+  let main_path = Filename.concat directory "main.pia" in
+  let greeting_source greeting =
+    "#[expose(greeting)]\n\ndef greeting() -> str:\n    return \""
+    ^ greeting ^ "\"\n"
+  in
+  write_text helper_path (greeting_source "hello-cache");
+  write_text main_path
+    "from std_io import print\nfrom helper import greeting\n\ndef main() -> unit:\n    print(greeting())\n";
+  let cache_dir = Filename.concat directory "cache" in
+  let cc_log = Filename.concat directory "cc.log" in
+  let fake_cc = Filename.concat directory "fakecc.sh" in
+  write_text fake_cc ("#!/bin/sh\necho cc >> " ^ cc_log ^ "\nexec cc \"$@\"\n");
+  ignore (Sys.command ("chmod 755 " ^ Filename.quote fake_cc));
+  let cc_invocations () =
+    let contents = read_text cc_log in
+    let rec count index total =
+      if index >= String.length contents then total
+      else count (index + 1) (total + (if contents.[index] = '\n' then 1 else 0))
+    in
+    count 0 0
+  in
+  let output_path = Filename.concat directory "out.txt" in
+  let artifact_path =
+    Filename.concat directory "main.exe"
+  in
+  let generated_c = artifact_path ^ ".c" in
+  let run_build extra_args =
+    Sys.command
+      (Printf.sprintf "CC=%s %s build --cache-dir %s %s %s > %s 2>&1"
+         (Filename.quote fake_cc)
+         (Filename.quote executable)
+         (Filename.quote cache_dir)
+         extra_args
+         (Filename.quote main_path)
+         (Filename.quote output_path))
+  in
+  let run_artifact () =
+    ignore
+      (Sys.command
+         (Filename.quote artifact_path ^ " > " ^ Filename.quote output_path
+          ^ " 2>&1"));
+    read_text output_path
+  in
+  let first_status = run_build "" in
+  let after_first = cc_invocations () in
+  check "pia build populates the cache and invokes cc once"
+    (first_status = 0 && after_first >= 1 && Sys.file_exists artifact_path);
+  (try Sys.remove artifact_path with Sys_error _ -> ());
+  (try Sys.remove generated_c with Sys_error _ -> ());
+  (try Sys.remove (generated_c ^ ".map.json") with Sys_error _ -> ());
+  let second_status = run_build "" in
+  check "pia build restores a cache hit without invoking cc"
+    (second_status = 0
+     && cc_invocations () = after_first
+     && Sys.file_exists artifact_path
+     && Sys.file_exists generated_c
+     && string_contains (run_artifact ()) "hello-cache");
+  write_text helper_path (greeting_source "changed-cache");
+  let third_status = run_build "" in
+  check "pia build recompiles when a module hash changes"
+    (third_status = 0
+     && cc_invocations () > after_first
+     && string_contains (run_artifact ()) "changed-cache");
+  let info_status =
+    Sys.command
+      (Printf.sprintf "%s cache info --cache-dir %s > %s 2>&1"
+         (Filename.quote executable)
+         (Filename.quote cache_dir)
+         (Filename.quote output_path))
+  in
+  let info_before = read_text output_path in
+  check "pia cache info reports stored entries"
+    (info_status = 0 && string_contains info_before "entries: 2");
+  let clear_status =
+    Sys.command
+      (Printf.sprintf "%s cache clear --cache-dir %s > %s 2>&1"
+         (Filename.quote executable)
+         (Filename.quote cache_dir)
+         (Filename.quote output_path))
+  in
+  check "pia cache clear removes entries"
+    (clear_status = 0
+     && string_contains (read_text output_path) "cache cleared: 2");
+  let before_no_cache = cc_invocations () in
+  (try Sys.remove artifact_path with Sys_error _ -> ());
+  let no_cache_status = run_build "--no-cache" in
+  check "pia build --no-cache always invokes cc"
+    (no_cache_status = 0 && cc_invocations () > before_no_cache);
+  (try Sys.remove helper_path with Sys_error _ -> ());
+  (try Sys.remove main_path with Sys_error _ -> ());
+  (try Sys.remove fake_cc with Sys_error _ -> ());
+  (try Sys.remove cc_log with Sys_error _ -> ());
+  (try Sys.remove output_path with Sys_error _ -> ());
+  (try Sys.remove artifact_path with Sys_error _ -> ());
+  (try Sys.remove generated_c with Sys_error _ -> ());
+  (try Sys.remove (generated_c ^ ".map.json") with Sys_error _ -> ());
+  (try Sys.rmdir cache_dir with Sys_error _ -> ());
+  (try Sys.rmdir directory with Sys_error _ -> ())
+
 let () =
   Harness.finish [
     test_rejections;
@@ -2144,6 +2351,7 @@ let () =
     test_bare_none;
     test_gated_primitives;
     test_lsp_protocol;
+    test_build_cache;
     test_gc_stress;
     test_piai_consumable;
     test_piai_signing;

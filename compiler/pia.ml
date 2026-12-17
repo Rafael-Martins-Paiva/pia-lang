@@ -1,3 +1,4 @@
+module Build_cache = Build_cache
 module Diagnostic = Diagnostic
 module Json = Json
 module Driver = Driver
@@ -6,11 +7,19 @@ module Pia_format = Pia_format
 module Source_file = Source_file
 module Span = Span
 
-let version = "0.1.0"
+let version = Driver.version
 
 let check_source ~source_name ~contents ?(options = Driver.default_options) () =
   let source = Source_file.make ~name:source_name ~contents in
   Driver.check source ~options
+
+(* Full checked result (registry + modules) for tooling such as the
+   language server, which resolves cross-module signatures from the
+   checker registry instead of re-scanning source text. *)
+let check_source_checked ~source_name ~contents
+    ?(options = Driver.default_options) () =
+  let source = Source_file.make ~name:source_name ~contents in
+  Driver.check_stage source ~options
 
 let contract_source ~source_name ~contents ?(options = Driver.default_options)
     () =

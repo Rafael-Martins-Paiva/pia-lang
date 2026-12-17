@@ -141,7 +141,7 @@ def main() -> unit:
                emit_object = false;
                trust_roots = [];
                trust_revocations = [];
-               sign_key_path = None;
+               sign_key_path = None; cache_enabled = false; cache_dir = None;
              })
     with Pia__Check_error.Check_error _ -> None
   in
@@ -299,7 +299,7 @@ def main() -> unit:
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
-          sign_key_path = None;
+          sign_key_path = None; cache_enabled = false; cache_dir = None;
                      })
             with Pia__Check_error.Check_error _ -> None
           in
@@ -628,7 +628,7 @@ def main() -> unit:
                emit_object = false;
                trust_roots = [];
                trust_revocations = [];
-               sign_key_path = None;
+               sign_key_path = None; cache_enabled = false; cache_dir = None;
              })
     with Pia__Check_error.Check_error _ -> None
   in
@@ -667,7 +667,7 @@ let test_typed_hir_interleaved_isolation () =
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
-          sign_key_path = None;
+          sign_key_path = None; cache_enabled = false; cache_dir = None;
     }
   in
   let check contents =

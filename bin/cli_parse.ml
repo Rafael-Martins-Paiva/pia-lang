@@ -21,6 +21,7 @@ type command =
   | Repl
   | Lsp
   | Watch of check_request * string * bool
+  | Cache of string * string option
   | Pion of string * string
   | Keygen of string
   | Version
@@ -77,6 +78,16 @@ let parse_check args =
         loop { options with Check_session.release = true } source_name rest
     | "--object" :: rest ->
         loop { options with Check_session.emit_object = true } source_name rest
+    | "--no-cache" :: rest ->
+        loop { options with Check_session.cache_enabled = false } source_name rest
+    | "--cache-dir" :: value :: rest ->
+        loop { options with Check_session.cache_dir = Some value } source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--cache-dir=" arg ->
+        let value =
+          String.sub arg (String.length "--cache-dir=")
+            (String.length arg - String.length "--cache-dir=")
+        in
+        loop { options with Check_session.cache_dir = Some value } source_name rest
     | "--legacy-visibility" :: rest ->
         loop { options with Check_session.legacy_visibility = true } source_name rest
     | "--no-expose-all" :: rest ->
@@ -151,6 +162,25 @@ let parse_argv argv =
           | Ok request ->
               if json then Ok (Check_json request) else Ok (Check request)
           | Error diagnostics -> Error diagnostics)
+      | "cache" :: action :: rest -> (
+          let parse_dir args =
+            match args with
+            | [] -> Ok None
+            | [ "--cache-dir"; value ] -> Ok (Some value)
+            | [ arg ] when String.starts_with ~prefix:"--cache-dir=" arg ->
+                Ok
+                  (Some
+                     (String.sub arg (String.length "--cache-dir=")
+                        (String.length arg - String.length "--cache-dir=")))
+            | _ ->
+                Error
+                  [ usage_diagnostic "`pia cache` accepts [--cache-dir <dir>]" ]
+          in
+          if action <> "info" && action <> "clear" then
+            Error
+              [ usage_diagnostic "`pia cache` expects `info` or `clear`" ]
+          else
+            Result.map (fun dir -> Cache (action, dir)) (parse_dir rest))
       | "pion" :: action :: rest -> (
           match rest with
           | [] -> Ok (Pion (action, "."))
