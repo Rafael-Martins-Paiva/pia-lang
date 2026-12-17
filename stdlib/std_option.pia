@@ -1,4 +1,4 @@
-#[expose(is_some, is_none, unwrap_or, map, filter, flatten, or_else)]
+#[expose(is_some, is_none, unwrap_or, map, filter, flatten, or_else, expect, ok_or)]
 
 def is_some[T](value: option[T]) -> bool:
     match value:
@@ -16,6 +16,20 @@ def unwrap_or[T](value: option[T], default: T) -> T:
             return inner
         case None:
             return default
+
+def expect[T](value: option[T], message: str) -> T:
+    match value:
+        case Some(inner):
+            return inner
+        case None:
+            panic(message)
+
+def ok_or[T, E](value: option[T], error: E) -> result[T, E]:
+    match value:
+        case Some(inner):
+            return Ok(inner)
+        case None:
+            return Err(error)
 
 def map[T, U](transform: T -> U, value: option[T]) -> option[U]:
     match value:

@@ -1,4 +1,4 @@
-from std_result import is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err
+from std_result import is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err, expect, recover_or
 
 def increment(value: int) -> int:
     return value + 1
@@ -21,3 +21,6 @@ def main() -> unit:
     assert ok(Err("x")) == None
     assert err(Err("x")) == Some("x")
     assert err(Ok(1)) == None
+    assert expect(Ok(10), "failed") == 10
+    assert recover_or(Ok(20), 0) == 20
+    assert recover_or(Err("fail"), 99) == 99

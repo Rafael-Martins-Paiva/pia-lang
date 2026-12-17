@@ -1,4 +1,4 @@
-#[expose(is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err)]
+#[expose(is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err, expect, recover_or)]
 
 def is_ok[T, E](value: result[T, E]) -> bool:
     match value:
@@ -16,6 +16,20 @@ def unwrap_or[T, E](value: result[T, E], default: T) -> T:
             return inner
         case Err(_):
             return default
+
+def expect[T, E](value: result[T, E], message: str) -> T:
+    match value:
+        case Ok(inner):
+            return inner
+        case Err(_):
+            panic(message)
+
+def recover_or[T, E](value: result[T, E], fallback: T) -> T:
+    match value:
+        case Ok(inner):
+            return inner
+        case Err(_):
+            return fallback
 
 def map[T, U, E](transform: T -> U, value: result[T, E]) -> result[U, E]:
     match value:

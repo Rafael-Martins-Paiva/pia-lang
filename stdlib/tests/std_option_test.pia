@@ -1,4 +1,4 @@
-from std_option import is_some, is_none, unwrap_or, map, filter, flatten, or_else
+from std_option import is_some, is_none, unwrap_or, map, filter, flatten, or_else, expect, ok_or
 
 def increment(value: int) -> int:
     return value + 1
@@ -22,3 +22,6 @@ def main() -> unit:
     assert flatten(None) == None
     assert or_else(Some(1), Some(2)) == Some(1)
     assert or_else(None, Some(2)) == Some(2)
+    assert expect(Some(42), "missing") == 42
+    assert ok_or(Some(5), "err") == Ok(5)
+    assert ok_or(None, "err") == Err("err")
