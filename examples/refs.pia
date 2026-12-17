@@ -1,0 +1,64 @@
+# Checked references. Pia has no raw pointer type: a reference
+# &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle,
+# and field/index writes through it reach the original value because
+# the underlying heap buffers are shared. Whole-value assignment
+# (*r = v) and rebinding the original variable are NOT visible
+# through the other side: the reference holds a shallow snapshot.
+#[expose(main)]
+
+from std_io import print
+
+record Cell:
+    value: int
+
+record Box['a, T]:
+    content: T
+
+def read_cell['a](cell: &'a Cell) -> int:
+    return cell.value
+
+def pass_through['a](cell: &'a Cell) -> &'a Cell:
+    return cell
+
+def shorten['long: 'short, 'short](cell: &'long Cell) -> &'short Cell:
+    return cell
+
+def read_elided(cell: &Cell) -> int:
+    return (*cell).value
+
+def bump_elided(cell: &mut Cell) -> int:
+    cell.value = cell.value + 1
+    return cell.value
+
+def unwrap_box['a](box: Box['a, int]) -> int:
+    return box.content
+
+def main() -> unit:
+    let cell = Cell(value=10)
+    print(read_cell(&'a cell))
+    print(pass_through(&'a cell).value)
+    print(shorten(&'long cell).value)
+    print(read_elided(&cell))
+
+    let mut counter = Cell(value=1)
+    print(bump_elided(&mut counter))
+    print(counter.value)
+
+    let mut n = 41
+    let num_ref = &'a mut n
+    print(*num_ref + 1)
+    *num_ref = 7
+    print(*num_ref)
+    print(n)
+
+    let mut values = [1, 2, 3]
+    let list_ref = &'a mut values
+    list_ref[0] = 99
+    print(values)
+
+    let inner = &'a cell
+    let outer = &'b inner
+    print((**outer).value)
+
+    print(unwrap_box(Box(content=5)))
+    print(clone(inner).value)

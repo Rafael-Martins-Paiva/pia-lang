@@ -29,6 +29,16 @@ enum Choice[T]:
     One(T)
     Named(value: T, label: str)
 
+def total[T: Num](left: T, right: T) -> T:
+    return left + right
+
+def copied[T: Clone](value: T) -> T:
+    return clone(value)
+
+exception Failure[T](message: str, code: T)
+
+record Compact(value: int, label: str = "x"): ...
+
 def main() -> unit:
     print(id(1))
     print(id("pia"))
@@ -57,3 +67,12 @@ def main() -> unit:
         return value
     print(identity(1))
     print(identity("pia"))
+
+    print(total(20, 22))
+    print(total(1.5, 2.5))
+    print(copied("pia"))
+    print(Compact(5).label)
+    try:
+        raise Failure("bad", 7)
+    case Failure(message, code):
+        print(message + ":" + to_str(code))

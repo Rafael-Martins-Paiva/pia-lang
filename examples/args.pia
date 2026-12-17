@@ -1,0 +1,14 @@
+#[expose(main)]
+
+from std_io import print
+
+separator = ": "
+
+def main(argv: list[str]) -> unit:
+    print("argc" + separator + to_str(len(argv)))
+    match argv:
+        case []:
+            print("no arguments")
+        case [first, ...rest]:
+            print("first" + separator + first)
+            print("rest" + separator + to_str(len(rest)))

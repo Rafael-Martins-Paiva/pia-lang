@@ -1,0 +1,43 @@
+#[expose(main)]
+
+from std_io import print
+
+def classify_score(score: int) -> str:
+    if score >= 90:
+        return "excellent"
+    elif score >= 50:
+        return "passing"
+    else:
+        return "retry"
+
+def main() -> unit:
+    let mut total = 0
+    let mut n = 1
+    while n <= 4:
+        total = total + n * 1_000
+        n = n + 1
+    print(total)
+    print(classify_score(95))
+    print(classify_score(50))
+    print(classify_score(7))
+    print(not (total == 10_000))
+    print(total != 0)
+
+    let ratio = 7.0 / 2.0
+    print(ratio)
+    print(to_float("2.5") + 0.5)
+    print(-ratio)
+
+    let raw = b"pia\x00bytes"
+    print(len(raw))
+    print(raw[0])
+    print(raw == b"pia")
+    print(len(raw + b"!"))
+
+    let label = "adult" if total >= 1_000 else "child"
+    print(label)
+
+    let pair = (total, label, ratio)
+    match pair:
+        case (sum, name, _):
+            print(name + ":" + to_str(sum))

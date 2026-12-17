@@ -11,6 +11,12 @@ async def countdown(n: int) -> int:
     let rest = countdown(n - 1)
     return await(rest) + 1
 
+def stubborn_work() -> int:
+    let mut n = 0
+    while true:
+        n = n + 1
+    return n
+
 def main() -> unit:
     let answer = spawn_value(fn() -> int: 40 + 2)
     print(await(answer))
@@ -60,3 +66,13 @@ def main() -> unit:
             print(v)
         case None:
             print("closed")
+
+    let ready = spawn_value(fn() -> int: 100 + 23)
+    select:
+        case v = await(ready):
+            print(v)
+
+    let stubborn = spawn_value(stubborn_work)
+    cancel(stubborn)
+    block_on(stubborn)
+    print("cancelled")

@@ -1,0 +1,55 @@
+#[expose(main)]
+
+from std_io import print
+
+trait Container[T]:
+    type Item
+    def first(value: Self) -> Self::Item
+
+impl Container[int] for list[int]:
+    type Item = int
+    def first(value: list[int]) -> int:
+        return value[0]
+
+def first_item[X](value: X) -> X::Item where X: Container[int]:
+    return first(value)
+
+trait Sized:
+    def size(value: Self) -> int
+
+trait Named extends Sized:
+    def name(value: Self) -> str
+
+impl Sized for int:
+    def size(value: int) -> int:
+        return 42
+
+impl Named for int:
+    def name(value: int) -> str:
+        return to_str(value)
+
+def size_via_named[T](value: T) -> int where T: Named:
+    return size(value)
+
+trait Greeter:
+    def who(value: Self) -> str
+    def greet(value: Self) -> str:
+        return "hello " + who(value)
+
+impl Greeter for int:
+    def who(value: int) -> str:
+        return to_str(value)
+
+def total[T: Num](left: T, right: T) -> T:
+    return left + right
+
+def duplicated[T: Clone](value: T) -> T:
+    return clone(value)
+
+def main() -> unit:
+    print(first_item([9, 8, 7]))
+    print(size_via_named(3))
+    print((42).greet())
+    print(total(20, 22))
+    print(total(1.5, 2.5))
+    print(duplicated([1, 2]))

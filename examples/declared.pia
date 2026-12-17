@@ -1,0 +1,32 @@
+# Declared envelopes: caps/effects/policies are checked, not decoration.
+# `with` grants a capability inside a block; FFI calls additionally
+# require `with unsafe: Unsafe:`.
+#[expose(main)]
+#[cap(stdio, fs, unsafe)]
+#[effect(stdio, fs, unsafe)]
+#[policy(no_expose_all)]
+
+from std_io import print
+from std_fs import read_file
+
+#[effect(pure)]
+def inc(value: int) -> int:
+    return value + 1
+
+#[data(public)]
+def answer() -> int:
+    return 40 + inc(1)
+
+#[extern(pia_len_value)]
+extern def c_len(values: list[int]) -> int
+
+def main() -> unit:
+    print(answer())
+    with fs: Fs:
+        match read_file("pia-declared-example-missing.txt"):
+            case Err(_error):
+                print("missing as expected")
+            case Ok(_content):
+                print("unexpected content")
+    with unsafe: Unsafe:
+        print(c_len([1, 2, 3]))
