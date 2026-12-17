@@ -1434,11 +1434,101 @@ PValue pia_url_trusted_text(PValue url) {
     return url;
 }
 
-PValue pia_file_path_safe(PValue text) {
+/* Resolve [path] by resolving its longest existing prefix with
+   realpath(3) (which follows symlinks) and re-appending the
+   non-existing tail lexically. Components after the first missing
+   one cannot contain symlinks — a missing directory holds no links —
+   so this yields the location the OS would actually open, for both
+   existing and to-be-created files. Writes into [out] (PATH_MAX) and
+   returns 1 on success. */
+static int pia_resolve_path(const char *data, size_t len, char *out,
+                            size_t out_size) {
+    char work[PATH_MAX];
+    char suffix[PATH_MAX];
+    char resolved[PATH_MAX];
+    size_t suffix_len = 0;
+    if (len == 0 || len >= out_size || len >= PATH_MAX) {
+        return 0;
+    }
+    memcpy(work, data, len);
+    work[len] = '\0';
+    suffix[0] = '\0';
+    for (;;) {
+        if (realpath(work, resolved) != NULL) {
+            size_t resolved_len = strlen(resolved);
+            size_t extra = suffix_len == 0 ? 0 : suffix_len + 1;
+            if (resolved_len + extra + 1 > out_size) {
+                return 0;
+            }
+            memcpy(out, resolved, resolved_len);
+            if (suffix_len > 0) {
+                out[resolved_len] = '/';
+                memcpy(out + resolved_len + 1, suffix, suffix_len);
+                out[resolved_len + 1 + suffix_len] = '\0';
+            } else {
+                out[resolved_len] = '\0';
+            }
+            return 1;
+        }
+        {
+            char *slash = strrchr(work, '/');
+            if (slash == NULL) {
+                return 0;
+            }
+            /* Prepend the cut component to the pending suffix. */
+            {
+                const char *component = slash + 1;
+                size_t component_len = strlen(component);
+                size_t needed = component_len + (suffix_len ? 1 : 0);
+                if (needed + 1 > sizeof(suffix)) {
+                    return 0;
+                }
+                memmove(suffix + needed, suffix, suffix_len + 1);
+                if (suffix_len > 0) {
+                    suffix[component_len] = '/';
+                }
+                memcpy(suffix, component, component_len);
+                suffix_len += needed;
+            }
+            if (slash == work) {
+                *slash = '\0';
+                /* work is now "" — retry with "/" as the prefix. */
+                work[0] = '/';
+                work[1] = '\0';
+                if (realpath(work, resolved) == NULL) {
+                    return 0;
+                }
+                {
+                    size_t resolved_len = strlen(resolved);
+                    size_t extra = suffix_len == 0 ? 0 : suffix_len + 1;
+                    if (resolved_len + extra + 1 > out_size) {
+                        return 0;
+                    }
+                    memcpy(out, resolved, resolved_len);
+                    if (suffix_len > 0) {
+                        out[resolved_len] = '/';
+                        memcpy(out + resolved_len + 1, suffix, suffix_len);
+                        out[resolved_len + 1 + suffix_len] = '\0';
+                    } else {
+                        out[resolved_len] = '\0';
+                    }
+                    return 1;
+                }
+            }
+            *slash = '\0';
+        }
+    }
+}
+
+PValue pia_file_path_safe(PValue root, PValue text) {
     size_t index = 0;
     size_t segment_start = 0;
+    char resolved_root[PATH_MAX];
+    char resolved_text[PATH_MAX];
+    pia_crypto_require_str(root, "file_path_safe");
     pia_crypto_require_str(text, "file_path_safe");
-    if (text.len == 0 || pia_contains_byte(text.data, text.len, '\0')) {
+    if (text.len == 0 || pia_contains_byte(text.data, text.len, '\0') ||
+        pia_contains_byte(root.data, root.len, '\0')) {
         return pia_err_value(pia_str("invalid path"));
     }
     for (index = 0; index <= text.len; index++) {
@@ -1449,6 +1539,24 @@ PValue pia_file_path_safe(PValue text) {
                 return pia_err_value(pia_str("path escapes confinement"));
             }
             segment_start = index + 1;
+        }
+    }
+    /* Symlink-aware confinement: resolve both paths through the
+       filesystem and require the target to stay under the resolved
+       root. When neither exists yet this degrades to the lexical
+       check above, consistently resolved through any existing
+       symlinked ancestor. */
+    if (pia_resolve_path(root.data, root.len, resolved_root,
+                         sizeof(resolved_root)) &&
+        pia_resolve_path(text.data, text.len, resolved_text,
+                         sizeof(resolved_text))) {
+        size_t root_len = strlen(resolved_root);
+        int within =
+            strcmp(resolved_text, resolved_root) == 0 ||
+            (strncmp(resolved_text, resolved_root, root_len) == 0 &&
+             (root_len == 1 || resolved_text[root_len] == '/'));
+        if (!within) {
+            return pia_err_value(pia_str("path escapes confinement"));
         }
     }
     return pia_ok_value(pia_str_len(text.data, text.len));

@@ -124,8 +124,11 @@ val expand_async_defs :
 
 val expand_trait_impls :
   Check_registry.registry ->
+  ?strict:bool ->
   (string * 'a * 'b * Ast.module_) list ->
   (string * 'a * 'b * Ast.module_) list
+(** [strict] rejects orphan impls (ADR 0006): the implementing module
+    must define the trait or the target type. *)
 
 val projection_type_params :
   Check_registry.registry ->

@@ -100,7 +100,7 @@ def confine(root: str, path: str) -> result[FilePathSafe, str]:
     let combined = normalize(join(clean_root, normalized))
     if not is_within(clean_root, combined):
         return Err("path escapes root")
-    return __file_path_safe(combined)
+    return __file_path_safe(clean_root, combined)
 
 def is_within(root: str, path: str) -> bool:
     let clean_root = normalize(root)

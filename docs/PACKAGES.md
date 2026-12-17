@@ -1,13 +1,24 @@
 # Pia — Pacotes e `pion` (especificação)
 
-> **Status: fase 1 (local) implementada.** `pia.toml`/`pia.lock` com
-> dependências `path`, checksums sha256 da árvore verificados em todo
+> **Status: fase 1 (local) implementada, incluindo fechamento
+> transitivo.** `pia.toml`/`pia.lock` com dependências `path`
+> resolvidas transitivamente (o `pia.toml` de cada dependência é
+> seguido; imports transitivos resolvem pelas raízes resolvidas),
+> checksums sha256 da árvore + `contract_sha256` (hash dos `.piai`
+> na árvore) verificados — junto com versão exata e path — em todo
 > `check`/`build`/`run` quando um projeto é encontrado (subindo a
 > partir do arquivo fonte), grants por verbo validados contra as
-> capacidades inferidas das dependências (`E_LOCK_CAP_NOT_GRANTED`) e
-> o grupo de comandos `pia pion init|lock|install|verify`. Fontes de
-> registry/git, escopos de permissão em runtime, vendor/cache,
-> assinatura e publish permanecem especificação (fases 2+ abaixo).
+> capacidades/privilégios inferidos das dependências diretas e
+> transitivas (`E_LOCK_CAP_NOT_GRANTED`/`E_PRIVILEGE_NOT_GRANTED`),
+> escopos de path declarados (`filesystem.*(paths=[...])`) conferidos
+> em literais e em narrowing/grants, e o grupo de comandos
+> `pia pion init|lock|install|verify` — `install` verifica o lock e
+> materializa as fontes pineadas em `.pion/vendor/<nome>/`.
+> Assinatura Ed25519 de `.piai` com trust roots/revogação já está
+> implementada no compilador (ver §5). Fontes de registry/git,
+> escopos de permissão em runtime para valores dinâmicos, cache
+> content-addressed de pacotes e publish permanecem especificação
+> (fases 2+ abaixo).
 > O perfil implementado continua sendo [`PROFILE.md`](PROFILE.md).
 > Este documento existe para que o desenho de pacotes não precise ser
 > reinventado depois, e para que decisões de segurança fiquem registradas
@@ -73,8 +84,8 @@ Para cada pacote resolvido, deterministicamente e sem paths absolutos:
 |---|---|
 | `name`, `version` | identidade e versão exata (semver resolvido) |
 | `source` | registry+URL, git+commit ou path — pinado, nunca implícito |
-| `checksum` | sha256 da árvore de arquivos do pacote |
-| `contract_sha256` | sha256 do `.piai` gerado ao checar o pacote |
+| `checksum` | sha256 da árvore de arquivos do pacote (`.pia`/`.piai`) |
+| `contract_sha256` | sha256 dos `.piai` presentes na árvore do pacote (ordenados por path relativo; árvore sem `.piai` → hash do vazio) |
 | `capabilities` | caps pedidos pela lib vs. grants concedidos no projeto |
 | `dependencies` | arestas da árvore resolvida |
 | `publisher` / assinatura | fase posterior (ver §5) |
@@ -116,9 +127,16 @@ Regras:
   são destrutivos e sempre explícitos;
 - escopos v1 são subconjuntos decidíveis: path exato, `prefixo/**`,
   host exato, prefixo de variável de ambiente. Sem regex/glob arbitrário;
+  **implementado**: escopos de path declarados via
+  `#[privileges(filesystem.read/write(paths=[...]))]` são conferidos
+  em literais (`E_PRIVILEGE_LIMIT`), narrowing e grants do `pia.toml`
+  (escopos string preenchem o parâmetro `paths` declarado);
 - path dinâmico é revalidado em runtime (normalização, rejeição de `..`,
   absoluto fora do escopo e escape por symlink) — permissão não é só
-  compile-time;
+  compile-time; **hoje** essa revalidação em runtime existe apenas para
+  `FilePathSafe` (`std_path.confine` resolve symlinks do prefixo
+  existente), não para paths de privilégios de grants dinâmicos, que
+  seguem obrigação declarada do escopo receptor;
 - efeitos continuam derivados pelo compilador das operações gated;
   o usuário configura **autoridade** (caps+escopo), não efeitos;
 - grant maior que o pedido da dependência aparece como over-grant
@@ -153,37 +171,43 @@ para a árvore de módulos locais ao arquivo.
 
 ---
 
-## 5. Trust e assinatura — decisão adiada, com gatilho
+## 5. Trust e assinatura — estado e restante
 
-Hoje `#[trust(signed/hash/root/allow …)]` é conferido estruturalmente,
-sem verificação criptográfica (ver `PROFILE.md`). Para o `pion`, a ordem
-proposta é:
-
-1. **Hash no lock primeiro.** O `pia.lock` versionado e revisado em PR já
-   protege contra troca silenciosa de código/versão; adulteração aparece
-   no diff. Custo baixo, sem cripto nova no compilador (que hoje tem zero
-   dependências externas).
-2. **Ed25519 antes de registry público/`publish`.** Assinatura do
-   publisher sobre manifesto+contrato, keyring nomeado no projeto
-   (`[trust]` no `pia.toml`: nome → fingerprint), `require signed by …`
-   virando verificação real. A rota de implementação (OCaml próprio
-   auditado, lib vendorizada ou ferramenta do sistema) é decisão dessa
-   fase, não de agora.
-3. **Yank/revogação** entram com o registry: lista assinada consultada
-   em modo `--locked`; versão revogada falha o build mesmo com hash certo.
+1. **Hash no lock primeiro — feito.** O `pia.lock` versionado e
+   revisado em PR protege contra troca silenciosa de código/versão;
+   adulteração aparece no diff (`checksum` da árvore +
+   `contract_sha256`), verificado no compilador.
+2. **Ed25519 de contratos — feito no compilador.** `.piai` pode ser
+   assinado (`pia contract --sign-key`, `pia keygen`) e é verificado
+   contra trust roots configuradas (`--trust-root`/`PIA_TRUST_ROOTS`)
+   com revogação por chave/hash; em strict mode
+   (`--strict`/`--release`/`[policy] strict`) contrato sem assinatura
+   verificável é rejeitado mesmo sem roots. Falta, para o registry:
+   assinatura do **publisher** sobre manifesto+artefato do pacote e
+   keyring nomeado no projeto (`[trust]` no `pia.toml`: nome →
+   fingerprint) ligando `require signed by …` a pacotes (não só a
+   contratos avulsos).
+3. **Yank/revogação de pacotes** entram com o registry: lista assinada
+   consultada em modo `--locked`; versão revogada falha o build mesmo
+   com hash certo. (Revogação de chaves/hashes de contrato já existe.)
 
 ---
 
-## 6. Fases (todas depois da linguagem completa)
+## 6. Fases
 
-1. **Projeto local**: `pia.toml`/`pia.lock`, deps `path`, cache por hash,
-   `vendor`, verificação integrada ao compilador, sem rede.
+1. **Projeto local — feito**: `pia.toml`/`pia.lock`, deps `path` com
+   fechamento transitivo, hash de árvore + de contrato verificados no
+   compilador, grants validados (diretos e transitivos), resolução de
+   imports pelas raízes transitivas, `pion install` materializando
+   `.pion/vendor/`. Sem rede. Falta desta fase: cache content-addressed
+   de pacotes e usar o vendor como fonte preferencial quando os hashes
+   baterem.
 2. **Fontes remotas**: git pinado por commit e/ou índice HTTP estático de
    registry; campo `source` do lock já prevê os dois. Anti
    dependency-confusion: fonte pinada por pacote, registry privado sem
    fallback, nomes possivelmente com escopo (`@dono/pacote`).
-3. **Publish + assinatura** (§5), com auditoria por `.piai` no ato de
-   publicar.
+3. **Publish + assinatura de pacote** (§5), com auditoria por `.piai` no
+   ato de publicar.
 4. **Auditoria contínua**: `pion audit` com diff entre locks (arquivos,
    API, permissões), SBOM exportável, advisories quando houver suporte.
 

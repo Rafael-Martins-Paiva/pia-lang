@@ -17,5 +17,11 @@ val called_functions_in_block : Ast.statement list -> Ast.ident list
 
 val check :
   registry:Check_registry.registry ->
+  ?strict:bool ->
   Checker.checked_module list ->
   (Ast.ident, requirements) Hashtbl.t
+(** [strict] (from [--strict], [--release], or a project's
+    [pia.toml [policy] strict]) makes capability/effect caller
+    checking unconditional and requires every exposed function with
+    non-empty inferred caps/effects/privileges to declare an
+    envelope. *)

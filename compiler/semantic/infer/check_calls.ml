@@ -2071,8 +2071,9 @@ and check_builtin_call_regular (ctx : Check_context.t)
       (TStr, Ast.Call (Ast.Variable "__url_trusted_text", checked_arguments))
   | "__file_path_safe" ->
       assert_primitive_module ~allowed:"std_path" name "confine";
-      let type_ = one "__file_path_safe" in
-      unify type_ TStr;
+      check_arity "__file_path_safe" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
       ( TResult (TNamed ("FilePathSafe", []), TStr),
         Ast.Call (Ast.Variable "__file_path_safe", checked_arguments) )
   | "__file_path_text" ->

@@ -1313,7 +1313,7 @@ let check_module_policies registry checked_module =
       registry.Check_registry.functions
 
 
-let check ~registry (checked_modules : Checker.checked_module list) =
+let check ~registry ?(strict = false) (checked_modules : Checker.checked_module list) =
   let functions : (string, Checker.checked_function) Hashtbl.t =
     Hashtbl.create 64
   in
@@ -1430,7 +1430,8 @@ let check ~registry (checked_modules : Checker.checked_module list) =
       checked_function.Checker.checked_function_info.func_caps
     in
     let policies = checked_module.checked_module_policy in
-    Option.is_some module_caps
+    strict
+    || Option.is_some module_caps
     || Option.is_some function_caps
     || List.mem "no_ambient_capabilities" policies
   in
@@ -1439,7 +1440,27 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     let function_effects =
       checked_function.Checker.checked_function_info.func_effects
     in
-    Option.is_some module_effects || Option.is_some function_effects
+    strict || Option.is_some module_effects || Option.is_some function_effects
+  in
+  (* In strict mode an undeclared internal function may still call what
+     its own transitive inference covers; the declaration obligation
+     bites at the exposed boundary (see the per-function strict check
+     below), where wrappers must state their envelope explicitly. *)
+  let inferred_caps_of checked_function =
+    match
+      Hashtbl.find_opt inferred
+        checked_function.Checker.checked_function_info.func_qualified_name
+    with
+    | Some requirements -> requirements.caps
+    | None -> []
+  in
+  let inferred_effects_of checked_function =
+    match
+      Hashtbl.find_opt inferred
+        checked_function.Checker.checked_function_info.func_qualified_name
+    with
+    | Some requirements -> requirements.effects
+    | None -> []
   in
   let caller_caps checked_module checked_function =
     match checked_function.Checker.checked_function_info.func_caps with
@@ -1447,7 +1468,7 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | None -> (
         match checked_module.Checker.checked_module_caps with
         | Some caps -> caps
-        | None -> [])
+        | None -> if strict then inferred_caps_of checked_function else [])
   in
   let caller_effects checked_module checked_function =
     match checked_function.Checker.checked_function_info.func_effects with
@@ -1455,7 +1476,8 @@ let check ~registry (checked_modules : Checker.checked_module list) =
     | None -> (
         match checked_module.Checker.checked_module_effects with
         | Some effects -> effects
-        | None -> [])
+        | None ->
+            if strict then inferred_effects_of checked_function else [])
   in
   let required name =
     match Hashtbl.find_opt inferred name with
@@ -1553,6 +1575,75 @@ let check ~registry (checked_modules : Checker.checked_module list) =
             Option.map (fun privs -> (prefix, privs)) info.module_privileges
         | None -> None)
       (module_prefixes module_name)
+  in
+  (* Post-check validations run after per-function checking, when the
+     session span points at the last item checked; strict errors take
+     the first span found in the function body instead. *)
+  let rec first_statement_span statements =
+    match statements with
+    | [] -> None
+    | statement :: rest -> (
+        let nested =
+          match statement with
+          | Ast.While (_, body, _) | Ast.For (_, _, body, _)
+          | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
+          | Ast.SpawnScope (body, _) | Ast.Errdefer body ->
+              first_statement_span body
+          | Ast.Select (cases, _) ->
+              let rec in_cases = function
+                | [] -> None
+                | c :: cs -> (
+                    match c.Ast.select_span with
+                    | Some _ as span -> span
+                    | None -> (
+                        match first_statement_span c.Ast.select_body with
+                        | Some _ as span -> span
+                        | None -> in_cases cs))
+              in
+              in_cases cases
+          | Ast.If stmt -> (
+              match stmt.Ast.if_span with
+              | Some _ as span -> span
+              | None -> (
+                  match first_statement_span stmt.Ast.then_body with
+                  | Some _ as span -> span
+                  | None ->
+                      let in_elifs =
+                        List.fold_left
+                          (fun found (_, body) ->
+                            match found with
+                            | Some _ -> found
+                            | None -> first_statement_span body)
+                          None stmt.Ast.elifs
+                      in
+                      (match in_elifs with
+                       | Some _ -> in_elifs
+                       | None -> (
+                           match stmt.Ast.else_body with
+                           | Some body -> first_statement_span body
+                           | None -> None))))
+          | Ast.Expr _ | Ast.Let _ | Ast.Assign _ | Ast.FieldAssign _
+          | Ast.NestedFieldAssign _ | Ast.IndexAssign _ | Ast.Return _ ->
+              None
+        in
+        match nested with
+        | Some _ as span -> span
+        | None -> (
+            let own =
+              match statement with
+              | Ast.Let decl -> decl.Ast.let_span
+              | Ast.Assign (_, _, span) | Ast.FieldAssign (_, _, _, span)
+              | Ast.NestedFieldAssign (_, _, _, span)
+              | Ast.IndexAssign (_, _, _, span)
+              | Ast.Return (_, span) | Ast.While (_, _, span)
+              | Ast.For (_, _, _, span) | Ast.With (_, _, span)
+              | Ast.Borrow (_, _, _, _, span) | Ast.SpawnScope (_, span)
+              | Ast.Select (_, span) ->
+                  span
+              | Ast.If stmt -> stmt.Ast.if_span
+              | Ast.Expr _ | Ast.Errdefer _ -> None
+            in
+            match own with Some _ as span -> span | None -> first_statement_span rest))
   in
   let module_ceiling_privileges checked_module =
     let own = checked_module.Checker.checked_module_privileges in
@@ -1708,6 +1799,20 @@ let check ~registry (checked_modules : Checker.checked_module list) =
               | _ -> ())
           | _ -> ())
     in
+    let check_path_in_scopes priv_name argument_name index =
+      match list_of priv_name "paths" with
+      | None -> ()
+      | Some allowed_scopes -> (
+          match argument_at arguments argument_name index with
+          | Some (Ast.Literal (Ast.StringLiteral text)) ->
+              if not (Check_attributes.path_in_scopes allowed_scopes text) then
+                limit_fail
+                  (("literal path `" ^ text ^ "` passed to `" ^ called_name
+                  ^ "` is outside declared `" ^ priv_name
+                  ^ "(paths=[...])` (allowed scopes: "
+                  ^ String.concat ", " allowed_scopes ^ ")"))
+          | _ -> ())
+    in
     let check_int_in_list priv_name param_name argument_name index =
       match list_of priv_name param_name with
       | None -> ()
@@ -1743,7 +1848,12 @@ let check ~registry (checked_modules : Checker.checked_module list) =
       check_one hi 1 false
     in
     match called_name with
-    | "__write_file" | "std_fs::write_file" | "std_fs::write_file_safe" ->
+    | "__read_file" | "std_fs::read_file" ->
+        check_path_in_scopes "filesystem.read" "path" 0
+    | "__write_file" | "std_fs::write_file" ->
+        check_size "filesystem.write" "content" 1;
+        check_path_in_scopes "filesystem.write" "path" 0
+    | "std_fs::write_file_safe" ->
         check_size "filesystem.write" "content" 1
     | "__tcp_send" | "std_net::tcp_send" -> check_size "net.send" "data" 1
     | "__print" | "__secure_log" | "std_io::print" | "std_io::secure_log"
@@ -2189,6 +2299,76 @@ let check ~registry (checked_modules : Checker.checked_module list) =
           let inferred_requirements = required name in
           let module_caps = checked_module.checked_module_caps in
           let module_effects = checked_module.checked_module_effects in
+          (* Strict mode: an exposed function whose inferred caps,
+             effects or privileges are non-empty must state an envelope
+             (function- or module-level #[cap]/#[effect]/#[privileges]).
+             Pure, capability-free functions need no declaration. *)
+          if strict && checked_function.checked_function_info.func_exposed
+          then (
+            let info = checked_function.checked_function_info in
+            let has_priv_decl =
+              Option.is_some info.func_privileges
+              || Option.is_some (module_ceiling_privileges checked_module)
+            in
+            let has_cap_decl =
+              Option.is_some info.func_caps
+              || Option.is_some module_caps
+              || has_priv_decl
+            in
+            let has_effect_decl =
+              Option.is_some info.func_effects
+              || Option.is_some module_effects
+              || has_priv_decl
+            in
+            let short = info.func_short_name in
+            let strict_span =
+              first_statement_span checked_function.checked_function_body
+            in
+            if inferred_requirements.caps <> [] && not has_cap_decl then
+              Check_error.fail ~code:"E_STRICT_UNDECLARED" ?span:strict_span
+                ~message:
+                  ("strict mode: exposed function `" ^ short
+                 ^ "` requires capabilities ["
+                 ^ String.concat ", " inferred_requirements.caps
+                 ^ "] but declares no #[cap(...)] or #[privileges(...)] \
+                    envelope (function or module level)")
+                ~hints:
+                  [
+                    "declare #[cap(...)] on the function or its module, \
+                     or narrow the function behind a declared wrapper";
+                  ]
+                ();
+            if inferred_requirements.effects <> [] && not has_effect_decl then
+              Check_error.fail ~code:"E_STRICT_UNDECLARED" ?span:strict_span
+                ~message:
+                  ("strict mode: exposed function `" ^ short
+                 ^ "` has effects ["
+                 ^ String.concat ", " inferred_requirements.effects
+                 ^ "] but declares no #[effect(...)] or \
+                    #[privileges(...)] envelope (function or module level)")
+                ~hints:
+                  [
+                    "declare #[effect(...)] on the function or its module, \
+                     or narrow the function behind a declared wrapper";
+                  ]
+                ();
+            if inferred_requirements.privs <> [] && not has_priv_decl then
+              Check_error.fail ~code:"E_STRICT_UNDECLARED" ?span:strict_span
+                ~message:
+                  ("strict mode: exposed function `" ^ short
+                 ^ "` requires privileges ["
+                 ^ String.concat ", "
+                     (List.map
+                        Check_attributes.privilege_string
+                        inferred_requirements.privs)
+                 ^ "] but declares no #[privileges(...)] envelope \
+                    (function or module level)")
+                ~hints:
+                  [
+                    "declare #[privileges(...)] on the function or its \
+                     module, narrowing any module ceiling";
+                  ]
+                ());
           (match checked_function.checked_function_info.func_caps with
           | Some explicit_caps ->
               if

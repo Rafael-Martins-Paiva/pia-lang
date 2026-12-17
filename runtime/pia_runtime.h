@@ -166,7 +166,7 @@ PValue pia_shell_command(PValue program, PValue args);
 PValue pia_exec_argv(PValue command);
 PValue pia_trust_url(PValue host, PValue port, PValue path, PValue allowed);
 PValue pia_url_trusted_text(PValue url);
-PValue pia_file_path_safe(PValue text);
+PValue pia_file_path_safe(PValue root, PValue text);
 PValue pia_file_path_text(PValue path);
 PValue pia_read_line(void);
 PValue pia_secure_log(PValue value);

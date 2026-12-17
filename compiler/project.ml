@@ -22,6 +22,7 @@ type project = {
   package_version : string;
   dependencies : dependency list;
   grants : (string * grant list) list;
+  strict : bool;
 }
 
 type lock_entry = {
@@ -29,6 +30,7 @@ type lock_entry = {
   entry_version : string;
   entry_path_text : string;
   entry_checksum : string;
+  entry_contract_checksum : string;
 }
 
 type lock_file = { lock_dependencies : lock_entry list }
@@ -382,6 +384,10 @@ let load_project_at root =
               package_version;
               dependencies;
               grants;
+              strict =
+                (match List.assoc_opt "strict" (section_fields sections "policy") with
+                 | Some (Toml_bool true) -> true
+                 | _ -> false);
             })
 
 let discover_project start_dir =
@@ -416,6 +422,7 @@ let lock_entry_json entry =
             ("path", Json.Str entry.entry_path_text);
           ] );
       ("checksum", Json.Str entry.entry_checksum);
+      ("contract_sha256", Json.Str entry.entry_contract_checksum);
     ]
 
 let render_lock lock =
@@ -472,6 +479,10 @@ let read_lock path =
                           entry_version;
                           entry_path_text;
                           entry_checksum;
+                          entry_contract_checksum =
+                            (match field "contract_sha256" with
+                             | Some value -> value
+                             | None -> "");
                         }
                   | _ -> None)
                 items
@@ -539,59 +550,165 @@ let dependency_version dep =
     | Ok project -> project.package_version
     | Error _ -> "0.0.0"
 
-let compute_lock project =
-  let dependencies =
-    List.sort (fun left right -> compare left.dep_name right.dep_name)
-      project.dependencies
+(* Lexical absolute normalisation (no symlink resolution): enough to
+   key dependencies by location and to render lock paths relative to
+   the top project deterministically. *)
+let normalize_absolute path =
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
   in
-  List.map
-    (fun dep ->
-      match dep.dep_path_text with
-      | Some path_text ->
-          {
-            entry_name = dep.dep_name;
-            entry_version = dependency_version dep;
-            entry_path_text = path_text;
-            entry_checksum = tree_checksum dep.dep_root;
-          }
-      | None ->
-          {
-            entry_name = dep.dep_name;
-            entry_version = Option.value ~default:"" dep.dep_version_req;
-            entry_path_text = "";
-            entry_checksum = "";
-          })
-    dependencies
+  let components =
+    List.filter (fun c -> c <> "" && c <> ".") (String.split_on_char '/' absolute)
+  in
+  let rec fold accumulated = function
+    | [] -> List.rev accumulated
+    | ".." :: rest -> (
+        match accumulated with
+        | _ :: popped -> fold popped rest
+        | [] -> fold [] rest)
+    | component :: rest -> fold (component :: accumulated) rest
+  in
+  "/" ^ String.concat "/" (fold [] components)
+
+let relative_from ~from_abs ~to_abs =
+  let from_parts =
+    List.filter (fun c -> c <> "") (String.split_on_char '/' from_abs)
+  in
+  let to_parts =
+    List.filter (fun c -> c <> "") (String.split_on_char '/' to_abs)
+  in
+  let rec common prefix xs ys =
+    match (xs, ys) with
+    | x :: xs', y :: ys' when x = y -> common (prefix + 1) xs' ys'
+    | _ -> (prefix, xs, ys)
+  in
+  let _, from_rest, to_rest = common 0 from_parts to_parts in
+  let ups = List.init (List.length from_rest) (fun _ -> "..") in
+  match ups @ to_rest with [] -> "." | parts -> String.concat "/" parts
+
+(* sha256 over the sorted .piai artifacts present in the dependency
+   tree (empty input hashes to the sha256 of the empty string). The
+   tree checksum already covers .pia sources; this field pins the
+   contract surface separately so contract drift is visible even when
+   a .pia-only change preserves the tree hash layout. *)
+let contract_tree_checksum root =
+  let files =
+    List.rev (collect_tree_files root root "" [])
+    |> List.filter (fun (relative, _) -> Filename.check_suffix relative ".piai")
+    |> List.sort (fun (left, _) (right, _) -> compare left right)
+  in
+  let buffer = Buffer.create 8192 in
+  List.iter
+    (fun (relative, path) ->
+      Buffer.add_string buffer relative;
+      Buffer.add_char buffer '\000';
+      (match read_file path with
+       | Ok contents -> Buffer.add_string buffer contents
+       | Error _ -> ());
+      Buffer.add_char buffer '\000')
+    files;
+  "sha256:" ^ Sha256.sha256_hex (Buffer.contents buffer)
+
+(* Resolution walks the full dependency graph: the locking project,
+   then each path dependency's own pia.toml, recursively. Two
+   different roots claiming the same package name, a registry
+   (non-path) dependency anywhere in the graph, or a cycle that
+   revisits a root with a different name binding are lock errors.
+   Returns entries paired with their resolved root, sorted by name. *)
+let collect_resolved project =
+  let errors = ref [] in
+  let by_name : (string, string * lock_entry) Hashtbl.t = Hashtbl.create 16 in
+  let visited_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  let top_abs = normalize_absolute project.project_root in
+  let rec visit ~declaring_toml ~dependencies depth =
+    if depth > 32 then
+      errors :=
+        lock_error declaring_toml
+          "dependency graph is deeper than 32 levels (cycle?)"
+        :: !errors
+    else
+      List.iter
+        (fun dep ->
+          match dep.dep_path_text with
+          | None ->
+              errors :=
+                lock_error declaring_toml
+                  ("registry dependency `" ^ dep.dep_name
+                 ^ "` is not supported yet (phase 1: path dependencies only)")
+                :: !errors
+          | Some _ ->
+              let root = dep.dep_root in
+              let root_key = normalize_absolute root in
+              let entry =
+                {
+                  entry_name = dep.dep_name;
+                  entry_version = dependency_version dep;
+                  entry_path_text =
+                    relative_from ~from_abs:top_abs ~to_abs:root_key;
+                  entry_checksum = tree_checksum root;
+                  entry_contract_checksum = contract_tree_checksum root;
+                }
+              in
+              (match Hashtbl.find_opt by_name dep.dep_name with
+               | Some (existing_key, _) when existing_key <> root_key ->
+                   errors :=
+                     lock_error declaring_toml
+                       ("dependency `" ^ dep.dep_name
+                      ^ "` resolves to two different roots (`"
+                      ^ existing_key ^ "` and `" ^ root_key
+                      ^ "`); pin one of them in pia.toml")
+                     :: !errors
+               | Some _ -> ()
+               | None -> Hashtbl.replace by_name dep.dep_name (root_key, entry));
+              if not (Hashtbl.mem visited_roots root_key) then (
+                Hashtbl.replace visited_roots root_key ();
+                match load_project_at root with
+                | Ok subproject ->
+                    visit ~declaring_toml:subproject.toml_path
+                      ~dependencies:subproject.dependencies (depth + 1)
+                | Error _ -> ()))
+        dependencies
+  in
+  visit ~declaring_toml:project.toml_path ~dependencies:project.dependencies 0;
+  match !errors with
+  | [] ->
+      let resolved =
+        Hashtbl.fold
+          (fun _ (root_key, entry) accumulated -> (entry, root_key) :: accumulated)
+          by_name []
+      in
+      Ok
+        (List.sort
+           (fun (left, _) (right, _) -> compare left.entry_name right.entry_name)
+           resolved)
+  | _ -> Error (List.rev !errors)
+
+let compute_lock project =
+  match collect_resolved project with
+  | Ok resolved -> List.map fst resolved
+  | Error _ -> []
 
 let write_lock project =
-  let lock = { lock_dependencies = compute_lock project } in
-  try
-    let channel = open_out_bin project.lock_path in
-    Fun.protect
-      ~finally:(fun () -> close_out_noerr channel)
-      (fun () -> output_string channel (render_lock lock));
-    Ok ()
-  with Sys_error message ->
-    Error
-      [
-        Diagnostic.error ~code:"E_IO" ~message
-          ~span:(Span.empty ~file:project.lock_path) ();
-      ]
+  match collect_resolved project with
+  | Error diagnostics -> Error diagnostics
+  | Ok resolved ->
+      let lock = { lock_dependencies = List.map fst resolved } in
+      (try
+         let channel = open_out_bin project.lock_path in
+         Fun.protect
+           ~finally:(fun () -> close_out_noerr channel)
+           (fun () -> output_string channel (render_lock lock));
+         Ok ()
+       with Sys_error message ->
+         Error
+           [
+             Diagnostic.error ~code:"E_IO" ~message
+               ~span:(Span.empty ~file:project.lock_path) ();
+           ])
 
 let verify_project project =
-  let unsupported =
-    List.filter_map
-      (fun dep ->
-        if dep.dep_path_text = None then
-          Some
-            (lock_error project.toml_path
-               ("registry dependency `" ^ dep.dep_name
-               ^ "` is not supported yet (phase 1: path dependencies only)"))
-        else None)
-      project.dependencies
-  in
-  if unsupported <> [] then Error unsupported
-  else if not (Sys.file_exists project.lock_path) then
+  if not (Sys.file_exists project.lock_path) then
     Error
       [
         lock_error project.lock_path
@@ -601,57 +718,139 @@ let verify_project project =
   else
     match read_lock project.lock_path with
     | Error _ as failure -> failure
-    | Ok lock ->
-        let expected = compute_lock project in
-        let by_name entries name =
-          List.find_opt (fun entry -> entry.entry_name = name) entries
-        in
-        let errors = ref [] in
-        let add message =
-          errors := lock_error project.lock_path message :: !errors
-        in
-        List.iter
-          (fun dep ->
-            match by_name lock.lock_dependencies dep.dep_name with
-            | None ->
-                add
-                  ("pia.lock has no entry for dependency `" ^ dep.dep_name
-                  ^ "`; run `pia pion lock`")
-            | Some entry ->
-                let expected_entry =
-                  match
-                    List.find_opt
-                      (fun candidate -> candidate.entry_name = dep.dep_name)
-                      expected
-                  with
-                  | Some candidate -> candidate
-                  | None -> entry
-                in
-                if entry.entry_path_text <> expected_entry.entry_path_text then
+    | Ok lock -> (
+        match collect_resolved project with
+        | Error diagnostics -> Error diagnostics
+        | Ok resolved ->
+            let expected = List.map fst resolved in
+            let by_name entries name =
+              List.find_opt (fun entry -> entry.entry_name = name) entries
+            in
+            let errors = ref [] in
+            let add message =
+              errors := lock_error project.lock_path message :: !errors
+            in
+            let check_entry expected_entry =
+              match by_name lock.lock_dependencies expected_entry.entry_name with
+              | None ->
                   add
-                    ("pia.lock entry for `" ^ dep.dep_name
-                    ^ "` has path `" ^ entry.entry_path_text
-                    ^ "`, expected `" ^ expected_entry.entry_path_text ^ "`");
-                if entry.entry_checksum <> expected_entry.entry_checksum then
+                    ("pia.lock has no entry for dependency `"
+                   ^ expected_entry.entry_name
+                   ^ "`; run `pia pion lock`")
+              | Some entry ->
+                  if entry.entry_version <> expected_entry.entry_version then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has version `" ^ entry.entry_version
+                     ^ "`, expected `" ^ expected_entry.entry_version ^ "`");
+                  if entry.entry_path_text <> expected_entry.entry_path_text then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has path `" ^ entry.entry_path_text
+                     ^ "`, expected `" ^ expected_entry.entry_path_text ^ "`");
+                  if entry.entry_checksum <> expected_entry.entry_checksum then
+                    add
+                      ("checksum mismatch for dependency `"
+                     ^ expected_entry.entry_name
+                     ^ "`: lock has `" ^ entry.entry_checksum
+                     ^ "`, tree hashes to `" ^ expected_entry.entry_checksum
+                     ^ "`");
+                  if
+                    entry.entry_contract_checksum
+                    <> expected_entry.entry_contract_checksum
+                  then
+                    add
+                      ("contract checksum mismatch for dependency `"
+                     ^ expected_entry.entry_name
+                     ^ "`: lock has `" ^ entry.entry_contract_checksum
+                     ^ "`, tree hashes to `"
+                     ^ expected_entry.entry_contract_checksum ^ "`")
+            in
+            List.iter check_entry expected;
+            List.iter
+              (fun entry ->
+                if
+                  not
+                    (List.exists
+                       (fun dep -> dep.entry_name = entry.entry_name)
+                       expected)
+                then
                   add
-                    ("checksum mismatch for dependency `" ^ dep.dep_name
-                    ^ "`: lock has `" ^ entry.entry_checksum
-                    ^ "`, tree hashes to `" ^ expected_entry.entry_checksum
-                    ^ "`"))
-          project.dependencies;
-        List.iter
-          (fun entry ->
-            if
-              not
-                (List.exists
-                   (fun dep -> dep.dep_name = entry.entry_name)
-                   project.dependencies)
-            then
-              add
-                ("pia.lock entry `" ^ entry.entry_name
-                ^ "` is not a dependency in pia.toml; run `pia pion lock`"))
-          lock.lock_dependencies;
-        (match !errors with [] -> Ok () | _ -> Error (List.rev !errors))
+                    ("pia.lock entry `" ^ entry.entry_name
+                   ^ "` is not in the resolved dependency graph; run \
+                      `pia pion lock`"))
+              lock.lock_dependencies;
+            (match !errors with [] -> Ok () | _ -> Error (List.rev !errors)))
+
+let mkdir_p path =
+  let rec loop dir =
+    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
+    else (
+      (match Filename.dirname dir with parent -> if parent <> dir then loop parent);
+      try Sys.mkdir dir 0o755 with Sys_error _ -> ())
+  in
+  loop path
+
+let copy_file source dest =
+  match read_file source with
+  | Error message -> Error message
+  | Ok contents ->
+      (try
+         let channel = open_out_bin dest in
+         Fun.protect
+           ~finally:(fun () -> close_out_noerr channel)
+           (fun () -> output_string channel contents);
+         Ok ()
+       with Sys_error message -> Error message)
+
+(* `pia pion install`: verify the lock, then materialise the exact
+   locked sources (.pia/.piai) under .pion/vendor/<name>/ so the
+   vendored tree can be audited offline. Refuses to install when the
+   lock disagrees with the trees. Returns the vendor directory. *)
+let install_project project =
+  match verify_project project with
+  | Error _ as failure -> failure
+  | Ok () -> (
+      match collect_resolved project with
+      | Error diagnostics -> Error diagnostics
+      | Ok resolved ->
+          let vendor_root =
+            Filename.concat project.project_root ".pion/vendor"
+          in
+          let failures = ref [] in
+          List.iter
+            (fun (entry, root_abs) ->
+              let root =
+                if Filename.is_relative root_abs then
+                  Filename.concat (Sys.getcwd ()) root_abs
+                else root_abs
+              in
+              let dest_root = Filename.concat vendor_root entry.entry_name in
+              mkdir_p dest_root;
+              let files =
+                List.rev (collect_tree_files root root "" [])
+                |> List.sort (fun (left, _) (right, _) -> compare left right)
+              in
+              List.iter
+                (fun (relative, source) ->
+                  let dest = Filename.concat dest_root relative in
+                  mkdir_p (Filename.dirname dest);
+                  (match copy_file source dest with
+                   | Ok () -> ()
+                   | Error message ->
+                       failures :=
+                         Diagnostic.error ~code:"E_IO"
+                           ~message:
+                             ("cannot vendor `" ^ entry.entry_name ^ "` file `"
+                            ^ relative ^ "`: " ^ message)
+                           ~span:
+                             (Span.empty ~file:project.lock_path) ()
+                         :: !failures))
+                files)
+            resolved;
+          (match !failures with
+           | [] -> Ok vendor_root
+           | _ -> Error (List.rev !failures)))
 
 let init_project directory =
   let toml_path = Filename.concat directory "pia.toml" in

@@ -52,7 +52,7 @@ let synthetic_builtin_type name expected =
     | "__url_trusted_text" ->
         Some (TFun ([ TNamed ("UrlTrusted", []) ], TStr))
     | "__file_path_safe" ->
-        Some (TFun ([ TStr ], TResult (TNamed ("FilePathSafe", []), TStr)))
+        Some (TFun ([ TStr; TStr ], TResult (TNamed ("FilePathSafe", []), TStr)))
     | "__file_path_text" -> Some (TFun ([ TNamed ("FilePathSafe", []) ], TStr))
     | "__chacha20_poly1305_encrypt" ->
         Some (TFun ([ TStr; TStr; TStr; TStr ], TResult (TStr, TStr)))

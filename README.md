@@ -42,7 +42,7 @@ Privileges        #[privileges(domain.operation(param=bound), ...)] at
                   names, commands, ranges), narrowing-only declarations,
                   transitive inference, caller + literal checks, `with`
                   domain grants, `.piai` schema 0.3, pia.toml grants;
-                  verification applies when declared
+                  verification applies when declared — always in strict mode
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
                   module→exposed propagation, caller checks; `.piai` Ed25519
@@ -148,10 +148,10 @@ pia run examples/hello.pia
 ## CLI
 
 ```text
-pia check [--release] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
-pia contract [--release] [--unseal=module|*] <file.pia>
-pia build [--release] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
-pia run [--release] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
+pia check [--release] [--strict] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
+pia contract [--release] [--strict] [--unseal=module|*] <file.pia>
+pia build [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
+pia run [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
 pia cache info|clear [--cache-dir <dir>]
 pia test [file-or-directory] [--snapshot|--update-snapshots]
 pia fmt [--check|--write] <file.pia>

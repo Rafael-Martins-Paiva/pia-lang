@@ -134,7 +134,7 @@ def main() -> unit:
         (Pia__Loader.check_source ~source_name:"test.pia" ~contents:source
            ~options:
              {
-               Pia__Check_session.release = false;
+               Pia__Check_session.release = false; strict = false;
                unseal = [];
                legacy_visibility = false;
                no_expose_all = false;
@@ -292,7 +292,7 @@ def main() -> unit:
 |pia}
                    ~options:
                      {
-                       Pia__Check_session.release = false;
+                       Pia__Check_session.release = false; strict = false;
                        unseal = [];
                        legacy_visibility = false;
                        no_expose_all = false;
@@ -621,7 +621,7 @@ def main() -> unit:
         (Pia__Loader.check_source ~source_name:"test.pia" ~contents:source
            ~options:
              {
-               Pia__Check_session.release = false;
+               Pia__Check_session.release = false; strict = false;
                unseal = [];
                legacy_visibility = false;
                no_expose_all = false;
@@ -660,7 +660,7 @@ let test_typed_hir_interleaved_isolation () =
   let module Hir = Pia__Hir in
   let options =
     {
-      Pia__Check_session.release = false;
+      Pia__Check_session.release = false; strict = false;
       unseal = [];
       legacy_visibility = false;
       no_expose_all = false;

@@ -12,6 +12,7 @@ type config = {
   roots : (string * string) list;
   revoked_keys : string list;
   revoked_hashes : string list;
+  require_signed : bool;
 }
 
 type trust_error = { code : string; message : string }
@@ -19,16 +20,21 @@ type trust_error = { code : string; message : string }
 val load_config :
   trust_roots:string list ->
   trust_revocations:string list ->
+  require_signed:bool ->
   (config, trust_error) result
 (** Loads trust roots/revocations from the given files. When a list is
     empty, the [PIA_TRUST_ROOTS] / [PIA_TRUST_REVOCATIONS] environment
-    variables are consulted instead (colon-separated paths). *)
+    variables are consulted instead (colon-separated paths).
+    [require_signed] (strict mode) makes an unsigned contract — or a
+    contract signed with no roots configured to verify it against — an
+    error even when no roots were supplied. *)
 
 val verify_contents :
   config -> path:string -> contents:string -> (unit, trust_error) result
 (** Verifies one contract's provenance signature (when trust roots are
-    configured, a signature by a rooted, non-revoked key is required
-    and checked) and revocation status. *)
+    configured, or in strict mode via [require_signed], a signature by
+    a rooted, non-revoked key is required and checked) and revocation
+    status. *)
 
 val key_id_of_public : string -> string
 (** The 16-hex-digit key identifier for a raw public key. *)

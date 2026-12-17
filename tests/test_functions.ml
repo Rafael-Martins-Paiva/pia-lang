@@ -681,7 +681,7 @@ module Inner:
     Pia__Loader.check_source ~source_name ~contents
       ~options:
         {
-          Pia__Check_session.release = false;
+          Pia__Check_session.release = false; strict = false;
           unseal = [];
           legacy_visibility = false;
           no_expose_all = false;

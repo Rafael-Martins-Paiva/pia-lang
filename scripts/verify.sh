@@ -1,6 +1,8 @@
 #!/bin/sh
 # Baseline gate: build, full test suite (unit + golden outputs/C/contracts),
-# contract reproducibility byte-for-byte, one end-to-end run, and strict
+# contract reproducibility byte-for-byte, binary reproducibility
+# (same source built in two different directories must produce identical
+# generated C and identical executables), one end-to-end run, and strict
 # C99 compilation of the runtime plus every example's generated C.
 # Any refactor of the compiler must pass this without changing goldens.
 set -eu
@@ -21,6 +23,18 @@ done
 
 dune exec bin/main.exe -- run examples/hello.pia > "$tmp/hello.out"
 grep -qx "hello, pia" "$tmp/hello.out"
+
+# Binary reproducibility: identical source in two different directories
+# must yield identical generated C and identical executables. --no-cache
+# forces real cc invocations in both directories.
+mkdir -p "$tmp/repro-a" "$tmp/repro-b"
+cp examples/hello.pia "$tmp/repro-a/hello.pia"
+cp examples/hello.pia "$tmp/repro-b/hello.pia"
+pia_bin="$(cd "$(dirname "$0")/.." && pwd)/_build/default/bin/main.exe"
+(cd "$tmp/repro-a" && "$pia_bin" build --no-cache hello.pia >build.log 2>&1)
+(cd "$tmp/repro-b" && "$pia_bin" build --no-cache hello.pia >build.log 2>&1)
+cmp "$tmp/repro-a/hello.exe.c" "$tmp/repro-b/hello.exe.c"
+cmp "$tmp/repro-a/hello.exe" "$tmp/repro-b/hello.exe"
 
 cc_bin="${CC:-cc}"
 strict_flags="-std=c99 -Wall -Wextra -Werror -pedantic"

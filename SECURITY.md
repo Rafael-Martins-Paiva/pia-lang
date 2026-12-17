@@ -9,28 +9,79 @@ If private reporting is not available, open a regular issue **without**
 exploit details and ask to be contacted privately.
 
 Please include: the affected component (lexer/parser/checker, C backend,
-`runtime/pia_runtime.c`, or CLI), a minimal Pia source or C input that
+`runtime/pia_runtime*.c`, or CLI), a minimal Pia source or C input that
 reproduces the problem, the observed behavior, and the compiler version
 (`pia version`).
 
-## Scope and expectations
+## Scope: what the checked profile actually guarantees
 
-Pia's checked profile (see `docs/PROFILE.md`) verifies module exposure,
-capabilities/effects, and a subset of information-flow and trust clauses
-**where declared**. In particular, it does **not** yet provide:
+The authoritative description is [`docs/PROFILE.md`](docs/PROFILE.md);
+this file is the short version. Pia verifies, at compile time:
 
-- cryptographic signature/hash verification at import time,
-- runtime capability grants or ambient-capability enforcement,
-- full `secret`/`trusted`/`untrusted`/`tenant` information-flow control,
-- memory reclamation during execution (memory is reclaimed at process
-  exit; checked code exposes no raw pointers).
+- **Module exposure.** Nothing crosses a module boundary without an
+  explicit `#[expose(...)]`; `--release` rejects `unseal`,
+  `legacy`/`dev_only` confirmations, and `expose(all)`.
+- **Capabilities, effects, privileges** (`#[cap]`, `#[effect]`,
+  `#[privileges(...)]`): transitive inference over gated primitives,
+  subset checks against module ceilings and caller/`with` grants.
+  Verification is active where an envelope is declared — and
+  unconditionally in **strict mode** (`--strict`, `--release`, or
+  `[policy] strict = true` in `pia.toml`), where an exposed function
+  with non-empty inferred caps/effects/privileges must declare an
+  envelope (`E_STRICT_UNDECLARED`).
+- **Trust clauses** structurally (`signed`, `hash`, `require signed`,
+  roots, allowlists, revocation), and **Ed25519 provenance signatures
+  on `.piai` contracts** against configured trust roots
+  (`pia contract --sign-key`, `--trust-root`, revocation lists).
+  Unsigned contracts are accepted only when no roots are configured
+  and strict mode is off.
+- **Information flow (subset).** Typed labels
+  `Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]` propagate
+  through operators, containers, calls and labelled branches;
+  `print` rejects secret data, `secure_log` is the authorised sink,
+  opaque sink types (`SafeHtml`, `TrustedSqlString`, `ShellCommand`,
+  `UrlTrusted`, `FilePathSafe`) can only be built by gated stdlib
+  constructors. This is not a complete IFC proof (see PROFILE limits).
+- **Package integrity (phase 1).** With a `pia.toml` project,
+  `pia.lock` pins sha256 tree checksums of path dependencies and is
+  verified on every `check`/`build`/`run`; dependency grants in
+  `pia.toml` are validated against inferred caps/privileges.
+  Registry/git sources, vendoring and transitive resolution are
+  later phases (`docs/PACKAGES.md`).
+- **Memory safety of checked code.** No exposed raw pointers, checked
+  allocation/bounds/integer arithmetic, and a conservative mark-sweep
+  GC reclaiming unreachable allocations during execution. Generated
+  C and the runtime compile warning-free under
+  `cc -std=c99 -Wall -Wextra -Werror -pedantic` (CI gate), and builds
+  are reproducible: identical sources in different directories
+  produce identical generated C and executables (pinned by
+  `scripts/verify.sh`).
 
-Treat the generated C and runtime as part of the trusted computing base:
-memory-safety or code-generation bugs there are security bugs. The CI
-sanitizer job (ASan/UBSan over generated C + runtime) and the strict
-`-Wall -Wextra -Werror` gate exist to keep that surface small.
+## Explicit non-goals / not yet provided
+
+- **Runtime capability grants.** Privilege bounds over dynamic values
+  (path strings, sizes) are declared obligations checked against
+  callees and literals, not enforced by the runtime. `#[privileges]`
+  path scopes are checked for statically known literals and for
+  declaration narrowing; a dynamic path is trusted to follow the
+  declaration of the function that received it.
+- **Full ownership/borrow proving.** Only minimal `#[linear]`
+  move-once tracking, lexical borrow regions and typed lifetimes are
+  implemented (see `docs/PROFILE.md`); there is no ref-to-field, no
+  exclusivity proof between live references, and no raw pointer type.
+- **Algebraic effect handlers / effect rows in function types.**
+  Effects are declarative labels, not handlers.
+- **Key rotation** beyond revocation lists, remote origin checks,
+  `require hash` of external packages, and a signed/attested final
+  binary (the C compiler and runtime sources are part of the TCB).
+- **No formal proof.** No proof checker, fuzzing certification, or
+  valgrind matrix is claimed; ASan/UBSan smoke tests run in CI.
+
+Treat the generated C and runtime as part of the trusted computing
+base: memory-safety or code-generation bugs there are security bugs.
 
 ## Supported versions
 
-Only the latest release on the default branch is supported with security
-fixes. `0.1.x` is pre-stable; expect breaking changes between minors.
+Only the latest release on the default branch is supported with
+security fixes. `0.1.x` is pre-stable; expect breaking changes
+between minors.

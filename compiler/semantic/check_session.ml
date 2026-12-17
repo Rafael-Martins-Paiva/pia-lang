@@ -1,5 +1,6 @@
 type options = {
   release : bool;
+  strict : bool;
   unseal : string list;
   legacy_visibility : bool;
   no_expose_all : bool;
@@ -14,6 +15,7 @@ type options = {
 let default_options =
   {
     release = false;
+    strict = false;
     unseal = [];
     legacy_visibility = false;
     no_expose_all = false;

@@ -1407,7 +1407,48 @@ let expand_async_defs modules =
       (module_name, module_path, module_source, { module_ with items }))
     modules
 
-let expand_trait_impls registry modules =
+let expand_trait_impls registry ?strict modules =
+  let strict = Option.value ~default:false strict in
+  (* ADR 0006: in strict mode an impl whose trait and target type are
+     both foreign to the implementing module is an orphan and is
+     rejected; coherence alone does not make its provenance visible
+     enough for a supply-chain profile. *)
+  let module_key_of_qualified qname =
+    let components =
+      List.filter (fun c -> c <> "") (String.split_on_char ':' qname)
+    in
+    let rec init = function
+      | [] -> []
+      | [ _ ] -> []
+      | head :: tail -> head :: init tail
+    in
+    String.concat "::" (init components)
+  in
+  let check_orphan ~strict ~impl_module_key ~trait_key ~target_type
+      ~trait_short_name () =
+    if strict then (
+      let trait_module_key = module_key_of_qualified trait_key in
+      let target_module_key =
+        match Check_types.prune target_type with
+        | Check_types.TNamed (type_name, _) -> (
+            match Hashtbl.find_opt registry.Check_registry.types type_name with
+            | Some info ->
+                Some (Check_registry.module_key info.Check_patterns.type_module)
+            | None -> None)
+        | _ -> None
+      in
+      if
+        trait_module_key <> impl_module_key
+        && target_module_key <> Some impl_module_key
+      then
+        Check_error.fail ~code:"E_TRAIT_ORPHAN"
+          ~message:
+            ("strict mode: orphan implementation of `" ^ trait_short_name
+           ^ "` in module `" ^ impl_module_key
+           ^ "` (neither the trait nor the target type is defined there); \
+              move the impl to the trait's or the type's module")
+          ())
+  in
   let expand_module
       (module_name, module_path, module_source, (module_ : Ast.module_)) =
     let aliases = Check_types.aliases () in
@@ -1700,6 +1741,10 @@ let expand_trait_impls registry modules =
                     ("duplicate implementation of `" ^ trait.trait_short_name
                    ^ rendered_trait_type_args ^ "` for `" ^ type_key ^ "`")
                   ();
+              check_orphan ~strict
+                ~impl_module_key:(Check_registry.module_key module_name)
+                ~trait_key ~target_type
+                ~trait_short_name:trait.trait_short_name ();
               check_duplicate_names ~code:"E_TRAIT_METHOD"
                 ~kind:"implementation method"
                 (List.map

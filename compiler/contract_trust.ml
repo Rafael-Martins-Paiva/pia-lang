@@ -2,6 +2,7 @@ type config = {
   roots : (string * string) list;
   revoked_keys : string list;
   revoked_hashes : string list;
+  require_signed : bool;
 }
 
 type trust_error = { code : string; message : string }
@@ -137,7 +138,7 @@ let load_revocations_file path =
       in
       loop (split_lines contents) [] []
 
-let load_config ~trust_roots ~trust_revocations =
+let load_config ~trust_roots ~trust_revocations ~require_signed =
   let root_paths = env_paths "PIA_TRUST_ROOTS" trust_roots in
   let revoke_paths =
     env_paths "PIA_TRUST_REVOCATIONS" trust_revocations
@@ -178,7 +179,7 @@ let load_config ~trust_roots ~trust_revocations =
       match merge_revocations revoke_paths [] [] with
       | Error _ as failure -> failure
       | Ok (revoked_keys, revoked_hashes) ->
-          Ok { roots; revoked_keys; revoked_hashes })
+          Ok { roots; revoked_keys; revoked_hashes; require_signed })
 
 let find_substring ~from needle haystack =
   let needle_length = String.length needle in
@@ -279,12 +280,12 @@ let verify_contents config ~path ~contents =
               (make_error "E_TRUST_SIGNATURE"
                  ("multiple provenance_signature fields in `" ^ path ^ "`"))
         | None, _ ->
-            if config.roots <> [] then
+            if config.roots <> [] || config.require_signed then
               Error
                 (make_error "E_TRUST_UNSIGNED_CONTRACT"
                    ("contract `" ^ module_name
-                  ^ "` has no provenance signature but trust roots are \
-                     configured"))
+                  ^ "` has no provenance signature but a verified signature \
+                     is required (trust roots configured or strict mode)"))
             else Ok ()
         | Some index, None -> (
             let value_start = index + String.length field in
@@ -295,11 +296,12 @@ let verify_contents config ~path ~contents =
                      ("malformed provenance_signature in `" ^ path ^ "`"))
             | Some (span_start, span_end, is_null) ->
                 if is_null then
-                  if config.roots <> [] then
+                  if config.roots <> [] || config.require_signed then
                     Error
                       (make_error "E_TRUST_UNSIGNED_CONTRACT"
                          ("contract `" ^ module_name
-                        ^ "` is unsigned but trust roots are configured"))
+                        ^ "` is unsigned but a verified signature is \
+                           required (trust roots configured or strict mode)"))
                   else Ok ()
                 else
                   let span_text =
@@ -331,7 +333,15 @@ let verify_contents config ~path ~contents =
                                  ("signing key `" ^ key_id
                                 ^ "` for contract `" ^ module_name
                                 ^ "` is revoked"))
-                          else if config.roots = [] then Ok ()
+                          else if config.roots = [] then
+                            if config.require_signed then
+                              Error
+                                (make_error "E_TRUST_UNSIGNED_CONTRACT"
+                                   ("contract `" ^ module_name
+                                  ^ "` is signed by `" ^ key_id
+                                  ^ "` but strict mode requires configured \
+                                     trust roots to verify it against"))
+                            else Ok ()
                           else
                             match List.assoc_opt key_id config.roots with
                             | None ->

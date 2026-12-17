@@ -718,20 +718,59 @@ let build checked ~output_path ~object_mode ~extra_objects =
   let extra_objects_text =
     String.concat " " (List.map shell_quote extra_objects)
   in
+  (* Reproducible C compilation: strip absolute build paths from any
+     __FILE__/debug info the C compiler embeds, warn on __DATE__/__TIME__
+     use, and seed internal randomisation from the output basename so
+     identical sources produce identical objects across directories.
+     scripts/verify.sh pins this with a build-twice-and-compare gate. *)
+  let repro_flags =
+    String.concat " "
+      [
+        "-Wdate-time";
+        shell_quote ("-ffile-prefix-map=" ^ Sys.getcwd () ^ "=.");
+        shell_quote ("-ffile-prefix-map=" ^ runtime_dir ^ "=pia-runtime");
+        shell_quote
+          ("-frandom-seed=" ^ Filename.basename output_path);
+      ]
+  in
   let command =
+    let base =
+      String.concat " "
+        [
+          shell_quote c_compiler;
+          "-std=c99";
+          "-O2";
+          repro_flags;
+          "-I" ^ shell_quote runtime_dir;
+        ]
+    in
     if object_mode then
-      Printf.sprintf "%s -std=c99 -O2 -I%s -c %s -o %s 2>%s"
-        (shell_quote c_compiler) (shell_quote runtime_dir)
-        (shell_quote generated_c) (shell_quote output_path)
-        (shell_quote log_path)
+      String.concat " "
+        [
+          base;
+          "-c";
+          shell_quote generated_c;
+          "-o";
+          shell_quote output_path;
+          "2>" ^ shell_quote log_path;
+        ]
     else
-      Printf.sprintf "%s -std=c99 -O2 -I%s -o %s %s %s %s %s %s %s %s -lm -pthread 2>%s"
-        (shell_quote c_compiler) (shell_quote runtime_dir)
-        (shell_quote output_path) (shell_quote generated_c)
-        (shell_quote runtime_c) (shell_quote runtime_gc_c)
-        (shell_quote runtime_dict_c) (shell_quote runtime_values_c)
-        (shell_quote runtime_strings_c)
-        extra_objects_text (shell_quote log_path)
+      String.concat " "
+        [
+          base;
+          "-o";
+          shell_quote output_path;
+          shell_quote generated_c;
+          shell_quote runtime_c;
+          shell_quote runtime_gc_c;
+          shell_quote runtime_dict_c;
+          shell_quote runtime_values_c;
+          shell_quote runtime_strings_c;
+          extra_objects_text;
+          "-lm";
+          "-pthread";
+          "2>" ^ shell_quote log_path;
+        ]
   in
   let status = Sys.command command in
   (if status <> 0 then

@@ -1647,6 +1647,22 @@ def answer() -> int:
   | Error _ -> ());
   expect_code "piai signing: unsigned contract rejected when roots configured"
     (with_trust [ roots_path ] [])
+    "E_TRUST_UNSIGNED_CONTRACT";
+  expect_ok "piai signing: unsigned contract loads without roots in default mode"
+    Pia.Driver.default_options;
+  expect_code
+    "piai signing: unsigned contract rejected in strict mode without roots"
+    { Pia.Driver.default_options with strict = true }
+    "E_TRUST_UNSIGNED_CONTRACT";
+  write_text contract_path signed_contract;
+  expect_ok "piai signing: signed contract accepted in strict mode with roots"
+    {
+      (with_trust [ roots_path ] []) with
+      Pia__Check_session.strict = true;
+    };
+  expect_code
+    "piai signing: signed contract rejected in strict mode without roots"
+    { Pia.Driver.default_options with strict = true }
     "E_TRUST_UNSIGNED_CONTRACT"
 
 let test_piai_linking () =
@@ -2582,6 +2598,230 @@ def update_config(path: str, content: str) -> result[unit, str]:
                  diagnostic.Diagnostic.code = "E_PRIVILEGE_NOT_GRANTED")
                diagnostics)))
 
+let test_strict_and_transitive_lock () =
+  let strict_options =
+    { Pia.Driver.default_options with strict = true }
+  in
+  let has_code code diagnostics =
+    List.exists (fun d -> d.Diagnostic.code = code) diagnostics
+  in
+  let check_strict name source =
+    match
+      Pia.check_source ~source_name:"test.pia" ~contents:source
+        ~options:strict_options ()
+    with
+    | Ok () -> check name true
+    | Error diagnostics ->
+        check name false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+  in
+  let expect_strict_error name code source =
+    match
+      Pia.check_source ~source_name:"test.pia" ~contents:source
+        ~options:strict_options ()
+    with
+    | Ok () -> check name false
+    | Error diagnostics -> check name (has_code code diagnostics)
+  in
+  expect_strict_error "strict: undeclared exposed main rejected"
+    "E_STRICT_UNDECLARED"
+    "#[expose(main)]\nfrom std_io import print\n\n\
+     def main() -> unit:\n    print(\"hi\")\n";
+  check_strict "strict: declared exposed main accepted"
+    "#[expose(main)]\n#[cap(stdio)]\n#[effect(stdio)]\n\
+     #[privileges(stdio.print)]\nfrom std_io import print\n\n\
+     def main() -> unit:\n    print(\"hi\")\n";
+  check_strict "strict: pure exposed function needs no declaration"
+    "#[expose(inc)]\n\ndef inc(x: int) -> int:\n    return x + 1\n";
+  (match
+     Pia.check_source ~source_name:"test.pia"
+       ~contents:
+         "#[expose(main)]\nfrom std_io import print\n\n\
+          def main() -> unit:\n    print(\"hi\")\n"
+       ~options:{ Pia.Driver.default_options with release = true } ()
+   with
+   | Ok () -> check "strict: --release implies strict" false
+   | Error diagnostics ->
+       check "strict: --release implies strict"
+         (has_code "E_STRICT_UNDECLARED" diagnostics));
+  (* Privilege path scopes *)
+  check_ok "privileges: literal path in scope accepted"
+    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+     #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
+     from std_fs import read_file\nfrom std_io import print\n\n\
+     def main() -> unit:\n\
+     \    match read_file(\"data/ok.txt\"):\n\
+     \        case Ok(t):\n            print(t)\n\
+     \        case Err(e):\n            print(e)\n";
+  expect_error "privileges: literal path out of scope rejected"
+    "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+     #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
+     from std_fs import read_file\nfrom std_io import print\n\n\
+     def main() -> unit:\n\
+     \    match read_file(\"secret/key.txt\"):\n\
+     \        case Ok(t):\n            print(t)\n\
+     \        case Err(e):\n            print(e)\n";
+  expect_error "privileges: invalid path scope rejected" "E_PRIVILEGE_VALUE"
+    "#[expose(main)]\n#[cap(fs)]\n#[effect(fs)]\n\
+     #[privileges(filesystem.read(paths=[\"../x\"]))]\n\n\
+     from std_fs import read_file\n\n\
+     def main() -> unit:\n\
+     \    match read_file(\"x\"):\n\
+     \        case Ok(_t):\n            unit\n\
+     \        case Err(_e):\n            unit\n";
+  expect_error "privileges: path scope widening rejected"
+    "E_PRIVILEGE_OUTSIDE_MODULE"
+    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+     #[privileges(filesystem.write(paths=[\"data/**\"]), stdio.print)]\n\n\
+     from std_fs import write_file\nfrom std_io import print\n\n\
+     #[privileges(filesystem.write(paths=[\"data/out.txt\", \"other.txt\"]))]\n\
+     def save(content: str) -> result[unit, str]:\n\
+     \    return write_file(\"data/out.txt\", content)\n\n\
+     def main() -> unit:\n    print(\"x\")\n";
+  (* Temp project: app -> mid -> leaf, plus an orphan-impl fixture. *)
+  let directory = Filename.temp_file "pia-strict-proj" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let mkdir_all parent name =
+    Sys.mkdir (Filename.concat parent name) 0o700;
+    Filename.concat parent name
+  in
+  let app_dir = mkdir_all directory "app" in
+  let mid_dir = mkdir_all directory "mid" in
+  let leaf_dir = mkdir_all directory "leaf" in
+  let leaf_path = Filename.concat leaf_dir "leaf.pia" in
+  let leaf_source = "#[expose(value)]\n\ndef value() -> int:\n    return 42\n" in
+  write_text leaf_path leaf_source;
+  write_text (Filename.concat leaf_dir "pia.toml")
+    "[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n";
+  write_text (Filename.concat mid_dir "mid.pia")
+    "#[expose(mid_value)]\n\nfrom leaf import value\n\n\
+     def mid_value() -> int:\n    return value() + 1\n";
+  write_text (Filename.concat mid_dir "pia.toml")
+    "[package]\nname = \"mid\"\nversion = \"0.2.0\"\n\n[dependencies]\n\
+     leaf = { path = \"../leaf\" }\n";
+  let app_main_path = Filename.concat app_dir "main.pia" in
+  let app_main_source =
+    "#[expose(main)]\nfrom mid import mid_value\nfrom std_io import print\n\n\
+     def main() -> unit:\n    print(to_str(mid_value()))\n"
+  in
+  write_text app_main_path app_main_source;
+  let app_toml strict =
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+     mid = { path = \"../mid\" }\n\n[policy]\nstrict = "
+    ^ (if strict then "true" else "false") ^ "\n"
+  in
+  write_text (Filename.concat app_dir "pia.toml") (app_toml false);
+  (match Pia.Project.load_project_at app_dir with
+   | Error diagnostics ->
+       check "transitive lock: project loads" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok project -> (
+       check "transitive lock: project loads" true;
+       (match Pia.Project.write_lock project with
+        | Error diagnostics ->
+            check "transitive lock: lock writes" false;
+            prerr_endline (Diagnostic.render_all diagnostics)
+        | Ok () ->
+            let lock_contents = read_text project.Pia.Project.lock_path in
+            check "transitive lock: leaf pinned transitively"
+              (string_contains lock_contents "\"name\":\"leaf\"");
+            check "transitive lock: contract_sha256 recorded"
+              (string_contains lock_contents "\"contract_sha256\":\"sha256:"));
+       (match Pia.Project.verify_project project with
+        | Ok () -> check "transitive lock: verify ok" true
+        | Error diagnostics ->
+            check "transitive lock: verify ok" false;
+            prerr_endline (Diagnostic.render_all diagnostics));
+       (match Pia.Project.install_project project with
+        | Error diagnostics ->
+            check "transitive lock: install vendors deps" false;
+            prerr_endline (Diagnostic.render_all diagnostics)
+        | Ok vendor_root ->
+            check "transitive lock: install vendors deps"
+              (Sys.file_exists
+                 (Filename.concat vendor_root "mid/mid.pia")
+               && Sys.file_exists
+                    (Filename.concat vendor_root "leaf/leaf.pia")));
+       (match
+          Pia.check_source ~source_name:app_main_path
+            ~contents:app_main_source
+            ~options:Pia.Driver.default_options ()
+        with
+        | Ok () -> check "transitive lock: app->mid->leaf resolves" true
+        | Error diagnostics ->
+            check "transitive lock: app->mid->leaf resolves" false;
+            prerr_endline (Diagnostic.render_all diagnostics));
+       write_text (Filename.concat app_dir "pia.toml") (app_toml true);
+       (match
+          Pia.check_source ~source_name:app_main_path
+            ~contents:app_main_source
+            ~options:Pia.Driver.default_options ()
+        with
+        | Ok () -> check "strict: project policy strict rejected undeclared" false
+        | Error diagnostics ->
+            check "strict: project policy strict rejected undeclared"
+              (has_code "E_STRICT_UNDECLARED" diagnostics));
+       write_text (Filename.concat app_dir "pia.toml") (app_toml false);
+       write_text leaf_path (leaf_source ^ "\n");
+       (match
+          Pia.check_source ~source_name:app_main_path
+            ~contents:app_main_source
+            ~options:Pia.Driver.default_options ()
+        with
+        | Ok () -> check "transitive lock: tampered leaf rejected" false
+        | Error diagnostics ->
+            check "transitive lock: tampered leaf rejected"
+              (has_code "E_LOCK" diagnostics));
+       write_text leaf_path leaf_source));
+  (* Orphan impl fixture. *)
+  let orphan_dir = mkdir_all directory "orphan" in
+  write_text (Filename.concat orphan_dir "render.pia")
+    "#[expose(Render)]\n\ntrait Render:\n    def render(value: Self) -> str\n";
+  write_text (Filename.concat orphan_dir "point.pia")
+    "#[expose(Point)]\n\nrecord Point:\n    x: int\n";
+  let orphan_main_path = Filename.concat orphan_dir "main.pia" in
+  let orphan_main =
+    "#[expose(main)]\n#[cap(stdio)]\n#[effect(stdio)]\n\
+     #[privileges(stdio.print)]\n\n\
+     from render import Render\nfrom point import Point\n\
+     from std_io import print\n\n\
+     impl Render for Point:\n\
+     \    def render(value: Point) -> str:\n\
+     \        return \"p\"\n\n\
+     def main() -> unit:\n    print(render(Point(x=1)))\n"
+  in
+  write_text orphan_main_path orphan_main;
+  (match
+     Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
+       ~options:Pia.Driver.default_options ()
+   with
+   | Ok () -> check "orphan: allowed in default mode" true
+   | Error diagnostics ->
+       check "orphan: allowed in default mode" false;
+       prerr_endline (Diagnostic.render_all diagnostics));
+  (match
+     Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
+       ~options:strict_options ()
+   with
+   | Ok () -> check "orphan: rejected in strict mode" false
+   | Error diagnostics ->
+       check "orphan: rejected in strict mode"
+         (has_code "E_TRAIT_ORPHAN" diagnostics))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -2610,4 +2850,5 @@ let () =
     test_pia_lockfile;
     test_source_map;
     test_privileges;
+    test_strict_and_transitive_lock;
   ]

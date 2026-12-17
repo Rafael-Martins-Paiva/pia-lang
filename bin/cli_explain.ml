@@ -121,6 +121,20 @@ let diagnostic_explanation code =
          [permissions.<dep>] does not grant. Grant the privilege (optionally \
          bounded, e.g. `\"filesystem.write(max_bytes=N)\"`) or remove the \
          dependency feature."
+  | "E_STRICT_UNDECLARED" ->
+      Some
+        "Strict mode (--strict, --release, or pia.toml [policy] \
+         strict=true) requires every exposed function with inferred \
+         capabilities, effects, or privileges to declare an envelope \
+         (#[cap], #[effect], or #[privileges] at function or module \
+         level). Declare the envelope or narrow the function behind a \
+         declared wrapper."
+  | "E_TRAIT_ORPHAN" ->
+      Some
+        "Strict mode rejects an orphan trait implementation: neither \
+         the trait nor the target type is defined in the implementing \
+         module. Move the impl to the trait's or the type's module so \
+         its provenance is visible in that module's contract."
   | "E_FFI" ->
       Some
         "An extern/native declaration is malformed or outside the isolated \

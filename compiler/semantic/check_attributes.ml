@@ -182,8 +182,10 @@ let any_int = PrivIntParam min_int
 
 let privilege_catalog =
   [
-    spec "filesystem.read" "fs" "fs" None [ ("max_bytes", positive_int) ];
-    spec "filesystem.write" "fs" "fs" None [ ("max_bytes", positive_int) ];
+    spec "filesystem.read" "fs" "fs" None
+      [ ("max_bytes", positive_int); ("paths", PrivStrListParam) ];
+    spec "filesystem.write" "fs" "fs" None
+      [ ("max_bytes", positive_int); ("paths", PrivStrListParam) ];
     spec "filesystem.max_open_files" "fs" "fs" (Some "limit") [ ("limit", positive_int) ];
     spec "net.connect" "net" "net" None [ ("hosts", PrivStrListParam) ];
     spec "net.listen" "net" "net" None
@@ -396,6 +398,60 @@ let top_level_equals raw =
   in
   scan 0 false false 0
 
+(* Path scopes for filesystem privileges: a scope is an exact relative
+   path (`data/in.csv`) or a prefix scope (`data/**`, `**` alone). No
+   absolute paths, no `..`/`.`/empty components, no wildcards other
+   than a trailing `**` component — every scope is decidable. *)
+let valid_path_scope scope =
+  if scope = "" || String.starts_with ~prefix:"/" scope then false
+  else
+    let components = String.split_on_char '/' scope in
+    let last = List.length components - 1 in
+    let rec check_all index = function
+      | [] -> true
+      | component :: rest ->
+          component <> ""
+          && component <> "."
+          && component <> ".."
+          && (not (String.contains component '*')
+              || (component = "**" && index = last))
+          && check_all (index + 1) rest
+    in
+    check_all 0 components
+
+let path_scope_is_prefix scope =
+  scope = "**" || String.ends_with ~suffix:"/**" scope
+
+let path_scope_base_components scope =
+  let components = String.split_on_char '/' scope in
+  let rec drop_last = function
+    | [] -> []
+    | [ _ ] -> []
+    | head :: tail -> head :: drop_last tail
+  in
+  if scope = "**" then [] else if path_scope_is_prefix scope then drop_last components else components
+
+let path_scope_contains granted required =
+  if path_scope_is_prefix granted then
+    let prefix = path_scope_base_components granted in
+    let required_base =
+      if path_scope_is_prefix required then path_scope_base_components required
+      else String.split_on_char '/' required
+    in
+    let rec matches prefix_components required_components =
+      match prefix_components with
+      | [] -> true
+      | head :: rest -> (
+          match required_components with
+          | head' :: rest' when head = head' -> matches rest rest'
+          | _ -> false)
+    in
+    matches prefix required_base
+  else granted = required
+
+let path_in_scopes scopes path =
+  List.exists (fun scope -> path_scope_contains scope path) scopes
+
 let parse_privilege_entry raw =
   let raw = String.trim raw in
   if raw = "" then priv_fail "E_PRIVILEGE_PARAM" "empty privilege entry";
@@ -508,6 +564,20 @@ let parse_privilege_entry raw =
           priv_fail "E_PRIVILEGE_VALUE" "`rng.int(min=...)` must be <= `max`"
       | _ -> ()
     end;
+    if name = "filesystem.read" || name = "filesystem.write" then begin
+      match List.assoc_opt "paths" params with
+      | Some (PStrList scopes) ->
+          List.iter
+            (fun scope ->
+              if not (valid_path_scope scope) then
+                priv_fail "E_PRIVILEGE_VALUE"
+                  (("invalid path scope `" ^ scope ^ "` in `" ^ name
+                  ^ "(paths=[...])`; scopes are exact relative paths or \
+                     `prefix/**`, without `..`, absolute prefixes or \
+                     wildcards other than a trailing `**`")))
+            scopes
+      | _ -> ()
+    end;
     [ { priv_name = name; priv_params = params } ]
 
 let privileges_of attributes =
@@ -536,11 +606,17 @@ let privileges_of_string_opt raw =
 let sort_privileges privileges =
   List.sort (fun a b -> String.compare a.priv_name b.priv_name) privileges
 
-let privilege_param_covers granted required =
+let privilege_param_covers ~priv_name ~param_name granted required =
   match (granted, required) with
   | PInt g, PInt r -> r <= g
   | PStr g, PStr r -> g = r
   | PIntList g, PIntList r -> List.for_all (fun v -> List.mem v g) r
+  | PStrList g, PStrList r
+    when param_name = "paths"
+         && (priv_name = "filesystem.read" || priv_name = "filesystem.write") ->
+      List.for_all
+        (fun req -> List.exists (fun scope -> path_scope_contains scope req) g)
+        r
   | PStrList g, PStrList r -> List.for_all (fun v -> List.mem v g) r
   | _ -> false
 
@@ -559,7 +635,9 @@ let call_missing required granted =
               match List.assoc_opt param_name g.priv_params with
               | None -> false
               | Some granted_value ->
-                  not (privilege_param_covers granted_value required_value))
+                  not
+                    (privilege_param_covers ~priv_name:req.priv_name
+                       ~param_name granted_value required_value))
             req.priv_params)
     required
 
@@ -580,14 +658,16 @@ let narrowing_ok required granted =
               match List.assoc_opt param_name req.priv_params with
               | None -> false
               | Some required_value ->
-                  privilege_param_covers granted_value required_value)
+                  privilege_param_covers ~priv_name:req.priv_name
+                    ~param_name granted_value required_value)
             g.priv_params
           && List.for_all
                (fun (param_name, required_value) ->
                  match List.assoc_opt param_name g.priv_params with
                  | None -> true
                  | Some granted_value ->
-                     privilege_param_covers granted_value required_value)
+                     privilege_param_covers ~priv_name:req.priv_name
+                       ~param_name granted_value required_value)
                req.priv_params)
     required
 

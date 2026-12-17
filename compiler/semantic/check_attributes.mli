@@ -42,6 +42,10 @@ val merge_privileges : privilege list -> privilege list -> privilege list
 val call_missing : privilege list -> privilege list -> privilege list
 val narrowing_ok : privilege list -> privilege list -> bool
 val privilege_names_subset : privilege list -> privilege list -> bool
+(* Decidable path scopes for [filesystem.read/write(paths=[...])]:
+   an exact relative path or a `prefix/**` scope. *)
+val path_scope_contains : string -> string -> bool
+val path_in_scopes : string list -> string -> bool
 val privileges_for_cap : string -> privilege list
 
 val check_privilege_consistency :

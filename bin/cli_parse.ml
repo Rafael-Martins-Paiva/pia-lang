@@ -75,7 +75,15 @@ let parse_check args =
         | None -> Error [ usage_diagnostic "missing source file" ]
         | Some name -> Ok { source_name = name; options })
     | "--release" :: rest ->
-        loop { options with Check_session.release = true } source_name rest
+        loop
+          {
+            options with
+            Check_session.release = true;
+            Check_session.strict = true;
+          }
+          source_name rest
+    | "--strict" :: rest ->
+        loop { options with Check_session.strict = true } source_name rest
     | "--object" :: rest ->
         loop { options with Check_session.emit_object = true } source_name rest
     | "--no-cache" :: rest ->

@@ -176,6 +176,35 @@ let rec nested_module_components components items =
           | _ -> false)
         items
 
+(* Transitive dependency roots (name -> absolute root), memoised per
+   project manifest content: collect_resolved walks and hashes trees,
+   so it must not run per import. The manifest hash keys the cache so
+   an edited pia.toml in the same process never serves stale roots. *)
+let transitive_deps_cache : (string, (string * string) list) Hashtbl.t =
+  Hashtbl.create 4
+
+let transitive_deps (project : Project.project) =
+  let key =
+    project.Project.project_root
+    ^ ":"
+    ^ (match read_file project.Project.toml_path with
+       | Ok contents -> Sha256.hex contents
+       | Error _ -> "")
+  in
+  match Hashtbl.find_opt transitive_deps_cache key with
+  | Some deps -> deps
+  | None ->
+      let deps =
+        match Project.collect_resolved project with
+        | Ok resolved ->
+            List.map
+              (fun (entry, root) -> (entry.Project.entry_name, root))
+              resolved
+        | Error _ -> []
+      in
+      Hashtbl.replace transitive_deps_cache key deps;
+      deps
+
 let find_dependency project_opt current_path module_name =
   let from_project =
     match project_opt with
@@ -185,17 +214,19 @@ let find_dependency project_opt current_path module_name =
         match components with
         | [] -> None
         | first :: _nested_components -> (
-            match
-              List.find_opt
-                (fun dep -> dep.Project.dep_name = first)
+            let roots =
+              List.map
+                (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
                 project.Project.dependencies
-            with
+              @ transitive_deps project
+            in
+            match List.find_opt (fun (name, _) -> name = first) roots with
             | None -> None
-            | Some dep ->
+            | Some (_, dep_root) ->
                 let relative =
                   String.concat Filename.dir_sep components ^ ".pia"
                 in
-                let candidate = Filename.concat dep.Project.dep_root relative in
+                let candidate = Filename.concat dep_root relative in
                 if Sys.file_exists candidate then Some candidate else None))
   in
   match from_project with
@@ -447,18 +478,37 @@ let validate_dep_caps project_opt checked =
       let violations = ref [] in
       List.iter
         (fun (checked_module : Checker.checked_module) ->
-          let dep =
-            List.find_opt
-              (fun dep ->
-                String.starts_with ~prefix:(dep.Project.dep_root ^ "/")
-                  checked_module.Checker.checked_module_path)
+          (* Direct and transitive dependency roots both participate
+             in grant validation; [permissions.<name>] is keyed by the
+             resolved package name either way. *)
+          let dep_roots =
+            List.map
+              (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
               project.Project.dependencies
+            @ transitive_deps project
           in
-          match dep with
+          let dep_name =
+            let dep_roots =
+              List.sort
+                (fun (_, left) (_, right) ->
+                  compare (String.length right) (String.length left))
+                dep_roots
+            in
+            match
+              List.find_opt
+                (fun (_, root) ->
+                  String.starts_with ~prefix:(root ^ "/")
+                    checked_module.Checker.checked_module_path)
+                dep_roots
+            with
+            | Some (name, _) -> Some name
+            | None -> None
+          in
+          match dep_name with
           | None -> ()
-          | Some dep ->
-              let allowed = granted_caps dep.Project.dep_name in
-              let allowed_privileges = granted_privileges dep.Project.dep_name in
+          | Some dep_name ->
+              let allowed = granted_caps dep_name in
+              let allowed_privileges = granted_privileges dep_name in
               List.iter
                 (fun checked_function ->
                   let qualified =
@@ -492,11 +542,11 @@ let validate_dep_caps project_opt checked =
                         violations :=
                           Diagnostic.error ~code:"E_PRIVILEGE_NOT_GRANTED"
                             ~message:
-                              ("dependency `" ^ dep.Project.dep_name
+                              ("dependency `" ^ dep_name
                               ^ "` requires privilege `"
                               ^ Check_attributes.privilege_string required
                               ^ "` not granted in pia.toml [permissions."
-                              ^ dep.Project.dep_name
+                              ^ dep_name
                               ^ "] (grant `"
                               ^ required.Check_attributes.priv_name ^ "`)"
                               ^ "")
@@ -513,9 +563,9 @@ let validate_dep_caps project_opt checked =
                         violations :=
                           Diagnostic.error ~code:"E_LOCK_CAP_NOT_GRANTED"
                             ~message:
-                              ("dependency `" ^ dep.Project.dep_name
+                              ("dependency `" ^ dep_name
                               ^ "` requires capability `" ^ cap
-                               ^ "` not granted in pia.toml [permissions." ^ dep.Project.dep_name ^ "]")
+                               ^ "` not granted in pia.toml [permissions." ^ dep_name ^ "]")
                             ~span:
                               (Span.point
                                  ~file:checked_module.Checker.checked_module_path
@@ -546,6 +596,12 @@ let rec check_source_stage ~source_name ~contents ~options =
                 Contract_trust.load_config
                   ~trust_roots:options.Check_session.trust_roots
                   ~trust_revocations:options.Check_session.trust_revocations
+                  ~require_signed:
+                    (options.Check_session.strict
+                    || options.Check_session.release
+                    || (match project_opt with
+                        | Some project -> project.Project.strict
+                        | None -> false))
               with
               | Error error ->
                   Error
@@ -636,7 +692,11 @@ and check_modules modules ~options =
         (aliases source))
     sources;
   let sources = Checker.expand_async_defs sources in
-  let sources_with_traits = Checker.expand_trait_impls registry sources in
+  let sources_with_traits =
+    Checker.expand_trait_impls registry
+      ~strict:(options.Check_session.strict || options.Check_session.release)
+      sources
+  in
   Checker.validate_supertrait_impls registry;
   let expanded_modules =
     List.map
@@ -678,7 +738,10 @@ and check_modules modules ~options =
       ~legacy_visibility:options.Check_session.legacy_visibility
   in
   let _inferred_requirements =
-    Security_checks.check ~registry checked.modules
+    Security_checks.check ~registry
+      ~strict:
+        (options.Check_session.strict || options.Check_session.release)
+      checked.modules
   in
   Trust_checks.check ~registry checked.modules;
   checked
@@ -700,6 +763,17 @@ and check_modules_stage modules ~options =
    direct Loader.check_source callers (tests); new code should use
    check_source_stage. *)
 and check_modules_stage_with_project project_opt modules ~options =
+  let options =
+    {
+      options with
+      Check_session.strict =
+        options.Check_session.strict
+        || options.Check_session.release
+        || (match project_opt with
+            | Some project -> project.Project.strict
+            | None -> false);
+    }
+  in
   match check_modules_stage modules ~options with
   | Error _ as failure -> failure
   | Ok checked -> validate_dep_caps project_opt checked

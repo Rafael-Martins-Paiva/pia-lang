@@ -1,5 +1,19 @@
 # Revisão arquitetural da linguagem Pia
 
+> **Nota (atualização):** este documento é um retrato de um checkpoint
+> antigo e foi superado em vários pontos pelo perfil implementado.
+> Onde houver conflito, valem [`PROFILE.md`](PROFILE.md) (implementado
+> × reservado), [`ROADMAP.md`](ROADMAP.md) e os testes. Em particular,
+> já foram implementados desde então: GC conservador com coleta
+> durante a execução, runtime C dividido em subsistemas compilado sob
+> `-Wall -Wextra -Werror -pedantic`, concorrência real com threads
+> (`spawn`/canais/`select`), `.piai` consumível com compilação
+> separada (`--object`), assinatura Ed25519 de contratos com trust
+> roots e revogação, lockfile local (`pia.toml`/`pia.lock`, fase 1),
+> cache de build content-addressed e o profile estrito
+> (`--strict`/`--release`). As seções abaixo permanecem como registro
+> histórico da análise, não como descrição do estado atual.
+
 ## Veredito
 
 **Para o perfil verificado atual, a estrutura é coerente e funciona. Para uma linguagem profissional completa, ainda não é suficiente.**

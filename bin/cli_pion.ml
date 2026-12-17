@@ -23,7 +23,14 @@ let run_pion action directory =
               print_endline project.Pia.Project.lock_path;
               Ok ()
           | Error diagnostics -> Error diagnostics)
-  | "install" | "verify" ->
+  | "install" ->
+      with_project directory (fun project ->
+          match Pia.Project.install_project project with
+          | Ok vendor_root ->
+              print_endline ("installed dependencies under " ^ vendor_root);
+              Ok ()
+          | Error diagnostics -> Error diagnostics)
+  | "verify" ->
       with_project directory (fun project ->
           match Pia.Project.verify_project project with
           | Ok () ->
