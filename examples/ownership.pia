@@ -1,0 +1,46 @@
+#[expose(main)]
+
+from std_io import print
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def read_raw['a](token: Token) -> int:
+    let r = &'a token
+    let v = r.raw
+    return token.raw + v
+
+def bump['a](token: Token) -> int:
+    let m = &'a mut token
+    m.raw = m.raw + 1
+    return token.raw
+
+def read_twice['a](token: Token) -> int:
+    borrow token as 'a:
+        print(token.raw)
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    borrow t:
+        print(t.raw)
+        print(t.raw + 1)
+    print(take(t))
+
+    let u = Token(raw=2)
+    borrow mut u as writing:
+        u = Token(raw=5)
+        u.raw = u.raw + 1
+    print(take(u))
+
+    print(read_raw(Token(raw=5)))
+    print(bump(Token(raw=7)))
+    print(read_twice(Token(raw=5)))
+
+    let v = Token(raw=3)
+    print(clone(v).raw)
+    print(take(v))

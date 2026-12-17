@@ -1418,7 +1418,7 @@ let test_piai_signing () =
       ~finally:(fun () -> close_out_noerr channel)
       (fun () -> output_string channel contents)
   in
-  let read_text path =
+  let _read_text path =
     let channel = open_in_bin path in
     Fun.protect
       ~finally:(fun () -> close_in_noerr channel)

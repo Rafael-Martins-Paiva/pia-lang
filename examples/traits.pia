@@ -1,0 +1,44 @@
+#[expose(main)]
+
+from std_io import print
+
+#[derive(show, eq)]
+record Point:
+    x: int
+    y: int
+
+trait Render:
+    def render(value: Self) -> str
+    def label(value: Self) -> str
+
+impl Render for int:
+    def render(value: int) -> str:
+        return to_str(value)
+
+    def label(value: int) -> str:
+        return "int"
+
+impl Render for Point:
+    def render(value: Point) -> str:
+        return to_str(value)
+
+    def label(value: Point) -> str:
+        return "point"
+
+def render_it[T](value: T) -> str where T: Render:
+    return render(value) + " <" + label(value) + ">"
+
+def show_it[T: Show](value: T) -> str:
+    return to_str(value)
+
+def same[T: Eq](left: T, right: T) -> bool:
+    return left == right
+
+def main() -> unit:
+    let origin = Point(x=0, y=0)
+    print(render_it(42))
+    print(render_it(origin))
+    print(origin.render())
+    print(show_it(origin))
+    print(same(origin, Point(x=0, y=0)))
+    print(same(origin, Point(x=1, y=0)))

@@ -1,0 +1,18 @@
+{ana: 10, bob: 7}
+10
+true
+false
+19
+{ana: 11, bob: 9, cy: 5}
+true
+{red, blue}
+2
+{red, blue, green}
+true
+[1, 20, 3, 4]
+ana
+bob
+cy
+[20, 18]
+[4, 8]
+0

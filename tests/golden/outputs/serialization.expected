@@ -1,0 +1,8 @@
+{"$record":"Point","x":i:3,"label":s:"hi"}
+Point(x=3, label=hi)
+true
+{"$enum":"Circle","args":[i:5]}
+true
+{"$map":[[s:"ana",i:10]]}
+10
+rejected

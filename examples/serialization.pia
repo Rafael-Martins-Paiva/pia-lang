@@ -1,0 +1,48 @@
+#[expose(main)]
+
+from std_io import print
+
+record Point:
+    x: int
+    label: str
+
+enum Shape:
+    Dot
+    Circle(radius: int)
+
+def main() -> unit:
+    let p = Point(x=3, label="hi")
+    let text = serialize(p)
+    print(text)
+    let restored: option[Point] = deserialize(text)
+    match restored:
+        case Some(point):
+            print(point)
+            print(point == p)
+        case None:
+            print("bad")
+
+    let shape: Shape = Circle(radius=5)
+    print(serialize(shape))
+    let restored_shape: option[Shape] = deserialize(serialize(shape))
+    match restored_shape:
+        case Some(value):
+            print(value == shape)
+        case None:
+            print("bad")
+
+    let scores = {"ana": 10}
+    print(serialize(scores))
+    let parsed_scores: option[map[str, int]] = deserialize(serialize(scores))
+    match parsed_scores:
+        case Some(values):
+            print(values["ana"])
+        case None:
+            print("bad")
+
+    let bad: option[list[int]] = deserialize("[i:1,s:\"bad\"]")
+    match bad:
+        case Some(_values):
+            print("unsound")
+        case None:
+            print("rejected")

@@ -1,0 +1,62 @@
+#[expose(main)]
+
+from std_io import print
+
+async def greet(name: str, punct: str = "!") -> str:
+    return "hello " + name + punct
+
+async def countdown(n: int) -> int:
+    if n <= 0:
+        return 0
+    let rest = countdown(n - 1)
+    return await(rest) + 1
+
+def main() -> unit:
+    let answer = spawn_value(fn() -> int: 40 + 2)
+    print(await(answer))
+    print(await(answer))
+
+    print(await(greet("world")))
+    print(await(greet(name="pia", punct="?")))
+    print(await(countdown(3)))
+
+    spawn_scope:
+        let x = spawn_value(fn() -> int: 1)
+        let y = spawn_value(fn() -> int: 2)
+        print(await(x) + await(y))
+
+    let ch: channel[int] = channel()
+    let send_work = fn() -> unit:
+        send(ch, 41)
+    let producer = spawn(send_work)
+    select:
+        case v = recv(ch):
+            print(v + 1)
+    block_on(producer)
+
+    let empty_ch: channel[int] = channel()
+    select:
+        case v = recv(empty_ch):
+            print(v)
+        case default:
+            print("empty-default")
+
+    let queue: channel[int] = channel()
+    send(queue, 10)
+    send(queue, 20)
+    close(queue)
+    match recv_blocking(queue):
+        case Some(v):
+            print(v)
+        case None:
+            print("closed")
+    match recv_blocking(queue):
+        case Some(v):
+            print(v)
+        case None:
+            print("closed")
+    match recv_blocking(queue):
+        case Some(v):
+            print(v)
+        case None:
+            print("closed")

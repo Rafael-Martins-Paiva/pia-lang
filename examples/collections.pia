@@ -1,0 +1,45 @@
+#[expose(main)]
+
+from std_io import print
+
+def total(m: map[str, int]) -> int:
+    let mut sum = 0
+    for k in m:
+        sum = sum + m[k]
+    return sum
+
+def main() -> unit:
+    let mut scores = {"ana": 10, "bob": 7}
+    print(scores)
+    print(scores["ana"])
+    print("bob" in scores)
+    print("cy" in scores)
+    scores["bob"] = 9
+    print(total(scores))
+
+    let merged = scores + {"ana": 11, "cy": 5}
+    print(merged)
+    print(scores == {"bob": 9, "ana": 10})
+
+    let tags = set["red", "blue", "red"]
+    print(tags)
+    print(len(tags))
+    print(tags + set["green"])
+    print(tags == set["blue", "red"])
+
+    let mut coords = array[1, 2, 3]
+    coords[1] = 20
+    print(coords + array[4])
+
+    for key in merged:
+        print(key)
+
+    let doubled = [scores[k] * 2 for k in scores]
+    print(doubled)
+    let evens = [n * 2 for n in [1, 2, 3, 4] if n % 2 == 0]
+    print(evens)
+
+    let empty_map: map[str, int] = {}
+    let empty_set: set[int] = set[]
+    let empty_array: array[int] = array[]
+    print(len(empty_map) + len(empty_set) + len(empty_array))
