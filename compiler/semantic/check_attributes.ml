@@ -199,6 +199,7 @@ let privilege_catalog =
     spec "stdio.print" "stdio" "stdio" None [ ("max_bytes", positive_int) ];
     spec "stdio.read" "stdio" "stdio" None [ ("max_bytes", positive_int) ];
     spec "time.read" "time" "time" None [];
+    spec "time.sleep" "time" "time" None [];
     spec "rng.int" "rng" "rng" None [ ("min", any_int); ("max", any_int) ];
     spec "rng.bytes" "rng" "rng" None [ ("max_bytes", positive_int) ];
     spec "crypto.hash" "crypto" "crypto" None [];

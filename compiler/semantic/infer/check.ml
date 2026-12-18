@@ -272,6 +272,91 @@ and check_expression_raw (ctx : Check_context.t) vars
           (Check_types.join_labels condition_label result_label)
           result_base,
         Ast.Conditional (checked_condition, checked_then, checked_else) )
+  | Ast.Propagate operand ->
+      (* `operand?` desugars in the checker (types are known here):
+         peek at the operand type under a snapshot of the mutable
+         checker state, restore it, then check the equivalent
+         match whose failure arm returns from the enclosing
+         function (`return None` for option, `return Err(e)` for
+         result). A function whose return type does not match the
+         propagated type is rejected by the ordinary return
+         checking inside the match arm. *)
+      let linear_snapshot = Check_context.linear_snapshot ctx in
+      let pending_snapshot = !(ctx.pending_serializable) in
+      let spawn_snapshot = !(ctx.spawn_scopes) in
+      let operand_type, _checked_operand =
+        check_expression ctx vars operand
+      in
+      Check_context.linear_restore ctx linear_snapshot;
+      ctx.pending_serializable := pending_snapshot;
+      ctx.spawn_scopes := spawn_snapshot;
+      let _label, operand_base = Check_types.label_of_type operand_type in
+      let value_var = "__propagate_value" in
+      let value_pattern =
+        Ast.ConstructorPattern ("Some", [ Ast.VariablePattern value_var ])
+      in
+      let ok_case =
+        {
+          Ast.pattern = value_pattern;
+          guard = None;
+          body = [ Ast.Expr (Ast.Variable value_var) ];
+          span = None;
+        }
+      in
+      let fail_case =
+        match prune operand_base with
+        | TOption _ ->
+            {
+              Ast.pattern = Ast.ConstructorPattern ("None", []);
+              guard = None;
+              body =
+                [ Ast.Return (Some (Ast.ConstructorValue "None"), None) ];
+              span = None;
+            }
+        | TResult _ ->
+            let error_var = "__propagate_error" in
+            {
+              Ast.pattern =
+                Ast.ConstructorPattern
+                  ("Err", [ Ast.VariablePattern error_var ]);
+              guard = None;
+              body =
+                [
+                  Ast.Return
+                    ( Some
+                        (Ast.Call
+                           ( Ast.Constructor "Err",
+                             [
+                               {
+                                 Ast.name = None;
+                                 Ast.value = Ast.Variable error_var;
+                               };
+                             ] )),
+                      None );
+                ];
+              span = None;
+            }
+        | _ ->
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:
+                ("`?` requires option or result operand, got "
+                 ^ type_name operand_base)
+              ()
+      in
+      (* The Ok pattern constructor differs for result: rebuild the
+         success arm with `Ok` when the operand is a result. *)
+      let ok_case =
+        match prune operand_base with
+        | TResult _ ->
+            {
+              ok_case with
+              Ast.pattern =
+                Ast.ConstructorPattern
+                  ("Ok", [ Ast.VariablePattern value_var ]);
+            }
+        | _ -> ok_case
+      in
+      Statements.check_match ctx vars operand [ ok_case; fail_case ]
   | Ast.Match (scrutinee, cases) ->
       Statements.check_match ctx vars
         scrutinee cases

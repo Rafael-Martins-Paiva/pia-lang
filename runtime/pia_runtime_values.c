@@ -31,8 +31,9 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
    cooperative mode (run inline on block_on/await/scope exit).
    Awaiting joins the task's thread; in cooperative mode awaiting
    runs pending tasks FIFO through the target id. The task table
-   is a fixed, GC-rooted array shared across threads; enqueue and
-   channel operations are serialized by mutexes, and the GC
+   is a GC-rooted segmented directory shared across threads (see
+   pia_task_at below); enqueue and channel operations are
+   serialized by mutexes, and the GC
    snapshots roots at marking start via signal register
    capture, then marks incrementally at safepoints and finishes
    without parking workers (sweep deferred one cycle via
@@ -40,18 +41,37 @@ PValue pia_indirect_call(PValue fn, PValue *args) {
 typedef struct {
     PValue thunk;
     PValue result;
+    PValue failure;
     pthread_t thread;
     int started;
     int joined;
     int done;
     int cancelled;
+    int failed;
 } PiaTask;
 
 
-#define PIA_MAX_TASKS 1024
+/* Task table: a fixed directory of independently allocated
+   segments (64 tasks each). Segments are allocated on demand,
+   never move and are never freed, so task addresses are stable
+   for unlocked readers (preemption handler, cooperative scans)
+   while the table grows dynamically to PIA_MAX_TASKS entries
+   (4096 segments) instead of dying at a small fixed cap. A
+   segment pointer is published (atomic store) before the task
+   count is incremented past it, so readers that bound-check
+   against the count always see a live segment. */
+#define PIA_TASK_SEGMENT_SIZE 64
+#define PIA_TASK_MAX_SEGMENTS 4096
+#define PIA_MAX_TASKS (PIA_TASK_SEGMENT_SIZE * PIA_TASK_MAX_SEGMENTS)
 #define PIA_MAX_SCOPES 64
 
-static PiaTask pia_tasks[PIA_MAX_TASKS];
+static PiaTask *pia_task_segments[PIA_TASK_MAX_SEGMENTS];
+
+static PiaTask *pia_task_at(size_t id) {
+    PiaTask *segment = __atomic_load_n(
+        &pia_task_segments[id / PIA_TASK_SEGMENT_SIZE], __ATOMIC_ACQUIRE);
+    return &segment[id % PIA_TASK_SEGMENT_SIZE];
+}
 static size_t pia_task_count = 0;
 static int pia_tasks_rooted = 0;
 static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -89,7 +109,7 @@ static void pia_preempt_handler(int signal_number) {
     (void)signal_number;
     if (pia_critical_depth > 0) return;
     if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
-    if (__atomic_load_n(&pia_tasks[pia_current_task].cancelled, __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
         longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
 }
 
@@ -105,7 +125,7 @@ static void pia_install_preempt_handler(void) {
 }
 
 static void pia_request_preempt(size_t id) {
-    PiaTask *task = &pia_tasks[id];
+    PiaTask *task = pia_task_at(id);
     pthread_once(&pia_preempt_once, pia_install_preempt_handler);
     if (task->started && !task->joined
         && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE))
@@ -114,51 +134,102 @@ static void pia_request_preempt(size_t id) {
 
 void pia_task_check_cancel(void) {
     if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
-    if (__atomic_load_n(&pia_tasks[pia_current_task].cancelled, __ATOMIC_ACQUIRE))
+    if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
         longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
+}
+
+/* Call a task thunk with a catch-all exception frame installed:
+   a Pia `raise` that escapes the thunk fails the task (recorded in
+   the task slot) instead of reaching pia_raise's no-handler path,
+   which aborts the whole process. Runtime failures (pia_fail:
+   bounds, overflow, panics) are not Pia raises and keep their
+   existing process-fatal behaviour. */
+static int pia_call_catching(PValue thunk, PValue *result, PValue *failure) {
+    PiaExnFrame frame;
+    frame.prev = pia_exn_top;
+    pia_exn_top = &frame;
+    if (setjmp(frame.env) == 0) {
+        *result = pia_indirect_call(thunk, NULL);
+        pia_exn_top = frame.prev;
+        return 0;
+    }
+    pia_exn_top = frame.prev;
+    *failure = frame.value;
+    return 1;
+}
+
+static const char *pia_task_failure_detail(PiaTask *task) {
+    if (task->failure.tag == P_EXCEPTION && task->failure.name != NULL)
+        return task->failure.name;
+    return "exception";
+}
+
+static void pia_taskfail_now(PiaTask *task) {
+    pia_fail2("task failed", pia_task_failure_detail(task));
 }
 
 static void *pia_task_thread(void *argument) {
     size_t id = (size_t)(uintptr_t)argument;
     pia_current_task = id;
     pia_gc_register_worker();
+    PiaExnFrame *saved_exn_top = pia_exn_top;
     if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
         pia_cancel_depth++;
         /* A preemption signal delivered before the trampoline was
            installed is lost; the flag check here catches it before
            any user code runs. */
         pia_task_check_cancel();
-        pia_tasks[id].result = pia_indirect_call(pia_tasks[id].thunk, NULL);
+        PiaTask *task = pia_task_at(id);
+        PValue result;
+        PValue failure;
+        if (pia_call_catching(task->thunk, &result, &failure)) {
+            __atomic_store_n(&task->failed, 1, __ATOMIC_RELEASE);
+            task->failure = failure;
+            result = pia_unit();
+        }
+        task->result = result;
         pia_cancel_depth--;
     } else {
-        pia_tasks[id].result = pia_unit();
+        /* Cancellation longjmp abandons inner frames; restore the
+           exception chain saved before the trampoline. */
+        pia_exn_top = saved_exn_top;
+        pia_task_at(id)->result = pia_unit();
     }
-    __atomic_store_n(&pia_tasks[id].done, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&pia_task_at(id)->done, 1, __ATOMIC_RELEASE);
     pia_gc_unregister_worker();
     return NULL;
 }
 
 static void pia_run_task_inline(size_t index) {
-    PiaTask *task = &pia_tasks[index];
+    PiaTask *task = pia_task_at(index);
     task->done = 1;
     if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE)) {
         task->result = pia_unit();
         return;
     }
     size_t saved_current = pia_current_task;
+    PiaExnFrame *saved_exn_top = pia_exn_top;
     pia_current_task = index;
     if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
         pia_cancel_depth++;
-        task->result = pia_indirect_call(task->thunk, NULL);
+        PValue result;
+        PValue failure;
+        if (pia_call_catching(task->thunk, &result, &failure)) {
+            __atomic_store_n(&task->failed, 1, __ATOMIC_RELEASE);
+            task->failure = failure;
+            result = pia_unit();
+        }
+        task->result = result;
         pia_cancel_depth--;
     } else {
+        pia_exn_top = saved_exn_top;
         task->result = pia_unit();
     }
     pia_current_task = saved_current;
 }
 
 static void pia_join_task(size_t index) {
-    PiaTask *task = &pia_tasks[index];
+    PiaTask *task = pia_task_at(index);
     if (task->started && !task->joined) {
         if (pia_current_task == index) pia_fail("task cannot await itself");
         pia_enter_critical();
@@ -172,9 +243,9 @@ static void pia_join_task(size_t index) {
 }
 
 static void pia_run_or_join(size_t index) {
-    if (pia_tasks[index].started) {
+    if (pia_task_at(index)->started) {
         pia_join_task(index);
-    } else if (!pia_tasks[index].done) {
+    } else if (!pia_task_at(index)->done) {
         pia_run_task_inline(index);
     }
 }
@@ -190,18 +261,30 @@ static PValue pia_enqueue(PValue thunk) {
     pia_enter_critical();
     pthread_mutex_lock(&pia_task_lock);
     if (!pia_tasks_rooted) {
-        pia_gc_register_root(pia_tasks, sizeof(pia_tasks));
+        pia_gc_register_root(pia_task_segments, sizeof(pia_task_segments));
         pia_tasks_rooted = 1;
     }
     if (pia_task_count >= PIA_MAX_TASKS) pia_fail("task capacity exceeded");
-    size_t id = pia_task_count++;
-    PiaTask *task = &pia_tasks[id];
+    size_t id = pia_task_count;
+    size_t segment_index = id / PIA_TASK_SEGMENT_SIZE;
+    if (pia_task_segments[segment_index] == NULL) {
+        PiaTask *segment = (PiaTask *)pia_xmalloc(
+            pia_checked_size_mul(sizeof(PiaTask), PIA_TASK_SEGMENT_SIZE));
+        memset(segment, 0, pia_checked_size_mul(sizeof(PiaTask), PIA_TASK_SEGMENT_SIZE));
+        __atomic_store_n(&pia_task_segments[segment_index], segment, __ATOMIC_RELEASE);
+    }
+    PiaTask *task = pia_task_at(id);
     task->thunk = thunk;
     task->result = pia_unit();
+    task->failure = pia_unit();
     task->started = 0;
     task->joined = 0;
     task->done = 0;
     task->cancelled = 0;
+    task->failed = 0;
+    /* Publish the id only after the slot is fully initialized and
+       its segment is reachable from the GC-rooted directory. */
+    pia_task_count = id + 1;
     if (!pia_cooperative()) {
         __atomic_add_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
         if (pthread_create(&task->thread, NULL, pia_task_thread, (void *)(uintptr_t)id) == 0) {
@@ -235,18 +318,19 @@ PValue pia_block_on(PValue task_id) {
        (e.g. drained inline by a cooperative recv_blocking) is a
        no-op success, so programs behave the same in both modes. */
     size_t target = pia_task_id_checked(task_id, "block_on");
-    PiaTask *task = &pia_tasks[target];
+    PiaTask *task = pia_task_at(target);
     if (task->started) {
         pia_join_task(target);
     } else if (!task->done) {
         pia_run_through(target);
     }
+    if (__atomic_load_n(&task->failed, __ATOMIC_ACQUIRE)) pia_taskfail_now(task);
     return pia_unit();
 }
 
 PValue pia_await(PValue future_id) {
     size_t target = pia_task_id_checked(future_id, "await");
-    PiaTask *task = &pia_tasks[target];
+    PiaTask *task = pia_task_at(target);
     if (task->started) {
         pia_join_task(target);
     } else if (!task->done) {
@@ -254,14 +338,15 @@ PValue pia_await(PValue future_id) {
     }
     if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
         pia_fail("await on cancelled task");
-    return pia_tasks[target].result;
+    if (__atomic_load_n(&task->failed, __ATOMIC_ACQUIRE)) pia_taskfail_now(task);
+    return pia_task_at(target)->result;
 }
 
 PValue pia_cancel(PValue task_id) {
     size_t target = pia_task_id_checked(task_id, "cancel");
     pia_enter_critical();
     pthread_mutex_lock(&pia_task_lock);
-    PiaTask *task = &pia_tasks[target];
+    PiaTask *task = pia_task_at(target);
     int running = (task->started && !task->joined) || pia_current_task == target;
     if (running || !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&task->cancelled, 1, __ATOMIC_RELEASE);
@@ -285,8 +370,12 @@ void pia_scope_enter(void) {
     pia_scope_marks[pia_scope_depth++] = pia_task_count;
 }
 
-/* Channels (ADR 0004 slices): unbounded FIFO queues in a fixed
-   GC-rooted table; handles are int ids in PValue. send is
+/* Channels (ADR 0004 slices): unbounded FIFO queues in a
+   dynamically grown GC-rooted table (doubling growth under the
+   channel lock, which every table access holds; the root slot is
+   the table pointer variable itself, so growth by replacement is
+   visible to the collector). Handles are int ids in PValue; ids
+   are never reused while a program holds them. send is
    non-blocking; recv on an empty channel yields None. Blocking
    recv waits on the channel condvar in parallel mode, and in
    cooperative mode runs pending tasks until an item arrives (or
@@ -301,11 +390,10 @@ typedef struct {
     int closed;
 } PiaChannel;
 
-#define PIA_MAX_CHANNELS 256
-
-static PiaChannel pia_channels[PIA_MAX_CHANNELS];
+static PiaChannel *pia_channels = NULL;
 static pthread_mutex_t pia_channel_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t pia_channel_count = 0;
+static size_t pia_channel_capacity = 0;
 static int pia_channels_rooted = 0;
 
 static size_t pia_channel_id_checked(PValue channel_id, const char *operation) {
@@ -316,11 +404,28 @@ static size_t pia_channel_id_checked(PValue channel_id, const char *operation) {
 }
 
 PValue pia_channel_new(void) {
+    pia_enter_critical();
+    pthread_mutex_lock(&pia_channel_lock);
     if (!pia_channels_rooted) {
-        pia_gc_register_root(pia_channels, sizeof(pia_channels));
+        pia_gc_register_root(&pia_channels, sizeof(pia_channels));
         pia_channels_rooted = 1;
     }
-    if (pia_channel_count >= PIA_MAX_CHANNELS) pia_fail("channel capacity exceeded");
+    if (pia_channel_count == pia_channel_capacity) {
+        size_t next_capacity = pia_channel_capacity == 0 ? 16 : pia_channel_capacity * 2;
+        PiaChannel *grown = (PiaChannel *)pia_xmalloc(
+            pia_checked_size_mul(sizeof(PiaChannel), next_capacity));
+        memset(grown, 0, pia_checked_size_mul(sizeof(PiaChannel), next_capacity));
+        if (pia_channel_count > 0) {
+            memcpy(grown, pia_channels,
+                   pia_checked_size_mul(sizeof(PiaChannel), pia_channel_count));
+            pia_gc_write_barrier(grown,
+                                 pia_checked_size_mul(sizeof(PiaChannel), pia_channel_count));
+        }
+        PiaChannel *previous = pia_channels;
+        __atomic_store_n(&pia_channels, grown, __ATOMIC_RELEASE);
+        pia_channel_capacity = next_capacity;
+        if (previous != NULL) pia_gc_free(previous);
+    }
     size_t id = pia_channel_count++;
     pia_channels[id].items = NULL;
     pia_channels[id].head = 0;
@@ -328,6 +433,8 @@ PValue pia_channel_new(void) {
     pia_channels[id].capacity = 0;
     pia_channels[id].closed = 0;
     pthread_cond_init(&pia_channels[id].has_item, NULL);
+    pthread_mutex_unlock(&pia_channel_lock);
+    pia_exit_critical();
     return pia_int((long long)id);
 }
 
@@ -407,7 +514,7 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
         if (pia_cooperative()) {
             size_t next = pia_task_count;
             for (size_t index = 0; index < pia_task_count; index++) {
-                if (!pia_tasks[index].started && !pia_tasks[index].done) {
+                if (!pia_task_at(index)->started && !pia_task_at(index)->done) {
                     next = index;
                     break;
                 }
@@ -462,21 +569,23 @@ int pia_channel_try_recv(PValue channel_id, PValue *out) {
 
 int pia_future_ready(PValue future_id) {
     size_t id = pia_task_id_checked(future_id, "await");
-    return __atomic_load_n(&pia_tasks[id].done, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&pia_task_at(id)->done, __ATOMIC_ACQUIRE);
 }
 
 PValue pia_future_result(PValue future_id) {
     size_t id = pia_task_id_checked(future_id, "await");
-    if (!__atomic_load_n(&pia_tasks[id].done, __ATOMIC_ACQUIRE))
+    if (!__atomic_load_n(&pia_task_at(id)->done, __ATOMIC_ACQUIRE))
         pia_fail("future not ready");
-    return pia_tasks[id].result;
+    PiaTask *task = pia_task_at(id);
+    if (__atomic_load_n(&task->failed, __ATOMIC_ACQUIRE)) pia_taskfail_now(task);
+    return task->result;
 }
 
 void pia_select_wait(void) {
     if (pia_cooperative()) {
         size_t next = pia_task_count;
         for (size_t index = 0; index < pia_task_count; index++) {
-            if (!pia_tasks[index].started && !pia_tasks[index].done) {
+            if (!pia_task_at(index)->started && !pia_task_at(index)->done) {
                 next = index;
                 break;
             }
@@ -912,6 +1021,32 @@ PValue pia_arith(PValue left, PValue right, int operation) {
     return pia_unit();
 }
 
+/* Bitwise operators (op: 0=&, 1=|, 2=^, 3=<<, 4=>>): int operands
+   only (enforced by the checker); shift counts outside 0..63 are a
+   runtime failure rather than undefined behaviour. */
+PValue pia_bitwise(PValue left, PValue right, int operation) {
+    if (left.tag != P_INT || right.tag != P_INT) pia_fail("bitwise requires int operands");
+    long long a = left.int_value;
+    long long b = right.int_value;
+    switch (operation) {
+        case 0: return pia_int(a & b);
+        case 1: return pia_int(a | b);
+        case 2: return pia_int(a ^ b);
+        case 3:
+            if (b < 0 || b > 63) pia_fail("shift count out of range");
+            return pia_int((long long)((unsigned long long)a << (unsigned)b));
+        case 4:
+            if (b < 0 || b > 63) pia_fail("shift count out of range");
+            return pia_int(a >> (unsigned)b);
+        default: pia_fail("invalid bitwise operation"); return pia_unit();
+    }
+}
+
+PValue pia_bitnot(PValue value) {
+    if (value.tag != P_INT) pia_fail("bitwise not requires int operand");
+    return pia_int(~value.int_value);
+}
+
 int pia_equal(PValue left, PValue right) {
     if (left.tag != right.tag) {
         if (pia_both_numeric(left, right, 0) && (left.tag == P_INT || left.tag == P_FLOAT) && (right.tag == P_INT || right.tag == P_FLOAT))
@@ -1055,6 +1190,21 @@ PValue pia_ref(PValue value) {
     PValue items[1] = { value };
     PValue result = pia_list(1, items);
     result.name = pia_copy("ref");
+    return result;
+}
+
+/* Reference to a variable cell: the ref list aliases the cell
+   itself (items == cell, one PValue), so deref reads and
+   whole-value assignments through the ref (`*r = v`) observe and
+   mutate the original variable, and rebinding the variable is
+   visible through the ref. Field/index writes already worked
+   through shared heap buffers; this closes the whole-value case
+   for variables, parameters and module globals. */
+PValue pia_ref_cell(PValue *cell) {
+    PValue result = pia_make(P_LIST);
+    result.name = pia_copy("ref");
+    result.item_count = 1;
+    result.items = cell;
     return result;
 }
 

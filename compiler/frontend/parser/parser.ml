@@ -219,7 +219,41 @@ and parse_comparison state =
     in
     match operator with
     | None -> left
-    | Some operator -> loop (Ast.Binary (operator, left, parse_additive state))
+    | Some operator -> loop (Ast.Binary (operator, left, parse_bit_or state))
+  in
+  loop (parse_bit_or state)
+
+and parse_bit_or state =
+  let rec loop left =
+    if match_op state "|" then
+      loop (Ast.Binary (Ast.BitOr, left, parse_bit_xor state))
+    else left
+  in
+  loop (parse_bit_xor state)
+
+and parse_bit_xor state =
+  let rec loop left =
+    if match_op state "^" then
+      loop (Ast.Binary (Ast.BitXor, left, parse_bit_and state))
+    else left
+  in
+  loop (parse_bit_and state)
+
+and parse_bit_and state =
+  let rec loop left =
+    if match_op state "&" then
+      loop (Ast.Binary (Ast.BitAnd, left, parse_shift state))
+    else left
+  in
+  loop (parse_shift state)
+
+and parse_shift state =
+  let rec loop left =
+    if match_op state "<<" then
+      loop (Ast.Binary (Ast.Shl, left, parse_additive state))
+    else if match_op state ">>" then
+      loop (Ast.Binary (Ast.Shr, left, parse_additive state))
+    else left
   in
   loop (parse_additive state)
 
@@ -247,6 +281,7 @@ and parse_multiplicative state =
 
 and parse_unary state =
   if match_op state "-" then Ast.Unary (Ast.Negate, parse_unary state)
+  else if match_op state "~" then Ast.Unary (Ast.BitNot, parse_unary state)
   else if match_keyword state "not" then Ast.Unary (Ast.Not, parse_unary state)
   else if match_op state "*" then
     Ast.Call
@@ -286,6 +321,7 @@ and parse_postfix state =
       let index = parse_expression state in
       expect_op state "]";
       loop (Ast.Index (expression, index)))
+    else if match_op state "?" then loop (Ast.Propagate expression)
     else expression
   in
   loop (parse_primary state)
@@ -903,10 +939,34 @@ and parse_statement state =
     in
     Ast.Expr (Ast.Call (Ast.Variable "assert", arguments)))
   else if match_op state "*" then (
-    (* Deref assignment: *r = v desugars to __set_deref(r, v). *)
+    (* Deref assignment: *r = v desugars to __set_deref(r, v);
+       *r += v desugars to __set_deref(r, __deref(r) + v). *)
     let name = expect_ident state "referenced variable" in
-    expect_op state "=";
-    let value = parse_expression state in
+    let compound_op =
+      if match_op state "+=" then Some Ast.Add
+      else if match_op state "-=" then Some Ast.Subtract
+      else if match_op state "*=" then Some Ast.Multiply
+      else if match_op state "/=" then Some Ast.Divide
+      else if match_op state "%=" then Some Ast.Modulo
+      else if match_op state "&=" then Some Ast.BitAnd
+      else if match_op state "|=" then Some Ast.BitOr
+      else if match_op state "^=" then Some Ast.BitXor
+      else if match_op state "<<=" then Some Ast.Shl
+      else if match_op state ">>=" then Some Ast.Shr
+      else None
+    in
+    if compound_op = None then expect_op state "=";
+    let value =
+      match compound_op with
+      | None -> parse_expression state
+      | Some operator ->
+          let current =
+            Ast.Call
+              ( Ast.Variable "__deref",
+                [ { Ast.name = None; Ast.value = Ast.Variable name } ] )
+          in
+          Ast.Binary (operator, current, parse_expression state)
+    in
     Ast.Expr
       (Ast.Call
          ( Ast.Variable "__set_deref",
@@ -916,9 +976,34 @@ and parse_statement state =
            ])))
   else
     let expression = parse_expression state in
-    if match_op state "=" then
+    (* Compound assignment (`x += v` and family) desugars to
+       `x = x <op> v` over the same targets as plain assignment.
+       For index targets the index expression is evaluated twice
+       (once for the read, once for the write), exactly as the
+       expanded form would. *)
+    let compound_op =
+      if match_op state "+=" then Some Ast.Add
+      else if match_op state "-=" then Some Ast.Subtract
+      else if match_op state "*=" then Some Ast.Multiply
+      else if match_op state "/=" then Some Ast.Divide
+      else if match_op state "%=" then Some Ast.Modulo
+      else if match_op state "&=" then Some Ast.BitAnd
+      else if match_op state "|=" then Some Ast.BitOr
+      else if match_op state "^=" then Some Ast.BitXor
+      else if match_op state "<<=" then Some Ast.Shl
+      else if match_op state ">>=" then Some Ast.Shr
+      else None
+    in
+    let is_assignment = compound_op <> None || match_op state "=" in
+    if is_assignment then begin
+      let value () =
+        match compound_op with
+        | None -> parse_expression state
+        | Some operator ->
+            Ast.Binary (operator, expression, parse_expression state)
+      in
       match expression with
-      | Ast.Variable name -> Ast.Assign (name, parse_expression state, Some span)
+      | Ast.Variable name -> Ast.Assign (name, value (), Some span)
       | Ast.Field _ as field_expression -> (
           let rec field_target expression accumulated =
             match expression with
@@ -929,21 +1014,21 @@ and parse_statement state =
           in
           match field_target field_expression [] with
           | Some (name, [ field ]) ->
-              Ast.FieldAssign (name, field, parse_expression state, Some span)
+              Ast.FieldAssign (name, field, value (), Some span)
           | Some (name, path) ->
-              Ast.NestedFieldAssign
-                (name, path, parse_expression state, Some span)
+              Ast.NestedFieldAssign (name, path, value (), Some span)
           | None ->
               fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
                 ~message:"invalid field assignment target" span)
       | Ast.Index (Ast.Variable name, index) ->
-          Ast.IndexAssign (name, index, parse_expression state, Some span)
+          Ast.IndexAssign (name, index, value (), Some span)
       | _ ->
           fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
             ~message:
               "assignment target must be a mutable variable, record field, or \
                list element"
             span
+    end
     else Ast.Expr expression
 
 and parse_if state span =

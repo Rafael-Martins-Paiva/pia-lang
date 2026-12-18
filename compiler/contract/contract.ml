@@ -247,6 +247,11 @@ let rec expression_json_opt expression =
         | Ast.And -> "and"
         | Ast.Or -> "or"
         | Ast.In -> "in"
+        | Ast.BitAnd -> "bitand"
+        | Ast.BitOr -> "bitor"
+        | Ast.BitXor -> "bitxor"
+        | Ast.Shl -> "shl"
+        | Ast.Shr -> "shr"
       in
       match (expression_json_opt left, expression_json_opt right) with
       | Some left_json, Some right_json ->
@@ -265,7 +270,10 @@ let rec expression_json_opt expression =
             [
               ( "op",
                 json_string
-                  (match operator with Ast.Negate -> "negate" | Ast.Not -> "not")
+                  (match operator with
+                    | Ast.Negate -> "negate"
+                    | Ast.Not -> "not"
+                    | Ast.BitNot -> "bitnot")
               );
               ("value", value_json);
             ])
@@ -281,6 +289,9 @@ let rec expression_json_opt expression =
           obj "index"
             [ ("collection", collection_json); ("index", index_json) ]
       | _ -> None)
+  (* `?` in a default value is not serializable into the contract;
+     the loader falls back to a synthesized primitive default. *)
+  | Ast.Propagate _ -> None
   | Ast.Conditional (condition, then_value, else_value) -> (
       match
         ( expression_json_opt condition,

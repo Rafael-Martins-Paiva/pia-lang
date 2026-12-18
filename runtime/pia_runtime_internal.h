@@ -42,5 +42,6 @@ void pia_buf_char(PiaBuf *buffer, char value);
 void pia_buf_int(PiaBuf *buffer, long long value);
 void pia_buf_float(PiaBuf *buffer, double value);
 PValue pia_buf_to_str(PiaBuf *buffer);
+PValue pia_buf_to_bytes(PiaBuf *buffer);
 
 #endif

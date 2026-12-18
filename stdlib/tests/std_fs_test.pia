@@ -1,0 +1,67 @@
+from std_fs import exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat, write_file, read_file
+from std_io import print
+
+def _ok(result: result[unit, str]) -> bool:
+    match result:
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+
+def _contains(values: list[str], needle: str) -> bool:
+    let mut index = 0
+    while index < len(values):
+        if values[index] == needle:
+            return true
+        index = index + 1
+    return false
+
+def main() -> unit:
+    let dir = "std_fs_test_tmp"
+    let ignored = remove(dir)
+    assert _ok(make_dir(dir))
+    assert exists(dir)
+    assert is_dir(dir)
+    assert not exists(dir + "/missing.txt")
+    assert _ok(write_file(dir + "/a.txt", "hello"))
+    assert _ok(append(dir + "/a.txt", "!"))
+    match read_file(dir + "/a.txt"):
+        case Ok(content):
+            assert content == "hello!"
+        case Err(error):
+            assert error == ""
+    match read_bytes(dir + "/a.txt"):
+        case Ok(content):
+            assert len(content) == 6
+            assert content[0] == 104
+        case Err(error):
+            assert error == ""
+    match stat(dir + "/a.txt"):
+        case Ok(info):
+            assert info.size == 6
+            assert info.is_dir == false
+            assert info.modified_unix_ms > 0
+        case Err(error):
+            assert error == ""
+    match stat(dir):
+        case Ok(info):
+            assert info.is_dir == true
+        case Err(error):
+            assert error == ""
+    match list_dir(dir):
+        case Ok(names):
+            assert _contains(names, "a.txt")
+        case Err(error):
+            assert error == ""
+    match list_dir(dir + "/missing"):
+        case Ok(_):
+            assert false
+        case Err(_):
+            unit
+    assert _ok(rename(dir + "/a.txt", dir + "/b.txt"))
+    assert exists(dir + "/b.txt")
+    assert not exists(dir + "/a.txt")
+    assert _ok(remove(dir + "/b.txt"))
+    assert _ok(remove(dir))
+    assert not exists(dir)
+    print("fs ok")

@@ -1,4 +1,4 @@
-from std_string import repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join
+from std_string import repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float
 
 def main() -> unit:
     assert repeat("ab", 3) == "ababab"
@@ -31,3 +31,22 @@ def main() -> unit:
     assert len(split("a,b,", ",")) == 3
     assert join(["a", "b", "c"], " | ") == "a | b | c"
     assert join([], ",") == ""
+    assert try_parse_int("42") == Some(42)
+    assert try_parse_int("-7") == Some(-7)
+    assert try_parse_int("+13") == Some(13)
+    assert try_parse_int("0") == Some(0)
+    assert try_parse_int("") == None
+    assert try_parse_int("abc") == None
+    assert try_parse_int("12x") == None
+    assert try_parse_int("1.5") == None
+    assert try_parse_int(" 12") == None
+    assert try_parse_int("9999999999999999999999") == None
+    assert try_parse_float("1.5") == Some(1.5)
+    assert try_parse_float("-0.25") == Some(-0.25)
+    assert try_parse_float("3") == Some(3.0)
+    assert try_parse_float("1e3") == Some(1000.0)
+    assert try_parse_float("") == None
+    assert try_parse_float("nan") == None
+    assert try_parse_float("inf") == None
+    assert try_parse_float("1.5x") == None
+    assert try_parse_float(" 1.5") == None

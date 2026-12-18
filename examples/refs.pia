@@ -1,9 +1,10 @@
 # Checked references. Pia has no raw pointer type: a reference
-# &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle,
-# and field/index writes through it reach the original value because
-# the underlying heap buffers are shared. Whole-value assignment
-# (*r = v) and rebinding the original variable are NOT visible
-# through the other side: the reference holds a shallow snapshot.
+# &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle
+# that aliases the referent variable's cell, so field/index writes
+# and whole-value assignment (*r = v) through it reach the original
+# value, and rebinding the original variable is visible through
+# the reference. References to variables captured by closures
+# still snapshot the captured value at closure creation.
 #[expose(main)]
 
 from std_io import print

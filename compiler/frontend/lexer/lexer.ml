@@ -7,11 +7,23 @@ let fail ~code ~message span = raise (Lexer_error { code; message; span })
 let operators =
   [
     "...";
+    "<<=";
+    ">>=";
     "->";
     "==";
     "!=";
     "<=";
     ">=";
+    "+=";
+    "-=";
+    "*=";
+    "/=";
+    "%=";
+    "&=";
+    "|=";
+    "^=";
+    "<<";
+    ">>";
     "+";
     "-";
     "*";
@@ -31,6 +43,9 @@ let operators =
     "{";
     "}";
     "|";
+    "?";
+    "^";
+    "~";
     "'";
     "&";
   ]
@@ -247,18 +262,55 @@ let scan_number ~file ~line ~column ~source ~start_index =
     then digits (cursor + 1)
     else cursor
   in
-  let integer_end = digits start_index in
-  let has_dot =
-    integer_end + 1 < length
-    && source.[integer_end] = '.'
-    && match source.[integer_end + 1] with '0' .. '9' -> true | _ -> false
-  in
-  if not has_dot then
-    let raw = String.sub source start_index (integer_end - start_index) in
-    (integer_end - start_index, Token.IntLit raw)
-  else
-    let fraction_end = digits (integer_end + 1) in
-    let exponent_start = fraction_end in
+  (* Radix-prefixed integers: 0x/0X hex and 0b/0B binary, with `_`
+     separators. The raw spelling (prefix included) is kept in the
+     token; every consumer parses it through Int64.of_string_opt,
+     which understands both prefixes. *)
+  if
+    start_index + 1 < length
+    && source.[start_index] = '0'
+    && match source.[start_index + 1] with
+       | 'x' | 'X' | 'b' | 'B' -> true
+       | _ -> false
+  then begin
+    let binary =
+      match source.[start_index + 1] with 'b' | 'B' -> true | _ -> false
+    in
+    let digit_ok c =
+      if binary then (c = '0' || c = '1' || c = '_')
+      else
+        match c with
+        | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' | '_' -> true
+        | _ -> false
+    in
+    let rec scan cursor =
+      if cursor < length && digit_ok source.[cursor] then scan (cursor + 1)
+      else cursor
+    in
+    let stop = scan (start_index + 2) in
+    if stop = start_index + 2 then
+      fail ~code:"E_LEX_BAD_NUMBER"
+        ~message:
+          ("malformed "
+           ^ (if binary then "binary" else "hexadecimal")
+           ^ " integer literal")
+        error_span;
+    let raw = String.sub source start_index (stop - start_index) in
+    (stop - start_index, Token.IntLit raw)
+  end
+  else begin
+    let integer_end = digits start_index in
+    let has_dot =
+      integer_end + 1 < length
+      && source.[integer_end] = '.'
+      && match source.[integer_end + 1] with '0' .. '9' -> true | _ -> false
+    in
+    (* The exponent is recognized with or without a fraction, so
+       `1e3` is a float literal just like `1.0e3`. *)
+    let mantissa_end =
+      if has_dot then digits (integer_end + 1) else integer_end
+    in
+    let exponent_start = mantissa_end in
     let exponent_end =
       if
         exponent_start < length
@@ -286,8 +338,13 @@ let scan_number ~file ~line ~column ~source ~start_index =
     then
       fail ~code:"E_LEX_BAD_NUMBER"
         ~message:"malformed exponent in float literal" error_span;
-    let raw = String.sub source start_index (exponent_end - start_index) in
-    (exponent_end - start_index, Token.FloatLit raw)
+    if has_dot || exponent_end > exponent_start then
+      let raw = String.sub source start_index (exponent_end - start_index) in
+      (exponent_end - start_index, Token.FloatLit raw)
+    else
+      let raw = String.sub source start_index (integer_end - start_index) in
+      (integer_end - start_index, Token.IntLit raw)
+  end
 
 let find_attribute_close ~line ~start_index =
   let length = String.length line in

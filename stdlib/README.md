@@ -26,16 +26,16 @@ def main() -> unit:
 | Module | Contents |
 | --- | --- |
 | `std_list` | checked generic map/filter/reverse/append/flatten/any/every/find/take/drop/zip/contains/unique/sort/sort_descending/is_sorted; `int` range/sum/product/max_value/min_value; string utilities in `std_string` are separate |
-| `std_string` | repeat/pad_left/pad_right/center/truncate/slice/capitalize/lines/words/is_empty/word_count/quote/trim/lower/upper/starts_with/ends_with/replace/split/join |
+| `std_string` | repeat/pad_left/pad_right/center/truncate/slice/capitalize/lines/words/is_empty/word_count/quote/trim/lower/upper/starts_with/ends_with/replace/split/join; fallible `try_parse_int`/`try_parse_float -> option` for untrusted input (same grammar as `to_int`/`to_float`, `None` instead of aborting) |
 | `std_path` | lexical paths over `std_string`: join/basename/dirname/extension/is_absolute/normalize/is_within (`normalize`/`is_within` are lexical only — no symlink/IO resolution) |
 | `std_math` | abs/min/max/clamp/sign/pow/factorial/gcd/is_even/is_odd/sum_squares |
 | `std_option` | checked generic `option[T]` is_some/is_none/unwrap_or/map/filter/flatten/or_else |
 | `std_result` | checked generic `result[T,E]` is_ok/is_err/unwrap_or/map/map_err/flatten/ok/err |
 | `std_set` | `Set[T]` (unique-list invariant) empty/from_list/to_list/contains/insert/remove/union/intersect/difference/is_subset/size/is_empty |
 | `std_map` | `Map[K,V]` (association-list) empty/get/put/remove/contains_key/keys/values/from_pairs/size/is_empty |
-| `std_fs` | `read_file`/`write_file` over gated runtime primitives (`result[str,str]` / `result[unit,str]`); cap/effect `fs`; module privileges `filesystem.read`, `filesystem.write` |
+| `std_fs` | `read_file`/`write_file` plus `exists`/`is_dir`/`list_dir`/`make_dir`/`remove`/`rename`/`append`/`read_bytes`/`stat` (record `FileInfo{size,is_dir,modified_unix_ms}`) over gated runtime primitives; expected failures are `Err(strerror)`; cap/effect `fs`; module privileges `filesystem.read`, `filesystem.write` |
 | `std_env` | `get_env -> option[str]`; cap/effect `env`; module privilege `env.read` |
-| `std_time` | `now_unix -> int` (seconds since epoch); cap/effect `time`; module privilege `time.read` |
+| `std_time` | `now_unix` (seconds), `now_monotonic_ms`/`sleep_ms` (monotonic clock + sleep), `DateTime`/`unix_to_utc`/`format_iso_utc` (proleptic Gregorian UTC conversion in pure Pia, negative timestamps included); cap/effect `time`; module privileges `time.read`, `time.sleep` |
 | `std_rng` | `random_int(min, max) -> int` inclusive; cap/effect `rng`; module privilege `rng.int` |
 | `std_json` | `Json` enum (`Null`/`Bool`/`Int`/`Float`/`Str`/`List`/`Object`) with `parse -> result[Json, str]`, `dumps`/`dumps_pretty`, and accessors (`is_null`, `as_bool`/`as_int`/`as_float`/`as_str`/`as_list`/`as_object`, `field`); pure Pia, nesting depth-limited |
 | `std_net` | TCP client/server (`tcp_connect`/`tcp_listen`/`tcp_accept`/`tcp_send`/`tcp_recv`/`tcp_recv_all`/`tcp_close`/`local_port`) and HTTP/1.1 client (`http_request`/`http_get`/`http_post`/`http_get_url`/`http_post_url`, chunked + Content-Length bodies) over gated runtime primitives; cap/effect `net`; module privileges `net.*`; `http://` only (no TLS) |
@@ -43,9 +43,9 @@ def main() -> unit:
 | `std_security` | IFC labeled types `secret`/`untrusted`/`tenant_scoped`/`trusted` (`Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]`, checker-propagated, erased at runtime); labeled sources live in the owning modules (`std_env.get_secret`, `std_fs.read_file_secret`, `std_io.read_line_untrusted`) |
 | `std_html` | `escape_html(text) -> SafeHtml` (body context); sink `std_io.print_html` |
 | `std_sql` | `prepare(template, params) -> SqlQuery` parameterized builder producing `TrustedSqlString` + separate params (no DB executor) |
-| `std_process` | `command(program, args) -> ShellCommand` (argv, no shell) + `run(cmd) -> result[int, str]` via fork/execvp; cap/effect `process`; module privilege `process.exec` |
-| `std_io` | `print`/`secure_log`/`read_line` over the stdio primitives; cap/effect `stdio`; module privileges `stdio.print`, `stdio.read` |
-| `std_io` | process output: generic `print[T]` (value + newline) and `secure_log` (str), over the internal `__print`/`__secure_log` primitives — import explicitly, as with C's `stdio.h`; `print` without import is an unknown name |
+| `std_process` | `command(program, args) -> ShellCommand` (argv, no shell) + `run(cmd) -> result[int, str]` via fork/execvp, and `run_capture(cmd) -> result[CaptureResult, str]` (`CaptureResult{status,stdout}`; stderr inherited, spawn failures are `Err`); cap/effect `process`; module privilege `process.exec` |
+| `std_io` | `print`/`eprint` (stdout/stderr, same confidential-sink rules), `secure_log`, `read_line`/`read_line_untrusted`/`read_all` (stdin to EOF) over the stdio primitives; cap/effect `stdio`; module privileges `stdio.print`, `stdio.read` |
+| `std_cli` | pure-Pia argv parsing over the `list[str]` a `main(argv)` receives: `flag_value` (`--k=v`/`--k v`/`-k`), `has_flag`, `positionals` (everything after `--` is positional), `help_requested` |
 
 User-defined **generic functions + records + enums** are supported. `std_list`, `std_option`, `std_result` expose checked generic APIs where no typeclass constraints are required; `sum`, `product`, `max_value`, `min_value`, `range`, integer `std_math` remain type-specific. String handling is byte-length preserving but these convenience operations are not full Unicode text processing.
 

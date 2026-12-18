@@ -15,7 +15,10 @@ let run_watch_action request action =
           print_endline artifact;
           ()
       | Error diagnostics -> print_diagnostics diagnostics)
-  | "run" -> print_result (run_program request)
+  | "run" -> (
+      match run_program request [] with
+      | Ok _ -> ()
+      | Error diagnostics -> print_diagnostics diagnostics)
   | "test" -> print_result (run_tests request)
   | _ -> (
       match run_check request with

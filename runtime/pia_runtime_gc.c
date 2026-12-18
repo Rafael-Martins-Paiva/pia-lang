@@ -109,8 +109,19 @@ typedef struct {
     int active;
 } PiaGcWorker;
 
-#define PIA_GC_MAX_WORKERS 256
-static PiaGcWorker pia_gc_workers[PIA_GC_MAX_WORKERS];
+/* Worker registry: a dynamically grown directory of individually
+   allocated slots. Slots never move and are never freed during the
+   run (plain malloc, not GC blocks: a snapshot taken under the park
+   lock keeps dereferencing slot pointers while mutators run, and
+   generation counters reject entries whose slot was reused), so
+   any number of threads can be registered — the former fixed
+   256-slot table left threads above the cap with unscanned stacks,
+   making their live objects collectable. The directory only grows
+   (doubling, under the park lock, which every directory access
+   holds) and is released at exit. */
+static PiaGcWorker **pia_gc_workers = NULL;
+static size_t pia_gc_worker_count = 0;
+static size_t pia_gc_worker_capacity = 0;
 static __thread PiaGcWorker *pia_gc_self_slot = NULL;
 
 /* Signal-assisted register capture for the cycle-start
@@ -129,15 +140,34 @@ static void pia_gc_capture_handler(int signal_number) {
     }
 }
 
+/* Caller must hold pia_gc_park_lock. With create, an inactive slot
+   is reused when available; otherwise the directory grows and a
+   fresh slot is allocated. Growth failure is fatal (pia_fail),
+   like every other registry in this file: running a thread with
+   an unscanned stack would make its live objects collectable. */
 static PiaGcWorker *pia_gc_worker_slot(pthread_t self, int create) {
     PiaGcWorker *free_slot = NULL;
-    for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
-        if (pia_gc_workers[index].active && pthread_equal(pia_gc_workers[index].thread, self))
-            return &pia_gc_workers[index];
-        if (!pia_gc_workers[index].active && free_slot == NULL)
-            free_slot = &pia_gc_workers[index];
+    for (size_t index = 0; index < pia_gc_worker_count; index++) {
+        if (pia_gc_workers[index]->active && pthread_equal(pia_gc_workers[index]->thread, self))
+            return pia_gc_workers[index];
+        if (!pia_gc_workers[index]->active && free_slot == NULL)
+            free_slot = pia_gc_workers[index];
     }
-    return create ? free_slot : NULL;
+    if (!create) return NULL;
+    if (free_slot != NULL) return free_slot;
+    if (pia_gc_worker_count == pia_gc_worker_capacity) {
+        size_t next_capacity = pia_gc_worker_capacity == 0 ? 16 : pia_gc_worker_capacity * 2;
+        PiaGcWorker **grown =
+            (PiaGcWorker **)realloc(pia_gc_workers, next_capacity * sizeof(PiaGcWorker *));
+        if (grown == NULL) pia_fail("out of memory");
+        pia_gc_workers = grown;
+        pia_gc_worker_capacity = next_capacity;
+    }
+    PiaGcWorker *slot = (PiaGcWorker *)malloc(sizeof(PiaGcWorker));
+    if (slot == NULL) pia_fail("out of memory");
+    memset(slot, 0, sizeof(PiaGcWorker));
+    pia_gc_workers[pia_gc_worker_count++] = slot;
+    return slot;
 }
 
 void pia_gc_register_worker(void) {
@@ -237,15 +267,28 @@ typedef struct {
     unsigned long generation;
 } PiaGcSnapshotEntry;
 
-static PiaGcSnapshotEntry pia_gc_snapshot[PIA_GC_MAX_WORKERS];
+/* The snapshot array grows on demand (retained, plain malloc) to
+   the largest worker count seen; entries are rewritten every
+   capture under the park lock. */
+static PiaGcSnapshotEntry *pia_gc_snapshot = NULL;
+static size_t pia_gc_snapshot_capacity = 0;
 static int pia_gc_snapshot_count = 0;
 
 static void pia_gc_capture_workers(void) {
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_park_lock);
+    if (pia_gc_worker_count > pia_gc_snapshot_capacity) {
+        size_t next_capacity = pia_gc_snapshot_capacity == 0 ? 16 : pia_gc_snapshot_capacity;
+        while (next_capacity < pia_gc_worker_count) next_capacity *= 2;
+        PiaGcSnapshotEntry *grown = (PiaGcSnapshotEntry *)realloc(
+            pia_gc_snapshot, next_capacity * sizeof(PiaGcSnapshotEntry));
+        if (grown == NULL) pia_fail("out of memory");
+        pia_gc_snapshot = grown;
+        pia_gc_snapshot_capacity = next_capacity;
+    }
     pia_gc_snapshot_count = 0;
-    for (int index = 0; index < PIA_GC_MAX_WORKERS; index++) {
-        PiaGcWorker *slot = &pia_gc_workers[index];
+    for (size_t index = 0; index < pia_gc_worker_count; index++) {
+        PiaGcWorker *slot = pia_gc_workers[index];
         if (!slot->active) continue;
         __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
         pia_gc_snapshot[pia_gc_snapshot_count].slot = slot;
@@ -693,6 +736,18 @@ static void pia_gc_free_all_at_exit(void) {
     pia_gc_roots = NULL;
     pia_gc_root_count = 0;
     pia_gc_root_capacity = 0;
+    /* Worker registry (plain malloc, see pia_gc_worker_slot):
+       release every slot so the exit path stays leak-free. */
+    for (size_t index = 0; index < pia_gc_worker_count; index++)
+        free(pia_gc_workers[index]);
+    free(pia_gc_workers);
+    pia_gc_workers = NULL;
+    pia_gc_worker_count = 0;
+    pia_gc_worker_capacity = 0;
+    free(pia_gc_snapshot);
+    pia_gc_snapshot = NULL;
+    pia_gc_snapshot_capacity = 0;
+    pia_gc_snapshot_count = 0;
     pia_gc_live_bytes = 0;
     pia_gc_collecting = 0;
     pthread_mutex_unlock(&pia_gc_lock);

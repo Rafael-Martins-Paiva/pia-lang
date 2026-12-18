@@ -1228,6 +1228,7 @@ let substitute_trait_exprs replacements =
         Ast.TryFinally
           (List.map go_stmt body, List.map go_case cases, List.map go_stmt finalizer)
     | Ast.Raise value -> Ast.Raise (go_expr value)
+    | Ast.Propagate expr -> Ast.Propagate (go_expr expr)
     | Ast.FString parts ->
         Ast.FString
           (List.map

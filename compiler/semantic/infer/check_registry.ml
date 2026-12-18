@@ -379,6 +379,7 @@ let lifetime_names_of_statements statements =
           (function Ast.FLiteral _ -> () | Ast.FExpression expr -> visit_expr expr)
           parts
     | Ast.Index (collection, index) -> visit_expr collection; visit_expr index
+    | Ast.Propagate expr -> visit_expr expr
   and visit_case (case : Ast.case) =
     (match case.Ast.guard with Some guard -> visit_expr guard | None -> ());
     visit_stmts case.Ast.body

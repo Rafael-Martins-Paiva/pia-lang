@@ -3086,7 +3086,7 @@ def main() -> unit:
       in
       check_string "linear types output"
         (String.concat "\n"
-           [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "42"; "7"; "" ])
+           [ "1"; "2"; "2"; "true"; "3"; "5"; "10"; "8"; "9"; "42"; "42"; "" ])
         output;
       check "linear types run" (status = 0);
       if status <> 0 then prerr_endline output;
@@ -3137,7 +3137,7 @@ def main() -> unit:
           (fun () -> really_input_string channel (in_channel_length channel))
       in
       check_string "deref read output"
-        (String.concat "\n" [ "42"; "1"; "42"; "1"; "1"; "" ])
+        (String.concat "\n" [ "42"; "1"; "42"; "42"; "9"; "" ])
         output;
       check "deref read run" (status = 0);
       if status <> 0 then prerr_endline output;

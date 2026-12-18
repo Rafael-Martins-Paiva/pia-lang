@@ -123,6 +123,11 @@ let rec lower expression =
             List.map lower_statement finalizer )
     | Ast.FString parts -> FString (List.map lower_fstring_part parts)
     | Ast.Index (collection, index) -> Index (lower collection, lower index)
+    | Ast.Propagate _ ->
+        (* The checker rewrites `?` to a match before HIR lowering
+           in the real pipeline; reaching here means unchecked Ast
+           was lowered directly, which has no typed meaning. *)
+        failwith "internal: propagate reached unchecked HIR lowering"
   in
   (* Unchecked lowering carries no types: typed Hir for checked programs
      is built structurally by Check_synthetic.typed_*; this entry point

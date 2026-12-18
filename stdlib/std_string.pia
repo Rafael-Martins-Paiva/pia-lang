@@ -1,4 +1,4 @@
-#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join)]
+#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float)]
 
 def repeat(value: str, count: int) -> str:
     let mut output = ""
@@ -298,3 +298,15 @@ def word_count(value: str) -> int:
 
 def quote(value: str) -> str:
     return "\"" + replace(value, "\"", "\\\"") + "\""
+
+# Fallible parsing for untrusted input: same grammar as the core
+# `to_int`/`to_float` conversions (optional sign, whole string
+# consumed, no leading whitespace; floats also accept a fraction
+# and/or exponent), but invalid or out-of-range input yields `None`
+# instead of aborting the process. Trim surrounding whitespace with
+# `trim` first if the input may carry it.
+def try_parse_int(value: str) -> option[int]:
+    __try_parse_int(value)
+
+def try_parse_float(value: str) -> option[float]:
+    __try_parse_float(value)

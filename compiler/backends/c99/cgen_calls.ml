@@ -49,11 +49,20 @@ let rec gen_mir_named_call (ctx : Cgen_context.t) name
       || String.starts_with ~prefix:"__trait_dispatch_Clone_" name
     in
     if name = "__ref" || name = "__ref_mut" then
-      (* The lifetime string argument is phantom at runtime: pia_ref
-         takes only the value. Rendering it would emit an unused
-         literal temporary, which fails strict C99 compilation. *)
+      (* The lifetime string argument is phantom at runtime.
+         References alias the referent's cell (pia_ref_cell), so
+         whole-value writes through the ref reach the original
+         variable: pass the cell itself for locals and parameters
+         and the address for module globals, or the address of a
+         rendered temporary for non-variable arguments. *)
       match arguments with
-      | first :: _ -> [ render_plain_argument first ]
+      | first :: _ -> [
+          match first.Mir_types.value.node with
+          | Mir_types.Variable var_name ->
+              if String.contains var_name ':' then "&" ^ value_name var_name
+              else local_name var_name
+          | _ -> "&" ^ render_plain_argument first
+        ]
       | [] -> []
     else if checked_kind_dispatch then
       let explicit_count = List.length arguments - 1 in
@@ -367,8 +376,48 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_secure_log(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__eprint" ->
+      emitf ctx.emitter "PValue %s = pia_eprint(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__read_file" ->
       emitf ctx.emitter "PValue %s = pia_read_file(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__file_exists" ->
+      emitf ctx.emitter "PValue %s = pia_file_exists(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__is_dir" ->
+      emitf ctx.emitter "PValue %s = pia_is_dir(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__list_dir" ->
+      emitf ctx.emitter "PValue %s = pia_list_dir(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__make_dir" ->
+      emitf ctx.emitter "PValue %s = pia_make_dir(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__remove_path" ->
+      emitf ctx.emitter "PValue %s = pia_remove_path(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__rename_path" ->
+      emitf ctx.emitter "PValue %s = pia_rename_path(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__append_file" ->
+      emitf ctx.emitter "PValue %s = pia_append_file(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__read_file_bytes" ->
+      emitf ctx.emitter "PValue %s = pia_read_file_bytes(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__file_stat" ->
+      emitf ctx.emitter "PValue %s = pia_file_stat(%s);" result
         (String.concat ", " argument_names);
       result
   | "__write_file" ->
@@ -381,6 +430,14 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       result
   | "__now" ->
       emitf ctx.emitter "PValue %s = pia_now(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__now_monotonic_ms" ->
+      emitf ctx.emitter "PValue %s = pia_now_monotonic_ms(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sleep_ms" ->
+      emitf ctx.emitter "PValue %s = pia_sleep_ms(%s);" result
         (String.concat ", " argument_names);
       result
   | "__random_int" ->
@@ -471,6 +528,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_exec_argv(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__run_capture" ->
+      emitf ctx.emitter "PValue %s = pia_run_capture(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__trust_url" ->
       emitf ctx.emitter "PValue %s = pia_trust_url(%s);" result
         (String.concat ", " argument_names);
@@ -489,6 +550,18 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       result
   | "__read_line" ->
       emitf ctx.emitter "PValue %s = pia_read_line(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__read_all" ->
+      emitf ctx.emitter "PValue %s = pia_read_all(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__try_parse_int" ->
+      emitf ctx.emitter "PValue %s = pia_try_parse_int(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__try_parse_float" ->
+      emitf ctx.emitter "PValue %s = pia_try_parse_float(%s);" result
         (String.concat ", " argument_names);
       result
   | "len" ->
@@ -531,7 +604,7 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
         (String.concat ", " argument_names);
       result
   | "__ref" | "__ref_mut" ->
-      emitf ctx.emitter "PValue %s = pia_ref(%s);" result
+      emitf ctx.emitter "PValue %s = pia_ref_cell(%s);" result
         (List.nth argument_names 0);
       result
   | "__deref" ->

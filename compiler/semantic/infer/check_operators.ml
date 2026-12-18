@@ -260,6 +260,14 @@ let check_binary (ctx : Check_context.t) vars operator
       unify TInt right_base;
       output operator checked_left checked_right
         (wrap_label (join_labels left_label right_label) TInt)
+  | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
+      reject_scheme_var "bitwise" left_type;
+      let left_label, left_base = label_of_type left_type in
+      let right_label, right_base = label_of_type right_type in
+      unify TInt left_base;
+      unify TInt right_base;
+      output operator checked_left checked_right
+        (wrap_label (join_labels left_label right_label) TInt)
   | Ast.In -> (
       if scheme_type_var right_type then
         reject_scheme_var "membership" right_type;
@@ -341,6 +349,11 @@ let check_unary (ctx : Check_context.t) vars operator
       | None ->
           ( wrap_label operand_label (prune operand_base),
             Ast.Unary (operator, checked_operand) ))
+  | Ast.BitNot ->
+      let operand_label, operand_base = label_of_type operand_type in
+      unify TInt operand_base;
+      ( wrap_label operand_label TInt,
+        Ast.Unary (operator, checked_operand) )
 
 let check_index (ctx : Check_context.t) vars collection
     index =

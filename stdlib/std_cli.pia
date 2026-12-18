@@ -1,0 +1,84 @@
+#[expose(flag_value, has_flag, positionals, help_requested)]
+
+from std_string import starts_with, slice
+
+# Argument parsing over the `argv: list[str]` a Pia `main` receives
+# (program name already excluded by the runtime). Both `--name` and
+# `-name` spellings are recognized. Scanning stops at a bare `--`:
+# everything after it is positional data, never a flag.
+#
+# `flag_value` accepts `--name=value` and `--name value` (the next
+# token is the value, taken verbatim). `positionals` returns the
+# tokens that are not flags: tokens after `--`, a lone `-`, and
+# plain tokens. Note that the value of a space-separated flag is
+# itself a plain token and therefore also appears in
+# `positionals`; use `flag_value` to extract it explicitly.
+
+def _is_flag_token(token: str) -> bool:
+    return len(token) > 1 and starts_with(token, "-")
+
+def _matches_flag(token: str, name: str) -> bool:
+    return token == "--" + name or token == "-" + name
+
+def _flag_assignment(token: str, name: str) -> option[str]:
+    let long_prefix = "--" + name + "="
+    let short_prefix = "-" + name + "="
+    if starts_with(token, long_prefix):
+        return Some(slice(token, len(long_prefix), len(token)))
+    if starts_with(token, short_prefix):
+        return Some(slice(token, len(short_prefix), len(token)))
+    return None
+
+def has_flag(args: list[str], name: str) -> bool:
+    let mut index = 0
+    while index < len(args):
+        let token = args[index]
+        if token == "--":
+            return false
+        if _matches_flag(token, name):
+            return true
+        match _flag_assignment(token, name):
+            case Some(_):
+                return true
+            case None:
+                unit
+        index = index + 1
+    return false
+
+def flag_value(args: list[str], name: str) -> option[str]:
+    let mut index = 0
+    while index < len(args):
+        let token = args[index]
+        if token == "--":
+            return None
+        match _flag_assignment(token, name):
+            case Some(value):
+                return Some(value)
+            case None:
+                unit
+        if _matches_flag(token, name):
+            if index + 1 < len(args):
+                return Some(args[index + 1])
+            return None
+        index = index + 1
+    return None
+
+def positionals(args: list[str]) -> list[str]:
+    let mut output: list[str] = []
+    let mut index = 0
+    let mut after_separator = false
+    while index < len(args):
+        let token = args[index]
+        if after_separator:
+            output = output + [token]
+        elif token == "--":
+            after_separator = true
+        elif _is_flag_token(token):
+            unit
+        else:
+            output = output + [token]
+        index = index + 1
+    return output
+
+def help_requested(args: list[str]) -> bool:
+    return has_flag(args, "help") or has_flag(args, "h")

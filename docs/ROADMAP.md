@@ -300,7 +300,8 @@ robustez tipo-fuzz do frontend no harness. Source maps MIR→C:
 sidecar `<name>.exe.c.map.json` por build, com linhas geradas exatas
 por statement (buffers principal/auxiliar/segmentos de closure
 rastreados no emitter).
-Resta: pretty-printer sobre a AST, completion com assinaturas
-cross-module resolvidas e sync incremental no LSP, compilação
-incremental/cache, REPL com expressões multiline e matriz de
-portabilidade (Windows/MSVC) no CI.
+Resta: pretty-printer sobre a AST (o `fmt` atual é reindentador
+por tokens), rename/references/codeAction/documentSymbol no LSP,
+REPL com expressões multiline e matriz de portabilidade
+(Windows/MSVC) no CI. Sync incremental do LSP e cache de build
+content-addressed já estão implementados (ver `PROFILE.md`).

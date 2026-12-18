@@ -325,6 +325,11 @@ let rec expression_of_json value =
         | Some "and" -> Some Ast.And
         | Some "or" -> Some Ast.Or
         | Some "in" -> Some Ast.In
+        | Some "bitand" -> Some Ast.BitAnd
+        | Some "bitor" -> Some Ast.BitOr
+        | Some "bitxor" -> Some Ast.BitXor
+        | Some "shl" -> Some Ast.Shl
+        | Some "shr" -> Some Ast.Shr
         | _ -> None
       in
       match (operator, sub "left", sub "right") with
@@ -336,6 +341,7 @@ let rec expression_of_json value =
         match get_string_opt value "op" with
         | Some "negate" -> Some Ast.Negate
         | Some "not" -> Some Ast.Not
+        | Some "bitnot" -> Some Ast.BitNot
         | _ -> None
       in
       match (operator, sub "value") with

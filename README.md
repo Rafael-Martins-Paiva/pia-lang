@@ -151,7 +151,7 @@ pia run examples/hello.pia
 pia check [--release] [--strict] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
 pia contract [--release] [--strict] [--unseal=module|*] <file.pia>
 pia build [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
-pia run [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
+pia run [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia> [-- <program-args>...]
 pia cache info|clear [--cache-dir <dir>]
 pia test [file-or-directory] [--snapshot|--update-snapshots]
 pia fmt [--check|--write] <file.pia>
@@ -162,6 +162,8 @@ pia explain <diagnostic-code>
 pia repl
 pia watch [file.pia] [check|build|run|test] [--once]
 pia lsp
+pia pion <lock|install|verify|init> [directory]
+pia keygen <keyfile>
 pia version
 pia help
 ```
@@ -253,7 +255,7 @@ A avaliação arquitetural completa, pontos fortes + problemas, comparação com
 - results/options instead of `null`; pattern matching with checked exhaustiveness;
 - structured `Diagnostic`, stable `E_...` codes, notes and hints.
 
-For implementation, see `compiler/frontend/lexer/lexer.ml`, `compiler/frontend/parser/parser.ml`, `compiler/semantic/infer/check.ml`, `compiler/check_driver.ml`, `compiler/semantic/effects/security_checks.ml`, `compiler/semantic/trust/trust_checks.ml`, `compiler/contract/contract.ml`, `compiler/backends/c99/cgen.ml`, `compiler/backends/c99/c_runtime.ml`, and `compiler/driver.ml`.
+For implementation, see `compiler/frontend/lexer/lexer.ml`, `compiler/frontend/parser/parser.ml`, `compiler/semantic/infer/check.ml`, `compiler/semantic/check_session.ml`, `compiler/semantic/effects/security_checks.ml`, `compiler/semantic/trust/trust_checks.ml`, `compiler/contract/contract.ml`, `compiler/backends/c99/cgen.ml`, the C runtime units under `runtime/` (`pia_runtime.c` and siblings), and `compiler/driver.ml`.
 
 ## Code comment policy
 

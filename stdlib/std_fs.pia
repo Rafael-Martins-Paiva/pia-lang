@@ -1,4 +1,4 @@
-#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe)]
+#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe, FileInfo, exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat)]
 #[privileges(filesystem.read, filesystem.write)]
 
 from std_security import secret
@@ -21,3 +21,35 @@ def read_file_safe(path: FilePathSafe) -> result[str, str]:
 
 def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
     return __write_file(__file_path_text(path), content)
+
+record FileInfo:
+    size: int
+    is_dir: bool
+    modified_unix_ms: int
+
+def exists(path: str) -> bool:
+    __file_exists(path)
+
+def is_dir(path: str) -> bool:
+    __is_dir(path)
+
+def list_dir(path: str) -> result[list[str], str]:
+    __list_dir(path)
+
+def make_dir(path: str) -> result[unit, str]:
+    __make_dir(path)
+
+def remove(path: str) -> result[unit, str]:
+    __remove_path(path)
+
+def rename(from_path: str, to_path: str) -> result[unit, str]:
+    __rename_path(from_path, to_path)
+
+def append(path: str, content: str) -> result[unit, str]:
+    __append_file(path, content)
+
+def read_bytes(path: str) -> result[bytes, str]:
+    __read_file_bytes(path)
+
+def stat(path: str) -> result[FileInfo, str]:
+    __file_stat(path)

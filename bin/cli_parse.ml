@@ -10,7 +10,7 @@ type command =
   | Check_json of check_request
   | Contract of check_request
   | Build of check_request
-  | Run of check_request
+  | Run of check_request * string list
   | Test of check_request
   | Test_snapshot of check_request * bool
   | Fmt of string * bool * bool
@@ -200,7 +200,19 @@ let parse_argv argv =
       | "build" :: rest ->
           Result.map (fun request -> Build request) (parse_check rest)
       | "run" :: rest ->
-          Result.map (fun request -> Run request) (parse_check rest)
+          (* Arguments after `--` belong to the program, not to pia;
+             they are forwarded verbatim (including further `--`). *)
+          let rec split_program_args = function
+            | [] -> ([], [])
+            | "--" :: program_args -> ([], program_args)
+            | arg :: rest ->
+                let pia_args, program_args = split_program_args rest in
+                (arg :: pia_args, program_args)
+          in
+          let pia_args, program_args = split_program_args rest in
+          Result.map
+            (fun request -> Run (request, program_args))
+            (parse_check pia_args)
       | "test" :: rest ->
           let snapshot =
             List.mem "--snapshot" rest || List.mem "--update-snapshots" rest

@@ -11,7 +11,10 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <dirent.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -40,6 +43,18 @@ PValue pia_print(PValue value) {
    data plane: public output (`print`) stays separable from audit
    logs by stream, mirroring the sink distinction in the checker. */
 PValue pia_secure_log(PValue value) {
+    if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stderr); }
+    else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stderr); }
+    fputc('\n', stderr);
+    (void)fflush(stderr);
+    return pia_unit();
+}
+
+/* Public diagnostic output on stderr: same confidential-sink rules
+   as `print` (enforced in the checker), separate stream so errors
+   stay visible when stdout is redirected. */
+PValue pia_eprint(PValue value) {
+    (void)fflush(stdout);
     if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stderr); }
     else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stderr); }
     fputc('\n', stderr);
@@ -118,6 +133,118 @@ PValue pia_write_file(PValue path, PValue content) {
     return pia_ok_value(pia_unit());
 }
 
+/* Filesystem queries and mutations behind std_fs. Paths with an
+   embedded NUL cannot name a file: boolean queries answer false
+   and fallible operations return Err, never a truncated path. */
+static int pia_path_usable(PValue path) {
+    return path.tag == P_STR
+        && (path.len == 0 || memchr(path.data, '\0', path.len) == NULL);
+}
+
+PValue pia_file_exists(PValue path) {
+    struct stat info;
+    return pia_bool(pia_path_usable(path) && stat(path.data, &info) == 0);
+}
+
+PValue pia_is_dir(PValue path) {
+    struct stat info;
+    return pia_bool(pia_path_usable(path) && stat(path.data, &info) == 0 && S_ISDIR(info.st_mode));
+}
+
+PValue pia_list_dir(PValue path) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    DIR *dir = opendir(path.data);
+    if (dir == NULL) return pia_errno_error(errno);
+    PValue *items = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        if (count == capacity) {
+            capacity = capacity == 0 ? 8 : capacity * 2;
+            items = (PValue *)pia_xrealloc(items, pia_checked_size_mul(sizeof(PValue), capacity));
+        }
+        items[count++] = pia_str(entry->d_name);
+    }
+    int read_error = errno;
+    (void)closedir(dir);
+    if (read_error != 0) return pia_errno_error(read_error);
+    if (items == NULL) items = (PValue *)pia_xmalloc(sizeof(PValue));
+    pia_gc_write_barrier(items, pia_checked_size_mul(sizeof(PValue), count));
+    return pia_ok_value(pia_list(count, items));
+}
+
+PValue pia_make_dir(PValue path) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    if (mkdir(path.data, 0777) != 0) return pia_errno_error(errno);
+    return pia_ok_value(pia_unit());
+}
+
+PValue pia_remove_path(PValue path) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    if (remove(path.data) != 0) return pia_errno_error(errno);
+    return pia_ok_value(pia_unit());
+}
+
+PValue pia_rename_path(PValue from, PValue to) {
+    if (!pia_path_usable(from) || !pia_path_usable(to))
+        return pia_err_value(pia_str("invalid path"));
+    if (rename(from.data, to.data) != 0) return pia_errno_error(errno);
+    return pia_ok_value(pia_unit());
+}
+
+PValue pia_append_file(PValue path, PValue content) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    if (content.tag != P_STR) pia_fail("append_file requires str content");
+    FILE *file = fopen(path.data, "ab");
+    if (file == NULL) return pia_errno_error(errno);
+    if (content.len != 0 && fwrite(content.data, 1, content.len, file) != content.len) {
+        int error_number = errno;
+        (void)fclose(file);
+        return pia_errno_error(error_number);
+    }
+    if (fclose(file) != 0) return pia_errno_error(errno);
+    return pia_ok_value(pia_unit());
+}
+
+PValue pia_read_file_bytes(PValue path) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    FILE *file = fopen(path.data, "rb");
+    if (file == NULL) return pia_errno_error(errno);
+    PiaBuf buffer;
+    pia_buf_init(&buffer);
+    char chunk[4096];
+    size_t count = 0;
+    while ((count = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) {
+            (void)fclose(file);
+            return pia_err_value(pia_str("file too large"));
+        }
+        pia_buf_add_len(&buffer, chunk, count);
+    }
+    if (ferror(file)) {
+        int error_number = errno;
+        (void)fclose(file);
+        return pia_errno_error(error_number);
+    }
+    (void)fclose(file);
+    return pia_ok_value(pia_buf_to_bytes(&buffer));
+}
+
+PValue pia_file_stat(PValue path) {
+    if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
+    struct stat info;
+    if (stat(path.data, &info) != 0) return pia_errno_error(errno);
+    const char *field_names[3] = { "size", "is_dir", "modified_unix_ms" };
+    PValue items[3];
+    items[0] = pia_int((long long)info.st_size);
+    items[1] = pia_bool(S_ISDIR(info.st_mode) ? 1 : 0);
+    items[2] = pia_int((long long)info.st_mtime * 1000LL + (long long)(info.st_mtim.tv_nsec / 1000000L));
+    return pia_ok_value(pia_record_new("FileInfo", 3, field_names, items));
+}
+
 PValue pia_get_env(PValue name) {
     pia_require_cstr(name, "get_env");
     if (name.len == 0) return pia_none_value();
@@ -127,6 +254,23 @@ PValue pia_get_env(PValue name) {
 }
 
 PValue pia_now(void) { return pia_int((long long)time(NULL)); }
+
+PValue pia_now_monotonic_ms(void) {
+    struct timespec reading;
+    if (clock_gettime(CLOCK_MONOTONIC, &reading) != 0) pia_fail("clock_gettime failed");
+    return pia_int((long long)reading.tv_sec * 1000LL + (long long)(reading.tv_nsec / 1000000L));
+}
+
+PValue pia_sleep_ms(PValue value) {
+    if (value.tag != P_INT) pia_fail("sleep_ms requires int milliseconds");
+    long long milliseconds = value.int_value < 0 ? 0 : value.int_value;
+    struct timespec remaining;
+    remaining.tv_sec = (time_t)(milliseconds / 1000LL);
+    remaining.tv_nsec = (long)((milliseconds % 1000LL) * 1000000LL);
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+    }
+    return pia_unit();
+}
 
 static unsigned long long pia_random_u64(void) {
     /* Fail closed: when no operating-system randomness source is
@@ -1304,6 +1448,128 @@ PValue pia_exec_argv(PValue command) {
     return pia_err_value(pia_str("command did not exit"));
 }
 
+/* Like pia_exec_argv (which replaces the process), but captures
+   stdout instead: the child inherits stderr, stdout goes to a pipe
+   the parent drains (bounded, PIA_MAX_READ_FILE_BYTES), and an
+   exec failure is reported through a close-on-exec pipe so it is
+   an Err rather than a child exit code. The error pipe is read
+   first: it reaches EOF the moment exec succeeds, before the
+   child can fill the stdout pipe. */
+PValue pia_run_capture(PValue command) {
+    char **argv = NULL;
+    int out_fds[2];
+    int err_fds[2];
+    pid_t pid = 0;
+    int exec_errno = 0;
+    size_t exec_read = 0;
+    int status = 0;
+    size_t index = 0;
+    if (command.tag != P_LIST) pia_fail("run_capture requires ShellCommand");
+    if (command.item_count == 0) {
+        return pia_err_value(pia_str("empty command"));
+    }
+    for (index = 0; index < command.item_count; index++) {
+        if (command.items[index].tag != P_STR) {
+            pia_fail("run_capture requires ShellCommand");
+        }
+    }
+    argv = (char **)pia_xmalloc(sizeof(char *) * (command.item_count + 1));
+    for (index = 0; index < command.item_count; index++) {
+        argv[index] = command.items[index].data;
+    }
+    argv[command.item_count] = NULL;
+    if (pipe(out_fds) < 0) {
+        pia_gc_free(argv);
+        return pia_errno_error(errno);
+    }
+    if (pipe(err_fds) < 0) {
+        int error_number = errno;
+        (void)close(out_fds[0]);
+        (void)close(out_fds[1]);
+        pia_gc_free(argv);
+        return pia_errno_error(error_number);
+    }
+    (void)fcntl(err_fds[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(err_fds[1], F_SETFD, FD_CLOEXEC);
+    pid = fork();
+    if (pid < 0) {
+        int error_number = errno;
+        (void)close(out_fds[0]);
+        (void)close(out_fds[1]);
+        (void)close(err_fds[0]);
+        (void)close(err_fds[1]);
+        pia_gc_free(argv);
+        return pia_errno_error(error_number);
+    }
+    if (pid == 0) {
+        int failure = 0;
+        (void)close(out_fds[0]);
+        (void)close(err_fds[0]);
+        if (dup2(out_fds[1], STDOUT_FILENO) < 0) {
+            failure = errno;
+            (void)!write(err_fds[1], &failure, sizeof(failure));
+            _exit(127);
+        }
+        (void)close(out_fds[1]);
+        execvp(argv[0], argv);
+        failure = errno;
+        (void)!write(err_fds[1], &failure, sizeof(failure));
+        _exit(127);
+    }
+    (void)close(out_fds[1]);
+    (void)close(err_fds[1]);
+    while (exec_read < sizeof(exec_errno)) {
+        ssize_t count = read(err_fds[0], (char *)&exec_errno + exec_read,
+                             sizeof(exec_errno) - exec_read);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        exec_read += (size_t)count;
+    }
+    (void)close(err_fds[0]);
+    if (exec_read == sizeof(exec_errno)) {
+        (void)close(out_fds[0]);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        pia_gc_free(argv);
+        return pia_errno_error(exec_errno);
+    }
+    PiaBuf buffer;
+    pia_buf_init(&buffer);
+    char chunk[4096];
+    ssize_t count = 0;
+    int too_large = 0;
+    for (;;) {
+        count = read(out_fds[0], chunk, sizeof(chunk));
+        if (count > 0) {
+            if (buffer.len + (size_t)count > PIA_MAX_READ_FILE_BYTES) {
+                too_large = 1;
+                break;
+            }
+            pia_buf_add_len(&buffer, chunk, (size_t)count);
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    (void)close(out_fds[0]);
+    if (too_large) (void)kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    pia_gc_free(argv);
+    if (too_large) return pia_err_value(pia_str("capture output too large"));
+    if (count < 0) return pia_errno_error(errno);
+    {
+        const char *field_names[2] = { "status", "stdout" };
+        PValue items[2];
+        if (WIFEXITED(status)) items[0] = pia_int(WEXITSTATUS(status));
+        else if (WIFSIGNALED(status)) items[0] = pia_int(128 + WTERMSIG(status));
+        else return pia_err_value(pia_str("command did not exit"));
+        items[1] = pia_buf_to_str(&buffer);
+        return pia_ok_value(pia_record_new("CaptureResult", 2, field_names, items));
+    }
+}
+
 static int pia_lower_ascii(char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A' + 'a';
     return (unsigned char)c;
@@ -1584,6 +1850,20 @@ PValue pia_read_line(void) {
         buffer.data[buffer.len] = '\0';
     }
     return pia_some_value(pia_buf_to_str(&buffer));
+}
+
+PValue pia_read_all(void) {
+    (void)fflush(stdout);
+    PiaBuf buffer;
+    pia_buf_init(&buffer);
+    char chunk[4096];
+    size_t count = 0;
+    while ((count = fread(chunk, 1, sizeof(chunk), stdin)) > 0) {
+        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) pia_fail("stdin input too large");
+        pia_buf_add_len(&buffer, chunk, count);
+    }
+    if (ferror(stdin)) pia_fail("error reading stdin");
+    return pia_buf_to_str(&buffer);
 }
 
 PValue pia_panic(PValue message) {

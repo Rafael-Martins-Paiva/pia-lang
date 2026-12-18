@@ -112,6 +112,14 @@ PValue pia_buf_to_str(PiaBuf *buffer) {
     return result;
 }
 
+PValue pia_buf_to_bytes(PiaBuf *buffer) {
+    PValue result = pia_make(P_BYTES);
+    result.data = buffer->data == NULL ? pia_copy("") : buffer->data;
+    result.len = buffer->len;
+    if (result.data == NULL) pia_fail("out of memory");
+    return result;
+}
+
 
 PValue pia_trim(PValue value) {
     if (value.tag != P_STR) pia_fail("trim requires str");
@@ -270,6 +278,42 @@ PValue pia_to_int(PValue value) {
         return pia_int(parsed);
     }
     pia_fail("to_int type mismatch"); return pia_unit();
+}
+
+/* Fallible counterparts of pia_to_int/pia_to_float for user input:
+   identical grammar and range checks (whole string consumed, no
+   leading whitespace, finite result), but invalid input yields None
+   instead of aborting the process via pia_fail. */
+PValue pia_try_parse_int(PValue value) {
+    if (value.tag != P_STR) pia_fail("try_parse_int requires str");
+    if (value.len == 0 || value.data[0] == ' ' || value.data[0] == '\t' ||
+        value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' ||
+        value.data[0] == '\f')
+        return pia_enum_new("None", 0, NULL);
+    char *end = NULL;
+    errno = 0;
+    long long parsed = strtoll(value.data, &end, 10);
+    if (errno == ERANGE || end == value.data || end == NULL ||
+        (size_t)(end - value.data) != value.len)
+        return pia_enum_new("None", 0, NULL);
+    PValue result = pia_int(parsed);
+    return pia_enum_new("Some", 1, &result);
+}
+
+PValue pia_try_parse_float(PValue value) {
+    if (value.tag != P_STR) pia_fail("try_parse_float requires str");
+    if (value.len == 0 || value.data[0] == ' ' || value.data[0] == '\t' ||
+        value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' ||
+        value.data[0] == '\f')
+        return pia_enum_new("None", 0, NULL);
+    char *end = NULL;
+    errno = 0;
+    double parsed = strtod(value.data, &end);
+    if (errno == ERANGE || !isfinite(parsed) || end == value.data || end == NULL ||
+        (size_t)(end - value.data) != value.len)
+        return pia_enum_new("None", 0, NULL);
+    PValue result = pia_float(parsed);
+    return pia_enum_new("Some", 1, &result);
 }
 
 PValue pia_to_float(PValue value) {

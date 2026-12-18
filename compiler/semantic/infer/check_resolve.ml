@@ -599,6 +599,8 @@ let rec secret_expression current_module aliases registry vars expression =
   | Ast.Index (collection, index) ->
       secret_expression current_module aliases registry vars collection
       || secret_expression current_module aliases registry vars index
+  | Ast.Propagate expr ->
+      secret_expression current_module aliases registry vars expr
   | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
   | Ast.ArrayLiteral items ->
       List.exists

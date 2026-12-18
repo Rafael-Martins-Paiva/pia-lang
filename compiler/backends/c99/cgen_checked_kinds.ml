@@ -104,6 +104,7 @@ let checked_kind_dictionary_keys registry checked_modules =
     | Ast.Index (collection, index) ->
         scan_expression aliases collection;
         scan_expression aliases index
+    | Ast.Propagate expr -> scan_expression aliases expr
   and scan_case aliases (case : Ast.case) =
     (match case.guard with
     | None -> ()

@@ -10,8 +10,9 @@
 > (`spawn`/canais/`select`), `.piai` consumível com compilação
 > separada (`--object`), assinatura Ed25519 de contratos com trust
 > roots e revogação, lockfile local (`pia.toml`/`pia.lock`, fase 1),
-> cache de build content-addressed e o profile estrito
-> (`--strict`/`--release`). As seções abaixo permanecem como registro
+> cache de build content-addressed, o profile estrito
+> (`--strict`/`--release`) e o LSP (`hover`/completion/definition/
+> signature help, sync incremental). As seções abaixo permanecem como registro
 > histórico da análise, não como descrição do estado atual.
 
 ## Veredito

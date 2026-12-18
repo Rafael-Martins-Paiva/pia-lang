@@ -1,0 +1,21 @@
+from std_time import now_unix, now_monotonic_ms, sleep_ms, unix_to_utc, format_iso_utc
+
+def main() -> unit:
+    assert now_unix() > 0
+    let start = now_monotonic_ms()
+    sleep_ms(2)
+    let after_sleep = now_monotonic_ms()
+    assert after_sleep >= start
+    assert unix_to_utc(0) == unix_to_utc(0)
+    let epoch = unix_to_utc(0)
+    assert epoch.year == 1970
+    assert epoch.month == 1
+    assert epoch.day == 1
+    assert epoch.hour == 0
+    assert epoch.minute == 0
+    assert epoch.second == 0
+    assert format_iso_utc(epoch) == "1970-01-01T00:00:00Z"
+    assert format_iso_utc(unix_to_utc(-1)) == "1969-12-31T23:59:59Z"
+    assert format_iso_utc(unix_to_utc(1700000000)) == "2023-11-14T22:13:20Z"
+    assert format_iso_utc(unix_to_utc(951782400)) == "2000-02-29T00:00:00Z"
+    assert format_iso_utc(unix_to_utc(4102444800)) == "2100-01-01T00:00:00Z"

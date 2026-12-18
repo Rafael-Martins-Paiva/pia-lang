@@ -1,0 +1,21 @@
+from std_cli import flag_value, has_flag, positionals, help_requested
+
+def main() -> unit:
+    let args = ["--name=pia", "input.txt", "--verbose", "-o", "out.txt", "--", "--not-a-flag", "-x"]
+    assert flag_value(args, "name") == Some("pia")
+    assert flag_value(args, "o") == Some("out.txt")
+    assert flag_value(args, "missing") == None
+    assert flag_value(["--k"], "k") == None
+    assert flag_value(["--k="], "k") == Some("")
+    assert flag_value(["--", "--k=v"], "k") == None
+    assert has_flag(args, "verbose")
+    assert has_flag(args, "name")
+    assert not has_flag(args, "not-a-flag")
+    assert not has_flag(args, "verb")
+    assert positionals(args) == ["input.txt", "out.txt", "--not-a-flag", "-x"]
+    assert positionals([]) == []
+    assert positionals(["-", "--", "-"]) == ["-", "-"]
+    assert help_requested(["--help"])
+    assert help_requested(["-h"])
+    assert not help_requested(["--", "--help"])
+    assert not help_requested(["file.txt"])

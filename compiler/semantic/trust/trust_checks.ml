@@ -174,6 +174,8 @@ let rec scan_expression registry checked_module checked_function expression =
   | Ast.Index (collection, index) ->
       scan_expression registry checked_module checked_function collection;
       scan_expression registry checked_module checked_function index
+  | Ast.Propagate expr ->
+      scan_expression registry checked_module checked_function expr
 
 and check_call registry (checked_module : Checker.checked_module)
     (checked_function : Checker.checked_function) callee =

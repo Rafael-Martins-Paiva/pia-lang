@@ -1,8 +1,19 @@
-#[expose(command, run)]
+#[expose(command, run, CaptureResult, run_capture)]
 #[privileges(process.exec)]
+
+record CaptureResult:
+    status: int
+    stdout: str
 
 def command(program: str, args: list[str]) -> result[ShellCommand, str]:
     return __shell_command(program, args)
 
 def run(cmd: ShellCommand) -> result[int, str]:
     return __exec_argv(cmd)
+
+# Run to completion capturing stdout (stderr is inherited, not
+# captured). `status` is the exit code, or 128 + signal when the
+# child was killed. Err covers spawn failures (missing program,
+# permission) and output larger than the runtime capture bound.
+def run_capture(cmd: ShellCommand) -> result[CaptureResult, str]:
+    return __run_capture(cmd)

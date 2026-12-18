@@ -1,4 +1,4 @@
-#[expose(print, secure_log, read_line, read_line_untrusted, print_html)]
+#[expose(print, secure_log, eprint, read_line, read_line_untrusted, read_all, print_html)]
 #[privileges(stdio.print, stdio.read)]
 
 from std_security import untrusted
@@ -9,11 +9,17 @@ def print[T](value: T) -> unit:
 def secure_log(value: str) -> unit:
     __secure_log(value)
 
+def eprint[T](value: T) -> unit:
+    __eprint(value)
+
 def print_html(value: SafeHtml) -> unit:
     __print(value)
 
 def read_line() -> option[str]:
     __read_line()
+
+def read_all() -> str:
+    __read_all()
 
 def read_line_untrusted() -> option[Untrusted[str]]:
     match __read_line():

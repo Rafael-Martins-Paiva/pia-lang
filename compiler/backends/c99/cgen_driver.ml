@@ -149,38 +149,53 @@ let emit_c_main emitter checked_modules =
         let info = checked_main.Checker.checked_function_info in
         let params = info.func_params in
         let call_name = func_name info.func_qualified_name in
-        match Check_types.prune info.func_return with
-        | Check_types.TUnit -> (
-            match params with
-            | [] -> [ call_name ^ "();"; "return 0;" ]
-            | [ param ] -> (
-                match Check_types.prune param.param_type with
-                | Check_types.TList Check_types.TStr ->
-                    let rendered =
-                      [
-                        "PValue *pia_argv_values = (PValue \
-                         *)pia_xmalloc(sizeof(PValue) * (size_t)(argc - 1));";
-                        "for (int pia_argv_index = 1; pia_argv_index < argc; \
-                         pia_argv_index++) pia_argv_values[pia_argv_index - 1] \
-                         = pia_str(argv[pia_argv_index]);";
-                        "PValue pia_argv_list = pia_list((size_t)(argc - 1), \
-                         pia_argv_values);";
-                        "pia_gc_register_root(&pia_argv_list, sizeof(PValue));";
-                        call_name ^ "(pia_argv_list);";
-                        "return 0;";
-                      ]
-                    in
-                    rendered
-                | _ ->
-                    Check_error.fail ~code:"E_TYPE_RETURN"
-                      ~message:"`main` parameter must be `list[str]`" ())
+        (* `main` returns `unit` (exit 0) or `int` (process exit
+           code); the parameter is either absent or `argv: list[str]`
+           (the C `argv` after the program name). *)
+        let returns_int =
+          match Check_types.prune info.func_return with
+          | Check_types.TUnit -> false
+          | Check_types.TInt -> true
+          | _ ->
+              Check_error.fail ~code:"E_TYPE_RETURN"
+                ~message:"`main` must return unit or int" ()
+        in
+        let finish_call =
+          if returns_int then
+            [
+              "if (pia_main_result.tag != P_INT) pia_fail(\"main must return int\");";
+              "return (int)pia_main_result.int_value;";
+            ]
+          else [ "return 0;" ]
+        in
+        let call_and_finish arguments =
+          if returns_int then
+            ("PValue pia_main_result = " ^ call_name ^ "(" ^ arguments ^ ");")
+            :: finish_call
+          else (call_name ^ "(" ^ arguments ^ ");") :: finish_call
+        in
+        match params with
+        | [] -> call_and_finish ""
+        | [ param ] -> (
+            match Check_types.prune param.param_type with
+            | Check_types.TList Check_types.TStr ->
+                [
+                  "PValue *pia_argv_values = (PValue \
+                   *)pia_xmalloc(sizeof(PValue) * (size_t)(argc - 1));";
+                  "for (int pia_argv_index = 1; pia_argv_index < argc; \
+                   pia_argv_index++) pia_argv_values[pia_argv_index - 1] \
+                   = pia_str(argv[pia_argv_index]);";
+                  "PValue pia_argv_list = pia_list((size_t)(argc - 1), \
+                   pia_argv_values);";
+                  "pia_gc_register_root(&pia_argv_list, sizeof(PValue));";
+                ]
+                @ call_and_finish "pia_argv_list"
             | _ ->
-                Check_error.fail ~code:"E_TYPE_ARITY"
-                  ~message:"`main` expects no arguments or `argv: list[str]`" ()
-            )
+                Check_error.fail ~code:"E_TYPE_RETURN"
+                  ~message:"`main` parameter must be `list[str]`" ())
         | _ ->
-            Check_error.fail ~code:"E_TYPE_RETURN" ~message:"`main` must return unit"
-              ())
+            Check_error.fail ~code:"E_TYPE_ARITY"
+              ~message:"`main` expects no arguments or `argv: list[str]`" ())
   in
   emit emitter "int main(int argc, char **argv) {";
   emit emitter "pia_gc_init();";

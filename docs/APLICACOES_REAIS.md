@@ -6,6 +6,15 @@
 > `docs/PROFILE.md` + testes; quando este arquivo e o `PROFILE.md`
 > divergirem, o comportamento implementado vence e este arquivo deve
 > ser atualizado junto com a implementação (campo *Estado* por item).
+>
+> **Atualização:** Fase 0 completa e a maior parte da Fase 1 foram
+> implementadas (ver *Estado* por item). O baseline estava quebrado:
+> `scripts/verify.sh` travava para sempre num loop infinito em
+> `tests/test_backend_cli.ml` (busca de `"signature":"` comparando
+> substring de 14 caracteres com uma needle de 13 e sem limite de
+> busca) — corrigido, com teste passando a falhar rápido, e o passo
+> `dune test` do verify ganhou timeout configurável
+> (`PIA_VERIFY_TEST_TIMEOUT`, padrão 900s).
 
 ## Veredito
 
@@ -31,58 +40,122 @@ lockfile local fase 1, suíte de testes extensa.
 
 ## Fase 0 — parar de sangrar
 
-- [ ] **`pia fmt` destrutivo**: o caminho AST-printer (arquivos sem
+- [x] **`pia fmt` destrutivo**: o caminho AST-printer (arquivos sem
   comentários) trunca `match`/`try`, apaga corpo de closure e
   dedenta corpos de `if` (`compiler/pia_format.ml`). Corrigir para
   sempre usar o reindent por tokens (ou completar o printer) e
   adicionar teste round-trip sobre todos os exemplos.
-- [ ] **GC workers >256**: o registro fixo faz threads acima do
+  *Estado:* correção já estava no código (AST-printer removido,
+  reindent por tokens para todos os arquivos); teste round-trip
+  adicionado — todo `.pia` de `examples/`, `stdlib/` e
+  `stdlib/tests/` formatado deve re-parsear e ser idempotente.
+- [x] **GC workers >256**: o registro fixo faz threads acima do
   teto rodarem sem stack escaneada (objeto vivo coletável).
   Tornar o registro dinâmico ou recusar o spawn antes.
-- [ ] **Tasks/canais**: tabelas fixas (1024 tasks / 256 canais)
+  *Estado:* registro dinâmico — slots individuais estáveis
+  alocados sob demanda (diretório dobra sob o lock do parque;
+  entradas de snapshot guardam geração). Sem teto de workers;
+  falha fatal somente em OOM do próprio registro.
+- [x] **Tasks/canais**: tabelas fixas (1024 tasks / 256 canais)
   nunca reutilizadas matam programas longos. Crescimento dinâmico
   ou reuso de slots com semântica de `await` preservada.
-- [ ] **`pia run` encaminha argumentos** (`pia run prog.pia -- a b`)
+  *Estado:* crescimento dinâmico sem reuso de ids — tasks em
+  diretório segmentado (segmentos de 64 alocados sob demanda,
+  nunca movidos; teto de 262144 tasks) e canais em array com
+  crescimento por dobragem sob o lock de canais (root GC aponta
+  para a variável-ponteiro). Semântica de `await`/`block_on`
+  inalterada.
+- [x] **`pia run` encaminha argumentos** (`pia run prog.pia -- a b`)
   e **`main -> int`** vira exit code (hoje `main` só pode retornar
   `unit` e `run` executa o binário sem argv).
-- [ ] **`try_parse_int`/`try_parse_float -> option`** na stdlib:
+  *Estado:* feito. `main` aceita `unit` ou `int`, com ou sem
+  `argv: list[str]` (outros retornos: `E_TYPE_RETURN` em codegen).
+  `pia run <file> -- <args>...` repassa args verbatim via
+  `execv` (sem shell) e propaga o exit code (128+sinal se morto
+  por sinal).
+- [x] **`try_parse_int`/`try_parse_float -> option`** na stdlib:
   `to_int`/`to_float` atuais abortam o processo com entrada
   inválida (inutilizável para input de usuário).
-- [ ] **Baseline verde**: `./scripts/verify.sh` + `dune test`
+  *Estado:* feito em `std_string` sobre primitivas gated
+  `__try_parse_int`/`__try_parse_float` (mesma gramática de
+  `to_int`/`to_float`, `None` em vez de abortar; puras).
+- [x] **Baseline verde**: `./scripts/verify.sh` + `dune test`
   antes/depois de cada mudança; goldens só mudam com justificativa.
+  *Estado:* verde (verify completa em ~2–3 min). Causa do travamento
+  infinito encontrada e corrigida (ver nota no topo). Goldens de C
+  gerado regenerados apenas onde `std_io` ganhou funções novas
+  (`eprint`/`read_all`): linhas removidas são exclusivamente
+  renumeração de temporários, verificado por diff de multiset.
 
 ## Fase 1 — fundação para aplicações
 
-- [ ] **Erros capturáveis**: falhas de runtime (`to_int`, bounds,
+- [~] **Erros capturáveis**: falhas de runtime (`to_int`, bounds,
   div0, overflow, chave ausente) viram `result`/`option` nas APIs
   de entrada do usuário ou exceção Pia capturável; `raise` não
   capturado em thread spawnada falha a task, não o processo;
   backtrace mínimo (função nos frames).
-- [ ] **`std_fs` completo**: `exists`, `is_dir`, `list_dir`,
+  *Estado:* parcial. APIs de entrada do usuário agora retornam
+  `option`/`result` (`try_parse_*`, `std_fs`, `run_capture`);
+  `raise` não capturado em task spawnada falha a task
+  (`await`/`block_on`/`select` falham em runtime com
+  `task failed: <Exceção>`; `spawn_scope` junta sem falhar).
+  `to_int`/bounds/div0/overflow seguem fatais por design
+  (fail-closed do runtime) e backtrace mínimo **não** foi
+  implementado — as duas pendências restantes deste item.
+- [x] **`std_fs` completo**: `exists`, `is_dir`, `list_dir`,
   `mkdir`, `remove`, `rename`, `stat`, `append`, leitura binária
   (`bytes`) e streaming por chunks — primitivas gated no mesmo
   modelo `__*` atual, com caps/efeitos inferidos.
-- [ ] **`std_time`**: relógio monotônico (ms), `sleep_ms`,
+  *Estado:* feito, exceto streaming por chunks (`read_bytes`
+  carrega o arquivo inteiro, com o mesmo limite de 64 MiB de
+  `read_file`).
+- [x] **`std_time`**: relógio monotônico (ms), `sleep_ms`,
   conversão unix→data (UTC) e formatação.
-- [ ] **`std_process` com captura**: `run_capture` devolvendo
+  *Estado:* feito (`now_monotonic_ms`, `sleep_ms`, `DateTime`,
+  `unix_to_utc` — civil proleptico, válido para negativos —
+  e `format_iso_utc`).
+- [x] **`std_process` com captura**: `run_capture` devolvendo
   stdout (e status), cwd/env opcionais.
-- [ ] **`std_cli`**: parse de `argv` (flags `--k=v`, `-k v`,
+  *Estado:* feito (`CaptureResult{status, stdout}`; stderr
+  herdado; erro de spawn vira `Err`; saída limitada a 64 MiB).
+  cwd/env opcionais **não** implementados.
+- [x] **`std_cli`**: parse de `argv` (flags `--k=v`, `-k v`,
   posicionais, `--help`) sobre `list[str]`, sem mudar o core.
-- [ ] **`std_io`**: `eprint` (stderr) e `read_all` de stdin.
-- [ ] **Refs honestas**: `*r = v` escreve no original (células) ou
+  *Estado:* feito (`flag_value`/`has_flag`/`positionals`/
+  `help_requested`; após `--` tudo é posicional; valor de flag
+  separada por espaço também aparece em `positionals`).
+- [x] **`std_io`**: `eprint` (stderr) e `read_all` de stdin.
+- [~] **Refs honestas**: `*r = v` escreve no original (células) ou
   é rejeitado; exclusividade entre `&mut` vivos verificada;
   ref para campo/elemento se o modelo permitir.
-- [ ] **Linguagem do dia a dia**: `break`/`continue`, `+=`/`-=`
+  *Estado:* parcial. `*r = v` e reatribuição da variável são
+  mutuamente visíveis para locais/parâmetros/globais (ref aliasa
+  a célula `PValue*`); variáveis capturadas por closures seguem
+  snapshot na criação da closure. Exclusividade entre dois
+  `&mut` de `let` simultâneos **não** é verificada (exige
+  rastrear proveniência de refs escapáveis; `&mut` durante
+  `borrow` ativo e escapes de lifetime seguem rejeitados).
+  Ref para campo/elemento segue rejeitada (`E_BORROW`) pelo modelo.
+- [~] **Linguagem do dia a dia**: `break`/`continue`, `+=`/`-=`
   (e pares), `?` de propagação para `result`/`option`, literais
   hex/binários, float `1e3`, operadores bitwise/shift, promoção
   int→float explícita onde segura.
+  *Estado:* feito `+=`/`-=`/`*=`/`/=`/`%=`/`&=`/`|=`/`^=`/`<<=`/`>>=`
+  (inclusive `*r += v`), `?` (reescrita no checker para
+  match+return; blocos terminados em `return` agora são
+  divergentes), `0x`/`0b`, `1e3`, bitwise/shift (`&`/`|`/`^`/`<<`/
+  `>>`/`~`, inteiros, shift fora de 0..63 é falha de runtime).
+  Pendentes: `break`/`continue` (exigem variante de statement em
+  todas as passes HIR/MIR — mudança própria, não feita aqui) e
+  promoção int→float implícita (conversão continua explícita via
+  `to_float`).
 
 ## Fase 2 — performance e robustez do runtime
 
 - [ ] **Coleções**: hash map/set no runtime (hoje scan linear
   O(n) e construção O(n²)); `array` com push/reserve; remover a
   duplicidade `std_map`/`std_set` (listas associativas) ou
-  implementá-las sobre o hash.
+  implementá-la sobre o hash.
 - [ ] **Strings**: string-builder (ou ligar os helpers C já
   existentes `pia_trim/lower/...`, hoje sem call sites), f-string
   e concat lineares, interning de literais; `std_string`/`std_json`
@@ -132,16 +205,32 @@ lockfile local fase 1, suíte de testes extensa.
   `:type`/`:help`.
 - [ ] `pia test`: timeout, filtro por nome, paralelo, fixtures.
 - [ ] `pia watch`: observar o grafo de imports, não só o entry file.
-- [ ] Diagnósticos: spans em expressões (hoje só item/função),
+- [~] Diagnósticos: spans em expressões (hoje só item/função),
   testes que assertam span/caret, recovery no parser.
+  *Estado:* spans de lexer/parser existem e erros de parse/fmt os
+  usam; diagnósticos de tipo seguem majoritariamente ancorados em
+  item/função. Testes de span/caret e recovery no parser pendentes.
 
 ## Livros de divergência doc × código (corrigir junto)
 
-- `ARCHITECTURE_REVIEW.md` é histórico (sem GC/LSP/async) — marcar
+- [x] `ARCHITECTURE_REVIEW.md` é histórico (sem GC/LSP/async) — marcar
   ou reescrever o §4/§7.
-- `PROFILE.md`: `1e3` (corrigido pelo lexer na Fase 1), fallback
+  *Estado:* já havia nota de superação no topo; adicionado o LSP à
+  lista do que foi implementado depois do retrato.
+- [x] `PROFILE.md`: `1e3` (corrigido pelo lexer na Fase 1), fallback
   `rand` do `__random_int` (runtime é fail-closed), caminho
   `test/test_pia.ml`, contradição `fn[T]`.
-- `ROADMAP.md` §Tooling ("resta LSP incremental/cache") — feito.
-- `README.md`: caminhos `compiler/check_driver.ml`/`c_runtime.ml`
+  *Estado:* lexer aceita `1e3` sem fração (e `0x`/`0b`); textos de
+  fallback, caminho de testes (`tests/test_*.ml`) e contradição
+  `fn[T]` corrigidos no `PROFILE.md`, que também documenta as
+  features desta rodada (refs por célula, tabelas dinâmicas,
+  falha de task, novas primitivas/stdlib, `main -> int`,
+  `pia run -- args`).
+- [x] `ROADMAP.md` §Tooling ("resta LSP incremental/cache") — feito.
+  *Estado:* §Tooling corrigido (incremental/cache fora do Resta;
+  entram rename/references/codeAction/documentSymbol).
+- [x] `README.md`: caminhos `compiler/check_driver.ml`/`c_runtime.ml`
   inexistentes; CLI sem `pion`/`keygen`.
+  *Estado:* caminhos reais (`check_session.ml`, runtime C sob
+  `runtime/`) e linhas `pion`/`keygen` + sintaxe de `pia run --`
+  adicionadas.

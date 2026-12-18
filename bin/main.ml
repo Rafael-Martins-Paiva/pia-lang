@@ -60,9 +60,9 @@ let main argv =
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
-  | Ok (Run request) -> (
-      match run_program request with
-      | Ok () -> 0
+  | Ok (Run (request, program_args)) -> (
+      match run_program request program_args with
+      | Ok exit_code -> exit_code
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)

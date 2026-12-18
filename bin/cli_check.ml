@@ -187,7 +187,11 @@ let run_build_request request =
           Ok artifact
       | Error diagnostics -> Error diagnostics)
 
-let run_program request =
+(* Execute the built program directly (no shell, so program arguments
+   need no quoting) and return its exit code: the status becomes the
+   `pia run` process status, including `main -> int` results. A
+   program killed by a signal reports 128 + signal number. *)
+let run_program request program_args =
   match run_build_request request with
   | Error diagnostics -> Error diagnostics
   | Ok artifact ->
@@ -196,13 +200,23 @@ let run_program request =
           Filename.concat Filename.current_dir_name artifact
         else artifact
       in
-      let status = Sys.command (Filename.quote executable) in
-      if status = 0 then Ok ()
-      else
+      let argv = Array.of_list (executable :: program_args) in
+      try
+        match Unix.fork () with
+        | 0 ->
+            (try Unix.execv executable argv
+             with Unix.Unix_error _ -> Unix._exit 127)
+        | pid -> (
+            let _, status = Unix.waitpid [] pid in
+            match status with
+            | Unix.WEXITED code -> Ok code
+            | Unix.WSIGNALED signal -> Ok (128 + signal)
+            | Unix.WSTOPPED _ -> Ok 1)
+      with Unix.Unix_error (Unix.ENOENT, _, _) ->
         Error
           [
             Diagnostic.error ~code:"E_RUN"
-              ~message:("program exited with status " ^ string_of_int status)
+              ~message:("cannot execute built program `" ^ executable ^ "`")
               ~hints:[ "inspect the program output above" ]
               ();
           ]

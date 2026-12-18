@@ -111,7 +111,35 @@ from std_io import print\n\ndef main() -> unit:\n\
   expect_error "internal __print primitive outside std_io" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __print(\"x\")";
   expect_error "lexer attribute comment disambiguation"
-    "E_LEX_UNTERMINATED_STRING" "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")"
+    "E_LEX_UNTERMINATED_STRING" "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")";
+  expect_error "malformed float exponent" "E_LEX_BAD_NUMBER"
+    "def main() -> unit:\n    let x = 1e\n    unit";
+  expect_error "malformed hex literal" "E_LEX_BAD_NUMBER"
+    "def main() -> unit:\n    let x = 0x\n    unit";
+  expect_error "malformed binary literal" "E_LEX_BAD_NUMBER"
+    "def main() -> unit:\n    let x = 0b2\n    unit";
+  check_ok "float exponent without fraction"
+    "def f() -> float:\n    return 1e3";
+  check_ok "hex and binary literals"
+    "def f() -> int:\n    return 0xFF + 0b1010";
+  check_ok "compound assignment operators"
+    "def f() -> int:\n    let mut x = 1\n    x += 2\n    x <<= 3\n    x |= 1\n    return x";
+  check_ok "bitwise and shift operators"
+    "def f(a: int, b: int) -> int:\n    return (a & b) | (a ^ b) << 2 >> 1";
+  check_ok "bitwise not"
+    "def f(a: int) -> int:\n    return ~a";
+  expect_error "bitwise requires int operands" "E_TYPE_MISMATCH"
+    "def f() -> int:\n    return \"a\" & 1";
+  check_ok "propagate option with ?"
+    "def f(x: option[int]) -> option[int]:\n    let v = x?\n    return Some(v)";
+  check_ok "propagate result with ?"
+    "def f(x: result[int, str]) -> result[int, str]:\n    let v = x?\n    return Ok(v)";
+  expect_error "propagate requires option or result" "E_TYPE_MISMATCH"
+    "def f(x: int) -> option[int]:\n    return Some(x?)";
+  expect_error "propagate option in int function rejected" "E_TYPE_MISMATCH"
+    "def f(x: option[int]) -> int:\n    return x?";
+  expect_error "propagate result in option function rejected" "E_TYPE_MISMATCH"
+    "def f(x: result[int, str]) -> option[int]:\n    let v = x?\n    return Some(v)"
 
 let test_cross_module () =
   let directory = Filename.temp_file "pia-modules" ".pia" in
@@ -448,7 +476,50 @@ let test_formatter () =
   check_string "formatter falls back when lexer rejects indentation"
     "def main() -> unit:\n    print(1)\n  print(2)\n"
     (Pia.Pia_format.format_source
-       "def main() -> unit:\n    print(1)\n  print(2)\n")
+       "def main() -> unit:\n    print(1)\n  print(2)\n");
+  (* Round-trip over every shipped source: formatting must be
+     idempotent and the formatted text must still parse. The
+     formatter is reindent-only, so a parse failure here means the
+     reindenter mangled a block (match/try/closures/if bodies were
+     silently truncated by the former AST-printer path). *)
+  let root_directory =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let read_text path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let round_trip directory_name =
+    let directory = Filename.concat root_directory directory_name in
+    if Sys.file_exists directory then
+      Sys.readdir directory
+      |> Array.to_list
+      |> List.filter (fun name -> Filename.check_suffix name ".pia")
+      |> List.sort String.compare
+      |> List.iter (fun name ->
+             let path = Filename.concat directory name in
+             let label = "formatter round-trip: " ^ directory_name ^ "/" ^ name in
+             if Sys.file_exists path && not (Sys.is_directory path) then
+               let contents = read_text path in
+               let formatted = Pia.Pia_format.format_source contents in
+               let reparses =
+                 try
+                   ignore (Pia__Parser.parse_source ~file:path formatted);
+                   true
+                 with _ -> false
+               in
+               check label
+                 (reparses
+                 && String.equal formatted
+                      (Pia.Pia_format.format_source formatted)))
+  in
+  round_trip "examples";
+  round_trip "stdlib";
+  round_trip "stdlib/tests"
 
 let test_cli_tools () =
   let project_root =
@@ -975,6 +1046,12 @@ let test_gated_primitives () =
   expect_error "internal __exec_argv primitive outside std_process"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __exec_argv(\"x\")";
+  expect_error "internal __try_parse_int primitive outside std_string"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __try_parse_int(\"1\")";
+  expect_error "internal __try_parse_float primitive outside std_string"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __try_parse_float(\"1.5\")";
   expect_error "print of Secret value" "E_SECRET_PUBLIC"
     "from std_io import print\nfrom std_security import secret\n\n\
      def main() -> unit:\n    print(secret(\"x\"))";
@@ -1138,7 +1215,41 @@ def main(argv: list[str]) -> unit:
              really_input_string channel (in_channel_length channel))
        in
        check "argv main runs" (status = 0);
-       check_string "argv main output" "[hello, world]\n" output)
+       check_string "argv main output" "[hello, world]\n" output);
+   (* `main -> int` is the process exit code, with or without argv. *)
+   let exit_status_of source_name source =
+     match
+       Pia.build_source ~source_name ~contents:source
+         ~options:Pia.Driver.default_options ()
+     with
+     | Error diagnostics ->
+         prerr_endline (Diagnostic.render_all diagnostics);
+         -1
+     | Ok artifact ->
+         (* Sys.command returns the decoded exit code (negative
+            when the child was killed by a signal). *)
+         Sys.command (Filename.quote artifact)
+   in
+   check "main -> int exit code"
+     (exit_status_of (Filename.concat directory "exit-code.pia")
+        "def main() -> int:\n    return 3\n"
+      = 3);
+   check "argv main -> int exit code"
+     (exit_status_of (Filename.concat directory "argv-exit-code.pia")
+        "def main(argv: list[str]) -> int:\n    return len(argv)\n"
+      = 0);
+   (match
+      Pia.build_source
+        ~source_name:(Filename.concat directory "bad-main.pia")
+        ~contents:"def main() -> str:\n    return \"x\"\n"
+        ~options:Pia.Driver.default_options ()
+    with
+    | Error diagnostics ->
+        check "main returning str rejected"
+          (List.exists
+             (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_RETURN")
+             diagnostics)
+    | Ok _ -> check "main returning str rejected" false)
 
 
 let test_lsp_protocol () =
@@ -1363,7 +1474,136 @@ def main() -> unit:
            (fun () -> really_input_string channel (in_channel_length channel))
        in
        check "gc stress runs" (status = 0);
-       check_string "gc stress output" "gc ok\n" output)
+       check_string "gc stress output" "gc ok\n" output);
+   (* Task/channel tables grow dynamically: sequential spawns and
+      channel creation well past the former fixed caps (1024 tasks,
+      256 channels) must keep working in a long-lived program. *)
+   let caps_source_name = Filename.concat directory "caps.pia" in
+   let caps_source =
+     {pia|
+#[expose(main)]
+
+from std_io import print
+
+def main() -> unit:
+    let mut total = 0
+    let mut index = 0
+    while index < 1500:
+        let future = spawn_value(fn() -> int: 1)
+        total = total + await(future)
+        index = index + 1
+    assert(total == 1500)
+    let mut last: channel[int] = channel()
+    let mut created = 0
+    while created < 300:
+        last = channel()
+        created = created + 1
+    send(last, 99)
+    match recv(last):
+        case Some(value):
+            assert(value == 99)
+        case None:
+            assert(false)
+    print("caps ok")
+|pia}
+   in
+   (match
+      Pia.build_source ~source_name:caps_source_name ~contents:caps_source
+        ~options:Pia.Driver.default_options ()
+    with
+    | Error diagnostics ->
+        check "task/channel caps build" false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+    | Ok artifact ->
+        let log_path = artifact ^ ".test.log" in
+        let status =
+          Sys.command
+            (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output =
+          let channel = open_in_bin log_path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () ->
+              really_input_string channel (in_channel_length channel))
+        in
+        check "task/channel caps run past former fixed tables"
+          (status = 0);
+        check_string "task/channel caps output" "caps ok\n" output);
+   (* An uncaught raise inside a spawned task fails the task, not
+      the process: scope exit joins it silently, while await
+      surfaces the failure as a runtime error at the await point. *)
+   let run_caps_program name source =
+     let source_name = Filename.concat directory name in
+     match
+       Pia.build_source ~source_name ~contents:source
+         ~options:Pia.Driver.default_options ()
+     with
+     | Error diagnostics ->
+         prerr_endline (Diagnostic.render_all diagnostics);
+         (-1, "")
+     | Ok artifact ->
+         let log_path = artifact ^ ".test.log" in
+         let status =
+           Sys.command
+             (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+                ^ " 2>&1")
+         in
+         let output =
+           let channel = open_in_bin log_path in
+           Fun.protect
+             ~finally:(fun () -> close_in_noerr channel)
+             (fun () ->
+               really_input_string channel (in_channel_length channel))
+         in
+         (status, output)
+   in
+   let scope_status, scope_output =
+     run_caps_program "raise-scope.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+exception Boom(str)
+
+def failer() -> unit:
+    raise Boom("kaboom")
+
+def main() -> unit:
+    spawn_scope:
+        spawn(fn() -> unit: failer())
+        let fine = spawn_value(fn() -> int: 5)
+        print(await(fine))
+    print("survived scope")
+|pia}
+   in
+   check "raise in spawned task does not kill process at scope exit"
+     (scope_status = 0 && string_contains scope_output "survived scope");
+   let await_status, await_output =
+     run_caps_program "raise-await.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+exception Boom(str)
+
+def failer() -> int:
+    raise Boom("kaboom")
+
+def main() -> unit:
+    let doomed = spawn_value(fn() -> int: failer())
+    print("spawned")
+    print(await(doomed))
+    print("unreachable")
+|pia}
+   in
+   check "await on failed task fails with task failed"
+     (await_status <> 0
+      && string_contains await_output "spawned"
+      && string_contains await_output "task failed"
+      && not (string_contains await_output "unreachable"))
 
 
 let test_piai_consumable () =
@@ -1605,11 +1845,14 @@ def answer() -> int:
   expect_ok "piai signing: signed contract loads without roots"
     Pia.Driver.default_options;
   let tampered_index =
+    let needle = "\"signature\":\"" in
+    let needle_length = String.length needle in
     let rec find index =
-      if
-        index + 14 <= String.length signed_contract
-        && String.sub signed_contract index 14 = "\"signature\":\""
-      then index + 14
+      if index + needle_length > String.length signed_contract then
+        failwith
+          "test: signed contract does not contain a `\"signature\":\"` field"
+      else if String.sub signed_contract index needle_length = needle then
+        index + needle_length
       else find (index + 1)
     in
     find 0

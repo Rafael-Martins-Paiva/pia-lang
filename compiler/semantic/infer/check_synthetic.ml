@@ -4,11 +4,23 @@ open Check_resolve
 let synthetic_builtin_type name expected =
   let default =
     match name with
-    | "__print" | "__secure_log" -> Some (TFun ([ TStr ], TUnit))
+    | "__print" | "__secure_log" | "__eprint" -> Some (TFun ([ TStr ], TUnit))
     | "__read_file" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__file_exists" -> Some (TFun ([ TStr ], TBool))
+    | "__is_dir" -> Some (TFun ([ TStr ], TBool))
+    | "__list_dir" -> Some (TFun ([ TStr ], TResult (TList TStr, TStr)))
+    | "__make_dir" -> Some (TFun ([ TStr ], TResult (TUnit, TStr)))
+    | "__remove_path" -> Some (TFun ([ TStr ], TResult (TUnit, TStr)))
+    | "__rename_path" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
+    | "__append_file" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
+    | "__read_file_bytes" -> Some (TFun ([ TStr ], TResult (TBytes, TStr)))
+    | "__file_stat" ->
+        Some (TFun ([ TStr ], TResult (TNamed ("FileInfo", []), TStr)))
     | "__write_file" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
     | "__get_env" -> Some (TFun ([ TStr ], TOption TStr))
     | "__now" -> Some (TFun ([], TInt))
+    | "__now_monotonic_ms" -> Some (TFun ([], TInt))
+    | "__sleep_ms" -> Some (TFun ([ TInt ], TUnit))
     | "__random_int" -> Some (TFun ([ TInt; TInt ], TInt))
     | "__tcp_connect" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
     | "__tcp_listen" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
@@ -44,6 +56,11 @@ let synthetic_builtin_type name expected =
               TResult (TNamed ("ShellCommand", []), TStr)))
     | "__exec_argv" ->
         Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TInt, TStr)))
+    | "__run_capture" ->
+        Some
+          (TFun
+             ([ TNamed ("ShellCommand", []) ],
+              TResult (TNamed ("std_process::CaptureResult", []), TStr)))
     | "__trust_url" ->
         Some
           (TFun
@@ -59,6 +76,9 @@ let synthetic_builtin_type name expected =
     | "__chacha20_poly1305_decrypt" ->
         Some (TFun ([ TStr; TStr; TStr; TStr ], TResult (TStr, TStr)))
     | "__read_line" -> Some (TFun ([], TOption TStr))
+    | "__read_all" -> Some (TFun ([], TStr))
+    | "__try_parse_int" -> Some (TFun ([ TStr ], TOption TInt))
+    | "__try_parse_float" -> Some (TFun ([ TStr ], TOption TFloat))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
     | "to_int" -> Some (TFun ([ TStr ], TInt))
@@ -364,7 +384,8 @@ let local_literal_type = function
       | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
       | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual | Ast.In ->
           Some TBool
-      | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide | Ast.Modulo ->
+      | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide | Ast.Modulo
+      | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
           None)
   | Ast.Unary (Ast.Not, _) -> Some TBool
   | _ -> None
@@ -1173,7 +1194,8 @@ let rec typed_expression registry aliases current_module type_env vars
         | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
         | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual | Ast.In ->
             TBool
-        | Ast.Modulo -> TInt
+        | Ast.Modulo | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
+            TInt
         | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide ->
             combine_types left_type right_type
       in
@@ -1187,6 +1209,7 @@ let rec typed_expression registry aliases current_module type_env vars
       let result_type =
         match operator with
         | Ast.Not -> TBool
+        | Ast.BitNot -> TInt
         | Ast.Negate -> combine_types operand_type expected
       in
       (result_type, hir result_type (Hir.Unary (operator, operand_hir)))
@@ -1291,6 +1314,9 @@ let rec typed_expression registry aliases current_module type_env vars
           parts
       in
       (type_, hir type_ (Hir.FString part_hirs))
+  | Ast.Propagate _ ->
+      (* Eliminated by the checker before synthetic filling. *)
+      failwith "internal: propagate reached synthetic filling"
   | Ast.Index (collection, index) ->
       let collection_type, collection_hir =
         fill_child (fresh_var ()) collection

@@ -271,6 +271,11 @@ and check_block (ctx : Check_context.t) vars statements
         in
         match checked_statement with
         | Ast.Expr _ -> (value_type, List.rev (checked_statement :: checked))
+        | Ast.Return _ ->
+            (* A block ending in `return` diverges: its type is a
+               fresh variable that unifies with any sibling arm
+               (match/if branches mixing values and returns). *)
+            (fresh_var (), List.rev (checked_statement :: checked))
         | _ -> (TUnit, List.rev (checked_statement :: checked)))
     | statement :: rest ->
         let checked_statement, _, vars_for_rest =

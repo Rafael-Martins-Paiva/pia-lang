@@ -14,7 +14,7 @@ let usage =
        [--trust-revoke <file>] <file.pia>";
       "  pia run [--release] [--strict] [--unseal=module|*] [--no-cache] \
        [--cache-dir <dir>] [--trust-root <file>] [--trust-revoke <file>] \
-       <file.pia>";
+       <file.pia> [-- <program-args>...]";
       "  pia cache info|clear [--cache-dir <dir>]";
       "  pia keygen <keyfile>";
       "  pia test [file-or-directory] [--snapshot|--update-snapshots]";

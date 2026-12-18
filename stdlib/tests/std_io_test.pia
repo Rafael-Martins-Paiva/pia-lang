@@ -1,0 +1,7 @@
+from std_io import eprint, read_all, print
+
+def main() -> unit:
+    eprint("diagnostic on stderr")
+    let everything = read_all()
+    assert len(everything) >= 0
+    print("io ok")

@@ -171,7 +171,9 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
       | Ast.Not ->
           emitf ctx.emitter "PValue %s = pia_bool(!pia_truth(%s));" result operand_name
       | Ast.Negate ->
-          emitf ctx.emitter "PValue %s = pia_neg(%s);" result operand_name);
+          emitf ctx.emitter "PValue %s = pia_neg(%s);" result operand_name
+      | Ast.BitNot ->
+          emitf ctx.emitter "PValue %s = pia_bitnot(%s);" result operand_name);
       result
   | Mir_types.Raise operand ->
       let operand_name = gen_mir_expression ctx operand in
@@ -310,6 +312,11 @@ and gen_mir_binary (ctx : Cgen_context.t) operator left right =
         | Ast.GreaterEqual ->
             Printf.sprintf "pia_bool(pia_compare(%s, %s) >= 0)" left_name right_name
         | Ast.In -> Printf.sprintf "pia_in(%s, %s)" left_name right_name
+        | Ast.BitAnd -> Printf.sprintf "pia_bitwise(%s, %s, 0)" left_name right_name
+        | Ast.BitOr -> Printf.sprintf "pia_bitwise(%s, %s, 1)" left_name right_name
+        | Ast.BitXor -> Printf.sprintf "pia_bitwise(%s, %s, 2)" left_name right_name
+        | Ast.Shl -> Printf.sprintf "pia_bitwise(%s, %s, 3)" left_name right_name
+        | Ast.Shr -> Printf.sprintf "pia_bitwise(%s, %s, 4)" left_name right_name
         | Ast.And | Ast.Or -> assert false
       in
       emitf ctx.emitter "PValue %s = %s;" result runtime;

@@ -289,6 +289,7 @@ let rec expr_references_var name expression =
         parts
   | Ast.Index (collection, index) ->
       expr_references_var name collection || expr_references_var name index
+  | Ast.Propagate expr -> expr_references_var name expr
   | Ast.Literal _ | Ast.Constructor _ | Ast.ConstructorValue _ -> false
 
 and stmt_references_var name statement =
@@ -418,6 +419,8 @@ let rec expr_contains_escaping_closure typed_borrowed_vars expression =
   | Ast.Index (collection, index) ->
       expr_contains_escaping_closure typed_borrowed_vars collection
       || expr_contains_escaping_closure typed_borrowed_vars index
+  | Ast.Propagate expr ->
+      expr_contains_escaping_closure typed_borrowed_vars expr
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
   | Ast.ConstructorValue _ ->
       false

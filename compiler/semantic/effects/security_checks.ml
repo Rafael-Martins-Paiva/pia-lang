@@ -124,24 +124,27 @@ let rec scan_expression requirements expression =
   | Ast.Index (collection, index) ->
       let requirements = scan_expression requirements collection in
       scan_expression requirements index
+  | Ast.Propagate expr -> scan_expression requirements expr
 
 and scan_call requirements callee =
   match callee with
   | Ast.Variable name | Ast.Constructor name -> (
       match name with
-      | "__print" | "__secure_log" ->
+      | "__print" | "__secure_log" | "__eprint" ->
           add_effect requirements "stdio" |> fun requirements ->
           add_cap requirements "stdio" |> fun requirements ->
           add_privilege requirements "stdio.print"
-      | "__read_line" ->
+      | "__read_line" | "__read_all" ->
           add_effect requirements "stdio" |> fun requirements ->
           add_cap requirements "stdio" |> fun requirements ->
           add_privilege requirements "stdio.read"
-      | "__read_file" ->
+      | "__read_file" | "__file_exists" | "__is_dir" | "__list_dir"
+      | "__read_file_bytes" | "__file_stat" ->
           add_effect requirements "fs" |> fun requirements ->
           add_cap requirements "fs" |> fun requirements ->
           add_privilege requirements "filesystem.read"
-      | "__write_file" ->
+      | "__write_file" | "__make_dir" | "__remove_path" | "__rename_path"
+      | "__append_file" ->
           add_effect requirements "fs" |> fun requirements ->
           add_cap requirements "fs" |> fun requirements ->
           add_privilege requirements "filesystem.write"
@@ -149,10 +152,14 @@ and scan_call requirements callee =
           add_effect requirements "env" |> fun requirements ->
           add_cap requirements "env" |> fun requirements ->
           add_privilege requirements "env.read"
-      | "__now" ->
+      | "__now" | "__now_monotonic_ms" ->
           add_effect requirements "time" |> fun requirements ->
           add_cap requirements "time" |> fun requirements ->
           add_privilege requirements "time.read"
+      | "__sleep_ms" ->
+          add_effect requirements "time" |> fun requirements ->
+          add_cap requirements "time" |> fun requirements ->
+          add_privilege requirements "time.sleep"
       | "__random_int" ->
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng" |> fun requirements ->
@@ -209,7 +216,7 @@ and scan_call requirements callee =
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng" |> fun requirements ->
           add_privilege requirements "rng.bytes"
-      | "__exec_argv" ->
+      | "__exec_argv" | "__run_capture" ->
           add_effect requirements "process" |> fun requirements ->
           add_cap requirements "process" |> fun requirements ->
           add_privilege requirements "process.exec"
@@ -396,6 +403,7 @@ let called_functions_in_block statements =
     | Ast.Index (collection, index) ->
         let accumulated = scan_expression aliases accumulated collection in
         scan_expression aliases accumulated index
+    | Ast.Propagate expr -> scan_expression aliases accumulated expr
   and scan_block accumulated aliases statements =
     List.fold_left scan_statement (accumulated, aliases) statements
   and scan_statement (accumulated, aliases) statement =
@@ -792,6 +800,7 @@ let rec flow_expression state env aliases expression =
           (fst (flow_expression state env aliases collection))
           (fst (flow_expression state env aliases index)),
         None )
+  | Ast.Propagate expr -> flow_expression state env aliases expr
 
 and flow_try state env aliases body cases finalizer =
   let saved_raises = !(state.raise_labels) in
@@ -1489,12 +1498,15 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
       { Check_attributes.priv_name = priv_name; priv_params = [] }
     in
     match name with
-    | "__print" | "__secure_log" -> [ make "stdio.print" ]
-    | "__read_line" -> [ make "stdio.read" ]
-    | "__read_file" -> [ make "filesystem.read" ]
-    | "__write_file" -> [ make "filesystem.write" ]
+    | "__print" | "__secure_log" | "__eprint" -> [ make "stdio.print" ]
+    | "__read_line" | "__read_all" -> [ make "stdio.read" ]
+    | "__read_file" | "__file_exists" | "__is_dir" | "__list_dir"
+    | "__read_file_bytes" | "__file_stat" -> [ make "filesystem.read" ]
+    | "__write_file" | "__make_dir" | "__remove_path" | "__rename_path"
+    | "__append_file" -> [ make "filesystem.write" ]
     | "__get_env" -> [ make "env.read" ]
-    | "__now" -> [ make "time.read" ]
+    | "__now" | "__now_monotonic_ms" -> [ make "time.read" ]
+    | "__sleep_ms" -> [ make "time.sleep" ]
     | "__random_int" -> [ make "rng.int" ]
     | "__random_bytes" -> [ make "rng.bytes" ]
     | "__tcp_connect" -> [ make "net.connect" ]
@@ -1509,18 +1521,21 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
     | "__chacha20_poly1305_encrypt" -> [ make "crypto.encrypt" ]
     | "__chacha20_poly1305_decrypt" -> [ make "crypto.decrypt" ]
-    | "__exec_argv" -> [ make "process.exec" ]
+    | "__exec_argv" | "__run_capture" -> [ make "process.exec" ]
     | _ -> []
   in
   let builtin_requirements name =
     let privs = builtin_privilege name in
     match name with
-    | "__print" | "__secure_log" | "__read_line" ->
+    | "__print" | "__secure_log" | "__eprint" | "__read_line" | "__read_all" ->
         { caps = [ "stdio" ]; effects = [ "stdio" ]; privs }
-    | "__read_file" | "__write_file" ->
+    | "__read_file" | "__write_file" | "__file_exists" | "__is_dir"
+    | "__list_dir" | "__make_dir" | "__remove_path" | "__rename_path"
+    | "__append_file" | "__read_file_bytes" | "__file_stat" ->
         { caps = [ "fs" ]; effects = [ "fs" ]; privs }
     | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ]; privs }
-    | "__now" -> { caps = [ "time" ]; effects = [ "time" ]; privs }
+    | "__now" | "__now_monotonic_ms" | "__sleep_ms" ->
+        { caps = [ "time" ]; effects = [ "time" ]; privs }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
     | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
@@ -1529,7 +1544,8 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
         { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
     | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
-    | "__exec_argv" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
+    | "__exec_argv" | "__run_capture" ->
+        { caps = [ "process" ]; effects = [ "process" ]; privs }
     | "spawn" | "block_on" | "spawn_value" | "await" | "channel" | "send"
     | "recv" | "recv_blocking" | "close" | "cancel" ->
         { caps = [ "spawn" ]; effects = [ "spawn" ]; privs = [] }
@@ -1848,16 +1864,27 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
       check_one hi 1 false
     in
     match called_name with
-    | "__read_file" | "std_fs::read_file" ->
+    | "__read_file" | "std_fs::read_file" | "__file_exists"
+    | "std_fs::exists" | "__is_dir" | "std_fs::is_dir" | "__list_dir"
+    | "std_fs::list_dir" | "__read_file_bytes" | "std_fs::read_bytes"
+    | "__file_stat" | "std_fs::stat" ->
         check_path_in_scopes "filesystem.read" "path" 0
     | "__write_file" | "std_fs::write_file" ->
         check_size "filesystem.write" "content" 1;
         check_path_in_scopes "filesystem.write" "path" 0
+    | "__append_file" | "std_fs::append" ->
+        check_size "filesystem.write" "content" 1;
+        check_path_in_scopes "filesystem.write" "path" 0
+    | "__make_dir" | "std_fs::make_dir" | "__remove_path" | "std_fs::remove" ->
+        check_path_in_scopes "filesystem.write" "path" 0
+    | "__rename_path" | "std_fs::rename" ->
+        check_path_in_scopes "filesystem.write" "path" 0;
+        check_path_in_scopes "filesystem.write" "path" 1
     | "std_fs::write_file_safe" ->
         check_size "filesystem.write" "content" 1
     | "__tcp_send" | "std_net::tcp_send" -> check_size "net.send" "data" 1
-    | "__print" | "__secure_log" | "std_io::print" | "std_io::secure_log"
-    | "std_io::print_html" ->
+    | "__print" | "__secure_log" | "__eprint" | "std_io::print"
+    | "std_io::secure_log" | "std_io::eprint" | "std_io::print_html" ->
         check_size "stdio.print" "value" 0
     | "__get_env" | "std_env::get_env" | "std_env::get_secret" ->
         check_name_in_list "env.read" "names" "name" 0
@@ -1871,7 +1898,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__random_bytes" | "std_crypto::random_bytes" ->
         check_int_bound "rng.bytes" "max_bytes" "count" 0
     | "__random_int" | "std_rng::random_int" -> check_range ()
-    | "__exec_argv" | "std_process::command" ->
+    | "__exec_argv" | "__run_capture" | "std_process::command" ->
         check_name_in_list "process.exec" "commands" "program" 0
     | "__pbkdf2_sha256" | "std_crypto::pbkdf2_sha256"
     | "std_crypto::derive_key" ->
@@ -1990,10 +2017,23 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__print";
                 "__secure_log";
                 "__read_line";
+                "__read_all";
+                "__eprint";
                 "__read_file";
                 "__write_file";
+                "__file_exists";
+                "__is_dir";
+                "__list_dir";
+                "__make_dir";
+                "__remove_path";
+                "__rename_path";
+                "__append_file";
+                "__read_file_bytes";
+                "__file_stat";
                 "__get_env";
                 "__now";
+                "__now_monotonic_ms";
+                "__sleep_ms";
                 "__random_int";
                 "__tcp_connect";
                 "__tcp_listen";
@@ -2009,6 +2049,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__chacha20_poly1305_encrypt";
                 "__chacha20_poly1305_decrypt";
                 "__exec_argv";
+                "__run_capture";
                 "panic";
                 "assert";
                 "spawn";
@@ -2106,6 +2147,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | Ast.Index (collection, index) ->
         recurse collection;
         recurse index
+    | Ast.Propagate expr -> recurse expr
   and check_block checked_module checked_function with_caps with_effects
       aliases statements =
     match statements with

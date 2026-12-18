@@ -79,7 +79,8 @@ let fold_expression (expression : mir_expression) : mir_expression =
               fold_bool_result expression.type_ (Int64.compare a b > 0)
           | Ast.GreaterEqual ->
               fold_bool_result expression.type_ (Int64.compare a b >= 0)
-          | Ast.Divide | Ast.Modulo | Ast.And | Ast.Or | Ast.In -> expression)
+          | Ast.Divide | Ast.Modulo | Ast.And | Ast.Or | Ast.In | Ast.BitAnd
+          | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr -> expression)
       | _ -> (
           match (left.node, right.node) with
           | Literal (Ast.BoolLiteral a), Literal (Ast.BoolLiteral b) -> (

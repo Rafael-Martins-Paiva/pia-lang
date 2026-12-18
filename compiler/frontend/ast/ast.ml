@@ -73,6 +73,7 @@ and expression =
   | TryFinally of statement list * case list * statement list
   | FString of fstring_part list
   | Index of expression * expression
+  | Propagate of expression
 
 and argument = { name : ident option; value : expression }
 
@@ -91,8 +92,13 @@ and binary_op =
   | And
   | Or
   | In
+  | BitAnd
+  | BitOr
+  | BitXor
+  | Shl
+  | Shr
 
-and unary_op = Negate | Not
+and unary_op = Negate | Not | BitNot
 
 and case = {
   pattern : pattern;

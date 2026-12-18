@@ -10,7 +10,17 @@ set -eu
 cd "$(dirname "$0")/.."
 
 dune build
-dune test --force
+# The test step compiles and runs many generated C programs and is the
+# step that can hang silently (an unbounded loop in a test once made
+# this gate spin forever at 100% CPU with no output). Bound it when
+# GNU timeout is available so a hang fails fast instead of blocking
+# the baseline indefinitely; override with PIA_VERIFY_TEST_TIMEOUT
+# (seconds, 0 disables the bound).
+if [ "${PIA_VERIFY_TEST_TIMEOUT:-900}" != "0" ] && command -v timeout >/dev/null 2>&1; then
+  timeout "${PIA_VERIFY_TEST_TIMEOUT:-900}" dune test --force
+else
+  dune test --force
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

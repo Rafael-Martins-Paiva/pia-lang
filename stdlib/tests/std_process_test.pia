@@ -1,4 +1,4 @@
-from std_process import command, run
+from std_process import command, run, run_capture
 
 def main() -> unit:
     match command("/bin/echo", ["hello-from-std-process"]):
@@ -42,3 +42,38 @@ def main() -> unit:
         case Err(error):
             panic("tab in argument is data, not syntax: " + error)
             assert false
+    match command("/bin/echo", ["captured-output"]):
+        case Err(error):
+            panic("command failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Err(error):
+                    panic("run_capture failed: " + error)
+                    assert false
+                case Ok(captured):
+                    assert captured.status == 0
+                    assert captured.stdout == "captured-output\n"
+    match command("/bin/false", []):
+        case Err(error):
+            panic("command failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Err(error):
+                    panic("run_capture failed: " + error)
+                    assert false
+                case Ok(captured):
+                    assert captured.status == 1
+                    assert captured.stdout == ""
+    match command("/nonexistent-program-pia-xyz", []):
+        case Err(error):
+            panic("command failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Ok(captured):
+                    panic("missing program must not capture: " + to_str(captured.status))
+                    assert false
+                case Err(_error):
+                    assert true
