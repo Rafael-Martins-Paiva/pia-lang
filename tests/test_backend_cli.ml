@@ -130,6 +130,16 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def f(a: int) -> int:\n    return ~a";
   expect_error "bitwise requires int operands" "E_TYPE_MISMATCH"
     "def f() -> int:\n    return \"a\" & 1";
+  check_ok "int float promotion in arithmetic"
+    "def f(a: int, b: float) -> float:\n    return a * b - a + b / a";
+  check_ok "int float promotion in comparisons"
+    "def f(a: int, b: float) -> bool:\n    return a < b and a == b";
+  expect_error "modulo still requires int operands" "E_TYPE_MISMATCH"
+    "def f(a: int, b: float) -> int:\n    return a % b";
+  expect_error "two live mutable references rejected" "E_BORROW"
+    "def main() -> unit:\n    let mut n = 1\n    let a = &'a mut n\n    let b = &'a mut n\n    *a = *b";
+  check_ok "sequential mutable references in disjoint scopes"
+    "def main() -> unit:\n    let mut n = 1\n    if true:\n        let a = &'a mut n\n        *a = 2\n    let b = &'a mut n\n    *b = 3"
   check_ok "propagate option with ?"
     "def f(x: option[int]) -> option[int]:\n    let v = x?\n    return Some(v)";
   check_ok "propagate result with ?"
@@ -139,7 +149,19 @@ from std_io import print\n\ndef main() -> unit:\n\
   expect_error "propagate option in int function rejected" "E_TYPE_MISMATCH"
     "def f(x: option[int]) -> int:\n    return x?";
   expect_error "propagate result in option function rejected" "E_TYPE_MISMATCH"
-    "def f(x: result[int, str]) -> option[int]:\n    let v = x?\n    return Some(v)"
+    "def f(x: result[int, str]) -> option[int]:\n    let v = x?\n    return Some(v)";
+  expect_error "break outside loop rejected" "E_LOOP"
+    "def main() -> unit:\n    break";
+  expect_error "continue outside loop rejected" "E_LOOP"
+    "def main() -> unit:\n    continue";
+  expect_error "break inside closure in loop rejected" "E_LOOP"
+    "def main() -> unit:\n    while true:\n        let f = fn() -> unit: break\n        f()\n        break";
+  expect_error "break inside try finally rejected" "E_LOOP"
+    "def main() -> unit:\n    while true:\n        try:\n            break\n        finally:\n            unit";
+  expect_error "break inside select rejected" "E_LOOP"
+    "def main() -> unit:\n    let ch: channel[int] = channel()\n    while true:\n        select:\n            case v = recv(ch):\n                break\n            case default:\n                break";
+  expect_error "break inside spawn scope rejected" "E_LOOP"
+    "def main() -> unit:\n    while true:\n        spawn_scope:\n            break"
 
 let test_cross_module () =
   let directory = Filename.temp_file "pia-modules" ".pia" in
@@ -1603,7 +1625,69 @@ def main() -> unit:
      (await_status <> 0
       && string_contains await_output "spawned"
       && string_contains await_output "task failed"
-      && not (string_contains await_output "unreachable"))
+      && not (string_contains await_output "unreachable"));
+   let loops_status, loops_output =
+     run_caps_program "loops.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+def main() -> unit:
+    let mut total = 0
+    let mut i = 0
+    while i < 20:
+        i = i + 1
+        if i == 3:
+            continue
+        if i > 6:
+            break
+        total = total + i
+    print(total)
+    let mut sum = 0
+    for x in [10, 20, 30, 40]:
+        if x == 30:
+            break
+        sum = sum + x
+    print(sum)
+    for y in [1, 2, 3]:
+        if y == 2:
+            continue
+        print(y)
+|pia}
+   in
+   check "break and continue in while and for loops"
+     (loops_status = 0
+      && String.equal loops_output "18\n30\n1\n3\n");
+   let bt_status, bt_output =
+     run_caps_program "backtrace.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+def inner(x: int) -> int:
+    let a = x + 1
+    let b = a * 3
+    let c = b - x
+    let d = c * 2 + a
+    if d > 1000000:
+        return d
+    return d / (x - x)
+
+def middle(x: int) -> int:
+    return inner(x + 1) + 1
+
+def main() -> unit:
+    print(middle(21))
+|pia}
+   in
+   check "runtime failure prints backtrace with Pia function names"
+     (bt_status <> 0
+      && string_contains bt_output "backtrace:"
+      && string_contains bt_output "::inner"
+      && string_contains bt_output "::middle"
+      && string_contains bt_output "::main")
 
 
 let test_piai_consumable () =

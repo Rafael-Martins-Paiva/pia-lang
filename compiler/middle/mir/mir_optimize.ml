@@ -136,6 +136,7 @@ and inline_statement_size = function
       List.fold_left
         (fun total statement -> total + inline_statement_size statement)
         0 body
+  | Break | Continue -> 1
   | Phi phi -> 1 + List.length phi.phi_inputs
 
 let rec inline_subst_expression subs expression =
@@ -439,6 +440,7 @@ and inline_subst_statement subs = function
       match inline_subst_block subs body with
       | Some body -> Some (Errdefer body)
       | None -> None)
+  | Break | Continue -> None
 
 and inline_subst_block subs statements =
   let result =
@@ -514,6 +516,7 @@ and inline_statement_has_return = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       inline_block_has_return body
+  | Break | Continue -> false
   | For (_, collection, body, _) ->
       inline_expression_has_return collection || inline_block_has_return body
   | Phi _ -> false
@@ -813,6 +816,8 @@ and optimize_statement_with_env env inline_env = function
   | Phi phi -> (Phi phi, env, inline_env)
   | Errdefer body ->
       (Errdefer (optimize_block_only env inline_env body), env, inline_env)
+  | Break -> (Break, env, inline_env)
+  | Continue -> (Continue, env, inline_env)
 
 and optimize_block_with_env env inline_env statements =
   let optimized, env, inline_env =

@@ -425,6 +425,7 @@ let lifetime_names_of_statements statements =
             visit_stmts case.Ast.select_body)
           cases
     | Ast.Errdefer body -> visit_stmts body
+    | Ast.Break | Ast.Continue -> ()
   and visit_stmts statements = List.iter visit_stmt statements
   in
   visit_stmts statements;

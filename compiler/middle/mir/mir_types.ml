@@ -69,6 +69,8 @@ and mir_statement =
   | SpawnScope of mir_statement list * Span.t option
   | Select of mir_select_case list * Span.t option
   | Errdefer of mir_statement list
+  | Break
+  | Continue
 
 and mir_select_case = {
   select_kind : Ast.select_kind;

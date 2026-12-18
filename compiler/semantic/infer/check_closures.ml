@@ -295,7 +295,9 @@ and check_recursive_closure (ctx : Check_context.t)
     }
   in
   let body_type, checked_body =
-    S.check_block (Check_context.with_function_info ctx closure_function) recursive_vars
+    S.check_block
+      { (Check_context.with_function_info ctx closure_function) with in_loop = false }
+      recursive_vars
       closure.closure_body
   in
   Check_context.linear_pop_frame ctx;
@@ -505,7 +507,9 @@ and check_closure (ctx : Check_context.t) vars (closure : Ast.closure_decl)
   in
   let inner_vars = checked_vars @ vars in
   let body_type, checked_body =
-    S.check_block (Check_context.with_function_info ctx closure_function) inner_vars
+    S.check_block
+      { (Check_context.with_function_info ctx closure_function) with in_loop = false }
+      inner_vars
       closure.closure_body
   in
   Check_context.linear_pop_frame ctx;

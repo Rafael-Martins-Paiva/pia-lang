@@ -393,6 +393,7 @@ and check_statement (ctx : Check_context.t) vars
           (prune declared_type, let_decl.let_mutable, source_function) )
         :: vars
       in
+      Check_context.register_ref_origin ctx let_decl.let_name checked_value;
       (Ast.Let checked_decl, TUnit, vars_for_rest)
   | Ast.Assign (name, value, span) -> (
       let value_type, checked_value =
@@ -419,6 +420,7 @@ and check_statement (ctx : Check_context.t) vars
             ctx.function_info.func_lifetime_bounds value_type target_type;
           unify target_type value_type;
           Check_context.linear_assign ctx name target_type;
+          Check_context.register_ref_origin ctx name checked_value;
           if Check_context.is_future_type target_type then
             Check_context.register_scope_future ctx name;
           (Ast.Assign (name, checked_value, span), TUnit, vars))
@@ -732,6 +734,14 @@ and check_statement (ctx : Check_context.t) vars
           },
         TUnit,
         vars )
+  | Ast.Break ->
+      if not ctx.in_loop then
+        fail ~code:"E_LOOP" ~message:"`break` outside a loop" ();
+      (Ast.Break, TUnit, vars)
+  | Ast.Continue ->
+      if not ctx.in_loop then
+        fail ~code:"E_LOOP" ~message:"`continue` outside a loop" ();
+      (Ast.Continue, TUnit, vars)
   | Ast.While (condition, body, span) ->
       let loop_ctx = { ctx with in_loop = true } in
       let condition_type, checked_condition =
@@ -884,7 +894,7 @@ and check_statement (ctx : Check_context.t) vars
       let outer_scopes = !(ctx.spawn_scopes) in
       ctx.spawn_scopes := [] :: outer_scopes;
       let _, checked_body =
-        check_block ctx vars body
+        check_block { ctx with in_loop = false } vars body
       in
       let unawaited =
         match !(ctx.spawn_scopes) with [] -> [] | scope :: _ -> scope
@@ -964,7 +974,8 @@ and check_statement (ctx : Check_context.t) vars
                     ?span ()
             in
             let _, checked_body =
-              check_block ctx case_vars case.Ast.select_body
+              check_block { ctx with in_loop = false } case_vars
+                case.Ast.select_body
             in
             Check_context.linear_pop_frame ctx;
             {

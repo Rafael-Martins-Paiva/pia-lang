@@ -756,6 +756,8 @@ let rec statement_json_opt statement =
               ("body", body_json);
             ])
   | Ast.Borrow _ | Ast.SpawnScope _ | Ast.Select _ -> None
+  | Ast.Break -> obj "break" []
+  | Ast.Continue -> obj "continue" []
   | Ast.Errdefer body -> (
       match block_json_opt body with
       | None -> None

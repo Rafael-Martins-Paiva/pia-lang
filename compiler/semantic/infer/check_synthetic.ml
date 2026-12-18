@@ -752,6 +752,8 @@ and fixup_deserialize_stmt registry (statement : Hir.statement) =
             cases,
           span )
   | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
+  | Hir.Break -> Hir.Break
+  | Hir.Continue -> Hir.Continue
 
 let fixup_deserialize_statements registry statements =
   (match statements with
@@ -1568,6 +1570,8 @@ and typed_statement registry aliases current_module type_env vars return_type
           return_type body
       in
       (TUnit, Hir.Errdefer body_hir, vars)
+  | Ast.Break -> (TUnit, Hir.Break, vars)
+  | Ast.Continue -> (TUnit, Hir.Continue, vars)
 
 and typed_statements registry aliases current_module type_env vars return_type
     statements : ty * Hir.statement list =

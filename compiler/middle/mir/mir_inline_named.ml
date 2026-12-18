@@ -352,6 +352,8 @@ and inline_named_statement bound named current_module = function
   | Phi phi -> (Phi phi, bound)
   | Errdefer body ->
       (Errdefer (inline_named_block bound named current_module body), bound)
+  | Break -> (Break, bound)
+  | Continue -> (Continue, bound)
 
 and inline_named_block bound named current_module statements =
   let statements, _ =

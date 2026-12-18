@@ -135,5 +135,7 @@ and erase_statement_types = function
           span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (List.map erase_statement_types body)
+  | Break -> Break
+  | Continue -> Continue
 
 let erase_block_types statements = List.map erase_statement_types statements

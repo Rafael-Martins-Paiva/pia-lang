@@ -61,6 +61,8 @@ and statement =
   | SpawnScope of statement list * Span.t option
   | Select of select_case list * Span.t option
   | Errdefer of statement list
+  | Break
+  | Continue
 
 and select_case = {
   select_kind : Ast.select_kind;

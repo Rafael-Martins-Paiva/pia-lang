@@ -28,6 +28,8 @@ let keywords =
     "elif";
     "while";
     "for";
+    "break";
+    "continue";
     "fn";
     "return";
     "from";

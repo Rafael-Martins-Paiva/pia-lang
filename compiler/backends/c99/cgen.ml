@@ -874,6 +874,9 @@ let build checked ~output_path ~object_mode ~extra_objects =
           shell_quote c_compiler;
           "-std=c99";
           "-O2";
+          (* Symbol table for the runtime backtrace on fatal errors;
+             ignored by -c object compiles. *)
+          "-rdynamic";
           repro_flags;
           "-I" ^ shell_quote runtime_dir;
         ]

@@ -532,6 +532,8 @@ let rec statement_of_json ~module_name value =
         | _ -> []
       in
       Option.map (fun body -> Ast.With (capabilities, body, None)) (sub_block "body"))
+  | Some "break" -> Some Ast.Break
+  | Some "continue" -> Some Ast.Continue
   | Some "errdefer" ->
       Option.map (fun body -> Ast.Errdefer body) (sub_block "body")
   | _ -> None

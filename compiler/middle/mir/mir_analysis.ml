@@ -144,6 +144,7 @@ and free_statement bound = function
           (List.map snd phi.phi_inputs),
         bound )
   | Errdefer body -> (free_block bound body, bound)
+  | Break | Continue -> ([], bound)
 
 and free_block bound statements =
   let _, free =
@@ -232,6 +233,7 @@ and bound_names_statement = function
           @ bound_names_block case.select_body)
         cases
   | For (name, _, body, _) -> name :: bound_names_block body
+  | Break | Continue -> []
   | Phi _ -> []
 
 and bound_names_block statements =

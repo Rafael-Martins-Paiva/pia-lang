@@ -61,6 +61,8 @@ and statement =
   | SpawnScope of statement list * Span.t option
   | Select of select_case list * Span.t option
   | Errdefer of statement list
+  | Break
+  | Continue
 
 and select_case = {
   select_kind : Ast.select_kind;
@@ -199,6 +201,8 @@ and lower_statement = function
           else_body = Option.map (List.map lower_statement) if_stmt.else_body;
           if_span = if_stmt.if_span;
         }
+  | Ast.Break -> Break
+  | Ast.Continue -> Continue
   | Ast.While (condition, body, span) ->
       While (lower condition, List.map lower_statement body, span)
   | Ast.For (name, collection, body, span) ->
@@ -337,6 +341,8 @@ and to_ast_statement = function
           else_body = Option.map (List.map to_ast_statement) if_stmt.else_body;
           if_span = if_stmt.if_span;
         }
+  | Break -> Ast.Break
+  | Continue -> Ast.Continue
   | While (condition, body, span) ->
       Ast.While (to_ast condition, List.map to_ast_statement body, span)
   | For (name, collection, body, span) ->

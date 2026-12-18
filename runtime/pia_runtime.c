@@ -20,13 +20,66 @@
 
 
 
+/* Minimal backtrace for fatal runtime failures: generated Pia
+   functions (linked with -rdynamic) are shown by qualified name.
+   Best effort only — any failure to resolve symbols just yields a
+   shorter (or empty) trace; the process is exiting regardless. */
+#if defined(__linux__)
+#include <execinfo.h>
+static void pia_print_backtrace(void) {
+    void *frames[24];
+    int count = backtrace(frames, 24);
+    if (count <= 2) return;
+    char **symbols = backtrace_symbols(frames, count);
+    if (symbols == NULL) return;
+    int shown = 0;
+    for (int index = 2; index < count && shown < 12; index++) {
+        const char *open = strchr(symbols[index], '(');
+        if (open == NULL) continue;
+        const char *plus = strchr(open + 1, '+');
+        if (plus == NULL || plus <= open + 1) continue;
+        size_t length = (size_t)(plus - (open + 1));
+        char name[256];
+        if (length >= sizeof(name)) length = sizeof(name) - 1;
+        memcpy(name, open + 1, length);
+        name[length] = '\0';
+        const char *prefix = NULL;
+        if (strncmp(name, "pia_fnptr_", 10) == 0) prefix = name + 10;
+        else if (strncmp(name, "pia_fn_", 7) == 0) prefix = name + 7;
+        else if (strcmp(name, "main") != 0) continue;
+        else prefix = name;
+        char rendered[256];
+        size_t out = 0;
+        for (size_t at = 0; prefix[at] != '\0' && out + 2 < sizeof(rendered); at++) {
+            if (strncmp(prefix + at, "__mono_", 7) == 0) break;
+            if (prefix[at] == '_' && prefix[at + 1] == '_') {
+                rendered[out++] = ':';
+                rendered[out++] = ':';
+                at++;
+            } else {
+                rendered[out++] = prefix[at];
+            }
+        }
+        rendered[out] = '\0';
+        if (shown == 0) fprintf(stderr, "backtrace:\n");
+        fprintf(stderr, "  #%d %s\n", shown++, rendered);
+    }
+    free(symbols);
+}
+#else
+static void pia_print_backtrace(void) {
+}
+#endif
+
 void pia_fail(const char *message) {
     fprintf(stderr, "pia runtime error: %s\n", message);
+    pia_print_backtrace();
     exit(1);
 }
 
 void pia_fail2(const char *message, const char *detail) {
     fprintf(stderr, "pia runtime error: %s: %s\n", message, detail);
+    pia_print_backtrace();
     exit(1);
 }
 

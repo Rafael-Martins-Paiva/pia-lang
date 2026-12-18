@@ -161,6 +161,8 @@ and lower_mir_statement = function
           span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (lower_mir_block body)
+  | Break -> Break
+  | Continue -> Continue
 
 and lower_mir_if if_stmt =
   let original_else = if_stmt.else_body in
@@ -223,8 +225,12 @@ and desugar_mir_for name collection body span =
   [
     temp_let list_name iterated false;
     temp_let index_name (mir_int_literal "0") true;
+    (* The increment runs before the user body so `continue` (which
+       jumps straight to the loop head) still advances the index;
+       the index is synthetic and unobservable in the body, whose
+       element binding is read before the increment. *)
     While
-      (condition, safepoint_statement :: item :: body @ [ increment ], span);
+      (condition, safepoint_statement :: item :: increment :: body, span);
   ]
 
 and is_simple (expression : mir_expression) =

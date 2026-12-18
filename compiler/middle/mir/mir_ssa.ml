@@ -104,6 +104,7 @@ and collect_closure_captures_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       collect_closure_captures_block body
+  | Break | Continue -> []
   | Select (cases, _) ->
       List.concat_map
         (fun (case : mir_select_case) ->
@@ -121,6 +122,12 @@ type ssa_context = {
   ssa_captured : string list;
   ssa_versioning : bool;
   ssa_no_version : string list;
+  (* Innermost enclosing `while` loop's join targets: variable name
+     -> join (phi) target version. `break`/`continue` must flush
+     current versions into these targets before jumping, because
+     the copies ssa_append_join_copies emits at the body end are
+     bypassed by the jump. Empty outside a versioned `while`. *)
+  ssa_loop_joins : (string * string) list;
 }
 
 let ssa_initial_context : ssa_context =
@@ -129,6 +136,7 @@ let ssa_initial_context : ssa_context =
     ssa_captured = [];
     ssa_versioning = true;
     ssa_no_version = [];
+    ssa_loop_joins = [];
   }
 
 let ssa_lookup ctx name = List.assoc_opt name ctx.ssa_bindings
@@ -294,6 +302,7 @@ and scoped_assign_targets_statement bound = function
   | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
   | SpawnScope (body, _) | Errdefer body ->
       scoped_assign_targets_block bound body
+  | Break | Continue -> []
   | Select (cases, _) ->
       List.concat_map
         (fun (case : mir_select_case) ->
@@ -692,7 +701,13 @@ and ssa_rename_while_statement ctx condition body span =
   let cond_prelude, cond_phis, condition, cond_ctx =
     ssa_rename_expression_env start_ctx condition
   in
-  let body, after = ssa_rename_block_env cond_ctx body in
+  let body_ctx =
+    {
+      cond_ctx with
+      ssa_loop_joins = List.map (fun (name, join, _) -> (name, join)) infos;
+    }
+  in
+  let body, after = ssa_rename_block_env body_ctx body in
   let finals = ssa_branch_finals infos after in
   let body = ssa_append_join_copies body finals in
   let phis =
@@ -1125,6 +1140,26 @@ and ssa_rename_statement_list ctx = function
   | Errdefer body ->
       let shared = { ctx with ssa_versioning = false } in
       ([ Errdefer (ssa_rename_block_only shared body) ], ctx)
+  | Break ->
+      let flushes =
+        List.filter_map
+          (fun (name, join) ->
+            let current = ssa_current ctx name in
+            if current = join then None
+            else Some (Assign (join, ssa_variable_expression current, None)))
+          ctx.ssa_loop_joins
+      in
+      (flushes @ [ Break ], ctx)
+  | Continue ->
+      let flushes =
+        List.filter_map
+          (fun (name, join) ->
+            let current = ssa_current ctx name in
+            if current = join then None
+            else Some (Assign (join, ssa_variable_expression current, None)))
+          ctx.ssa_loop_joins
+      in
+      (flushes @ [ Continue ], ctx)
 
 let ssa_rename_block_top statements =
   with_ssa_counter (fun () ->

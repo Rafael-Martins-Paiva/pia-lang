@@ -278,6 +278,7 @@ and scan_statement requirements statement =
           scan_block requirements case.Ast.select_body)
         requirements cases
   | Ast.Errdefer body -> scan_block requirements body
+  | Ast.Break | Ast.Continue -> requirements
 
 let called_functions_in_block statements =
   (* Alias tracking: `let f = mod::inner` (or an assignment of a
@@ -469,6 +470,7 @@ let called_functions_in_block statements =
           aliases )
     | Ast.Errdefer body ->
         (fst (scan_block accumulated aliases body), aliases)
+    | Ast.Break | Ast.Continue -> (accumulated, aliases)
   in
   fst (scan_block [] [] statements)
 
@@ -1061,6 +1063,7 @@ and flow_statement state env aliases statement =
   | Ast.Errdefer body ->
       let body_env, _ = scoped_block env body in
       (join_envs env [ env; body_env ], aliases, [])
+  | Ast.Break | Ast.Continue -> (env, aliases, [])
 
 let make_flow_state registry checked_module func_name =
   {
@@ -1605,6 +1608,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
           | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
           | Ast.SpawnScope (body, _) | Ast.Errdefer body ->
               first_statement_span body
+          | Ast.Break | Ast.Continue -> None
           | Ast.Select (cases, _) ->
               let rec in_cases = function
                 | [] -> None
@@ -1657,7 +1661,8 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
               | Ast.Select (_, span) ->
                   span
               | Ast.If stmt -> stmt.Ast.if_span
-              | Ast.Expr _ | Ast.Errdefer _ -> None
+              | Ast.Expr _ | Ast.Errdefer _ | Ast.Break | Ast.Continue ->
+                  None
             in
             match own with Some _ as span -> span | None -> first_statement_span rest))
   in
@@ -2250,6 +2255,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | Ast.Errdefer body ->
         ignore (check_body body);
         aliases
+    | Ast.Break | Ast.Continue -> aliases
 
   in
   List.iter

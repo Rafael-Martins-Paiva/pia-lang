@@ -158,6 +158,8 @@ and eliminate_dead_code_statement = function
           span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (eliminate_dead_code_block body)
+  | Break -> Break
+  | Continue -> Continue
 
 and eliminate_dead_code_block statements =
   let statements = List.map eliminate_dead_code_statement statements in

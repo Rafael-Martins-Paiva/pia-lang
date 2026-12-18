@@ -1310,6 +1310,8 @@ let substitute_trait_exprs replacements =
               cases,
             span )
     | Ast.Errdefer body -> Ast.Errdefer (List.map go_stmt body)
+    | Ast.Break -> Ast.Break
+    | Ast.Continue -> Ast.Continue
   in
   (go_expr, go_stmt)
 

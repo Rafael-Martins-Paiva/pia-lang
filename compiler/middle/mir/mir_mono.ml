@@ -248,6 +248,7 @@ and monomorphization_keys_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       monomorphization_keys_block body
+  | Break | Continue -> []
   | Select (cases, _) ->
       List.concat_map
         (fun (case : mir_select_case) ->
@@ -429,6 +430,7 @@ and call_instantiations_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       call_instantiations_block body
+  | Break | Continue -> []
   | Select (cases, _) ->
       List.concat_map
         (fun (case : mir_select_case) ->
@@ -575,6 +577,7 @@ and value_instantiations_statement = function
   | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
   | Errdefer body ->
       value_instantiations_block body
+  | Break | Continue -> []
   | Select (cases, _) ->
       List.concat_map
         (fun (case : mir_select_case) ->
@@ -789,6 +792,8 @@ and rewrite_mir_statement callback = function
           span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_mir_block callback body)
+  | Break -> Break
+  | Continue -> Continue
 
 and rewrite_mir_block callback statements =
   List.map (rewrite_mir_statement callback) statements
@@ -974,6 +979,8 @@ and rewrite_value_statement callback = function
           span )
   | Phi phi -> Phi phi
   | Errdefer body -> Errdefer (rewrite_value_block callback body)
+  | Break -> Break
+  | Continue -> Continue
 
 and rewrite_value_block callback statements =
   List.map (rewrite_value_statement callback) statements
@@ -1230,6 +1237,8 @@ and aliased_traverse_statement mode env = function
   | Phi phi -> (Phi phi, env)
   | Errdefer body ->
       (Errdefer (aliased_traverse_block mode env body), env)
+  | Break -> (Break, env)
+  | Continue -> (Continue, env)
 
 and aliased_traverse_block mode env statements =
   let statements, _ =

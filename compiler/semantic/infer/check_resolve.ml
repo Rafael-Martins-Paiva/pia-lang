@@ -706,6 +706,7 @@ and secret_statement current_module aliases registry vars statement =
         cases
   | Ast.Errdefer body ->
       List.exists (secret_statement current_module aliases registry vars) body
+  | Ast.Break | Ast.Continue -> false
 
 let type_params_for registry type_name =
   match find_in registry.types type_name with

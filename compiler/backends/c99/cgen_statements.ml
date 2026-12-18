@@ -251,7 +251,8 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
   | Mir_types.With (_, _, span) | Mir_types.Borrow (_, _, _, _, span)
   | Mir_types.SpawnScope (_, span) | Mir_types.Select (_, span) ->
       span
-  | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _ -> None)
+  | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _
+  | Mir_types.Break | Mir_types.Continue -> None)
   |> Option.iter (Cgen_emitter.record_span ctx.emitter);
   match statement with
   | Mir_types.Phi phi ->
@@ -431,4 +432,6 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
         emitf ctx.emitter "if (!%s) pia_select_wait();" done_name;
       emit ctx.emitter "}"
   | Mir_types.Errdefer _ -> ()
+  | Mir_types.Break -> emit ctx.emitter "break;"
+  | Mir_types.Continue -> emit ctx.emitter "continue;"
 end

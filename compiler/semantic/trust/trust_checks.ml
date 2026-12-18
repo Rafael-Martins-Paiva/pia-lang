@@ -265,7 +265,8 @@ and scan_block registry (checked_module : Checker.checked_module)
                 case.Ast.select_body)
             cases
       | Ast.Errdefer body ->
-          scan_block registry checked_module checked_function body)
+          scan_block registry checked_module checked_function body
+      | Ast.Break | Ast.Continue -> ())
     statements
 
 let check ~registry checked_modules =

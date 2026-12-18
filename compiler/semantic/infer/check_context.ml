@@ -26,6 +26,14 @@ type t = {
   (* Stack of spawn scopes: future variable names created in each
      scope that have not been awaited yet. *)
   spawn_scopes : string list list ref;
+  (* Provenance of let-bound mutable references: binding name ->
+     origin variable name for bindings created from `&mut origin`
+     (or `&'a mut origin`). Used to reject a second live `&mut`
+     to the same variable while the first binding is in scope.
+     Entries are not popped at scope exit; the check consults the
+     current variable environment, so expired bindings (no longer
+     in scope) do not conflict. *)
+  ref_origins : (string * string) list ref;
 }
 
 (* Variable environment threaded separately by scope: name, (type,
@@ -44,6 +52,7 @@ let create module_name function_info aliases registry =
     linear_frames = ref [];
     pending_serializable = ref [];
     spawn_scopes = ref [];
+    ref_origins = ref [];
   }
 
 let with_function_info context function_info =
@@ -223,6 +232,17 @@ let mark_future_awaited ctx name =
       (fun scope -> List.filter (fun candidate -> candidate <> name) scope)
       !(ctx.spawn_scopes)
 
+(* Record (or clear, on reassignment to a non-ref value) the origin
+   variable of a binding assigned a fresh `&mut origin` reference. *)
+let register_ref_origin ctx binding expression =
+  ctx.ref_origins := List.remove_assoc binding !(ctx.ref_origins);
+  match expression with
+  | Ast.Call
+      ( Ast.Variable "__ref_mut",
+        [ { Ast.value = Ast.Variable origin; Ast.name = _ }; _ ] ) ->
+      ctx.ref_origins := (binding, origin) :: !(ctx.ref_origins)
+  | _ -> ()
+
 let opt_exists predicate = function
   | None -> false
   | Some value -> predicate value
@@ -332,6 +352,7 @@ and stmt_references_var name statement =
           || List.exists (stmt_references_var name) case.Ast.select_body)
         cases
   | Ast.Errdefer body -> List.exists (stmt_references_var name) body
+  | Ast.Break | Ast.Continue -> false
 
 let rec expr_contains_escaping_closure typed_borrowed_vars expression =
   match expression with
@@ -484,6 +505,7 @@ and stmt_contains_escaping_closure typed_borrowed_vars statement =
         cases
   | Ast.Errdefer body ->
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
+  | Ast.Break | Ast.Continue -> false
 
 let rec type_contains_undeclared_ref lifetimes type_ =
   match Check_types.prune type_ with

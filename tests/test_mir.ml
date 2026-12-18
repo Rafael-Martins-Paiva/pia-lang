@@ -226,7 +226,7 @@ let () =
       ]
   in
   check
-    "MIR desugars for to let list/index + while(index < len(list)) + increment"
+    "MIR desugars for to let list/index + while(index < len(list)) + increment before body"
     (match for_block with
     | [ Pia__Mir_types.Let list_decl; Pia__Mir_types.Let index_decl; Pia__Mir_types.While (condition, body, _) ]
       -> (
@@ -260,7 +260,7 @@ let () =
                  ({ Pia__Mir_types.node = Pia__Mir_types.Variable "pia_gc_safepoint"; _ }, []);
              _;
            };
-         Pia__Mir_types.Let item_decl; Pia__Mir_types.Expr _; Pia__Mir_types.Assign (assign_name, increment, _);
+         Pia__Mir_types.Let item_decl; Pia__Mir_types.Assign (assign_name, increment, _); Pia__Mir_types.Expr _;
         ] -> (
             item_decl.Pia__Mir_types.let_name = "item"
             && item_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
@@ -306,10 +306,10 @@ let () =
          [
            Pia__Mir_types.Expr _;
            Pia__Mir_types.Let _outer_item;
+           Pia__Mir_types.Assign (outer_assign_name, _, _);
            Pia__Mir_types.Let inner_list;
            Pia__Mir_types.Let inner_index;
            Pia__Mir_types.While (inner_condition, _inner_body, _);
-           Pia__Mir_types.Assign (outer_assign_name, _, _);
          ],
          _ );
     ] -> (

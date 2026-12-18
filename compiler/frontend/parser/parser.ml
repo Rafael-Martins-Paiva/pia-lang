@@ -912,6 +912,8 @@ and parse_statement state =
     Ast.Select (cases, Some span))
   else if match_keyword state "match" then
     Ast.Expr (parse_match_after_keyword state)
+  else if match_keyword state "break" then Ast.Break
+  else if match_keyword state "continue" then Ast.Continue
   else if match_keyword state "errdefer" then (
     expect_op state ":";
     let body = parse_block state in

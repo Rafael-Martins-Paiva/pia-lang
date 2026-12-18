@@ -107,6 +107,16 @@ let check_binary (ctx : Check_context.t) vars operator
   let output checked_operator checked_left checked_right type_ =
     (type_, Ast.Binary (checked_operator, checked_left, checked_right))
   in
+  (* int/float promotion: a mixed int/float pair promotes both
+     operands to float (the runtime numeric operations already
+     accept mixed operands). Only for concrete int/float bases;
+     type variables and labeled wrappers go through the ordinary
+     unification paths below. *)
+  let numeric_promotes left_base right_base =
+    match (prune left_base, prune right_base) with
+    | TInt, TFloat | TFloat, TInt -> true
+    | _ -> false
+  in
   let scheme_type_var type_ =
     match type_ with
     | TVar var ->
@@ -149,7 +159,8 @@ let check_binary (ctx : Check_context.t) vars operator
       let left_label, left_base = label_of_type left_type in
       let right_label, right_base = label_of_type right_type in
       let joined = join_labels left_label right_label in
-      unify left_base right_base;
+      if not (numeric_promotes left_base right_base) then
+        unify left_base right_base;
       (* Equality borrows linear operands instead of moving them. *)
       let release_operand expression type_ =
         match expression with
@@ -162,19 +173,24 @@ let check_binary (ctx : Check_context.t) vars operator
       let method_name =
         match operator with Ast.Equal -> "equal" | _ -> "not_equal"
       in
-      match
-        S.checked_kind_dispatch ctx left_base "Eq" method_name
-          [ checked_left; checked_right ]
-          TBool
-      with
-      | Some (result_type, expr) -> (wrap_label joined result_type, expr)
-      | None -> output operator checked_left checked_right (wrap_label joined TBool))
+      if numeric_promotes left_base right_base then
+        output operator checked_left checked_right (wrap_label joined TBool)
+      else
+        match
+          S.checked_kind_dispatch ctx left_base "Eq" method_name
+            [ checked_left; checked_right ]
+            TBool
+        with
+        | Some (result_type, expr) -> (wrap_label joined result_type, expr)
+        | None ->
+            output operator checked_left checked_right (wrap_label joined TBool))
   | Ast.Less | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual -> (
       reject_scheme_var "ordering" left_type;
       let left_label, left_base = label_of_type left_type in
       let right_label, right_base = label_of_type right_type in
       let joined = join_labels left_label right_label in
-      unify left_base right_base;
+      let promoted = numeric_promotes left_base right_base in
+      if not promoted then unify left_base right_base;
       (match prune left_base with
       | TInt | TFloat | TStr | TBytes | TVar _ -> ()
       | _ ->
@@ -187,19 +203,26 @@ let check_binary (ctx : Check_context.t) vars operator
         | Ast.Greater -> "greater"
         | _ -> "greater_equal"
       in
-      match
-        S.checked_kind_dispatch ctx left_base "Ordered" method_name
-          [ checked_left; checked_right ]
-          TBool
-      with
-      | Some (result_type, expr) -> (wrap_label joined result_type, expr)
-      | None -> output operator checked_left checked_right (wrap_label joined TBool))
+      if promoted then
+        output operator checked_left checked_right (wrap_label joined TBool)
+      else
+        match
+          S.checked_kind_dispatch ctx left_base "Ordered" method_name
+            [ checked_left; checked_right ]
+            TBool
+        with
+        | Some (result_type, expr) -> (wrap_label joined result_type, expr)
+        | None ->
+            output operator checked_left checked_right (wrap_label joined TBool))
   | Ast.Add -> (
       reject_scheme_var "`+`" left_type;
       let left_label, left_base = label_of_type left_type in
       let right_label, right_base = label_of_type right_type in
       let joined = join_labels left_label right_label in
       let wrap_result type_ = wrap_label joined (strip_labels type_) in
+      if numeric_promotes left_base right_base then
+        output operator checked_left checked_right (wrap_result TFloat)
+      else begin
       unify left_base right_base;
       match prune left_base with
       | TNamed (("SafeHtml" | "TrustedSqlString") as sink_name, []) ->
@@ -224,12 +247,17 @@ let check_binary (ctx : Check_context.t) vars operator
                   fail ~code:"E_TYPE_MISMATCH"
                     ~message:
                       "`+` requires int, float, str, bytes, list, array, \
-                       set, or map" ())))
+                       set, or map" ()))
+      end)
   | Ast.Subtract | Ast.Multiply | Ast.Divide -> (
       reject_scheme_var "arithmetic" left_type;
       let left_label, left_base = label_of_type left_type in
       let right_label, right_base = label_of_type right_type in
       let joined = join_labels left_label right_label in
+      if numeric_promotes left_base right_base then
+        output operator checked_left checked_right
+          (wrap_label joined TFloat)
+      else begin
       unify left_base right_base;
       (match prune left_base with
       | TInt | TFloat | TVar _ -> ()
@@ -251,7 +279,8 @@ let check_binary (ctx : Check_context.t) vars operator
           (wrap_label joined (strip_labels result_type), expr)
       | None ->
           output operator checked_left checked_right
-            (wrap_label joined (prune left_base)))
+            (wrap_label joined (prune left_base))
+      end)
   | Ast.Modulo ->
       reject_scheme_var "modulo" left_type;
       let left_label, left_base = label_of_type left_type in

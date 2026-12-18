@@ -433,8 +433,9 @@ and check_expression_raw (ctx : Check_context.t) vars
       Check_context.linear_join ctx !paths;
       (prune result_type, Ast.Try (checked_body, checked_cases))
   | Ast.TryFinally (body, cases, finalizer) ->
+      let no_break_ctx = { ctx with in_loop = false } in
       let result_type, checked_try =
-        check_expression ctx vars
+        check_expression no_break_ctx vars
           (Ast.Try (body, cases))
       in
       let checked_body, checked_cases =
@@ -443,7 +444,7 @@ and check_expression_raw (ctx : Check_context.t) vars
         | _ -> assert false
       in
       let _, checked_finalizer =
-        check_block ctx vars
+        check_block no_break_ctx vars
           finalizer
       in
       ( prune result_type,

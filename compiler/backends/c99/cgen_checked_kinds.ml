@@ -151,6 +151,7 @@ let checked_kind_dictionary_keys registry checked_modules =
     | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
     | Ast.SpawnScope (body, _) | Ast.Errdefer body ->
         scan_block aliases body
+    | Ast.Break | Ast.Continue -> ()
     | Ast.Select (cases, _) ->
         List.iter
           (fun (case : Ast.select_case) ->
