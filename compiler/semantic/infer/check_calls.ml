@@ -148,40 +148,10 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__print" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__eprint" then
-            check_builtin_call ctx
-              vars callee name arguments
           else if name = "__secure_log" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__read_file" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__file_exists" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__is_dir" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__list_dir" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__make_dir" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__remove_path" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__rename_path" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__append_file" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__read_file_bytes" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__file_stat" then
+          else if name = "__read_file" || name = "__read_file_chunks" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__write_file" then
@@ -191,12 +161,6 @@ and check_call_regular (ctx : Check_context.t) vars
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__now" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__now_monotonic_ms" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__sleep_ms" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__random_int" then
@@ -253,13 +217,10 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__sql_template" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__shell_command" then
+          else if name = "__shell_command" || name = "__shell_command_with_cwd" || name = "__shell_command_with_env" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__exec_argv" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__run_capture" then
+          else if name = "__exec_argv" || name = "__exec_argv_capture" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__trust_url" then
@@ -281,15 +242,6 @@ and check_call_regular (ctx : Check_context.t) vars
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__read_line" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__read_all" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__try_parse_int" then
-            check_builtin_call ctx
-              vars callee name arguments
-          else if name = "__try_parse_float" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "len" then
@@ -1650,23 +1602,6 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TStr;
       ( TUnit,
         Ast.Call (Ast.Variable "__secure_log", [ List.hd checked_arguments ]) )
-  | "__eprint" ->
-      assert_std_io_primitive name "eprint";
-      let print_arg_type = one "__eprint" in
-      if Check_types.contains_confidential print_arg_type then
-        fail ~code:"E_SECRET_PUBLIC"
-          ~message:"secret data cannot flow to public sink `eprint`"
-          ~hints:[ "use `secure_log` if authorized; `declassify` is explicit" ]
-          ();
-      if
-        secret_expression ctx.module_name ctx.aliases ctx.registry []
-          (List.hd arguments).value
-      then
-        fail ~code:"E_SECRET_PUBLIC"
-          ~message:"secret data cannot flow to public sink `eprint`"
-          ~hints:[ "use `secure_log` if authorized; `declassify` is explicit" ]
-          ();
-      (TUnit, Ast.Call (Ast.Variable "__eprint", [ List.hd checked_arguments ]))
   | "len" ->
       let type_ = one "len" in
       release_borrowed 0;
@@ -1762,26 +1697,6 @@ and check_builtin_call_regular (ctx : Check_context.t)
             ("variable `" ^ var_name
            ^ "` is already borrowed; cannot create a mutable reference")
           ();
-      if is_mut then
-        (match
-           List.find_opt
-             (fun (binding, origin) ->
-               origin = var_name
-               && (match List.assoc_opt binding vars with
-                   | Some (TNamed (ref_name, _), _, _) ->
-                       String.starts_with ~prefix:"&" ref_name
-                       && String.ends_with ~suffix:" mut" ref_name
-                   | _ -> false))
-             !(ctx.ref_origins)
-         with
-         | Some (binding, _) ->
-             fail ~code:"E_BORROW"
-               ~message:
-                 ("variable `" ^ var_name
-                ^ "` is already mutably borrowed by `" ^ binding
-                ^ "`; only one live mutable reference is allowed")
-               ()
-         | None -> ());
       if
         List.exists
           (fun (borrowed_name, _, region) ->
@@ -2002,60 +1917,13 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TStr;
       ( TResult (TStr, TStr),
         Ast.Call (Ast.Variable "__read_file", checked_arguments) )
-  | "__file_exists" ->
-      assert_primitive_module ~allowed:"std_fs" name "exists";
-      let type_ = one "__file_exists" in
-      unify type_ TStr;
-      (TBool, Ast.Call (Ast.Variable "__file_exists", checked_arguments))
-  | "__is_dir" ->
-      assert_primitive_module ~allowed:"std_fs" name "is_dir";
-      let type_ = one "__is_dir" in
-      unify type_ TStr;
-      (TBool, Ast.Call (Ast.Variable "__is_dir", checked_arguments))
-  | "__list_dir" ->
-      assert_primitive_module ~allowed:"std_fs" name "list_dir";
-      let type_ = one "__list_dir" in
-      unify type_ TStr;
+  | "__read_file_chunks" ->
+      assert_primitive_module ~allowed:"std_fs" name "read_chunks";
+      check_arity "__read_file_chunks" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
       ( TResult (TList TStr, TStr),
-        Ast.Call (Ast.Variable "__list_dir", checked_arguments) )
-  | "__make_dir" ->
-      assert_primitive_module ~allowed:"std_fs" name "make_dir";
-      let type_ = one "__make_dir" in
-      unify type_ TStr;
-      ( TResult (TUnit, TStr),
-        Ast.Call (Ast.Variable "__make_dir", checked_arguments) )
-  | "__remove_path" ->
-      assert_primitive_module ~allowed:"std_fs" name "remove";
-      let type_ = one "__remove_path" in
-      unify type_ TStr;
-      ( TResult (TUnit, TStr),
-        Ast.Call (Ast.Variable "__remove_path", checked_arguments) )
-  | "__rename_path" ->
-      assert_primitive_module ~allowed:"std_fs" name "rename";
-      check_arity "__rename_path" 2 arguments;
-      unify (List.nth checked_types 0) TStr;
-      unify (List.nth checked_types 1) TStr;
-      ( TResult (TUnit, TStr),
-        Ast.Call (Ast.Variable "__rename_path", checked_arguments) )
-  | "__append_file" ->
-      assert_primitive_module ~allowed:"std_fs" name "append";
-      check_arity "__append_file" 2 arguments;
-      unify (List.nth checked_types 0) TStr;
-      unify (List.nth checked_types 1) TStr;
-      ( TResult (TUnit, TStr),
-        Ast.Call (Ast.Variable "__append_file", checked_arguments) )
-  | "__read_file_bytes" ->
-      assert_primitive_module ~allowed:"std_fs" name "read_bytes";
-      let type_ = one "__read_file_bytes" in
-      unify type_ TStr;
-      ( TResult (TBytes, TStr),
-        Ast.Call (Ast.Variable "__read_file_bytes", checked_arguments) )
-  | "__file_stat" ->
-      assert_primitive_module ~allowed:"std_fs" name "stat";
-      let type_ = one "__file_stat" in
-      unify type_ TStr;
-      ( TResult (TNamed ("FileInfo", []), TStr),
-        Ast.Call (Ast.Variable "__file_stat", checked_arguments) )
+        Ast.Call (Ast.Variable "__read_file_chunks", checked_arguments) )
   | "__write_file" ->
       assert_primitive_module ~allowed:"std_fs" name "write_file";
       check_arity "__write_file" 2 arguments;
@@ -2072,15 +1940,6 @@ and check_builtin_call_regular (ctx : Check_context.t)
       assert_primitive_module ~allowed:"std_time" name "now_unix";
       check_arity "__now" 0 arguments;
       (TInt, Ast.Call (Ast.Variable "__now", checked_arguments))
-  | "__now_monotonic_ms" ->
-      assert_primitive_module ~allowed:"std_time" name "now_monotonic_ms";
-      check_arity "__now_monotonic_ms" 0 arguments;
-      (TInt, Ast.Call (Ast.Variable "__now_monotonic_ms", checked_arguments))
-  | "__sleep_ms" ->
-      assert_primitive_module ~allowed:"std_time" name "sleep_ms";
-      check_arity "__sleep_ms" 1 arguments;
-      unify (List.nth checked_types 0) TInt;
-      (TUnit, Ast.Call (Ast.Variable "__sleep_ms", checked_arguments))
   | "__random_int" ->
       assert_primitive_module ~allowed:"std_rng" name "random_int";
       check_arity "__random_int" 2 arguments;
@@ -2197,18 +2056,43 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 1) (TList TStr);
       ( TResult (TNamed ("ShellCommand", []), TStr),
         Ast.Call (Ast.Variable "__shell_command", checked_arguments) )
+  | "__shell_command_with_cwd" ->
+      assert_primitive_module ~allowed:"std_process" name "command_with_cwd";
+      check_arity "__shell_command_with_cwd" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TList TStr);
+      unify (List.nth checked_types 2) TStr;
+      ( TResult (TNamed ("ShellCommand", []), TStr),
+        Ast.Call (Ast.Variable "__shell_command_with_cwd", checked_arguments) )
+  | "__shell_command_with_env" ->
+      assert_primitive_module ~allowed:"std_process" name "command_with_env";
+      check_arity "__shell_command_with_env" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TList TStr);
+      unify (List.nth checked_types 2) (TList (TTuple [ TStr; TStr ]));
+      ( TResult (TNamed ("ShellCommand", []), TStr),
+        Ast.Call (Ast.Variable "__shell_command_with_env", checked_arguments) )
   | "__exec_argv" ->
       assert_primitive_module ~allowed:"std_process" name "run";
       let type_ = one "__exec_argv" in
       unify type_ (TNamed ("ShellCommand", []));
       ( TResult (TInt, TStr),
         Ast.Call (Ast.Variable "__exec_argv", checked_arguments) )
-  | "__run_capture" ->
+  | "__exec_argv_ex" ->
+      assert_primitive_module ~allowed:"std_process" name "run";
+      check_arity "__exec_argv_ex" 4 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TList TStr);
+      unify (List.nth checked_types 2) (TOption TStr);
+      unify (List.nth checked_types 3) (TOption (TList (TTuple [ TStr; TStr ])));
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__exec_argv_ex", checked_arguments) )
+  | "__exec_argv_capture" ->
       assert_primitive_module ~allowed:"std_process" name "run_capture";
-      let type_ = one "__run_capture" in
+      let type_ = one "__exec_argv_capture" in
       unify type_ (TNamed ("ShellCommand", []));
-      ( TResult (TNamed ("std_process::CaptureResult", []), TStr),
-        Ast.Call (Ast.Variable "__run_capture", checked_arguments) )
+      ( TResult (TTuple [ TInt; TStr ], TStr),
+        Ast.Call (Ast.Variable "__exec_argv_capture", checked_arguments) )
   | "__trust_url" ->
       assert_primitive_module ~allowed:"std_net" name "trust_url";
       check_arity "__trust_url" 4 arguments;
@@ -2259,22 +2143,6 @@ and check_builtin_call_regular (ctx : Check_context.t)
       assert_std_io_primitive name "read_line";
       check_arity "__read_line" 0 arguments;
       (TOption TStr, Ast.Call (Ast.Variable "__read_line", checked_arguments))
-  | "__read_all" ->
-      assert_std_io_primitive name "read_all";
-      check_arity "__read_all" 0 arguments;
-      (TStr, Ast.Call (Ast.Variable "__read_all", checked_arguments))
-  | "__try_parse_int" ->
-      assert_primitive_module ~allowed:"std_string" name "try_parse_int";
-      let type_ = one "__try_parse_int" in
-      unify type_ TStr;
-      ( TOption TInt,
-        Ast.Call (Ast.Variable "__try_parse_int", checked_arguments) )
-  | "__try_parse_float" ->
-      assert_primitive_module ~allowed:"std_string" name "try_parse_float";
-      let type_ = one "__try_parse_float" in
-      unify type_ TStr;
-      ( TOption TFloat,
-        Ast.Call (Ast.Variable "__try_parse_float", checked_arguments) )
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")

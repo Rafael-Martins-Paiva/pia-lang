@@ -172,6 +172,39 @@ PValue pia_read_file(PValue path) {
     return pia_ok_value(pia_buf_to_str(&buffer));
 }
 
+PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
+    pia_require_cstr(path, "read_chunks");
+    if (chunk_size.tag != P_INT || chunk_size.int_value <= 0) {
+        pia_fail("read_chunks requires positive integer chunk size");
+    }
+    size_t size = (size_t)chunk_size.int_value;
+    FILE *file = fopen(path.data, "rb");
+    if (file == NULL) return pia_errno_error(errno);
+    PValue *chunks = NULL;
+    size_t count = 0;
+    size_t capacity = 16;
+    chunks = (PValue *)pia_xmalloc(sizeof(PValue) * capacity);
+    char *buf = (char *)pia_xmalloc(size);
+    size_t n = 0;
+    while ((n = fread(buf, 1, size, file)) > 0) {
+        if (count >= capacity) {
+            capacity *= 2;
+            chunks = (PValue *)pia_xrealloc(chunks, sizeof(PValue) * capacity);
+        }
+        chunks[count++] = pia_str_len(buf, n);
+    }
+    int error_number = ferror(file) ? errno : 0;
+    (void)fclose(file);
+    pia_gc_free(buf);
+    if (error_number != 0) {
+        pia_gc_free(chunks);
+        return pia_errno_error(error_number);
+    }
+    PValue list_val = pia_list(count, chunks);
+    pia_gc_free(chunks);
+    return pia_ok_value(list_val);
+}
+
 PValue pia_write_file(PValue path, PValue content) {
     pia_require_cstr(path, "write_file");
     if (content.tag != P_STR) pia_fail("write_file requires str content");
@@ -1443,62 +1476,240 @@ PValue pia_shell_command(PValue program, PValue args) {
     return pia_ok_value(result);
 }
 
-PValue pia_exec_argv(PValue command) {
+PValue pia_shell_command_with_cwd(PValue program, PValue args, PValue cwd) {
+    PValue base = pia_shell_command(program, args);
+    if (base.tag == P_ENUM && base.name != NULL && strcmp(base.name, "Err") == 0) return base;
+    PValue items[3] = { base.items[0], pia_some_value(cwd), pia_none_value() };
+    return pia_ok_value(pia_list(3, items));
+}
+
+PValue pia_shell_command_with_env(PValue program, PValue args, PValue env) {
+    PValue base = pia_shell_command(program, args);
+    if (base.tag == P_ENUM && base.name != NULL && strcmp(base.name, "Err") == 0) return base;
+    PValue items[3] = { base.items[0], pia_none_value(), pia_some_value(env) };
+    return pia_ok_value(pia_list(3, items));
+}
+
+static void pia_apply_cwd_env(PValue cwd, PValue env) {
+    if (cwd.tag == P_ENUM && cwd.name != NULL && strcmp(cwd.name, "Some") == 0 && cwd.item_count == 1) {
+        PValue path = cwd.items[0];
+        if (path.tag == P_STR) {
+            char *path_str = (char *)pia_xmalloc(path.len + 1);
+            memcpy(path_str, path.data, path.len);
+            path_str[path.len] = '\0';
+            (void)chdir(path_str);
+            pia_gc_free(path_str);
+        }
+    }
+    if (env.tag == P_ENUM && env.name != NULL && strcmp(env.name, "Some") == 0 && env.item_count == 1) {
+        PValue env_list = env.items[0];
+        if (env_list.tag == P_LIST) {
+            for (size_t i = 0; i < env_list.item_count; i++) {
+                PValue pair = env_list.items[i];
+                if (pair.tag == P_TUPLE && pair.item_count == 2) {
+                    PValue k = pair.items[0];
+                    PValue v = pair.items[1];
+                    if (k.tag == P_STR && v.tag == P_STR) {
+                        char *k_str = (char *)pia_xmalloc(k.len + 1);
+                        memcpy(k_str, k.data, k.len);
+                        k_str[k.len] = '\0';
+                        char *v_str = (char *)pia_xmalloc(v.len + 1);
+                        memcpy(v_str, v.data, v.len);
+                        v_str[v.len] = '\0';
+                        (void)setenv(k_str, v_str, 1);
+                        pia_gc_free(k_str);
+                        pia_gc_free(v_str);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PValue env, int capture) {
     char **argv = NULL;
     int pipe_fds[2];
+    int err_pipe[2];
     pid_t pid = 0;
     int exec_errno = 0;
     ssize_t read_count = 0;
     int status = 0;
     size_t index = 0;
-    if (command.tag != P_LIST) pia_fail("exec_argv requires ShellCommand");
-    if (command.item_count == 0) {
-        return pia_err_value(pia_str("empty command"));
+    if (program.tag != P_STR || args.tag != P_LIST) {
+        pia_fail("exec_argv requires str program and list args");
     }
-    for (index = 0; index < command.item_count; index++) {
-        if (command.items[index].tag != P_STR) {
-            pia_fail("exec_argv requires ShellCommand");
+    for (index = 0; index < args.item_count; index++) {
+        if (args.items[index].tag != P_STR) {
+            pia_fail("exec_argv requires str arguments");
         }
     }
-    argv = (char **)pia_xmalloc(sizeof(char *) * (command.item_count + 1));
-    for (index = 0; index < command.item_count; index++) {
-        argv[index] = command.items[index].data;
+    argv = (char **)pia_xmalloc(sizeof(char *) * (args.item_count + 2));
+    argv[0] = program.data;
+    for (index = 0; index < args.item_count; index++) {
+        argv[index + 1] = args.items[index].data;
     }
-    argv[command.item_count] = NULL;
-    if (pipe(pipe_fds) < 0) {
+    argv[args.item_count + 1] = NULL;
+
+    if (pipe(err_pipe) < 0) {
         pia_gc_free(argv);
         return pia_errno_error(errno);
     }
-    (void)fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(err_pipe[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(err_pipe[1], F_SETFD, FD_CLOEXEC);
+
+    if (capture) {
+        if (pipe(pipe_fds) < 0) {
+            (void)close(err_pipe[0]);
+            (void)close(err_pipe[1]);
+            pia_gc_free(argv);
+            return pia_errno_error(errno);
+        }
+        (void)fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
+    }
+
     pid = fork();
     if (pid < 0) {
         int error_number = errno;
-        (void)close(pipe_fds[0]);
-        (void)close(pipe_fds[1]);
+        (void)close(err_pipe[0]);
+        (void)close(err_pipe[1]);
+        if (capture) {
+            (void)close(pipe_fds[0]);
+            (void)close(pipe_fds[1]);
+        }
         pia_gc_free(argv);
         return pia_errno_error(error_number);
     }
     if (pid == 0) {
         int failure = 0;
-        (void)close(pipe_fds[0]);
+        (void)close(err_pipe[0]);
+        pia_apply_cwd_env(cwd, env);
+        if (capture) {
+            (void)close(pipe_fds[0]);
+            if (dup2(pipe_fds[1], STDOUT_FILENO) < 0) {
+                failure = errno;
+                (void)!write(err_pipe[1], &failure, sizeof(failure));
+                _exit(127);
+            }
+            (void)close(pipe_fds[1]);
+        } else {
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0) {
+                (void)dup2(devnull, STDOUT_FILENO);
+                (void)close(devnull);
+            }
+        }
         execvp(argv[0], argv);
         failure = errno;
-        (void)!write(pipe_fds[1], &failure, sizeof(failure));
+        (void)!write(err_pipe[1], &failure, sizeof(failure));
         _exit(127);
     }
-    (void)close(pipe_fds[1]);
-    read_count = read(pipe_fds[0], &exec_errno, sizeof(exec_errno));
-    (void)close(pipe_fds[0]);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    (void)close(err_pipe[1]);
+    if (capture) {
+        (void)close(pipe_fds[1]);
     }
-    pia_gc_free(argv);
-    if (read_count == (ssize_t)sizeof(exec_errno)) {
-        return pia_errno_error(exec_errno);
+    read_count = read(err_pipe[0], &exec_errno, sizeof(exec_errno));
+    (void)close(err_pipe[0]);
+
+    if (capture) {
+        PiaBuf output_buf;
+        pia_buf_init(&output_buf);
+        char chunk[4096];
+        ssize_t n = 0;
+        while ((n = read(pipe_fds[0], chunk, sizeof(chunk))) > 0) {
+            pia_buf_add_len(&output_buf, chunk, n);
+        }
+        (void)close(pipe_fds[0]);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        pia_gc_free(argv);
+        if (read_count == (ssize_t)sizeof(exec_errno)) {
+            return pia_errno_error(exec_errno);
+        }
+        int exit_code = 0;
+        if (WIFEXITED(status)) {
+            exit_code = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+            exit_code = 128 + WTERMSIG(status);
+        } else {
+            return pia_err_value(pia_str("command did not exit"));
+        }
+        PValue stdout_str = pia_buf_to_str(&output_buf);
+        PValue tuple_items[2] = { pia_int(exit_code), stdout_str };
+        return pia_ok_value(pia_tuple(2, tuple_items));
+    } else {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        pia_gc_free(argv);
+        if (read_count == (ssize_t)sizeof(exec_errno)) {
+            return pia_errno_error(exec_errno);
+        }
+        if (WIFEXITED(status)) return pia_ok_value(pia_int(WEXITSTATUS(status)));
+        if (WIFSIGNALED(status)) return pia_ok_value(pia_int(128 + WTERMSIG(status)));
+        return pia_err_value(pia_str("command did not exit"));
     }
-    if (WIFEXITED(status)) return pia_ok_value(pia_int(WEXITSTATUS(status)));
-    if (WIFSIGNALED(status)) return pia_ok_value(pia_int(128 + WTERMSIG(status)));
-    return pia_err_value(pia_str("command did not exit"));
+}
+
+PValue pia_exec_argv(PValue command) {
+    PValue program;
+    PValue args;
+    PValue cwd = pia_none_value();
+    PValue env = pia_none_value();
+    if (command.tag == P_LIST && command.item_count == 3 && command.items[0].tag == P_LIST) {
+        PValue argv_list = command.items[0];
+        if (argv_list.item_count == 0) {
+            return pia_err_value(pia_str("empty command"));
+        }
+        program = argv_list.items[0];
+        size_t args_count = argv_list.item_count - 1;
+        PValue *args_items = argv_list.item_count > 1 ? &argv_list.items[1] : NULL;
+        args = pia_list(args_count, args_items);
+        cwd = command.items[1];
+        env = command.items[2];
+    } else if (command.tag == P_LIST) {
+        if (command.item_count == 0) {
+            return pia_err_value(pia_str("empty command"));
+        }
+        program = command.items[0];
+        size_t args_count = command.item_count - 1;
+        PValue *args_items = command.item_count > 1 ? &command.items[1] : NULL;
+        args = pia_list(args_count, args_items);
+    } else {
+        pia_fail("exec_argv requires ShellCommand");
+    }
+    return pia_exec_argv_common(program, args, cwd, env, 0);
+}
+
+PValue pia_exec_argv_ex(PValue program, PValue args, PValue cwd, PValue env) {
+    return pia_exec_argv_common(program, args, cwd, env, 0);
+}
+
+PValue pia_exec_argv_capture(PValue command) {
+    PValue program;
+    PValue args;
+    PValue cwd = pia_none_value();
+    PValue env = pia_none_value();
+    if (command.tag == P_LIST && command.item_count == 3 && command.items[0].tag == P_LIST) {
+        PValue argv_list = command.items[0];
+        if (argv_list.item_count == 0) {
+            return pia_err_value(pia_str("empty command"));
+        }
+        program = argv_list.items[0];
+        size_t args_count = argv_list.item_count - 1;
+        PValue *args_items = argv_list.item_count > 1 ? &argv_list.items[1] : NULL;
+        args = pia_list(args_count, args_items);
+        cwd = command.items[1];
+        env = command.items[2];
+    } else if (command.tag == P_LIST) {
+        if (command.item_count == 0) {
+            return pia_err_value(pia_str("empty command"));
+        }
+        program = command.items[0];
+        size_t args_count = command.item_count - 1;
+        PValue *args_items = command.item_count > 1 ? &command.items[1] : NULL;
+        args = pia_list(args_count, args_items);
+    } else {
+        pia_fail("exec_argv_capture requires ShellCommand");
+    }
+    return pia_exec_argv_common(program, args, cwd, env, 1);
 }
 
 /* Like pia_exec_argv (which replaces the process), but captures

@@ -16,6 +16,7 @@ let synthetic_builtin_type name expected =
     | "__read_file_bytes" -> Some (TFun ([ TStr ], TResult (TBytes, TStr)))
     | "__file_stat" ->
         Some (TFun ([ TStr ], TResult (TNamed ("FileInfo", []), TStr)))
+    | "__read_file_chunks" -> Some (TFun ([ TStr; TInt ], TResult (TList TStr, TStr)))
     | "__write_file" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
     | "__get_env" -> Some (TFun ([ TStr ], TOption TStr))
     | "__now" -> Some (TFun ([], TInt))
@@ -54,6 +55,16 @@ let synthetic_builtin_type name expected =
           (TFun
              ([ TStr; TList TStr ],
               TResult (TNamed ("ShellCommand", []), TStr)))
+    | "__shell_command_with_cwd" ->
+        Some
+          (TFun
+             ([ TStr; TList TStr; TStr ],
+              TResult (TNamed ("ShellCommand", []), TStr)))
+    | "__shell_command_with_env" ->
+        Some
+          (TFun
+             ([ TStr; TList TStr; TList (TTuple [ TStr; TStr ]) ],
+              TResult (TNamed ("ShellCommand", []), TStr)))
     | "__exec_argv" ->
         Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TInt, TStr)))
     | "__run_capture" ->
@@ -61,6 +72,18 @@ let synthetic_builtin_type name expected =
           (TFun
              ([ TNamed ("ShellCommand", []) ],
               TResult (TNamed ("std_process::CaptureResult", []), TStr)))
+    | "__exec_argv_ex" ->
+        Some
+          (TFun
+             ([
+                TStr;
+                TList TStr;
+                TOption TStr;
+                TOption (TList (TTuple [ TStr; TStr ]));
+              ],
+              TResult (TInt, TStr)))
+    | "__exec_argv_capture" ->
+        Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TTuple [ TInt; TStr ], TStr)))
     | "__trust_url" ->
         Some
           (TFun

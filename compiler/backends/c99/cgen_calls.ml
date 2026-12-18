@@ -420,6 +420,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_file_stat(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__read_file_chunks" ->
+      emitf ctx.emitter "PValue %s = pia_read_file_chunks(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__write_file" ->
       emitf ctx.emitter "PValue %s = pia_write_file(%s);" result
         (String.concat ", " argument_names);
@@ -524,12 +528,28 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_shell_command(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__shell_command_with_cwd" ->
+      emitf ctx.emitter "PValue %s = pia_shell_command_with_cwd(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__shell_command_with_env" ->
+      emitf ctx.emitter "PValue %s = pia_shell_command_with_env(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__exec_argv" ->
       emitf ctx.emitter "PValue %s = pia_exec_argv(%s);" result
         (String.concat ", " argument_names);
       result
   | "__run_capture" ->
       emitf ctx.emitter "PValue %s = pia_run_capture(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__exec_argv_ex" ->
+      emitf ctx.emitter "PValue %s = pia_exec_argv_ex(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__exec_argv_capture" ->
+      emitf ctx.emitter "PValue %s = pia_exec_argv_capture(%s);" result
         (String.concat ", " argument_names);
       result
   | "__trust_url" ->

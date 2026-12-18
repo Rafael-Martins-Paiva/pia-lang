@@ -1,10 +1,13 @@
-#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe, FileInfo, exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat)]
+#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe, read_chunks, FileInfo, exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat)]
 #[privileges(filesystem.read, filesystem.write)]
 
 from std_security import secret
 
 def read_file(path: str) -> result[str, str]:
     __read_file(path)
+
+def read_chunks(path: str, chunk_size: int) -> result[list[str], str]:
+    __read_file_chunks(path, chunk_size)
 
 def read_file_secret(path: str) -> result[Secret[str], str]:
     match __read_file(path):
@@ -21,11 +24,6 @@ def read_file_safe(path: FilePathSafe) -> result[str, str]:
 
 def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
     return __write_file(__file_path_text(path), content)
-
-record FileInfo:
-    size: int
-    is_dir: bool
-    modified_unix_ms: int
 
 def exists(path: str) -> bool:
     __file_exists(path)

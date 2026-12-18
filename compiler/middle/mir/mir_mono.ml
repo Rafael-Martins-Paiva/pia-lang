@@ -19,6 +19,7 @@ let call_instantiation_key callee arguments =
             "__read_all";
             "__eprint";
             "__read_file";
+            "__read_file_chunks";
             "__write_file";
             "__file_exists";
             "__is_dir";
@@ -54,10 +55,14 @@ let call_instantiation_key callee arguments =
             "__html_escape";
             "__sql_template";
             "__shell_command";
+            "__shell_command_with_cwd";
+            "__shell_command_with_env";
             "__exec_argv";
             "__run_capture";
             "__try_parse_int";
             "__try_parse_float";
+            "__exec_argv_ex";
+            "__exec_argv_capture";
             "__trust_url";
             "__url_trusted_text";
             "__file_path_safe";

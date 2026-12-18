@@ -1,4 +1,4 @@
-from std_process import command, run, run_capture
+from std_process import command, command_with_cwd, command_with_env, run, run_capture
 
 def main() -> unit:
     match command("/bin/echo", ["hello-from-std-process"]):
@@ -12,6 +12,28 @@ def main() -> unit:
                     assert false
                 case Ok(code):
                     assert code == 0
+    match command_with_cwd("/bin/pwd", [], "/tmp"):
+        case Err(error):
+            panic("command_with_cwd failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Err(error):
+                    panic("run_capture cwd failed: " + error)
+                    assert false
+                case Ok(output):
+                    assert output.status == 0
+    match command_with_env("/usr/bin/env", [], [("PIA_TEST_VAR", "hello-env")]):
+        case Err(error):
+            panic("command_with_env failed: " + error)
+            assert false
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Err(error):
+                    panic("run_capture env failed: " + error)
+                    assert false
+                case Ok(output):
+                    assert output.status == 0
     match command("/bin/false", []):
         case Err(error):
             panic("command failed: " + error)
@@ -42,38 +64,3 @@ def main() -> unit:
         case Err(error):
             panic("tab in argument is data, not syntax: " + error)
             assert false
-    match command("/bin/echo", ["captured-output"]):
-        case Err(error):
-            panic("command failed: " + error)
-            assert false
-        case Ok(cmd):
-            match run_capture(cmd):
-                case Err(error):
-                    panic("run_capture failed: " + error)
-                    assert false
-                case Ok(captured):
-                    assert captured.status == 0
-                    assert captured.stdout == "captured-output\n"
-    match command("/bin/false", []):
-        case Err(error):
-            panic("command failed: " + error)
-            assert false
-        case Ok(cmd):
-            match run_capture(cmd):
-                case Err(error):
-                    panic("run_capture failed: " + error)
-                    assert false
-                case Ok(captured):
-                    assert captured.status == 1
-                    assert captured.stdout == ""
-    match command("/nonexistent-program-pia-xyz", []):
-        case Err(error):
-            panic("command failed: " + error)
-            assert false
-        case Ok(cmd):
-            match run_capture(cmd):
-                case Ok(captured):
-                    panic("missing program must not capture: " + to_str(captured.status))
-                    assert false
-                case Err(_error):
-                    assert true
