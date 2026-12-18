@@ -684,6 +684,140 @@ let source_map_json entries =
          ("entries", Json.Arr (List.map entry_json entries));
        ])
 
+(* Runtime-object cache: the five runtime translation units are a pure
+   function of their sources and the C compiler, yet every program
+   build used to recompile them (dominant cost of test suites). Cache
+   the relocatable objects under <cache>/runtime-objects/<sha256>,
+   keyed by compiler, runtime dir, cwd (the prefix-map root) and
+   every runtime source/header; compile to a unique temp file and
+   rename into place. Any failure falls back to compiling the .c
+   files directly in the link step, so caching can never change (or
+   break) a build -- only skip work whose result is byte-identical.
+   PIA_NO_CACHE=1 disables it; --cache-dir is a driver-level
+   whole-artifact concern and is not consulted here. *)
+
+let runtime_cache_flag name =
+  match Sys.getenv_opt name with
+  | Some value ->
+      let value = String.lowercase_ascii (String.trim value) in
+      value = "1" || value = "true" || value = "yes"
+  | None -> false
+
+let runtime_cache_mkdir_p path =
+  let rec mkdir_p path =
+    if path = "" || path = Filename.current_dir_name then ()
+    else if Sys.file_exists path then ()
+    else (
+      mkdir_p (Filename.dirname path);
+      try Unix.mkdir path 0o755 with Sys_error _ -> ())
+  in
+  mkdir_p path
+
+let runtime_cache_dir () =
+  let non_empty = function Some v when v <> "" -> Some v | _ -> None in
+  let from_env var = non_empty (Sys.getenv_opt var) in
+  match from_env "PIA_CACHE_DIR" with
+  | Some dir -> dir
+  | None -> (
+      match from_env "XDG_CACHE_HOME" with
+      | Some base -> Filename.concat base "pia"
+      | None -> (
+          match from_env "HOME" with
+          | Some home -> Filename.concat (Filename.concat home ".cache") "pia"
+          | None ->
+              Filename.concat
+                (Filename.concat (Sys.getcwd ()) ".pia")
+                "cache"))
+
+let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
+  if runtime_cache_flag "PIA_NO_CACHE" then None
+  else
+    let headers =
+      [
+        Filename.concat runtime_dir "pia_runtime.h";
+        Filename.concat runtime_dir "pia_runtime_internal.h";
+      ]
+    in
+    let inputs = runtime_sources @ headers in
+    let contents =
+      List.map
+        (fun path ->
+          match read_file path with Some text -> text | None -> "")
+        inputs
+    in
+    if List.exists (fun text -> text = "") contents then None
+    else
+      let key =
+        Sha256.hex
+          (String.concat "\n"
+             ([ c_compiler; runtime_dir; Sys.getcwd () ]
+              @ List.map2
+                  (fun path text ->
+                    Filename.basename path ^ "\n" ^ text ^ "\n")
+                  inputs contents))
+      in
+      let dir =
+        Filename.concat
+          (Filename.concat (runtime_cache_dir ()) "runtime-objects")
+          key
+      in
+      let dest_of source =
+        Filename.concat dir
+          (Filename.chop_extension (Filename.basename source) ^ ".o")
+      in
+      let dests = List.map dest_of runtime_sources in
+      if List.for_all Sys.file_exists dests then Some dests
+      else
+        let () = runtime_cache_mkdir_p dir in
+        let compile_one source dest =
+          let tmp = Filename.temp_file ~temp_dir:dir "runtime-" ".o" in
+          let log = tmp ^ ".log" in
+          let command =
+            String.concat " "
+              [
+                shell_quote c_compiler;
+                "-std=c99";
+                "-O2";
+                "-Wdate-time";
+                shell_quote ("-ffile-prefix-map=" ^ Sys.getcwd () ^ "=.");
+                shell_quote
+                  ("-ffile-prefix-map=" ^ runtime_dir ^ "=pia-runtime");
+                shell_quote
+                  ("-frandom-seed=" ^ Filename.basename source);
+                "-I" ^ shell_quote runtime_dir;
+                "-c";
+                shell_quote source;
+                "-o";
+                shell_quote tmp;
+                "2>" ^ shell_quote log;
+              ]
+          in
+          let status = Sys.command command in
+          (try Sys.remove log with Sys_error _ -> ());
+          if status = 0 then (
+            match
+              (try
+                 Sys.rename tmp dest;
+                 true
+               with Sys_error _ -> false)
+            with
+            | true -> true
+            | false ->
+                (try Sys.remove tmp with Sys_error _ -> ());
+                false)
+          else (
+            (try Sys.remove tmp with Sys_error _ -> ());
+            false)
+        in
+        if List.for_all2 compile_one runtime_sources dests then Some dests
+        else
+          let () =
+            List.iter
+              (fun dest -> try Sys.remove dest with Sys_error _ -> ())
+              dests
+          in
+          None
+
 let build checked ~output_path ~object_mode ~extra_objects =
   let generated_c = output_path ^ ".c" in
   let log_path = output_path ^ ".build.log" in
@@ -755,17 +889,32 @@ let build checked ~output_path ~object_mode ~extra_objects =
           "2>" ^ shell_quote log_path;
         ]
     else
+      let runtime_link =
+        match
+          runtime_object_paths ~c_compiler ~runtime_dir
+            ~runtime_sources:
+              [ runtime_c; runtime_gc_c; runtime_dict_c; runtime_values_c;
+                runtime_strings_c ]
+        with
+        | Some objects ->
+            String.concat " " (List.map shell_quote objects)
+        | None ->
+            String.concat " "
+              [
+                shell_quote runtime_c;
+                shell_quote runtime_gc_c;
+                shell_quote runtime_dict_c;
+                shell_quote runtime_values_c;
+                shell_quote runtime_strings_c;
+              ]
+      in
       String.concat " "
         [
           base;
           "-o";
           shell_quote output_path;
           shell_quote generated_c;
-          shell_quote runtime_c;
-          shell_quote runtime_gc_c;
-          shell_quote runtime_dict_c;
-          shell_quote runtime_values_c;
-          shell_quote runtime_strings_c;
+          runtime_link;
           extra_objects_text;
           "-lm";
           "-pthread";

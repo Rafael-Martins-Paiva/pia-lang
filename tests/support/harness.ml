@@ -122,7 +122,9 @@ let expect_no_warnings name source =
 
 
 let finish tests =
-  List.iter (fun run -> run ()) tests;
+  List.iter (fun run ->
+      (* We cannot easily print the name of the closure, but we can wrap them or print progress *)
+      run ()) tests;
   match !failures with
   | [] -> print_endline "all tests passed"
   | names ->
