@@ -184,6 +184,15 @@ let synthetic_builtin_type name expected =
     | "spawn_value" ->
         let element = fresh_var () in
         Some (TFun ([ TFun ([], element) ], TNamed ("future", [ element ])))
+    | "thread_pool" -> Some (TFun ([ TInt ], TNamed ("thread_pool", [])))
+    | "pool_submit" ->
+        let element = fresh_var () in
+        Some
+          (TFun
+             ([ TNamed ("thread_pool", []); TFun ([], element) ],
+              TNamed ("future", [ element ])))
+    | "pool_shutdown" ->
+        Some (TFun ([ TNamed ("thread_pool", []) ], TUnit))
     | "await" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("future", [ element ]) ], element))

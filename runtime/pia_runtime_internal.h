@@ -21,6 +21,7 @@ void pia_gc_register_worker(void);
 void pia_gc_unregister_worker(void);
 void pia_gc_worker_blocked(int blocked);
 void pia_task_check_cancel(void);
+int pia_tasks_wait_all_done(int max_attempts);
 /* TLS critical-section depth: the preemption signal handler
    refuses to unwind while > 0 (runtime mutexes, malloc, GC and
    park locks); the next safepoint is the backstop there. */

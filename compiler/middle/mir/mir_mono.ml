@@ -115,6 +115,9 @@ let call_instantiation_key callee arguments =
             "await";
             "channel";
             "channel_with_capacity";
+            "thread_pool";
+            "pool_submit";
+            "pool_shutdown";
             "send";
             "recv";
             "recv_blocking";

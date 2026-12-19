@@ -737,12 +737,11 @@ static void pia_gc_free_all_at_exit(void) {
        freeing the registry they still read (cancelled tasks stop
        at their next safepoint; a thread stuck in foreign code is
        abandoned after the bound, as process exit would anyway). */
-    for (int attempt = 0;
-         attempt < 2000
-         && __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
-         attempt++) {
-        struct timespec pause = { 0, 1000000 };
-        (void)nanosleep(&pause, NULL);
+    if (!pia_tasks_wait_all_done(10000)) {
+        /* Tasks are still running (stuck in foreign code): exiting
+           without freeing avoids racing their GC accesses; the
+           OS reclaims everything at process termination. */
+        _exit(0);
     }
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);

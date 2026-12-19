@@ -171,6 +171,7 @@ and type_of_expanding current_module aliases registry expanding type_params
       match List.assoc_opt name type_params with
       | Some type_ -> type_
       | None when name = "char" -> TNamed ("char", [])
+      | None when name = "thread_pool" -> TNamed ("thread_pool", [])
       | None when Check_types.is_sink_type_name name -> TNamed (name, [])
       | None when Check_types.is_ifc_label_name name ->
           fail ~code:"E_TYPE_ARITY"
@@ -315,6 +316,7 @@ and check_type_known_with_params current_module aliases registry type_params
     | Ast.Named name ->
         if List.mem name type_params then ()
         else if name = "char" then ()
+        else if name = "thread_pool" then ()
         else if Check_types.is_sink_type_name name then ()
         else if Check_types.is_ifc_label_name name then
           fail ~code:"E_TYPE_ARITY"

@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <time.h>
 #include <signal.h>
+#include <unistd.h>
 
 PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
 
@@ -43,6 +44,7 @@ typedef struct {
     PValue result;
     PValue failure;
     pthread_t thread;
+    pthread_t worker_thread;
     int started;
     int joined;
     int done;
@@ -149,8 +151,9 @@ static void pia_request_preempt(size_t id) {
     PiaTask *task = pia_task_at(id);
     pthread_once(&pia_preempt_once, pia_install_preempt_handler);
     if (task->started && !task->joined
-        && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE))
-        pthread_kill(task->thread, SIGURG);
+        && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)
+        && task->worker_thread)
+        (void)pthread_kill(task->worker_thread, SIGURG);
 }
 
 void pia_task_check_cancel(void) {
@@ -189,10 +192,9 @@ static void pia_taskfail_now(PiaTask *task) {
     pia_fail2("task failed", pia_task_failure_detail(task));
 }
 
-static void *pia_task_thread(void *argument) {
-    size_t id = (size_t)(uintptr_t)argument;
+static void pia_run_task_body(size_t id) {
     pia_current_task = id;
-    pia_gc_register_worker();
+    pia_task_at(id)->worker_thread = pthread_self();
     PiaExnFrame *saved_exn_top = pia_exn_top;
     if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
         pia_cancel_depth++;
@@ -218,9 +220,193 @@ static void *pia_task_thread(void *argument) {
     }
     __atomic_store_n(&pia_task_at(id)->done, 1, __ATOMIC_RELEASE);
     pia_wakeup_signal();
+}
+
+/* Thread pools: a fixed set of long-lived workers draining a
+   task-id queue. The default pool (slot 0, created lazily on
+   first parallel spawn) backs spawn/spawn_value; `thread_pool`
+   handles expose additional pools to Pia programs. Workers
+   register with the GC once for their lifetime. */
+typedef struct PiaPool {
+    pthread_t *workers;
+    int worker_count;
+    int slot;
+    int *queue;
+    size_t qhead;
+    size_t qcount;
+    size_t qcapacity;
+    pthread_mutex_t lock;
+    pthread_cond_t has_item;
+    int shutdown;
+} PiaPool;
+
+#define PIA_POOL_MAX 64
+#define PIA_POOL_ARG_MAX 256
+
+static PiaPool *pia_pools[PIA_POOL_MAX];
+static pthread_mutex_t pia_pool_table_lock = PTHREAD_MUTEX_INITIALIZER;
+static __thread int pia_current_pool = -1;
+
+static void *pia_pool_worker(void *argument) {
+    PiaPool *pool = (PiaPool *)argument;
+    pia_current_pool = pool->slot;
+    pia_gc_register_worker();
+    for (;;) {
+        size_t id = 0;
+        pthread_mutex_lock(&pool->lock);
+        while (pool->qcount == 0 && !pool->shutdown) {
+            pthread_cond_wait(&pool->has_item, &pool->lock);
+        }
+        if (pool->qcount == 0 && pool->shutdown) {
+            pthread_mutex_unlock(&pool->lock);
+            break;
+        }
+        id = (size_t)pool->queue[pool->qhead];
+        pool->qhead = (pool->qhead + 1) % pool->qcapacity;
+        pool->qcount--;
+        pthread_mutex_unlock(&pool->lock);
+        pia_run_task_body(id);
+    }
     pia_gc_unregister_worker();
     __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
     return NULL;
+}
+
+/* Caller holds pia_pool_table_lock. */
+static PiaPool *pia_pool_create_locked(int worker_count) {
+    int slot = -1;
+    PiaPool *pool = NULL;
+    for (int index = 0; index < PIA_POOL_MAX; index++) {
+        if (pia_pools[index] == NULL) {
+            slot = index;
+            break;
+        }
+    }
+    if (slot < 0) return NULL;
+    pool = (PiaPool *)pia_xmalloc(sizeof(PiaPool));
+    memset(pool, 0, sizeof(PiaPool));
+    pool->slot = slot;
+    pool->worker_count = worker_count;
+    pool->workers = (pthread_t *)pia_xmalloc(
+        pia_checked_size_mul(sizeof(pthread_t), (size_t)worker_count));
+    pthread_mutex_init(&pool->lock, NULL);
+    pthread_cond_init(&pool->has_item, NULL);
+    pia_pools[slot] = pool;
+    __atomic_add_fetch(&pia_gc_workers_active, worker_count,
+                       __ATOMIC_ACQ_REL);
+    for (int index = 0; index < worker_count; index++) {
+        if (pthread_create(&pool->workers[index], NULL, pia_pool_worker,
+                           pool)
+            != 0) {
+            /* Roll back: stop already-started workers via shutdown. */
+            pthread_mutex_lock(&pool->lock);
+            pool->shutdown = 1;
+            pthread_cond_broadcast(&pool->has_item);
+            pthread_mutex_unlock(&pool->lock);
+            for (int started = 0; started < index; started++)
+                pthread_join(pool->workers[started], NULL);
+            pia_pools[slot] = NULL;
+            return NULL;
+        }
+    }
+    return pool;
+}
+
+static int pia_default_pool_size(void) {
+    const char *env = getenv("PIA_POOL_SIZE");
+    long count = 0;
+    if (env != NULL && env[0] != '\0') {
+        char *end = NULL;
+        count = strtol(env, &end, 10);
+        if (end != env && *end == '\0' && count >= 1 && count <= PIA_POOL_ARG_MAX)
+            return (int)count;
+    }
+    count = sysconf(_SC_NPROCESSORS_ONLN);
+    if (count < 1) count = 4;
+    if (count > 8) count = 8;
+    return (int)count;
+}
+
+static PiaPool *pia_default_pool(void) {
+    PiaPool *pool = NULL;
+    pthread_mutex_lock(&pia_pool_table_lock);
+    pool = pia_pools[0];
+    if (pool == NULL) pool = pia_pool_create_locked(pia_default_pool_size());
+    pthread_mutex_unlock(&pia_pool_table_lock);
+    return pool;
+}
+
+static void pia_pool_enqueue(PiaPool *pool, size_t id) {
+    pthread_mutex_lock(&pool->lock);
+    if (pool->shutdown) {
+        pthread_mutex_unlock(&pool->lock);
+        pia_fail("thread pool is shut down");
+    }
+    if (pool->qcount == pool->qcapacity) {
+        size_t next_capacity = pool->qcapacity == 0 ? 16 : pool->qcapacity * 2;
+        int *grown = (int *)pia_xmalloc(
+            pia_checked_size_mul(sizeof(int), next_capacity));
+        for (size_t index = 0; index < pool->qcount; index++)
+            grown[index] = pool->queue[(pool->qhead + index)
+                                       % pool->qcapacity];
+        if (pool->queue != NULL) pia_gc_free(pool->queue);
+        pool->queue = grown;
+        pool->qcapacity = next_capacity;
+        pool->qhead = 0;
+    }
+    pool->queue[(pool->qhead + pool->qcount) % pool->qcapacity] = (int)id;
+    pool->qcount++;
+    pthread_cond_signal(&pool->has_item);
+    pthread_mutex_unlock(&pool->lock);
+}
+
+static PiaPool *pia_pool_of_handle(PValue handle_value,
+                                   const char *operation) {
+    long long handle = 0;
+    PiaPool *pool = NULL;
+    if (handle_value.tag != P_INT) pia_fail2(operation, "requires a thread pool");
+    handle = handle_value.int_value;
+    if (handle < 1 || handle > PIA_POOL_MAX) return NULL;
+    pthread_mutex_lock(&pia_pool_table_lock);
+    pool = pia_pools[handle - 1];
+    pthread_mutex_unlock(&pia_pool_table_lock);
+    return pool;
+}
+
+PValue pia_thread_pool_new(PValue size_value) {
+    PiaPool *pool = NULL;
+    if (size_value.tag != P_INT || size_value.int_value < 1
+        || size_value.int_value > PIA_POOL_ARG_MAX) {
+        pia_fail("thread_pool size must be an int between 1 and 256");
+    }
+    pthread_mutex_lock(&pia_pool_table_lock);
+    /* Slot 0 is the default pool; user pools take the rest. */
+    if (pia_pools[0] == NULL) {
+        if (pia_pool_create_locked(pia_default_pool_size()) == NULL) {
+            pthread_mutex_unlock(&pia_pool_table_lock);
+            pia_fail("too many thread pools");
+        }
+    }
+    pool = pia_pool_create_locked((int)size_value.int_value);
+    pthread_mutex_unlock(&pia_pool_table_lock);
+    if (pool == NULL) pia_fail("too many thread pools");
+    return pia_int((long long)pool->slot + 1);
+}
+
+PValue pia_pool_shutdown(PValue handle_value) {
+    PiaPool *pool = pia_pool_of_handle(handle_value, "pool_shutdown");
+    int already = 0;
+    if (pool == NULL) pia_fail("unknown thread pool");
+    pthread_mutex_lock(&pool->lock);
+    already = pool->shutdown;
+    pool->shutdown = 1;
+    pthread_cond_broadcast(&pool->has_item);
+    pthread_mutex_unlock(&pool->lock);
+    if (!already && pia_current_pool != pool->slot) {
+        for (int index = 0; index < pool->worker_count; index++)
+            pthread_join(pool->workers[index], NULL);
+    }
+    return pia_unit();
 }
 
 static void pia_run_task_inline(size_t index) {
@@ -266,15 +452,52 @@ static void pia_join_task(size_t index) {
         pia_gc_worker_blocked(1);
         pthread_mutex_lock(&pia_wakeup_lock);
         while (!__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)) {
-            struct timespec deadline;
-            clock_gettime(CLOCK_REALTIME, &deadline);
-            deadline.tv_nsec += 10000000L;
-            if (deadline.tv_nsec >= 1000000000L) {
-                deadline.tv_nsec -= 1000000000L;
-                deadline.tv_sec += 1;
+            /* Work helping: a pool worker waiting on a queued task
+               runs queued tasks itself instead of idling, so
+               recursive spawn+await chains cannot starve a bounded
+               pool. The helped task's body saves/restores the
+               current-task TLS around the nested run. */
+            int helped = 0;
+            if (pia_current_pool >= 0) {
+                PiaPool *pool = NULL;
+                size_t next_id = 0;
+                int have_next = 0;
+                pthread_mutex_lock(&pia_pool_table_lock);
+                pool = pia_pools[pia_current_pool];
+                pthread_mutex_unlock(&pia_pool_table_lock);
+                if (pool != NULL) {
+                    pthread_mutex_lock(&pool->lock);
+                    if (pool->qcount > 0) {
+                        next_id = (size_t)pool->queue[pool->qhead];
+                        pool->qhead =
+                            (pool->qhead + 1) % pool->qcapacity;
+                        pool->qcount--;
+                        have_next = 1;
+                    }
+                    pthread_mutex_unlock(&pool->lock);
+                }
+                if (have_next) {
+                    size_t saved_current = pia_current_task;
+                    pthread_mutex_unlock(&pia_wakeup_lock);
+                    pia_gc_worker_blocked(0);
+                    pia_run_task_body(next_id);
+                    pia_current_task = saved_current;
+                    pia_gc_worker_blocked(1);
+                    pthread_mutex_lock(&pia_wakeup_lock);
+                    helped = 1;
+                }
             }
-            (void)pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock,
-                                         &deadline);
+            if (!helped) {
+                struct timespec deadline;
+                clock_gettime(CLOCK_REALTIME, &deadline);
+                deadline.tv_nsec += 10000000L;
+                if (deadline.tv_nsec >= 1000000000L) {
+                    deadline.tv_nsec -= 1000000000L;
+                    deadline.tv_sec += 1;
+                }
+                (void)pthread_cond_timedwait(&pia_wakeup_cond,
+                                             &pia_wakeup_lock, &deadline);
+            }
         }
         pthread_mutex_unlock(&pia_wakeup_lock);
         pia_gc_worker_blocked(0);
@@ -297,7 +520,7 @@ static void pia_run_through(size_t target) {
     }
 }
 
-static PValue pia_enqueue(PValue thunk) {
+static PValue pia_enqueue_to(PiaPool *pool, PValue thunk) {
     if (thunk.tag != P_FUNCTION || thunk.function_value == NULL) pia_fail("spawn requires a function");
     pia_enter_critical();
     pthread_mutex_lock(&pia_task_lock);
@@ -327,21 +550,28 @@ static PValue pia_enqueue(PValue thunk) {
        its segment is reachable from the GC-rooted directory. */
     __atomic_store_n(&pia_task_count, id + 1, __ATOMIC_RELEASE);
     if (!pia_cooperative()) {
-        __atomic_add_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
-        if (pthread_create(&task->thread, NULL, pia_task_thread, (void *)(uintptr_t)id) == 0) {
-            (void)pthread_detach(task->thread);
-            task->started = 1;
-        } else {
-            __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
-        }
+        PiaPool *target = pool != NULL ? pool : pia_default_pool();
+        if (target == NULL) pia_fail("thread pool unavailable");
+        task->started = 1;
+        pia_pool_enqueue(target, id);
     }
     pthread_mutex_unlock(&pia_task_lock);
     pia_exit_critical();
     return pia_int((long long)id);
 }
 
+static PValue pia_enqueue(PValue thunk) {
+    return pia_enqueue_to(NULL, thunk);
+}
+
 PValue pia_spawn(PValue thunk) {
     return pia_enqueue(thunk);
+}
+
+PValue pia_pool_submit(PValue handle_value, PValue thunk) {
+    PiaPool *pool = pia_pool_of_handle(handle_value, "pool_submit");
+    if (pool == NULL) pia_fail("unknown thread pool");
+    return pia_enqueue_to(pool, thunk);
 }
 
 PValue pia_spawn_value(PValue thunk) {
@@ -709,6 +939,38 @@ void pia_scope_exit(void) {
     for (size_t index = start; index < pia_task_count_load(); index++) {
         pia_run_or_join(index);
     }
+}
+
+int pia_tasks_wait_all_done(int max_attempts) {
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
+        size_t count = pia_task_count_load();
+        int all_done = 1;
+        for (size_t index = 0; index < count; index++) {
+            if (!__atomic_load_n(&pia_task_at(index)->done,
+                                 __ATOMIC_ACQUIRE)) {
+                all_done = 0;
+                break;
+            }
+        }
+        if (all_done) {
+            /* Establish a mutex happens-before edge with every pool
+               worker's last queue operation, so exit-time freeing
+               is ordered after their final GC accesses. */
+            pthread_mutex_lock(&pia_pool_table_lock);
+            for (int slot = 0; slot < PIA_POOL_MAX; slot++) {
+                PiaPool *pool = pia_pools[slot];
+                if (pool != NULL) {
+                    pthread_mutex_lock(&pool->lock);
+                    pthread_mutex_unlock(&pool->lock);
+                }
+            }
+            pthread_mutex_unlock(&pia_pool_table_lock);
+            return 1;
+        }
+        struct timespec pause = { 0, 1000000 };
+        (void)nanosleep(&pause, NULL);
+    }
+    return 0;
 }
 
 PValue pia_unit(void) { return pia_make(P_UNIT); }

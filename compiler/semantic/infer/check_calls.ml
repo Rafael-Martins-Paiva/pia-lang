@@ -2053,6 +2053,35 @@ and check_builtin_call_regular (ctx : Check_context.t)
         (List.hd checked_arguments).Ast.value ();
       ( TNamed ("future", [ element_type ]),
         Ast.Call (Ast.Variable "spawn_value", [ List.hd checked_arguments ]) )
+  | "thread_pool" ->
+      check_arity "thread_pool" 1 arguments;
+      unify (List.nth checked_types 0) TInt;
+      ( TNamed ("thread_pool", []),
+        Ast.Call (Ast.Variable "thread_pool", checked_arguments) )
+  | "pool_submit" ->
+      check_arity "pool_submit" 2 arguments;
+      unify (List.nth checked_types 0) (TNamed ("thread_pool", []));
+      let element_type =
+        match prune (List.nth checked_types 1) with
+        | TFun ([], return_type) -> return_type
+        | TFunNamed ([], return_type) -> return_type
+        | TFunGeneric _ ->
+            fail ~code:"E_ASYNC"
+              ~message:"pool_submit does not accept generic thunks"
+              ()
+        | _ ->
+            fail ~code:"E_ASYNC"
+              ~message:"pool_submit expects a thread_pool and a () -> T thunk"
+              ()
+      in
+      Check_context.check_no_typed_borrow_escape ctx
+        (List.nth checked_arguments 1).Ast.value ();
+      ( TNamed ("future", [ element_type ]),
+        Ast.Call (Ast.Variable "pool_submit", checked_arguments) )
+  | "pool_shutdown" ->
+      check_arity "pool_shutdown" 1 arguments;
+      unify (List.nth checked_types 0) (TNamed ("thread_pool", []));
+      (TUnit, Ast.Call (Ast.Variable "pool_shutdown", checked_arguments))
   | "channel" ->
       check_arity "channel" 0 arguments;
       ( TNamed ("channel", [ fresh_var () ]),

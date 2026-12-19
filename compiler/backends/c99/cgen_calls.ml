@@ -764,6 +764,18 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_spawn_value(%s);" result
         (String.concat ", " argument_names);
       result
+  | "thread_pool" ->
+      emitf ctx.emitter "PValue %s = pia_thread_pool_new(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "pool_submit" ->
+      emitf ctx.emitter "PValue %s = pia_pool_submit(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "pool_shutdown" ->
+      emitf ctx.emitter "PValue %s = pia_pool_shutdown(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "channel" ->
       emitf ctx.emitter "PValue %s = pia_channel_new();" result;
       result
