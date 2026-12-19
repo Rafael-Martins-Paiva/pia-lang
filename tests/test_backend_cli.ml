@@ -751,7 +751,7 @@ let test_cli_tools () =
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
-    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\n";
+    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\n:type counter\n:type [1, 2]\n:help\n";
   let repl_status =
     Sys.command
       (Filename.quote executable ^ " repl < " ^ Filename.quote repl_input
@@ -774,7 +774,12 @@ let test_cli_tools () =
      && string_contains repl_contents "abcd");
   check "pia repl multiline statement blocks"
     (string_contains repl_contents "branch-yes"
-     && string_contains repl_contents "matched-one")
+     && string_contains repl_contents "matched-one");
+  check "pia repl :type prints expression types"
+    (string_contains repl_contents "pia> int"
+     && string_contains repl_contents "pia> list[int]");
+  check "pia repl :help prints command help"
+    (string_contains repl_contents ":type <expr>")
 
 let test_generic_stdlib () =
   check_ok "shipped generic std_option std_result std_list APIs"

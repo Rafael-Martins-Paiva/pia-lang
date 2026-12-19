@@ -150,8 +150,331 @@ let run_repl () =
       ]
       line
   in
-  let read_line_raw () =
-    try Some (input_line stdin) with End_of_file -> None
+  let history_file =
+    match Sys.getenv_opt "PIA_REPL_HISTORY" with
+    | Some path -> Some path
+    | None -> (
+        match Sys.getenv_opt "HOME" with
+        | Some home -> Some (Filename.concat home ".pia_repl_history")
+        | None -> None)
+  in
+  let load_history () =
+    match history_file with
+    | None -> []
+    | Some path -> (
+        try
+          let channel = open_in_bin path in
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () ->
+              let rec lines acc =
+                try lines (input_line channel :: acc)
+                with End_of_file -> List.rev acc
+              in
+              lines [])
+        with Sys_error _ -> [])
+  in
+  let append_history_entry line =
+    match history_file with
+    | None -> ()
+    | Some path -> (
+        try
+          let descriptor =
+            Unix.openfile path
+              [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
+              0o666
+          in
+          ignore
+            (Unix.write_substring descriptor (line ^ "\n") 0
+               (String.length line + 1));
+          Unix.close descriptor
+        with Unix.Unix_error _ | Sys_error _ -> ())
+  in
+  let history_entries = ref (load_history ()) in
+  let record_history line =
+    if String.trim line <> "" then begin
+      let trimmed = rtrim line in
+      history_entries :=
+        (if List.length !history_entries >= 1000 then
+           List.tl !history_entries
+         else !history_entries)
+        @ [ trimmed ];
+      append_history_entry trimmed
+    end
+  in
+  let ident_words text =
+    let words = ref [] in
+    let length = String.length text in
+    let is_start c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+    in
+    let is_char c = is_start c || (c >= '0' && c <= '9') in
+    let index = ref 0 in
+    while !index < length do
+      if is_start text.[!index] then begin
+        let start = !index in
+        while !index < length && is_char text.[!index] do
+          incr index
+        done;
+        words :=
+          String.sub text start (!index - start) :: !words
+      end else incr index
+    done;
+    !words
+  in
+  let completion_candidates decls =
+    let words =
+      Pia__Token.keywords
+      @ ident_words decls
+      @ List.concat_map ident_words !history_entries
+    in
+    List.sort_uniq String.compare words
+  in
+  (* Line reading: plain input_line when stdin is not a terminal;
+     otherwise a small raw-mode editor with history (up/down) and
+     TAB completion against keywords, session declarations and
+     history words. *)
+  let read_line_raw ~prompt ~candidates () =
+    if not (Unix.isatty Unix.stdin) then
+      (try Some (input_line stdin) with End_of_file -> None)
+    else begin
+      let saved = Unix.tcgetattr Unix.stdin in
+      let raw =
+        {
+          saved with
+          Unix.c_icanon = false;
+          Unix.c_echo = false;
+          Unix.c_isig = false;
+        }
+      in
+      let restore () = Unix.tcsetattr Unix.stdin Unix.TCSANOW saved in
+      let finish result =
+        restore ();
+        result
+      in
+      let buffer = Buffer.create 64 in
+      let cursor = ref 0 in
+      let history_index : int option ref = ref None in
+      let stash = ref "" in
+      let byte = Bytes.create 1 in
+      let read_byte () =
+        try
+          match Unix.read Unix.stdin byte 0 1 with
+          | 0 -> None
+          | _ -> Some (Bytes.get byte 0)
+        with Unix.Unix_error _ -> None
+      in
+      let redraw () =
+        let text = Buffer.contents buffer in
+        Printf.fprintf stdout "\r%s%s\027[K" prompt text;
+        for _ = 1 to String.length text - !cursor do
+          output_char stdout '\b'
+        done;
+        flush stdout
+      in
+      let set_buffer text =
+        Buffer.clear buffer;
+        Buffer.add_string buffer text;
+        cursor := String.length text;
+        redraw ()
+      in
+      let insert c =
+        let text = Buffer.contents buffer in
+        let pos = !cursor in
+        let new_text =
+          String.sub text 0 pos
+          ^ String.make 1 c
+          ^ (if pos < String.length text then
+               String.sub text pos (String.length text - pos)
+             else "")
+        in
+        Buffer.clear buffer;
+        Buffer.add_string buffer new_text;
+        cursor := pos + 1;
+        redraw ()
+      in
+      let backspace () =
+        if !cursor > 0 then begin
+          let text = Buffer.contents buffer in
+          let pos = !cursor in
+          let new_text =
+            String.sub text 0 (pos - 1)
+            ^ (if pos < String.length text then
+                 String.sub text pos (String.length text - pos)
+               else "")
+          in
+          Buffer.clear buffer;
+          Buffer.add_string buffer new_text;
+          cursor := pos - 1;
+          redraw ()
+        end
+      in
+      let history_move step =
+        let entries = !history_entries in
+        if entries <> [] then
+          match !history_index with
+          | None ->
+              if step < 0 then begin
+                stash := Buffer.contents buffer;
+                let idx = List.length entries - 1 in
+                history_index := Some idx;
+                set_buffer (List.nth entries idx)
+              end
+          | Some idx ->
+              let next = idx + step in
+              if next < 0 then begin
+                history_index := Some 0;
+                set_buffer (List.nth entries 0)
+              end else if next >= List.length entries then begin
+                history_index := None;
+                set_buffer !stash
+              end else begin
+                history_index := Some next;
+                set_buffer (List.nth entries next)
+              end
+      in
+      let common_prefix words =
+        match words with
+        | [] -> ""
+        | first :: _ ->
+            let limit =
+              List.fold_left
+                (fun acc word -> min acc (String.length word))
+                (String.length first) words
+            in
+            let rec find_cut i =
+              if i <= 0 then 0
+              else if
+                List.for_all
+                  (fun word ->
+                    String.starts_with ~prefix:(String.sub first 0 i) word)
+                  words
+              then i
+              else find_cut (i - 1)
+            in
+            String.sub first 0 (find_cut limit)
+      in
+      let complete () =
+        let text = Buffer.contents buffer in
+        let pos = !cursor in
+        let is_char c =
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9')
+          || c = '_'
+        in
+        let rec start_of i =
+          if i <= 0 || not (is_char text.[i - 1]) then i
+          else start_of (i - 1)
+        in
+        let start = start_of pos in
+        let prefix = String.sub text start (pos - start) in
+        if prefix <> "" then begin
+          let matches =
+            List.filter
+              (fun word ->
+                String.starts_with ~prefix word && word <> prefix)
+              candidates
+          in
+          match matches with
+          | [] -> ()
+          | [ one ] ->
+              let new_text =
+                String.sub text 0 start
+                ^ one
+                ^ (if pos < String.length text then
+                     String.sub text pos (String.length text - pos)
+                   else "")
+              in
+              Buffer.clear buffer;
+              Buffer.add_string buffer new_text;
+              cursor := start + String.length one;
+              redraw ()
+          | _ ->
+              let common = common_prefix (prefix :: matches) in
+              if String.length common > String.length prefix then begin
+                let new_text =
+                  String.sub text 0 start
+                  ^ common
+                  ^ (if pos < String.length text then
+                       String.sub text pos (String.length text - pos)
+                     else "")
+                in
+                Buffer.clear buffer;
+                Buffer.add_string buffer new_text;
+                cursor := start + String.length common;
+                redraw ()
+              end else begin
+                Printf.fprintf stdout "\n%s\n" (String.concat "  " matches);
+                output_string stdout prompt;
+                output_string stdout (Buffer.contents buffer);
+                let backspaces =
+                  Buffer.length buffer - !cursor
+                in
+                for _ = 1 to backspaces do
+                  output_char stdout '\b'
+                done;
+                flush stdout
+              end
+        end
+      in
+      let handle_escape () =
+        match read_byte () with
+        | Some '[' -> (
+            match read_byte () with
+            | Some 'A' -> history_move (-1)
+            | Some 'B' -> history_move 1
+            | Some 'C' ->
+                if !cursor < Buffer.length buffer then begin
+                  incr cursor;
+                  output_string stdout "\027[C";
+                  flush stdout
+                end
+            | Some 'D' ->
+                if !cursor > 0 then begin
+                  decr cursor;
+                  output_char stdout '\b';
+                  flush stdout
+                end
+            | _ -> ())
+        | _ -> ()
+      in
+      let rec loop () =
+        match read_byte () with
+        | None ->
+            finish
+              (if Buffer.length buffer = 0 then None
+               else Some (Buffer.contents buffer))
+        | Some ('\n' | '\r') ->
+            output_char stdout '\n';
+            flush stdout;
+            finish (Some (Buffer.contents buffer))
+        | Some '\x03' ->
+            output_string stdout "^C\n";
+            flush stdout;
+            finish (Some "")
+        | Some '\x04' ->
+            if Buffer.length buffer = 0 then finish None else loop ()
+        | Some '\x1b' ->
+            handle_escape ();
+            loop ()
+        | Some '\t' ->
+            complete ();
+            loop ()
+        | Some ('\127' | '\b') ->
+            backspace ();
+            loop ()
+        | Some c when c >= ' ' ->
+            insert c;
+            loop ()
+        | Some _ -> loop ()
+      in
+      Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
+      (try loop ()
+       with exn ->
+         restore ();
+         raise exn)
+    end
   in
   (* Multiline continuation is decided by scanning the accumulated
      lines, never by parsing: unbalanced brackets, an open string,
@@ -278,14 +601,69 @@ let run_repl () =
         "errdefer";
       ]
   in
+  let type_of_expression decls expression =
+    let stdio_import =
+      if contains_substring decls "from std_io import" then ""
+      else "from std_io import print\n"
+    in
+    let source =
+      stdio_import ^ decls
+      ^ "\ndef __repl_probe():\n    return (" ^ expression ^ ")\n"
+    in
+    match
+      Pia.check_source_checked ~source_name ~contents:source
+        ~options:Driver.default_options ()
+    with
+    | Ok checked ->
+        let probes =
+          List.concat_map
+            (fun (m : Pia__Checker.checked_module) ->
+              m.Pia__Checker.checked_functions)
+            checked.Pia__Checker.modules
+        in
+        (match
+           List.find_opt
+             (fun (f : Pia__Checker.checked_function) ->
+               f.Pia__Checker.checked_function_info
+                 .Pia__Check_registry.func_short_name
+               = "__repl_probe")
+             probes
+         with
+        | Some probe ->
+            print_endline
+              (Pia__Check_types.type_name
+                 probe.Pia__Checker.checked_function_info
+                   .Pia__Check_registry.func_return)
+        | None -> prerr_endline "error[E_REPL]: could not type expression")
+    | Error diagnostics -> print_diagnostics diagnostics
+  in
+  let repl_help =
+    String.concat "\n"
+      [
+        ":help          show this help";
+        ":type <expr>   print the type of an expression in the current session";
+        "quit / exit    leave the REPL";
+        "Up/down arrows recall history; TAB completes identifiers";
+        "               (history persists in ~/.pia_repl_history)";
+      ]
+  in
   let rec loop decls =
     print_string "pia> ";
     flush stdout;
-    match read_line_raw () with
+    let candidates = completion_candidates decls in
+    match read_line_raw ~prompt:"pia> " ~candidates () with
     | None -> ()
     | Some first_raw ->
+        record_history first_raw;
         let first = String.trim first_raw in
         if first = "quit" || first = "exit" then ()
+        else if first = ":help" then (
+          print_endline repl_help;
+          loop decls)
+        else if String.starts_with ~prefix:":type " first then (
+          type_of_expression decls
+            (String.trim (String.sub first 6 (String.length first - 6)));
+          loop decls)
         else if first = "" then loop decls
         else (
           let rec collect acc =
@@ -293,9 +671,10 @@ let run_repl () =
             else (
               print_string ".. ";
               flush stdout;
-              match read_line_raw () with
+              match read_line_raw ~prompt:".. " ~candidates () with
               | None -> acc
               | Some raw ->
+                  record_history raw;
                   if
                     String.trim raw = ""
                     && not (bracket_or_string acc || trailing_continuation acc)
