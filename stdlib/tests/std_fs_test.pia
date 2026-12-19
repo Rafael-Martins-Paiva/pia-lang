@@ -1,4 +1,4 @@
-from std_fs import write_file, read_chunks, exists, is_dir
+from std_fs import write_file, read_chunks, exists, is_dir, remove
 
 def main() -> unit:
     let path = "test_chunks.txt"
