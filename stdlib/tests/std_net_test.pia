@@ -1,5 +1,6 @@
 from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, parse_url, header_value, http_get, http_post, http_serve, tls_connect, HttpRequest, HttpResponse, trust_url_text, trust_url
 from std_string import split
+from std_time import sleep_ms
 
 def _must_port(socket: Socket) -> int:
     match local_port(socket):
@@ -91,8 +92,25 @@ def _serve_raw(listener: Socket) -> int:
 def _echo_handler(request: HttpRequest) -> HttpResponse:
     return HttpResponse(status=200, status_text="", headers=[], body="echo:" + request.method + " " + request.path + " " + request.body)
 
-def _serve_forever() -> unit:
-    match http_serve("127.0.0.1", 18232, _echo_handler):
+def _free_port() -> int:
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("tcp_listen failed: " + error)
+            return 0
+        case Ok(listener):
+            let port = _must_port(listener)
+            tcp_close(listener)
+            return port
+
+def _accept_and_close(listener: Socket) -> unit:
+    match tcp_accept(listener):
+        case Err(_error):
+            unit
+        case Ok(connection):
+            let _closed = tcp_close(connection)
+
+def _serve_forever(port: int) -> unit:
+    match http_serve("127.0.0.1", port, _echo_handler):
         case Ok(_):
             unit
         case Err(_):
@@ -287,32 +305,47 @@ def main() -> unit:
                     assert false
                 case Ok(_):
                     assert true
-    let server_task = spawn(fn() -> unit: _serve_forever())
-    match tcp_connect("127.0.0.1", 18232):
-        case Err(_):
-            assert false
-        case Ok(probe):
-            tcp_close(probe)
-            assert true
-    match http_get("127.0.0.1", 18232, "/hello"):
+    let server_port = _free_port()
+    let server_task = spawn(fn() -> unit: _serve_forever(server_port))
+    let mut probe_ok = false
+    let mut probe_attempts = 0
+    while not probe_ok and probe_attempts < 100:
+        match tcp_connect("127.0.0.1", server_port):
+            case Err(_error):
+                sleep_ms(20)
+                probe_attempts = probe_attempts + 1
+            case Ok(probe):
+                tcp_close(probe)
+                probe_ok = true
+    assert probe_ok
+    match http_get("127.0.0.1", server_port, "/hello"):
         case Err(error):
             panic("http_serve get failed: " + error)
             assert false
         case Ok(response):
             assert response.status == 200
             assert response.body == "echo:GET /hello "
-    match http_post("127.0.0.1", 18232, "/submit", "payload"):
+    match http_post("127.0.0.1", server_port, "/submit", "payload"):
         case Err(error):
             panic("http_serve post failed: " + error)
             assert false
         case Ok(response):
             assert response.body == "echo:POST /submit payload"
-    match tls_connect("127.0.0.1", 18232):
-        case Ok(_sock):
-            panic("TLS handshake against plain HTTP server must fail")
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("plain listener failed: " + error)
             assert false
-        case Err(_error):
-            assert true
+        case Ok(plain_listener):
+            let plain_port = _must_port(plain_listener)
+            let closer = spawn(fn() -> unit: _accept_and_close(plain_listener))
+            match tls_connect("127.0.0.1", plain_port):
+                case Ok(_sock):
+                    panic("TLS handshake against plain TCP server must fail")
+                    assert false
+                case Err(_error):
+                    assert true
+            block_on(closer)
+            let _closed_listener = tcp_close(plain_listener)
     match tls_connect("127.0.0.1", 19997):
         case Ok(_sock):
             panic("TLS connect to a closed port must fail")

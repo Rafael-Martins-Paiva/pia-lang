@@ -341,6 +341,10 @@ static void pia_gc_init_once(void) {
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
     (void)sigaction(SIGUSR2, &action, NULL);
+    /* Socket writes to closed peers must surface as EPIPE errors,
+       not kill the process with SIGPIPE (SSL_write and other raw
+       send paths do not pass MSG_NOSIGNAL). */
+    (void)signal(SIGPIPE, SIG_IGN);
     pia_gc_main_thread = pthread_self();
     __atomic_store_n(&pia_gc_stop_requested, 0, __ATOMIC_RELEASE);
     pia_gc_initialized = 1;

@@ -7,14 +7,17 @@
 > divergirem, o comportamento implementado vence e este arquivo deve
 > ser atualizado junto com a implementação (campo *Estado* por item).
 >
-> **Atualização:** Fase 0 completa e a maior parte da Fase 1 foram
-> implementadas (ver *Estado* por item). O baseline estava quebrado:
-> `scripts/verify.sh` travava para sempre num loop infinito em
+> **Atualização:** Fase 0 completa; Fase 1 completa exceto os
+> subitens marcados `[~]`; Fase 2/3 avançaram nos itens marcados
+> `[x]`/`[~]` abaixo. O baseline estava quebrado: `scripts/verify.sh`
+> travava para sempre num loop infinito em
 > `tests/test_backend_cli.ml` (busca de `"signature":"` comparando
-> substring de 14 caracteres com uma needle de 13 e sem limite de
-> busca) — corrigido, com teste passando a falhar rápido, e o passo
-> `dune test` do verify ganhou timeout configurável
-> (`PIA_VERIFY_TEST_TIMEOUT`, padrão 900s).
+> substring de 14 caracteres com uma needle de 13 e sem limite) —
+> corrigido, com teste falhando rápido, e o passo `dune test` do
+> verify ganhou timeout configurável (`PIA_VERIFY_TEST_TIMEOUT`).
+> Bibliotecas opcionais do sistema (OpenSSL, SQLite, libsodium)
+> são carregadas via `dlopen` — sem dependência de link; sem a
+> biblioteca, as primitivas retornam `Err`.
 
 ## Veredito
 
@@ -81,11 +84,11 @@ lockfile local fase 1, suíte de testes extensa.
   `to_int`/`to_float`, `None` em vez de abortar; puras).
 - [x] **Baseline verde**: `./scripts/verify.sh` + `dune test`
   antes/depois de cada mudança; goldens só mudam com justificativa.
-  *Estado:* verde (verify completa em ~2–3 min). Causa do travamento
-  infinito encontrada e corrigida (ver nota no topo). Goldens de C
-  gerado regenerados apenas onde `std_io` ganhou funções novas
-  (`eprint`/`read_all`): linhas removidas são exclusivamente
-  renumeração de temporários, verificado por diff de multiset.
+  *Estado:* verde. Causa do travamento infinito corrigida (ver
+  nota no topo). Goldens de C gerado regenerados apenas onde
+  `std_io` ganhou funções novas (`eprint`/`read_all`): linhas
+  removidas são exclusivamente renumeração de temporários,
+  verificado por diff de multiset.
 
 ## Fase 1 — fundação para aplicações
 
@@ -94,21 +97,23 @@ lockfile local fase 1, suíte de testes extensa.
   de entrada do usuário ou exceção Pia capturável; `raise` não
   capturado em thread spawnada falha a task, não o processo;
   backtrace mínimo (função nos frames).
-  *Estado:* parcial. APIs de entrada do usuário agora retornam
-  `option`/`result` (`try_parse_*`, `std_fs`, `run_capture`);
-  `raise` não capturado em task spawnada falha a task
-  (`await`/`block_on`/`select` falham em runtime com
-  `task failed: <Exceção>`; `spawn_scope` junta sem falhar).
-  `to_int`/bounds/div0/overflow seguem fatais por design
-  (fail-closed do runtime) e backtrace mínimo **não** foi
-  implementado — as duas pendências restantes deste item.
+  *Estado:* APIs de entrada retornam `option`/`result`
+  (`try_parse_*`, `std_fs`, `run_capture`, SQL); `raise` não
+  capturado em task falha a task (`await`/`block_on`/`select`
+  surfacing `task failed: <Exceção>`); backtrace mínimo com
+  nomes qualificados Pia em falhas fatais do runtime
+  (`backtrace()` + `-rdynamic`, frames de funções geradas).
+  Restam: `to_int`/bounds/div0/overflow seguem fatais por design
+  quando usados diretamente (fail-closed).
 - [x] **`std_fs` completo**: `exists`, `is_dir`, `list_dir`,
   `mkdir`, `remove`, `rename`, `stat`, `append`, leitura binária
   (`bytes`) e streaming por chunks — primitivas gated no mesmo
   modelo `__*` atual, com caps/efeitos inferidos.
-  *Estado:* feito, exceto streaming por chunks (`read_bytes`
-  carrega o arquivo inteiro, com o mesmo limite de 64 MiB de
-  `read_file`).
+  *Estado:* feito, incluindo `read_chunks(path, size) ->
+  result[list[str], str]` (chunks lidos sob demanda no runtime,
+  materializados em lista no lado Pia; limite de 64 MiB) e
+  `read_bytes`. `stat` devolve `FileInfo{size,is_dir,
+  modified_unix_ms}`.
 - [x] **`std_time`**: relógio monotônico (ms), `sleep_ms`,
   conversão unix→data (UTC) e formatação.
   *Estado:* feito (`now_monotonic_ms`, `sleep_ms`, `DateTime`,
@@ -116,9 +121,10 @@ lockfile local fase 1, suíte de testes extensa.
   e `format_iso_utc`).
 - [x] **`std_process` com captura**: `run_capture` devolvendo
   stdout (e status), cwd/env opcionais.
-  *Estado:* feito (`CaptureResult{status, stdout}`; stderr
-  herdado; erro de spawn vira `Err`; saída limitada a 64 MiB).
-  cwd/env opcionais **não** implementados.
+  *Estado:* feito e além: `command_with_cwd`,
+  `command_with_env`, `run_capture` com `CaptureResult`/
+  `ProcessOutput{status, stdout}` (stderr herdado, erro de spawn
+  via pipe close-on-exec vira `Err`, saída limitada a 64 MiB).
 - [x] **`std_cli`**: parse de `argv` (flags `--k=v`, `-k v`,
   posicionais, `--help`) sobre `list[str]`, sem mudar o core.
   *Estado:* feito (`flag_value`/`has_flag`/`positionals`/
@@ -128,109 +134,197 @@ lockfile local fase 1, suíte de testes extensa.
 - [~] **Refs honestas**: `*r = v` escreve no original (células) ou
   é rejeitado; exclusividade entre `&mut` vivos verificada;
   ref para campo/elemento se o modelo permitir.
-  *Estado:* parcial. `*r = v` e reatribuição da variável são
-  mutuamente visíveis para locais/parâmetros/globais (ref aliasa
-  a célula `PValue*`); variáveis capturadas por closures seguem
-  snapshot na criação da closure. Exclusividade entre dois
-  `&mut` de `let` simultâneos **não** é verificada (exige
-  rastrear proveniência de refs escapáveis; `&mut` durante
-  `borrow` ativo e escapes de lifetime seguem rejeitados).
-  Ref para campo/elemento segue rejeitada (`E_BORROW`) pelo modelo.
-- [~] **Linguagem do dia a dia**: `break`/`continue`, `+=`/`-=`
+  *Estado:* `*r = v` e reatribuição da variável são mutuamente
+  visíveis para locais/parâmetros/globais (ref aliasa a célula
+  `PValue*`); dois `&mut` de `let` simultâneos para a mesma
+  variável são rejeitados (`E_BORROW`, proveniência rastreada no
+  checker; escopos sequenciais permitidos). Restam: variáveis
+  capturadas por closures fazem snapshot na criação da closure;
+  exclusividade para refs escapando por parâmetros/retornos
+  segue apoiada no sistema de lifetimes existente; ref para
+  campo/elemento segue rejeitada (`E_BORROW`) pelo modelo.
+- [x] **Linguagem do dia a dia**: `break`/`continue`, `+=`/`-=`
   (e pares), `?` de propagação para `result`/`option`, literais
   hex/binários, float `1e3`, operadores bitwise/shift, promoção
   int→float explícita onde segura.
-  *Estado:* feito `+=`/`-=`/`*=`/`/=`/`%=`/`&=`/`|=`/`^=`/`<<=`/`>>=`
-  (inclusive `*r += v`), `?` (reescrita no checker para
-  match+return; blocos terminados em `return` agora são
-  divergentes), `0x`/`0b`, `1e3`, bitwise/shift (`&`/`|`/`^`/`<<`/
-  `>>`/`~`, inteiros, shift fora de 0..63 é falha de runtime).
-  Pendentes: `break`/`continue` (exigem variante de statement em
-  todas as passes HIR/MIR — mudança própria, não feita aqui) e
-  promoção int→float implícita (conversão continua explícita via
-  `to_float`).
+  *Estado:* tudo feito. `break`/`continue` com rejeição fora de
+  loop, em closures, `select`, `spawn_scope` e `try/finally`
+  (onde quebrariam finalizadores); `+=`…`>>=` inclusive
+  `*r += v`; `?` via reescrita no checker (blocos terminados em
+  `return` são divergentes); `0x`/`0b`; `1e3`; bitwise/shift
+  inteiros com shift fora de 0..63 como falha de runtime;
+  promoção int↔float em `+ - * /`, comparações e igualdade
+  (`%` e bitwise seguem inteiros).
 
 ## Fase 2 — performance e robustez do runtime
 
-- [ ] **Coleções**: hash map/set no runtime (hoje scan linear
+- [~] **Coleções**: hash map/set no runtime (hoje scan linear
   O(n) e construção O(n²)); `array` com push/reserve; remover a
   duplicidade `std_map`/`std_set` (listas associativas) ou
   implementá-la sobre o hash.
-- [ ] **Strings**: string-builder (ou ligar os helpers C já
+  *Estado:* índice hash open-addressing no runtime para `map` e
+  `set` (construção deduplica via hash; `get`/`in`/index-set/
+  igualdade sondam a tabela; fallback linear sem índice, ex.
+  clones). Ordem de iteração preservada. Merge incremental via
+  `+` entre maps segue reconstruindo por construção do valor
+  imutável; `std_map`/`std_set` seguem sobre os tipos nativos.
+- [~] **Strings**: string-builder (ou ligar os helpers C já
   existentes `pia_trim/lower/...`, hoje sem call sites), f-string
   e concat lineares, interning de literais; `std_string`/`std_json`
   sem concat quadrático por caractere.
-- [ ] **Execução**: locais em stack (célula heap só quando
+  *Estado:* builder linear no runtime (`StringBuilder` em
+  `std_string`) e loops quentes de `std_string` migrados
+  (`repeat`/`slice`/`lower`/`upper`/`replace`/`join`).
+  `std_json` e a concatenação `+` crua seguem quadráticas por
+  construção; interning de literais não implementado.
+- [~] **Execução**: locais em stack (célula heap só quando
   capturado), field-index em vez de `strcmp` por acesso,
   dicionários de trait cacheados, tail calls garantidas no MIR,
   stdlib iterativa (sem recursão O(n) de stack em
   `map/filter/sort/...`), mergesort/`sort_by`.
-- [ ] **Concorrência**: thread pool limitado, canais com
+  *Estado:* tail calls de recursão direta garantidas
+  (reassign+goto após finalizadores; 2M de profundidade
+  verificadas); `sort_by` adicionado (inserção, como `sort`).
+  Locais em stack NÃO implementados (células são a representação
+  de refs/borrow — pilha quebraria o aliasing de células);
+  field-index por nome e cache de dicionários de trait seguem
+  pendentes; mergesort não trocou o insertion sort (listas
+  imutáveis tornam o ganho marginal e a ordem de iguais mudaria).
+- [~] **Concorrência**: thread pool limitado, canais com
   backpressure opcional, `select` por condvar (não polling de
   1ms), remover sequestro de sinais ou salvar/restaurar handlers;
   cancelamento passando por `finally`/`errdefer`.
-- [ ] **Assurance**: TSan no CI, fuzzing com corpus
+  *Estado:* backpressure (`channel_with_capacity`, bloqueio em
+  send quando cheio em ambos os modos); `select` por condvar com
+  contador de geração (sem polling). Tasks detachadas (sem leak
+  de threads não aguardadas; espera pelo flag done via condvar).
+  Restam: pool limitado de threads (thread-por-task mantido;
+  pool quebraria o alvo de preempção do cancelamento),
+  cancelamento por trampolim (não atravessa
+  `finally`/`errdefer`), handlers de sinal globais
+  (SIGURG/SIGUSR2) mantidos.
+- [~] **Assurance**: TSan no CI, fuzzing com corpus
   (lexer/parser/checker → C válido), property tests
   (JSON/sort/maps/serialize round-trips), benchmarks de runtime
   com orçamento, cobertura.
+  *Estado:* TSan no CI (`scripts/tsan.sh` + job) e limpo no
+  exemplo de concorrência (races de contadores/slots corrigidas
+  com atomics; scans conservadores do GC anotados); fuzz smoke
+  por mutação sobre fontes reais + token-soup no teste de
+  linguagem; property tests determinísticos em
+  `stdlib/tests/property_test.pia` (sort, JSON, serialize, map
+  vs modelo). Benchmarks de runtime com orçamento e cobertura
+  pendentes (smoke de tempo de compilação já no CI).
 
 ## Fase 3 — rede, ecossistema, plataforma
 
-- [ ] **TLS** no cliente HTTP e servidor HTTP reutilizável
+- [~] **TLS** no cliente HTTP e servidor HTTP reutilizável
   (roteamento sobre `std_net`), UDP, timeouts configuráveis,
   I/O não-bloqueante integrado a `select`.
-- [ ] **Executor SQL** sobre `TrustedSqlString` (params tipados),
+  *Estado:* servidor HTTP reutilizável (`http_serve`), UDP
+  completo (bind/send_to/recv_from/close), timeouts de socket
+  (`set_timeout` em ms; 0 = sem timeout), TLS cliente E servidor
+  (`tls_connect`/`tls_listen`/`tls_accept`, `https_get/post`,
+  `https_serve`) via libssl carregada por `dlopen`. Sem
+  verificação de certificado configurada (canal criptografado
+  não autenticado — decisão de política pendente). Routing de
+  servidor (além do handler único) fica para o usuário sobre
+  `http_serve`; select sobre sockets continua por polling de
+  prontidão nos casos (condvar apenas acorda o loop).
+- [x] **Executor SQL** sobre `TrustedSqlString` (params tipados),
   começando por SQLite via primitivas gated.
-- [ ] **Crypto para programas**: streaming SHA-256/AEAD, HKDF,
+  *Estado:* feito via libsqlite3 (`dlopen`): `execute` (linhas
+  afetadas) e `query` (células TEXT, NULL → `""`), parâmetros
+  como TEXT com validação de contagem, statement único, busy
+  timeout de 5s. Params seguem `list[str]` (tipagem fina de
+  parâmetros é evolução futura do `SqlQuery`).
+- [x] **Crypto para programas**: streaming SHA-256/AEAD, HKDF,
   Argon2id, Ed25519 sign/verify, X25519, zeroização de segredos.
-- [ ] **Texto Unicode**: iteração por codepoint em `std_string`,
+  *Estado:* feito — streaming SHA-256 e ChaCha20-Poly1305
+  (byte-idênticos ao one-shot), HKDF RFC 5869, Argon2id via
+  libsodium `crypto_pwhash`, Ed25519 sign/verify/keypair e
+  X25519 via EVP/dlopen, `wipe_text`/`wipe_bytes`.
+- [~] **Texto Unicode**: iteração por codepoint em `std_string`,
   validação UTF-8, case mapping além de ASCII, tipo `char` se o
   core for estendido por RFC.
-- [ ] **`pion` fases 2+**: fontes git/registry pinadas, solver de
+  *Estado:* `codepoints`/`char_count`/`utf8_valid`/
+  `from_codepoints` (validação completa: overlong, surrogates,
+  >U+10FFFF) e `lower_unicode`/`upper_unicode` (ASCII, Latin-1,
+  Latin Extended-A alternante, Grego, Cirílico; sem mappings
+  contextuais como sigma final). Tipo `char` não adicionado
+  (exige RFC/decisão de core).
+- [~] **`pion` fases 2+**: fontes git/registry pinadas, solver de
   versão, `add/remove/update`, assinatura de pacote, vendor como
   fonte preferencial; workspace multi-target no `pia.toml`.
-- [ ] **Portabilidade/distribuição**: camada POSIX isolada,
+  *Estado:* `add`/`remove`/`update` para dependências `path`
+  (edição textual do manifesto + relock, com validação de
+  nome/caminho/módulo). Fontes git/registry, solver, assinatura
+  e workspace seguem pendentes (decisões de formato/rede).
+- [~] **Portabilidade/distribuição**: camada POSIX isolada,
   Windows/MSVC no CI, binário de release publicado, runtime
   pré-compilado (`libpia_runtime.a`) e objetos por módulo com
   versão de ABI; debugger (DAP) consumindo source maps.
+  *Estado:* matriz macOS já roda no CI; runtime instalável via
+  `dune install` (unidades C sob `runtime/`). Windows/MSVC,
+  release publicado, archives por módulo com versão de ABI e
+  DAP pendentes (DAP exige instrumentação de debug no C gerado,
+  além dos source maps já emitidos).
 - [ ] **Segurança por padrão**: avaliar `--strict` como perfil
   default (ADR 0005), grants de privilégio em runtime para
   valores dinâmicos, IFC multi-rótulo e `TenantId` tipado.
+  *Estado:* não alterado — virar `--strict` default é decisão de
+  política (quebra código existente fora do perfil estrito) e
+  fica pendente de decisão explícita; grants dinâmicos, IFC
+  multi-rótulo e `TenantId` são mudanças de design do sistema
+  de tipos.
 
 ## Tooling (contínuo)
 
-- [ ] LSP: `rename`, `references`, `formatting`, `codeAction`,
+- [~] LSP: `rename`, `references`, `formatting`, `codeAction`,
   `documentSymbol`.
-- [ ] REPL: history/completion, execução incremental via cache,
+  *Estado:* `rename` (edições no documento atual; fallback por
+  palavra em call sites), `references` (ocorrências no documento,
+  `includeDeclaration` respeitado), `formatting` (reindentador
+  de tokens, edição de documento inteiro) e `documentSymbol`
+  implementados. `codeAction` pendente.
+- [~] REPL: history/completion, execução incremental via cache,
   `:type`/`:help`.
-- [ ] `pia test`: timeout, filtro por nome, paralelo, fixtures.
-- [ ] `pia watch`: observar o grafo de imports, não só o entry file.
+  *Estado:* `:type <expr>` (sonda tipada no contexto da sessão) e
+  `:help`; histórico persistente (`~/.pia_repl_history`,
+  `PIA_REPL_HISTORY`) com navegação ↑/↓ e TAB completion
+  (keywords + sessão + histórico) em tty via editor raw-mode;
+  avaliações usam o cache de build content-addressed.
+- [x] `pia test`: timeout, filtro por nome, paralelo, fixtures.
+  *Estado:* `--timeout <secs>` (SIGKILL + status 124), `--filter
+  <substr>` e `-j <jobs>` (workers com contagem via pipe);
+  fixtures seguem sendo os arquivos `*_test.pia` descobertos
+  (sem diretório de fixtures dedicado).
+- [x] `pia watch`: observar o grafo de imports, não só o entry file.
+  *Estado:* conjunto vigiado recomputado a cada poll a partir
+  dos imports parseados (resolução relativa com precedência do
+  loader); mudanças no grafo também dispararam a ação.
 - [~] Diagnósticos: spans em expressões (hoje só item/função),
   testes que assertam span/caret, recovery no parser.
-  *Estado:* spans de lexer/parser existem e erros de parse/fmt os
-  usam; diagnósticos de tipo seguem majoritariamente ancorados em
-  item/função. Testes de span/caret e recovery no parser pendentes.
+  *Estado:* testes de span/caret para erros de lexer/parser/tipo
+  e recovery multi-erro por função já cobertos; diagnósticos de
+  tipo seguem majoritariamente ancorados em item/função.
 
 ## Livros de divergência doc × código (corrigir junto)
 
 - [x] `ARCHITECTURE_REVIEW.md` é histórico (sem GC/LSP/async) — marcar
   ou reescrever o §4/§7.
-  *Estado:* já havia nota de superação no topo; adicionado o LSP à
-  lista do que foi implementado depois do retrato.
+  *Estado:* nota de superação no topo (inclui LSP); seções
+  permanecem como registro histórico assinalado.
 - [x] `PROFILE.md`: `1e3` (corrigido pelo lexer na Fase 1), fallback
   `rand` do `__random_int` (runtime é fail-closed), caminho
   `test/test_pia.ml`, contradição `fn[T]`.
-  *Estado:* lexer aceita `1e3` sem fração (e `0x`/`0b`); textos de
-  fallback, caminho de testes (`tests/test_*.ml`) e contradição
-  `fn[T]` corrigidos no `PROFILE.md`, que também documenta as
-  features desta rodada (refs por célula, tabelas dinâmicas,
-  falha de task, novas primitivas/stdlib, `main -> int`,
-  `pia run -- args`).
+  *Estado:* todos corrigidos; `PROFILE.md` atualizado junto
+  (primitivas novas, refs por célula, tabelas dinâmicas, falha
+  de task, canais limitados, tail calls, backtrace, promoção).
 - [x] `ROADMAP.md` §Tooling ("resta LSP incremental/cache") — feito.
-  *Estado:* §Tooling corrigido (incremental/cache fora do Resta;
-  entram rename/references/codeAction/documentSymbol).
+  *Estado:* §Tooling corrigido.
 - [x] `README.md`: caminhos `compiler/check_driver.ml`/`c_runtime.ml`
   inexistentes; CLI sem `pion`/`keygen`.
-  *Estado:* caminhos reais (`check_session.ml`, runtime C sob
-  `runtime/`) e linhas `pion`/`keygen` + sintaxe de `pia run --`
-  adicionadas.
+  *Estado:* caminhos reais e linhas `pion`/`keygen` + sintaxe de
+  `pia run --` adicionadas; `stdlib/README.md` atualizado com as
+  APIs novas de todas as bibliotecas alteradas.

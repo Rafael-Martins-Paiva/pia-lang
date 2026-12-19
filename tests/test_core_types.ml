@@ -558,6 +558,7 @@ let test_synthetic_type_coverage () =
             @ count_missing_block case.Hir.select_body)
           cases
     | Hir.Errdefer body -> count_missing_block body
+    | Hir.Break | Hir.Continue -> []
   and count_missing_block statements =
     List.fold_left
       (fun total statement -> total @ count_missing_statement statement)
