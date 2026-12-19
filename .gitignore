@@ -18,3 +18,7 @@ privileges-example.txt
 *.cmt
 *.cmti
 .dune/
+
+# Written by stdlib/tests/std_fs_test.pia (cleaned up by the test; belt and braces)
+test_chunks.txt
+test_exec.db

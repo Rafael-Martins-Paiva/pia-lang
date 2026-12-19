@@ -13,3 +13,8 @@ def main() -> unit:
                     panic("read_chunks failed: " + error)
                 case Ok(chunks):
                     assert chunks == ["abcde", "fghij", "klmno", "pqrst", "uvwxy", "z"]
+            match remove(path):
+                case Ok(_):
+                    assert true
+                case Err(_error):
+                    assert true
