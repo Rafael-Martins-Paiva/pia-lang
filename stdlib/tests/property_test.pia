@@ -1,0 +1,199 @@
+# Deterministic property tests (fixed-seed LCG, no external
+# randomness): sort invariants, JSON dumps/parse round-trips,
+# serialize/deserialize round-trips, and map operations checked
+# against a naive association-list model.
+
+from std_io import print
+from std_json import Json, Null, Bool, Int, Str, List, Object, parse, dumps
+from std_list import sort, is_sorted, sum
+from std_string import from_codepoints
+
+record RngNext:
+    value: int
+    seed: int
+
+record GenStr:
+    text: str
+    seed: int
+
+record GenJson:
+    json_value: Json
+    seed: int
+
+record GenInts:
+    values: list[int]
+    seed: int
+
+def _next(seed: int) -> int:
+    return ((seed * 1103515245) + 12345) % 2147483648
+
+def _rand_below(seed: int, limit: int) -> RngNext:
+    let next_seed = _next(seed)
+    return RngNext(value=next_seed % limit, seed=next_seed)
+
+def chr_code(code: int) -> str:
+    match from_codepoints([code]):
+        case Ok(text):
+            return text
+        case Err(_error):
+            return ""
+
+def _gen_string(seed: int, max_length: int) -> GenStr:
+    let length_part = _rand_below(seed, max_length + 1)
+    let mut current_seed = length_part.seed
+    let mut output = ""
+    let mut index = 0
+    while index < length_part.value:
+        let part = _rand_below(current_seed, 26)
+        output = output + chr_code(part.value + 97)
+        current_seed = part.seed
+        index = index + 1
+    return GenStr(text=output, seed=current_seed)
+
+def _gen_json(seed: int, depth: int) -> GenJson:
+    let kind_part = _rand_below(seed, 6)
+    let after_kind = kind_part.seed
+    if kind_part.value == 0:
+        return GenJson(json_value=Null, seed=after_kind)
+    if kind_part.value == 1:
+        let part = _rand_below(after_kind, 2)
+        return GenJson(json_value=Bool(part.value == 1), seed=part.seed)
+    if kind_part.value == 2:
+        let part = _rand_below(after_kind, 2000001)
+        return GenJson(json_value=Int(part.value - 1000000), seed=part.seed)
+    if kind_part.value == 3:
+        let generated = _gen_string(after_kind, 8)
+        return GenJson(json_value=Str(generated.text), seed=generated.seed)
+    if kind_part.value == 4 or depth <= 0:
+        let count_part = _rand_below(after_kind, 4)
+        let mut items: list[Json] = []
+        let mut current_seed = count_part.seed
+        let mut index = 0
+        while index < count_part.value:
+            let generated = _gen_json(current_seed, depth - 1)
+            items = items + [generated.json_value]
+            current_seed = generated.seed
+            index = index + 1
+        return GenJson(json_value=List(items), seed=current_seed)
+    let count_part = _rand_below(after_kind, 3)
+    let mut fields: list[(str, Json)] = []
+    let mut current_seed = count_part.seed
+    let mut index = 0
+    while index < count_part.value:
+        let key_generated = _gen_string(current_seed, 5)
+        let value_generated = _gen_json(key_generated.seed, depth - 1)
+        fields = fields + [("k" + key_generated.text + to_str(index), value_generated.json_value)]
+        current_seed = value_generated.seed
+        index = index + 1
+    return GenJson(json_value=Object(fields), seed=current_seed)
+
+def _gen_ints(seed: int, count: int) -> GenInts:
+    let mut output: list[int] = []
+    let mut current_seed = seed
+    let mut index = 0
+    while index < count:
+        let part = _rand_below(current_seed, 201)
+        output = output + [part.value - 100]
+        current_seed = part.seed
+        index = index + 1
+    return GenInts(values=output, seed=current_seed)
+
+record Sample:
+    label: str
+    values: list[int]
+
+def _model_get(model: list[(str, int)], key: str) -> option[int]:
+    let mut index = 0
+    while index < len(model):
+        match model[index]:
+            case (k, v):
+                if k == key:
+                    return Some(v)
+        index = index + 1
+    return None
+
+def _model_put(model: list[(str, int)], key: str, value: int) -> list[(str, int)]:
+    let mut output: list[(str, int)] = []
+    let mut updated = false
+    let mut index = 0
+    while index < len(model):
+        match model[index]:
+            case (k, v):
+                if k == key:
+                    output = output + [(key, value)]
+                    updated = true
+                else:
+                    output = output + [(k, v)]
+        index = index + 1
+    if not updated:
+        output = output + [(key, value)]
+    return output
+
+def main() -> unit:
+    let mut seed = 42
+    let mut round = 0
+    while round < 200:
+        let size_part = _rand_below(seed, 31)
+        let generated = _gen_ints(size_part.seed, size_part.value)
+        seed = generated.seed
+        let sorted = sort(generated.values)
+        assert is_sorted(sorted)
+        assert len(sorted) == len(generated.values)
+        assert sum(sorted) == sum(generated.values)
+        round = round + 1
+    seed = 1000
+    round = 0
+    while round < 200:
+        let generated = _gen_json(seed, 3)
+        seed = generated.seed
+        let text = dumps(generated.json_value)
+        match parse(text):
+            case Err(error):
+                panic("json parse failed for " + text + ": " + error)
+                assert false
+            case Ok(parsed):
+                assert dumps(parsed) == text
+        round = round + 1
+    seed = 777
+    round = 0
+    while round < 100:
+        let generated = _gen_ints(seed, 6)
+        seed = generated.seed
+        let restored_ints: option[list[int]] = deserialize(serialize(generated.values))
+        assert restored_ints == Some(generated.values)
+        let sample = Sample(label="s" + to_str(round), values=generated.values)
+        let restored_sample: option[Sample] = deserialize(serialize(sample))
+        assert restored_sample == Some(sample)
+        round = round + 1
+    let mut map_value: map[str, int] = {}
+    let mut model: list[(str, int)] = []
+    seed = 31337
+    round = 0
+    while round < 300:
+        let key_part = _rand_below(seed, 12)
+        let key = "k" + to_str(key_part.value)
+        seed = key_part.seed
+        let value_part = _rand_below(seed, 1000)
+        seed = value_part.seed
+        let op_part = _rand_below(seed, 3)
+        seed = op_part.seed
+        if op_part.value == 0:
+            map_value = map_value + {key: value_part.value}
+            model = _model_put(model, key, value_part.value)
+        elif op_part.value == 1:
+            let model_has = match _model_get(model, key):
+                case Some(_):
+                    true
+                case None:
+                    false
+            let present = key in map_value
+            assert present == model_has
+        else:
+            match _model_get(model, key):
+                case Some(expected):
+                    assert map_value[key] == expected
+                case None:
+                    let present_none = key in map_value
+                    assert present_none == false
+        round = round + 1
+    print("property ok")

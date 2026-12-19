@@ -5,6 +5,15 @@
 #include <signal.h>
 #include <sched.h>
 
+/* Conservative stack/heap word scans intentionally race mutator
+   writes (any word read was a valid pointer at read time); exclude
+   the scanner itself from ThreadSanitizer when it is active. */
+#if defined(__SANITIZE_THREAD__)
+#define PIA_TSAN_IGNORE __attribute__((no_sanitize_thread))
+#else
+#define PIA_TSAN_IGNORE
+#endif
+
 size_t pia_checked_size_add(size_t left, size_t right) {
     if (left > SIZE_MAX - right) pia_fail("allocation size overflow");
     return left + right;
@@ -189,7 +198,7 @@ void pia_gc_register_worker(void) {
         slot->parked = 0;
         slot->blocked = 0;
         slot->captured = 0;
-        slot->generation++;
+        __atomic_add_fetch(&slot->generation, 1, __ATOMIC_ACQ_REL);
         slot->active = 1;
         pia_gc_self_slot = slot;
     }
@@ -293,7 +302,8 @@ static void pia_gc_capture_workers(void) {
         __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
         pia_gc_snapshot[pia_gc_snapshot_count].slot = slot;
         pia_gc_snapshot[pia_gc_snapshot_count].thread = slot->thread;
-        pia_gc_snapshot[pia_gc_snapshot_count].generation = slot->generation;
+        pia_gc_snapshot[pia_gc_snapshot_count].generation =
+            __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE);
         pia_gc_snapshot_count++;
     }
     pthread_mutex_unlock(&pia_gc_park_lock);
@@ -305,7 +315,9 @@ static void pia_gc_capture_workers(void) {
         for (int index = 0; index < pia_gc_snapshot_count; index++) {
             PiaGcSnapshotEntry *entry = &pia_gc_snapshot[index];
             PiaGcWorker *slot = entry->slot;
-            if (slot->active && slot->generation == entry->generation
+            if (slot->active
+                && __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE)
+                    == entry->generation
                 && !__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE)) {
                 done = 0;
                 break;
@@ -388,7 +400,7 @@ static void pia_gc_register(void *base, size_t size) {
     }
     pia_gc_count++;
     pia_gc_live_bytes += size;
-    pia_gc_since_collect += size;
+    __atomic_add_fetch(&pia_gc_since_collect, size, __ATOMIC_RELAXED);
 }
 
 static void pia_gc_register_locked(void *base, size_t size) {
@@ -475,7 +487,8 @@ void pia_gc_write_barrier(const void *start, size_t length) {
     pia_exit_critical();
 }
 
-static void pia_gc_mark_from_words(const char *start, size_t length) {
+static void PIA_TSAN_IGNORE pia_gc_mark_from_words(const char *start,
+                                                   size_t length) {
     size_t offset = 0;
     while (offset + sizeof(void *) <= length) {
         void *word = NULL;
@@ -527,10 +540,14 @@ static void pia_gc_seed_locked(void) {
     for (int worker_index = 0; worker_index < pia_gc_snapshot_count; worker_index++) {
         PiaGcSnapshotEntry *entry = &pia_gc_snapshot[worker_index];
         PiaGcWorker *slot = entry->slot;
-        if (!slot->active || slot->generation != entry->generation) continue;
+        if (!slot->active
+            || __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE)
+                   != entry->generation)
+            continue;
         if (slot->stack_lo != NULL && slot->stack_size > 0)
             pia_gc_mark_from_words(slot->stack_lo, slot->stack_size);
-        if (slot->generation == entry->generation
+        if (__atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE)
+                == entry->generation
             && __atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE))
             pia_gc_mark_from_words((const char *)&slot->registers, sizeof(jmp_buf));
     }
@@ -664,7 +681,7 @@ static void pia_gc_finish_collect_locked(void) {
     }
     pia_gc_queue_count = 0;
     pia_gc_phase = 0;
-    pia_gc_since_collect = 0;
+    __atomic_store_n(&pia_gc_since_collect, 0, __ATOMIC_RELAXED);
 }
 
 /* Concurrent collection: a brief stop-the-world snapshot at
@@ -712,6 +729,17 @@ void pia_gc_mark_work_chunk(void) {
 }
 
 static void pia_gc_free_all_at_exit(void) {
+    /* Give detached task threads a bounded chance to unwind before
+       freeing the registry they still read (cancelled tasks stop
+       at their next safepoint; a thread stuck in foreign code is
+       abandoned after the bound, as process exit would anyway). */
+    for (int attempt = 0;
+         attempt < 2000
+         && __atomic_load_n(&pia_gc_workers_active, __ATOMIC_ACQUIRE) > 0;
+         attempt++) {
+        struct timespec pause = { 0, 1000000 };
+        (void)nanosleep(&pause, NULL);
+    }
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_collecting) {

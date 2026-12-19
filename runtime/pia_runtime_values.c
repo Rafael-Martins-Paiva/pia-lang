@@ -73,6 +73,10 @@ static PiaTask *pia_task_at(size_t id) {
     return &segment[id % PIA_TASK_SEGMENT_SIZE];
 }
 static size_t pia_task_count = 0;
+
+static size_t pia_task_count_load(void) {
+    return __atomic_load_n(&pia_task_count, __ATOMIC_ACQUIRE);
+}
 static int pia_tasks_rooted = 0;
 static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
 static int pia_cooperative_mode = -1;
@@ -215,6 +219,7 @@ static void *pia_task_thread(void *argument) {
     __atomic_store_n(&pia_task_at(id)->done, 1, __ATOMIC_RELEASE);
     pia_wakeup_signal();
     pia_gc_unregister_worker();
+    __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }
 
@@ -246,17 +251,35 @@ static void pia_run_task_inline(size_t index) {
     pia_current_task = saved_current;
 }
 
+/* Task threads are detached at spawn (their results live in the
+   task table): waiting is observing the atomic done flag, woken
+   promptly by the completion broadcast. `joined` now means
+   "completion observed by a waiter" and only gates preemption
+   targeting in cancel. A detached thread that was signalled by
+   mistake (tid reused after completion) only runs the SIGURG
+   handler's benign flag check. */
 static void pia_join_task(size_t index) {
     PiaTask *task = pia_task_at(index);
     if (task->started && !task->joined) {
         if (pia_current_task == index) pia_fail("task cannot await itself");
         pia_enter_critical();
         pia_gc_worker_blocked(1);
-        pthread_join(task->thread, NULL);
+        pthread_mutex_lock(&pia_wakeup_lock);
+        while (!__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)) {
+            struct timespec deadline;
+            clock_gettime(CLOCK_REALTIME, &deadline);
+            deadline.tv_nsec += 10000000L;
+            if (deadline.tv_nsec >= 1000000000L) {
+                deadline.tv_nsec -= 1000000000L;
+                deadline.tv_sec += 1;
+            }
+            (void)pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock,
+                                         &deadline);
+        }
+        pthread_mutex_unlock(&pia_wakeup_lock);
         pia_gc_worker_blocked(0);
         pia_exit_critical();
         task->joined = 1;
-        __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
     }
 }
 
@@ -269,7 +292,7 @@ static void pia_run_or_join(size_t index) {
 }
 
 static void pia_run_through(size_t target) {
-    for (size_t index = 0; index <= target && index < pia_task_count; index++) {
+    for (size_t index = 0; index <= target && index < pia_task_count_load(); index++) {
         pia_run_or_join(index);
     }
 }
@@ -282,8 +305,8 @@ static PValue pia_enqueue(PValue thunk) {
         pia_gc_register_root(pia_task_segments, sizeof(pia_task_segments));
         pia_tasks_rooted = 1;
     }
-    if (pia_task_count >= PIA_MAX_TASKS) pia_fail("task capacity exceeded");
-    size_t id = pia_task_count;
+    if (pia_task_count_load() >= PIA_MAX_TASKS) pia_fail("task capacity exceeded");
+    size_t id = pia_task_count_load();
     size_t segment_index = id / PIA_TASK_SEGMENT_SIZE;
     if (pia_task_segments[segment_index] == NULL) {
         PiaTask *segment = (PiaTask *)pia_xmalloc(
@@ -302,10 +325,11 @@ static PValue pia_enqueue(PValue thunk) {
     task->failed = 0;
     /* Publish the id only after the slot is fully initialized and
        its segment is reachable from the GC-rooted directory. */
-    pia_task_count = id + 1;
+    __atomic_store_n(&pia_task_count, id + 1, __ATOMIC_RELEASE);
     if (!pia_cooperative()) {
         __atomic_add_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
         if (pthread_create(&task->thread, NULL, pia_task_thread, (void *)(uintptr_t)id) == 0) {
+            (void)pthread_detach(task->thread);
             task->started = 1;
         } else {
             __atomic_sub_fetch(&pia_gc_workers_active, 1, __ATOMIC_ACQ_REL);
@@ -326,7 +350,7 @@ PValue pia_spawn_value(PValue thunk) {
 
 static size_t pia_task_id_checked(PValue task_id, const char *operation) {
     if (task_id.tag != P_INT) pia_fail2(operation, "requires an int task id");
-    if (task_id.int_value < 0 || (unsigned long long)task_id.int_value >= (unsigned long long)pia_task_count)
+    if (task_id.int_value < 0 || (unsigned long long)task_id.int_value >= (unsigned long long)pia_task_count_load())
         pia_fail("unknown task id");
     return (size_t)task_id.int_value;
 }
@@ -386,7 +410,7 @@ PValue pia_cancel(PValue task_id) {
 
 void pia_scope_enter(void) {
     if (pia_scope_depth >= PIA_MAX_SCOPES) pia_fail("spawn scope nesting too deep");
-    pia_scope_marks[pia_scope_depth++] = pia_task_count;
+    pia_scope_marks[pia_scope_depth++] = pia_task_count_load();
 }
 
 /* Channels (ADR 0004 slices): unbounded FIFO queues in a
@@ -532,14 +556,14 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
             return pia_enum_new("None", 0, NULL);
         }
         if (pia_cooperative()) {
-            size_t next = pia_task_count;
-            for (size_t index = 0; index < pia_task_count; index++) {
+            size_t next = pia_task_count_load();
+            for (size_t index = 0; index < pia_task_count_load(); index++) {
                 if (!pia_task_at(index)->started && !pia_task_at(index)->done) {
                     next = index;
                     break;
                 }
             }
-            if (next >= pia_task_count) {
+            if (next >= pia_task_count_load()) {
                 pthread_mutex_unlock(&pia_channel_lock);
                 pia_fail("deadlock: recv_blocking on empty channel with no pending tasks");
             }
@@ -604,14 +628,14 @@ PValue pia_future_result(PValue future_id) {
 
 void pia_select_wait(void) {
     if (pia_cooperative()) {
-        size_t next = pia_task_count;
-        for (size_t index = 0; index < pia_task_count; index++) {
+        size_t next = pia_task_count_load();
+        for (size_t index = 0; index < pia_task_count_load(); index++) {
             if (!pia_task_at(index)->started && !pia_task_at(index)->done) {
                 next = index;
                 break;
             }
         }
-        if (next >= pia_task_count) pia_fail("deadlock: select with no ready cases and no pending tasks");
+        if (next >= pia_task_count_load()) pia_fail("deadlock: select with no ready cases and no pending tasks");
         pia_run_task_inline(next);
         return;
     }
@@ -632,7 +656,7 @@ void pia_select_wait(void) {
 void pia_scope_exit(void) {
     if (pia_scope_depth <= 0) pia_fail("spawn scope exit without enter");
     size_t start = pia_scope_marks[--pia_scope_depth];
-    for (size_t index = start; index < pia_task_count; index++) {
+    for (size_t index = start; index < pia_task_count_load(); index++) {
         pia_run_or_join(index);
     }
 }
