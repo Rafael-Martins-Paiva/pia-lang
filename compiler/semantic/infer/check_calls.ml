@@ -238,6 +238,18 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__set_sock_timeout" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__tls_connect" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tls_send" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tls_recv" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tls_close" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__sha256" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2217,6 +2229,33 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 1) TInt;
       ( TResult (TUnit, TStr),
         Ast.Call (Ast.Variable "__set_sock_timeout", checked_arguments) )
+  | "__tls_connect" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_connect";
+      check_arity "__tls_connect" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tls_connect", checked_arguments) )
+  | "__tls_send" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_send";
+      check_arity "__tls_send" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tls_send", checked_arguments) )
+  | "__tls_recv" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_recv";
+      check_arity "__tls_recv" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__tls_recv", checked_arguments) )
+  | "__tls_close" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_close";
+      let type_ = one "__tls_close" in
+      unify type_ TInt;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__tls_close", checked_arguments) )
   | "__sha256" ->
       assert_primitive_module ~allowed:"std_crypto" name "sha256";
       let type_ = one "__sha256" in

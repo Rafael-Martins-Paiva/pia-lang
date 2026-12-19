@@ -197,6 +197,7 @@ let privilege_catalog =
     spec "net.local_port" "net" "net" None [];
     spec "net.udp" "net" "net" None [];
     spec "net.timeout" "net" "net" None [];
+    spec "net.tls" "net" "net" None [];
     spec "env.read" "env" "env" None [ ("names", PrivStrListParam) ];
     spec "stdio.print" "stdio" "stdio" None [ ("max_bytes", positive_int) ];
     spec "stdio.read" "stdio" "stdio" None [ ("max_bytes", positive_int) ];

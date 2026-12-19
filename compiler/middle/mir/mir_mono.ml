@@ -47,6 +47,10 @@ let call_instantiation_key callee arguments =
             "__udp_recv_from";
             "__udp_close";
             "__set_sock_timeout";
+            "__tls_connect";
+            "__tls_send";
+            "__tls_recv";
+            "__tls_close";
             "__sha256";
             "__hmac_sha256";
             "__pbkdf2_sha256";

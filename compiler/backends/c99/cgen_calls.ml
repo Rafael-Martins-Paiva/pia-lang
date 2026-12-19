@@ -492,6 +492,22 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_set_sock_timeout(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__tls_connect" ->
+      emitf ctx.emitter "PValue %s = pia_tls_connect(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tls_send" ->
+      emitf ctx.emitter "PValue %s = pia_tls_send(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tls_recv" ->
+      emitf ctx.emitter "PValue %s = pia_tls_recv(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tls_close" ->
+      emitf ctx.emitter "PValue %s = pia_tls_close(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tcp_local_port" ->
       emitf ctx.emitter "PValue %s = pia_tcp_local_port(%s);" result
         (String.concat ", " argument_names);

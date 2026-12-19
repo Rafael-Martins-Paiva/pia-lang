@@ -1,4 +1,4 @@
-from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, parse_url, header_value, http_get, http_post, http_serve, HttpRequest, HttpResponse, trust_url_text, trust_url
+from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, parse_url, header_value, http_get, http_post, http_serve, tls_connect, HttpRequest, HttpResponse, trust_url_text, trust_url
 from std_string import split
 
 def _must_port(socket: Socket) -> int:
@@ -307,3 +307,15 @@ def main() -> unit:
             assert false
         case Ok(response):
             assert response.body == "echo:POST /submit payload"
+    match tls_connect("127.0.0.1", 18232):
+        case Ok(_sock):
+            panic("TLS handshake against plain HTTP server must fail")
+            assert false
+        case Err(_error):
+            assert true
+    match tls_connect("127.0.0.1", 19997):
+        case Ok(_sock):
+            panic("TLS connect to a closed port must fail")
+            assert false
+        case Err(_error):
+            assert true

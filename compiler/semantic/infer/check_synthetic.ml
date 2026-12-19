@@ -41,6 +41,13 @@ let synthetic_builtin_type name expected =
     | "__udp_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
     | "__set_sock_timeout" ->
         Some (TFun ([ TInt; TInt ], TResult (TUnit, TStr)))
+    | "__tls_connect" ->
+        Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+    | "__tls_send" ->
+        Some (TFun ([ TInt; TStr ], TResult (TInt, TStr)))
+    | "__tls_recv" ->
+        Some (TFun ([ TInt; TInt ], TResult (TStr, TStr)))
+    | "__tls_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
     | "__sha256" -> Some (TFun ([ TStr ], TStr))
     | "__hmac_sha256" -> Some (TFun ([ TStr; TStr ], TStr))
     | "__pbkdf2_sha256" ->

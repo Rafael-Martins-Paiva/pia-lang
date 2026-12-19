@@ -200,6 +200,10 @@ and scan_call requirements callee =
           add_effect requirements "net" |> fun requirements ->
           add_cap requirements "net" |> fun requirements ->
           add_privilege requirements "net.timeout"
+      | "__tls_connect" | "__tls_send" | "__tls_recv" | "__tls_close" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.tls"
       | "__sha256" ->
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
@@ -1536,6 +1540,8 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__udp_bind" | "__udp_send_to" | "__udp_recv_from" | "__udp_close" ->
         [ make "net.udp" ]
     | "__set_sock_timeout" -> [ make "net.timeout" ]
+    | "__tls_connect" | "__tls_send" | "__tls_recv" | "__tls_close" ->
+        [ make "net.tls" ]
     | "__sha256" -> [ make "crypto.hash" ]
     | "__hmac_sha256" -> [ make "crypto.mac" ]
     | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
@@ -1563,7 +1569,8 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
     | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" | "__udp_bind"
     | "__udp_send_to" | "__udp_recv_from" | "__udp_close"
-    | "__set_sock_timeout" ->
+    | "__set_sock_timeout" | "__tls_connect" | "__tls_send" | "__tls_recv"
+    | "__tls_close" ->
         { caps = [ "net" ]; effects = [ "net" ]; privs }
     | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
     | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt"
