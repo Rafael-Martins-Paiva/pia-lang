@@ -70,6 +70,7 @@ let call_instantiation_key callee arguments =
             "__builder_push";
             "__builder_build";
             "__builder_len";
+            "__wipe_buffer";
             "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";

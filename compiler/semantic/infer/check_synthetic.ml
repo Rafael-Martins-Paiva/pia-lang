@@ -119,6 +119,7 @@ let synthetic_builtin_type name expected =
     | "__builder_build" ->
         Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TStr))
     | "__builder_len" -> Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TInt))
+    | "__wipe_buffer" -> Some (TFun ([ fresh_var () ], TUnit))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
     | "to_int" -> Some (TFun ([ TStr ], TInt))

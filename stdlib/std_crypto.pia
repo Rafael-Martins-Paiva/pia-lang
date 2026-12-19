@@ -1,4 +1,4 @@
-#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64)]
+#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text)]
 #[privileges(crypto.hash, crypto.mac, crypto.kdf, crypto.encrypt, crypto.decrypt, rng.bytes)]
 
 from std_string import slice, split, trim
@@ -219,6 +219,33 @@ def pbkdf2_sha256(password: str, salt: str, iterations: int, dklen: int) -> resu
 
 def derive_key(password: str, salt: str, iterations: int) -> result[str, str]:
     return __pbkdf2_sha256(password, salt, iterations, 32)
+
+# HKDF (RFC 5869): extract with HMAC(salt, ikm), expand in
+# 32-byte blocks T(i) = HMAC(PRK, T(i-1) || info || i).
+def hkdf(salt: str, ikm: str, info: str, length: int) -> result[str, str]:
+    if length <= 0 or length > 8160:
+        return Err("invalid hkdf length")
+    let prk = hmac_sha256(salt, ikm)
+    let mut output = ""
+    let mut previous = ""
+    let mut block = 1
+    while len(output) < length:
+        previous = hmac_sha256(prk, previous + info + _byte_at(block))
+        output = output + previous
+        block = block + 1
+    return Ok(slice(output, 0, length))
+
+# Best-effort zeroization of a buffer in place: aliases sharing
+# the same str/bytes value observe the wipe; copies made before
+# the call are unaffected. Variables holding computed secrets
+# (call results) are wiped in place; literal lets may be
+# substituted by the compiler at the use site, in which case the
+# wipe applies to that temporary.
+def wipe_text(value: str) -> unit:
+    __wipe_buffer(value)
+
+def wipe_bytes(value: bytes) -> unit:
+    __wipe_buffer(value)
 
 def secure_eq(left: str, right: str) -> bool:
     let mut difference = 0

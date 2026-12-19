@@ -1,4 +1,4 @@
-from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text
 from std_string import repeat, starts_with, slice
 
 def main() -> unit:
@@ -162,6 +162,19 @@ def main() -> unit:
             assert not verify_password("hunter2", "pbkdf2-sha256$1000$zz$00")
             assert not verify_password("hunter2", "pbkdf2-sha256$1000$00$00$extra")
     assert hash_password("hunter2", 0) == Err("invalid iteration count")
+    match hkdf("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c", repeat("\x0b", 22), "\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9", 42):
+        case Err(error):
+            panic("hkdf failed: " + error)
+            assert false
+        case Ok(okm):
+            assert to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    assert hkdf("salt", "ikm", "info", 0) == Err("invalid hkdf length")
+    let wipe_target = sha256("secret")
+    wipe_text(wipe_target)
+    assert wipe_target == repeat("\x00", 32)
+    let raw_bytes = b"\xde\xad\xbe\xef" + b""
+    wipe_bytes(raw_bytes)
+    assert raw_bytes == b"\x00\x00\x00\x00"
 
 def _byte_char_ab() -> str:
     match from_hex("ab"):

@@ -316,6 +316,9 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__builder_len" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__wipe_buffer" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2387,6 +2390,17 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let type_ = one "__builder_len" in
       unify type_ (TNamed ("std_string::StringBuilder", []));
       (TInt, Ast.Call (Ast.Variable "__builder_len", checked_arguments))
+  | "__wipe_buffer" ->
+      assert_primitive_module ~allowed:"std_crypto" name "wipe_text";
+      let type_ = one "__wipe_buffer" in
+      (match prune type_ with
+       | TStr | TBytes -> ()
+       | other ->
+           fail ~code:"E_TYPE_MISMATCH"
+             ~message:
+               ("wipe requires str or bytes operand, got " ^ type_name other)
+             ());
+      (TUnit, Ast.Call (Ast.Variable "__wipe_buffer", checked_arguments))
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")

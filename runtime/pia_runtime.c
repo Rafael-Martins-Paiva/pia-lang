@@ -711,7 +711,7 @@ PValue pia_udp_bind(PValue port_value) {
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_flags = AI_PASSIVE;
     {
-        char service[8];
+        char service[16];
         snprintf(service, sizeof(service), "%d", port);
         if (getaddrinfo(NULL, service, &hints, &addresses) != 0) {
             return pia_err_value(pia_str("cannot resolve host"));
@@ -2259,6 +2259,16 @@ PValue pia_read_line(void) {
         buffer.data[buffer.len] = '\0';
     }
     return pia_some_value(pia_buf_to_str(&buffer));
+}
+
+/* Overwrite a str/bytes buffer in place (best-effort zeroization
+   of the live buffer; aliases sharing it observe the wipe). */
+PValue pia_wipe_buffer(PValue value) {
+    volatile unsigned char *bytes = NULL;
+    if (value.tag != P_STR && value.tag != P_BYTES) pia_fail("wipe requires str or bytes");
+    bytes = (volatile unsigned char *)value.data;
+    for (size_t index = 0; index < value.len; index++) bytes[index] = 0;
+    return pia_unit();
 }
 
 PValue pia_read_all(void) {

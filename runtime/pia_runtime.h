@@ -195,6 +195,7 @@ PValue pia_file_path_safe(PValue root, PValue text);
 PValue pia_file_path_text(PValue path);
 PValue pia_read_line(void);
 PValue pia_read_all(void);
+PValue pia_wipe_buffer(PValue value);
 PValue pia_builder_new(void);
 PValue pia_builder_push(PValue builder, PValue chunk);
 PValue pia_builder_build(PValue builder);
