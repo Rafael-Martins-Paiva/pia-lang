@@ -1222,6 +1222,43 @@ let test_frontend_robustness () =
   check "frontend survives token-soup inputs without raising"
     (List.for_all (fun ok -> ok) survived)
 
+let test_diagnostic_spans () =
+  let render_of source =
+    let path = Filename.temp_file "pia-span" ".pia" in
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel source);
+    let rendered =
+      match
+        Pia.check_source ~source_name:path ~contents:source
+          ~options:Pia.Driver.default_options ()
+      with
+      | Ok () -> ""
+      | Error diagnostics -> Diagnostic.render_all diagnostics
+    in
+    (try Sys.remove path with Sys_error _ -> ());
+    rendered
+  in
+  let lex_rendered =
+    render_of "def main() -> unit:\n    let x = 1e\n    unit"
+  in
+  check "lex error diagnostic carries E_LEX_BAD_NUMBER with caret"
+    (string_contains lex_rendered "E_LEX_BAD_NUMBER"
+     && string_contains lex_rendered "^");
+  let parse_rendered =
+    render_of "def main( -> unit:\n    unit"
+  in
+  check "parse error diagnostic carries a caret under the source"
+    (string_contains parse_rendered "E_PARSE"
+     && string_contains parse_rendered "^");
+  let type_rendered =
+    render_of "def f() -> int:\n    return \"x\""
+  in
+  check "type error diagnostic spans the declaration"
+    (string_contains type_rendered "E_TYPE_MISMATCH"
+     && string_contains type_rendered "^^^")
+
 let test_multi_error_recovery () =
   expect_errors "independent function errors reported together"
     [ "E_TYPE_MISMATCH"; "E_TYPE_MISMATCH"; "E_TYPE_MISMATCH" ]
@@ -4276,6 +4313,7 @@ let () =
     test_async_spawn_slice;
     test_bare_assert_statement;
     test_multi_error_recovery;
+    test_diagnostic_spans;
     test_frontend_robustness;
     test_literal_synthetic_fill;
     test_synthetic_callee_from_registry;

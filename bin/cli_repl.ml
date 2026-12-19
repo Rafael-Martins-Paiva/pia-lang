@@ -1,6 +1,5 @@
 module Driver = Pia.Driver
 module Diagnostic = Pia.Diagnostic
-module Check_session = Pia__Check_session
 
 open Cli_common
 
@@ -82,11 +81,7 @@ let run_repl () =
     let ran =
       match
         Pia.build_source ~source_name ~contents:source
-          ~options:
-            {
-              Driver.default_options with
-              Check_session.cache_enabled = false;
-            }
+          ~options:Driver.default_options
           ()
       with
       | Error diagnostics ->
