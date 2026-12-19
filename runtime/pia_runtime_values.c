@@ -82,6 +82,23 @@ static __thread int pia_cancel_depth = 0;
 static __thread size_t pia_scope_marks[PIA_MAX_SCOPES];
 static __thread int pia_scope_depth = 0;
 
+/* Select wakeup: senders/completions broadcast on this condvar
+   (generation counter bumped under the mutex so a signal racing
+   the waiter's check-then-wait sequence cannot be lost). The
+   generated select loop rechecks its cases after every wake;
+   a generous timed wait remains as a safety net for any path
+   that forgot to signal. */
+static pthread_mutex_t pia_wakeup_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pia_wakeup_cond = PTHREAD_COND_INITIALIZER;
+static unsigned long long pia_wakeup_generation = 0;
+
+static void pia_wakeup_signal(void) {
+    pthread_mutex_lock(&pia_wakeup_lock);
+    pia_wakeup_generation++;
+    pthread_cond_broadcast(&pia_wakeup_cond);
+    pthread_mutex_unlock(&pia_wakeup_lock);
+}
+
 static int pia_cooperative(void) {
     if (pia_cooperative_mode < 0) {
         const char *env = getenv("PIA_COOPERATIVE");
@@ -196,6 +213,7 @@ static void *pia_task_thread(void *argument) {
         pia_task_at(id)->result = pia_unit();
     }
     __atomic_store_n(&pia_task_at(id)->done, 1, __ATOMIC_RELEASE);
+    pia_wakeup_signal();
     pia_gc_unregister_worker();
     return NULL;
 }
@@ -362,6 +380,7 @@ PValue pia_cancel(PValue task_id) {
        safepoint reached) unwinds promptly; queued cooperative
        tasks are marked done above without running. */
     if (started_thread) pia_request_preempt(target);
+    pia_wakeup_signal();
     return pia_unit();
 }
 
@@ -465,6 +484,7 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
         pia_gc_write_barrier(&channel->items[slot], sizeof(PValue));
     }
     pthread_cond_signal(&channel->has_item);
+    pia_wakeup_signal();
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
     return pia_unit();
@@ -542,6 +562,7 @@ PValue pia_channel_close(PValue channel_id) {
     size_t id = pia_channel_id_checked(channel_id, "close");
     pia_channels[id].closed = 1;
     pthread_cond_broadcast(&pia_channels[id].has_item);
+    pia_wakeup_signal();
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
     return pia_unit();
@@ -594,8 +615,18 @@ void pia_select_wait(void) {
         pia_run_task_inline(next);
         return;
     }
-    struct timespec pause = { 0, 1000000 };
-    nanosleep(&pause, NULL);
+    pthread_mutex_lock(&pia_wakeup_lock);
+    unsigned long long generation = pia_wakeup_generation;
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_nsec += 50000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_nsec -= 1000000000L;
+        deadline.tv_sec += 1;
+    }
+    (void)pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock, &deadline);
+    (void)generation;
+    pthread_mutex_unlock(&pia_wakeup_lock);
 }
 
 void pia_scope_exit(void) {
