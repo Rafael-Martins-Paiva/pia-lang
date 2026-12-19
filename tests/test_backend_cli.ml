@@ -698,6 +698,56 @@ let test_cli_tools () =
   in
   check "pia watch runs check once"
     (watch_status = 0 && string_contains watch_output "ok");
+  (* The non-once watcher follows the import graph: touching a
+     dependency (not the entry file) must re-run the action. *)
+  let watch_dep = Filename.concat directory "dep.pia" in
+  let watch_main = Filename.concat directory "watchmain.pia" in
+  write watch_dep "#[expose(answer)]\n\ndef answer() -> int:\n    return 1\n";
+  write watch_main
+    "from dep import answer\n\ndef main() -> unit:\n    unit\n";
+  let watch_log = Filename.temp_file "pia-watch-loop" ".log" in
+  let count_ok_lines () =
+    match read_file watch_log with
+    | Error _ -> 0
+    | Ok contents ->
+        let rec count index total =
+          if index + 2 > String.length contents then total
+          else if String.sub contents index 3 = "ok\n" then
+            count (index + 3) (total + 1)
+          else count (index + 1) total
+        in
+        count 0 0
+  in
+  let watch_pid =
+    match Unix.fork () with
+    | 0 ->
+        let descriptor =
+          Unix.openfile watch_log
+            [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
+            0o666
+        in
+        Unix.dup2 descriptor Unix.stdout;
+        Unix.dup2 descriptor Unix.stderr;
+        Unix.execv executable
+          [| executable; "watch"; watch_main; "check" |]
+    | pid -> pid
+  in
+  Unix.sleepf 2.0;
+  write watch_dep "#[expose(answer)]\n\ndef answer() -> int:\n    return 2\n";
+  let watch_detected =
+    let rec poll attempts =
+      if count_ok_lines () >= 2 then true
+      else if attempts <= 0 then false
+      else begin
+        Unix.sleepf 0.5;
+        poll (attempts - 1)
+      end
+    in
+    poll 16
+  in
+  (try Unix.kill watch_pid Sys.sigterm with Unix.Unix_error _ -> ());
+  ignore (Unix.waitpid [] watch_pid);
+  check "pia watch follows import graph dependencies" watch_detected;
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
