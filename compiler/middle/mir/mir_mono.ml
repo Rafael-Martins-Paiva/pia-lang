@@ -61,6 +61,10 @@ let call_instantiation_key callee arguments =
             "__run_capture";
             "__try_parse_int";
             "__try_parse_float";
+            "__builder_new";
+            "__builder_push";
+            "__builder_build";
+            "__builder_len";
             "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";

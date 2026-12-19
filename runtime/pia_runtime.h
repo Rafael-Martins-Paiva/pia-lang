@@ -20,7 +20,7 @@
 #define PIA_WEAK
 #endif
 
-typedef enum { P_UNIT, P_BOOL, P_INT, P_FLOAT, P_STR, P_BYTES, P_LIST, P_TUPLE, P_RECORD, P_ENUM, P_EXCEPTION, P_FUNCTION, P_DICTIONARY } PiaTag;
+typedef enum { P_UNIT, P_BOOL, P_INT, P_FLOAT, P_STR, P_BYTES, P_LIST, P_TUPLE, P_RECORD, P_ENUM, P_EXCEPTION, P_FUNCTION, P_DICTIONARY, P_BUILDER } PiaTag;
 
 typedef struct PValue PValue;
 typedef PValue (*PFn)(PValue *, void *);
@@ -191,6 +191,10 @@ PValue pia_file_path_safe(PValue root, PValue text);
 PValue pia_file_path_text(PValue path);
 PValue pia_read_line(void);
 PValue pia_read_all(void);
+PValue pia_builder_new(void);
+PValue pia_builder_push(PValue builder, PValue chunk);
+PValue pia_builder_build(PValue builder);
+PValue pia_builder_len(PValue builder);
 PValue pia_secure_log(PValue value);
 PValue pia_len_value(PValue value);
 PValue pia_trim(PValue value);

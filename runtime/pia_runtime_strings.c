@@ -42,6 +42,7 @@ static void pia_render(PiaBuf *buffer, PValue value) {
         case P_UNIT: pia_buf_add(buffer, "unit"); return;
         case P_DICTIONARY: pia_buf_add(buffer, "<dictionary>"); return;
         case P_FUNCTION: pia_buf_add(buffer, "<function>"); return;
+        case P_BUILDER: pia_buf_add(buffer, "<string-builder>"); return;
         case P_BOOL: pia_buf_add(buffer, value.bool_value ? "true" : "false"); return;
         case P_INT: pia_buf_int(buffer, value.int_value); return;
         case P_FLOAT: pia_buf_float(buffer, value.float_value); return;
@@ -110,6 +111,44 @@ PValue pia_buf_to_str(PiaBuf *buffer) {
     result.len = buffer->len;
     if (result.data == NULL) pia_fail("out of memory");
     return result;
+}
+
+/* String builder behind std_string: a heap PiaBuf carried in the
+   P_BUILDER tag (builder structs are GC blocks whose word scan
+   reaches the buffer). Pushes are amortized-linear; build copies
+   out an immutable str and leaves the builder reusable. */
+typedef struct {
+    PiaBuf buffer;
+} PiaStrBuilder;
+
+static PiaStrBuilder *pia_builder_of(PValue value) {
+    if (value.tag != P_BUILDER) pia_fail("string builder required");
+    return (PiaStrBuilder *)value.data;
+}
+
+PValue pia_builder_new(void) {
+    PiaStrBuilder *builder = (PiaStrBuilder *)pia_xmalloc(sizeof(PiaStrBuilder));
+    pia_buf_init(&builder->buffer);
+    PValue result = pia_make(P_BUILDER);
+    result.data = (char *)builder;
+    return result;
+}
+
+PValue pia_builder_push(PValue builder_value, PValue chunk) {
+    PiaStrBuilder *builder = pia_builder_of(builder_value);
+    if (chunk.tag != P_STR) pia_fail("builder_push requires str chunk");
+    pia_buf_add_len(&builder->buffer, chunk.data, chunk.len);
+    return pia_unit();
+}
+
+PValue pia_builder_build(PValue builder_value) {
+    PiaStrBuilder *builder = pia_builder_of(builder_value);
+    return pia_str_len(builder->buffer.data == NULL ? "" : builder->buffer.data,
+                       builder->buffer.len);
+}
+
+PValue pia_builder_len(PValue builder_value) {
+    return pia_int((long long)pia_builder_of(builder_value)->buffer.len);
 }
 
 PValue pia_buf_to_bytes(PiaBuf *buffer) {

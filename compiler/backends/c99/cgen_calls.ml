@@ -584,6 +584,22 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_try_parse_float(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__builder_new" ->
+      emitf ctx.emitter "PValue %s = pia_builder_new(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__builder_push" ->
+      emitf ctx.emitter "PValue %s = pia_builder_push(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__builder_build" ->
+      emitf ctx.emitter "PValue %s = pia_builder_build(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__builder_len" ->
+      emitf ctx.emitter "PValue %s = pia_builder_len(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "len" ->
       emitf ctx.emitter "PValue %s = pia_len_value(%s);" result
         (String.concat ", " argument_names);

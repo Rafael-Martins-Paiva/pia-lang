@@ -884,7 +884,8 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo) {
             return result;
         }
         case P_FUNCTION:
-        case P_DICTIONARY: pia_fail("clone requires clonable value"); break;
+        case P_DICTIONARY:
+        case P_BUILDER: pia_fail("clone requires clonable value"); break;
     }
     return pia_unit();
 }
@@ -1088,6 +1089,7 @@ int pia_equal(PValue left, PValue right) {
         case P_UNIT: return 1;
         case P_DICTIONARY: return left.dictionary_value == right.dictionary_value;
         case P_FUNCTION: return left.function_value == right.function_value && left.function_env == right.function_env;
+        case P_BUILDER: return left.data == right.data;
         case P_BOOL: return left.bool_value == right.bool_value;
         case P_INT: return left.int_value == right.int_value;
         case P_FLOAT: return left.float_value == right.float_value;

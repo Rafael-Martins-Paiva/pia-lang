@@ -1,12 +1,12 @@
-#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float)]
+#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float, StringBuilder, new_builder, builder_push, builder_build, builder_len)]
 
 def repeat(value: str, count: int) -> str:
-    let mut output = ""
+    let output = new_builder()
     let mut remaining = count
     while remaining > 0:
-        output = output + value
+        builder_push(output, value)
         remaining = remaining - 1
-    return output
+    return builder_build(output)
 
 def pad_left(value: str, width: int, fill: str = " ") -> str:
     if len(fill) != 1:
@@ -50,12 +50,12 @@ def slice(value: str, start: int, stop: int) -> str:
         upper = len(value)
     if upper < lower:
         upper = lower
-    let mut output = ""
+    let output = new_builder()
     let mut index = lower
     while index < upper:
-        output = output + value[index]
+        builder_push(output, value[index])
         index = index + 1
-    return output
+    return builder_build(output)
 
 def _is_space(character: str) -> bool:
     return character == " " or character == "\t" or character == "\n" or character == "\r" or character == "\x0b" or character == "\x0c"
@@ -86,144 +86,144 @@ def ends_with(value: str, suffix: str) -> bool:
     return _matches_at(value, len(value) - len(suffix), suffix)
 
 def lower(value: str) -> str:
-    let mut output = ""
+    let output = new_builder()
     let mut index = 0
     while index < len(value):
         let character = value[index]
         match character:
             case "A":
-                output = output + "a"
+                builder_push(output, "a")
             case "B":
-                output = output + "b"
+                builder_push(output, "b")
             case "C":
-                output = output + "c"
+                builder_push(output, "c")
             case "D":
-                output = output + "d"
+                builder_push(output, "d")
             case "E":
-                output = output + "e"
+                builder_push(output, "e")
             case "F":
-                output = output + "f"
+                builder_push(output, "f")
             case "G":
-                output = output + "g"
+                builder_push(output, "g")
             case "H":
-                output = output + "h"
+                builder_push(output, "h")
             case "I":
-                output = output + "i"
+                builder_push(output, "i")
             case "J":
-                output = output + "j"
+                builder_push(output, "j")
             case "K":
-                output = output + "k"
+                builder_push(output, "k")
             case "L":
-                output = output + "l"
+                builder_push(output, "l")
             case "M":
-                output = output + "m"
+                builder_push(output, "m")
             case "N":
-                output = output + "n"
+                builder_push(output, "n")
             case "O":
-                output = output + "o"
+                builder_push(output, "o")
             case "P":
-                output = output + "p"
+                builder_push(output, "p")
             case "Q":
-                output = output + "q"
+                builder_push(output, "q")
             case "R":
-                output = output + "r"
+                builder_push(output, "r")
             case "S":
-                output = output + "s"
+                builder_push(output, "s")
             case "T":
-                output = output + "t"
+                builder_push(output, "t")
             case "U":
-                output = output + "u"
+                builder_push(output, "u")
             case "V":
-                output = output + "v"
+                builder_push(output, "v")
             case "W":
-                output = output + "w"
+                builder_push(output, "w")
             case "X":
-                output = output + "x"
+                builder_push(output, "x")
             case "Y":
-                output = output + "y"
+                builder_push(output, "y")
             case "Z":
-                output = output + "z"
+                builder_push(output, "z")
             case _:
-                output = output + character
+                builder_push(output, character)
         index = index + 1
-    return output
+    return builder_build(output)
 
 def upper(value: str) -> str:
-    let mut output = ""
+    let output = new_builder()
     let mut index = 0
     while index < len(value):
         let character = value[index]
         match character:
             case "a":
-                output = output + "A"
+                builder_push(output, "A")
             case "b":
-                output = output + "B"
+                builder_push(output, "B")
             case "c":
-                output = output + "C"
+                builder_push(output, "C")
             case "d":
-                output = output + "D"
+                builder_push(output, "D")
             case "e":
-                output = output + "E"
+                builder_push(output, "E")
             case "f":
-                output = output + "F"
+                builder_push(output, "F")
             case "g":
-                output = output + "G"
+                builder_push(output, "G")
             case "h":
-                output = output + "H"
+                builder_push(output, "H")
             case "i":
-                output = output + "I"
+                builder_push(output, "I")
             case "j":
-                output = output + "J"
+                builder_push(output, "J")
             case "k":
-                output = output + "K"
+                builder_push(output, "K")
             case "l":
-                output = output + "L"
+                builder_push(output, "L")
             case "m":
-                output = output + "M"
+                builder_push(output, "M")
             case "n":
-                output = output + "N"
+                builder_push(output, "N")
             case "o":
-                output = output + "O"
+                builder_push(output, "O")
             case "p":
-                output = output + "P"
+                builder_push(output, "P")
             case "q":
-                output = output + "Q"
+                builder_push(output, "Q")
             case "r":
-                output = output + "R"
+                builder_push(output, "R")
             case "s":
-                output = output + "S"
+                builder_push(output, "S")
             case "t":
-                output = output + "T"
+                builder_push(output, "T")
             case "u":
-                output = output + "U"
+                builder_push(output, "U")
             case "v":
-                output = output + "V"
+                builder_push(output, "V")
             case "w":
-                output = output + "W"
+                builder_push(output, "W")
             case "x":
-                output = output + "X"
+                builder_push(output, "X")
             case "y":
-                output = output + "Y"
+                builder_push(output, "Y")
             case "z":
-                output = output + "Z"
+                builder_push(output, "Z")
             case _:
-                output = output + character
+                builder_push(output, character)
         index = index + 1
-    return output
+    return builder_build(output)
 
 def replace(value: str, before: str, after: str) -> str:
     if len(before) == 0:
         panic("replace separator must not be empty")
-    let mut output = ""
+    let output = new_builder()
     let mut offset = 0
     while offset < len(value):
         if _matches_at(value, offset, before):
-            output = output + after
+            builder_push(output, after)
             offset = offset + len(before)
         else:
-            output = output + value[offset]
+            builder_push(output, value[offset])
             offset = offset + 1
-    return output
+    return builder_build(output)
 
 def split(value: str, separator: str) -> list[str]:
     if len(separator) == 0:
@@ -241,14 +241,14 @@ def split(value: str, separator: str) -> list[str]:
     return parts + [slice(value, start, len(value))]
 
 def join(values: list[str], separator: str) -> str:
-    let mut output = ""
+    let output = new_builder()
     let mut index = 0
     while index < len(values):
         if index > 0:
-            output = output + separator
-        output = output + values[index]
+            builder_push(output, separator)
+        builder_push(output, values[index])
         index = index + 1
-    return output
+    return builder_build(output)
 
 def capitalize(value: str) -> str:
     if len(value) == 0:
@@ -310,3 +310,21 @@ def try_parse_int(value: str) -> option[int]:
 
 def try_parse_float(value: str) -> option[float]:
     __try_parse_float(value)
+
+# Linear-time string assembly. The builder wraps a runtime buffer:
+# pushes are amortized linear (no quadratic re-copying), and
+# `builder_build` snapshots the accumulated text without clearing
+# the builder — it stays usable for further pushes.
+opaque StringBuilder
+
+def new_builder() -> StringBuilder:
+    __builder_new()
+
+def builder_push(builder: StringBuilder, chunk: str) -> unit:
+    __builder_push(builder, chunk)
+
+def builder_build(builder: StringBuilder) -> str:
+    __builder_build(builder)
+
+def builder_len(builder: StringBuilder) -> int:
+    __builder_len(builder)

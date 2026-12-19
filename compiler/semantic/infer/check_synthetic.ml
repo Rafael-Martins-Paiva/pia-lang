@@ -102,6 +102,12 @@ let synthetic_builtin_type name expected =
     | "__read_all" -> Some (TFun ([], TStr))
     | "__try_parse_int" -> Some (TFun ([ TStr ], TOption TInt))
     | "__try_parse_float" -> Some (TFun ([ TStr ], TOption TFloat))
+    | "__builder_new" -> Some (TFun ([], TNamed ("std_string::StringBuilder", [])))
+    | "__builder_push" ->
+        Some (TFun ([ TNamed ("std_string::StringBuilder", []); TStr ], TUnit))
+    | "__builder_build" ->
+        Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TStr))
+    | "__builder_len" -> Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TInt))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
     | "to_int" -> Some (TFun ([ TStr ], TInt))

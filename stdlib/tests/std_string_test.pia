@@ -1,4 +1,4 @@
-from std_string import repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float
+from std_string import new_builder, builder_push, builder_build, builder_len, repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float
 
 def main() -> unit:
     assert repeat("ab", 3) == "ababab"
@@ -50,3 +50,12 @@ def main() -> unit:
     assert try_parse_float("inf") == None
     assert try_parse_float("1.5x") == None
     assert try_parse_float(" 1.5") == None
+    let builder = new_builder()
+    assert builder_len(builder) == 0
+    assert builder_build(builder) == ""
+    builder_push(builder, "ab")
+    builder_push(builder, "cd")
+    assert builder_len(builder) == 4
+    assert builder_build(builder) == "abcd"
+    builder_push(builder, "e")
+    assert builder_build(builder) == "abcde"

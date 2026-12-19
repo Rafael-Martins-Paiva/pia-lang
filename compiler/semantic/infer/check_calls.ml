@@ -289,6 +289,18 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__try_parse_float" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__builder_new" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__builder_push" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__builder_build" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__builder_len" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2284,6 +2296,27 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TStr;
       ( TOption TFloat,
         Ast.Call (Ast.Variable "__try_parse_float", checked_arguments) )
+  | "__builder_new" ->
+      assert_primitive_module ~allowed:"std_string" name "new_builder";
+      check_arity "__builder_new" 0 arguments;
+      ( TNamed ("std_string::StringBuilder", []),
+        Ast.Call (Ast.Variable "__builder_new", checked_arguments) )
+  | "__builder_push" ->
+      assert_primitive_module ~allowed:"std_string" name "builder_push";
+      check_arity "__builder_push" 2 arguments;
+      unify (List.nth checked_types 0) (TNamed ("std_string::StringBuilder", []));
+      unify (List.nth checked_types 1) TStr;
+      (TUnit, Ast.Call (Ast.Variable "__builder_push", checked_arguments))
+  | "__builder_build" ->
+      assert_primitive_module ~allowed:"std_string" name "builder_build";
+      let type_ = one "__builder_build" in
+      unify type_ (TNamed ("std_string::StringBuilder", []));
+      (TStr, Ast.Call (Ast.Variable "__builder_build", checked_arguments))
+  | "__builder_len" ->
+      assert_primitive_module ~allowed:"std_string" name "builder_len";
+      let type_ = one "__builder_len" in
+      unify type_ (TNamed ("std_string::StringBuilder", []));
+      (TInt, Ast.Call (Ast.Variable "__builder_len", checked_arguments))
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")
