@@ -108,6 +108,7 @@ let call_instantiation_key callee arguments =
             "spawn_value";
             "await";
             "channel";
+            "channel_with_capacity";
             "send";
             "recv";
             "recv_blocking";

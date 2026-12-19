@@ -429,7 +429,9 @@ typedef struct {
     size_t head;
     size_t count;
     size_t capacity;
+    size_t limit;
     pthread_cond_t has_item;
+    pthread_cond_t has_space;
     int closed;
 } PiaChannel;
 
@@ -446,7 +448,7 @@ static size_t pia_channel_id_checked(PValue channel_id, const char *operation) {
     return (size_t)channel_id.int_value;
 }
 
-PValue pia_channel_new(void) {
+static PValue pia_channel_create(size_t limit) {
     pia_enter_critical();
     pthread_mutex_lock(&pia_channel_lock);
     if (!pia_channels_rooted) {
@@ -474,11 +476,24 @@ PValue pia_channel_new(void) {
     pia_channels[id].head = 0;
     pia_channels[id].count = 0;
     pia_channels[id].capacity = 0;
+    pia_channels[id].limit = limit;
     pia_channels[id].closed = 0;
     pthread_cond_init(&pia_channels[id].has_item, NULL);
+    pthread_cond_init(&pia_channels[id].has_space, NULL);
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
     return pia_int((long long)id);
+}
+
+PValue pia_channel_new(void) {
+    return pia_channel_create(0);
+}
+
+PValue pia_channel_new_bounded(PValue capacity_value) {
+    if (capacity_value.tag != P_INT || capacity_value.int_value <= 0) {
+        pia_fail("channel capacity must be a positive int");
+    }
+    return pia_channel_create((size_t)capacity_value.int_value);
 }
 
 PValue pia_channel_send(PValue channel_id, PValue value) {
@@ -486,7 +501,38 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
     pthread_mutex_lock(&pia_channel_lock);
     size_t id = pia_channel_id_checked(channel_id, "send");
     PiaChannel *channel = &pia_channels[id];
-    if (channel->closed) pia_fail("send on closed channel");
+    for (;;) {
+        if (channel->closed) pia_fail("send on closed channel");
+        if (channel->limit == 0
+            || channel->count - channel->head < channel->limit) {
+            break;
+        }
+        if (pia_cooperative()) {
+            size_t next = pia_task_count_load();
+            for (size_t index = 0; index < pia_task_count_load(); index++) {
+                if (!pia_task_at(index)->started
+                    && !pia_task_at(index)->done) {
+                    next = index;
+                    break;
+                }
+            }
+            if (next >= pia_task_count_load()) {
+                pthread_mutex_unlock(&pia_channel_lock);
+                pia_fail("deadlock: send on full channel with no pending tasks");
+            }
+            pthread_mutex_unlock(&pia_channel_lock);
+            pia_exit_critical();
+            pia_run_task_inline(next);
+            pia_enter_critical();
+            pthread_mutex_lock(&pia_channel_lock);
+            channel = &pia_channels[id];
+        } else {
+            pia_gc_worker_blocked(1);
+            pthread_cond_wait(&channel->has_space, &pia_channel_lock);
+            pia_gc_worker_blocked(0);
+            channel = &pia_channels[id];
+        }
+    }
     if (channel->count == channel->capacity) {
         if (channel->head > 0) {
             size_t live = channel->count - channel->head;
@@ -529,6 +575,7 @@ PValue pia_channel_recv(PValue channel_id) {
         channel->head = 0;
         channel->count = 0;
     }
+    pthread_cond_signal(&channel->has_space);
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
     return pia_enum_new("Some", 1, &value);
@@ -546,6 +593,7 @@ PValue pia_channel_recv_blocking(PValue channel_id) {
                 channel->head = 0;
                 channel->count = 0;
             }
+            pthread_cond_signal(&channel->has_space);
             pthread_mutex_unlock(&pia_channel_lock);
             pia_exit_critical();
             return pia_enum_new("Some", 1, &value);
@@ -586,6 +634,7 @@ PValue pia_channel_close(PValue channel_id) {
     size_t id = pia_channel_id_checked(channel_id, "close");
     pia_channels[id].closed = 1;
     pthread_cond_broadcast(&pia_channels[id].has_item);
+    pthread_cond_broadcast(&pia_channels[id].has_space);
     pia_wakeup_signal();
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
@@ -607,6 +656,7 @@ int pia_channel_try_recv(PValue channel_id, PValue *out) {
         channel->head = 0;
         channel->count = 0;
     }
+    pthread_cond_signal(&channel->has_space);
     pthread_mutex_unlock(&pia_channel_lock);
     pia_exit_critical();
     return 1;

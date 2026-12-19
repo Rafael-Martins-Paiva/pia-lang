@@ -83,6 +83,7 @@ PValue pia_cancel(PValue task_id);
 void pia_scope_enter(void);
 void pia_scope_exit(void);
 PValue pia_channel_new(void);
+PValue pia_channel_new_bounded(PValue capacity);
 PValue pia_channel_send(PValue channel_id, PValue value);
 PValue pia_channel_recv(PValue channel_id);
 PValue pia_channel_recv_blocking(PValue channel_id);

@@ -244,7 +244,8 @@ and scan_call requirements callee =
           add_cap requirements "db" |> fun requirements ->
           add_privilege requirements "db.execute"
       | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
-      | "send" | "recv" | "recv_blocking" | "close" | "cancel" ->
+      | "channel_with_capacity" | "send" | "recv" | "recv_blocking" | "close"
+      | "cancel" ->
           add_effect requirements "spawn" |> fun requirements ->
           add_cap requirements "spawn"
       | "panic" -> add_effect requirements "fail"
@@ -1591,8 +1592,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
     | "__sql_exec" | "__sql_query" -> { caps = [ "db" ]; effects = [ "db" ]; privs }
-    | "spawn" | "block_on" | "spawn_value" | "await" | "channel" | "send"
-    | "recv" | "recv_blocking" | "close" | "cancel" ->
+    | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
+    | "channel_with_capacity" | "send" | "recv" | "recv_blocking" | "close"
+    | "cancel" ->
         { caps = [ "spawn" ]; effects = [ "spawn" ]; privs = [] }
     | "panic" | "assert" -> { caps = []; effects = [ "fail" ]; privs = [] }
     | _ -> empty
@@ -2134,6 +2136,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "spawn_value";
                 "await";
                 "channel";
+                "channel_with_capacity";
                 "send";
                 "recv";
                 "recv_blocking";

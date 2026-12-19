@@ -182,6 +182,8 @@ let synthetic_builtin_type name expected =
         Some (TFun ([ TNamed ("future", [ element ]) ], element))
     | "channel" ->
         Some (TFun ([], TNamed ("channel", [ fresh_var () ])))
+    | "channel_with_capacity" ->
+        Some (TFun ([ TInt ], TNamed ("channel", [ fresh_var () ])))
     | "send" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("channel", [ element ]); element ], TUnit))

@@ -1845,6 +1845,42 @@ def main() -> unit:
     print(middle(21))
 |pia}
    in
+   let bounded_status, bounded_output =
+     run_caps_program "bounded.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+def produce(ch: channel[int]) -> unit:
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 3)
+    close(ch)
+
+def main() -> unit:
+    let ch: channel[int] = channel_with_capacity(1)
+    let producer = spawn(fn() -> unit: produce(ch))
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    block_on(producer)
+|pia}
+   in
+   check "bounded channel applies backpressure in order"
+     (bounded_status = 0 && String.equal bounded_output "1\n2\n3\n");
    let tail_status, tail_output =
      run_caps_program "tailcall.pia"
        {pia|

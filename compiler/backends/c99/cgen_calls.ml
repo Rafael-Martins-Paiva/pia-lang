@@ -743,6 +743,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
   | "channel" ->
       emitf ctx.emitter "PValue %s = pia_channel_new();" result;
       result
+  | "channel_with_capacity" ->
+      emitf ctx.emitter "PValue %s = pia_channel_new_bounded(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "send" ->
       emitf ctx.emitter "PValue %s = pia_channel_send(%s);" result
         (String.concat ", " argument_names);

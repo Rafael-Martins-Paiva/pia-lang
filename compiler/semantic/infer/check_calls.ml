@@ -2007,6 +2007,11 @@ and check_builtin_call_regular (ctx : Check_context.t)
       check_arity "channel" 0 arguments;
       ( TNamed ("channel", [ fresh_var () ]),
         Ast.Call (Ast.Variable "channel", []) )
+  | "channel_with_capacity" ->
+      check_arity "channel_with_capacity" 1 arguments;
+      unify (List.nth checked_types 0) TInt;
+      ( TNamed ("channel", [ fresh_var () ]),
+        Ast.Call (Ast.Variable "channel_with_capacity", checked_arguments) )
   | "send" ->
       check_arity "send" 2 arguments;
       let element_type = fresh_var () in
