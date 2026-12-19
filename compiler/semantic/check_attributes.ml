@@ -212,6 +212,7 @@ let privilege_catalog =
     spec "crypto.decrypt" "crypto" "crypto" None [ ("max_bytes", positive_int) ];
     spec "crypto.sign" "crypto" "crypto" None [];
     spec "process.exec" "process" "process" None [ ("commands", PrivStrListParam) ];
+    spec "db.execute" "db" "db" None [];
     (* Native calls and external memory live only behind this privilege:
        `extern def` declarations must sit in a module declaring it, and
        the language exposes no raw pointer type — external memory is

@@ -1,4 +1,5 @@
-from std_sql import prepare
+from std_sql import prepare, execute, query
+from std_fs import remove
 
 def main() -> unit:
     match prepare("SELECT name FROM users WHERE id = ?", ["42"]):
@@ -31,3 +32,53 @@ def main() -> unit:
             assert false
         case Err(error):
             assert error == "multiple statements not allowed"
+    let db_path = "test_exec.db"
+    let _stale = remove(db_path)
+    match prepare("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)", []):
+        case Err(error):
+            panic("create prepare failed: " + error)
+            assert false
+        case Ok(create_q):
+            assert execute(db_path, create_q) == Ok(0)
+    match prepare("INSERT INTO t (id, name) VALUES (?, ?)", ["7", "ada"]):
+        case Err(error):
+            panic("insert prepare failed: " + error)
+            assert false
+        case Ok(insert_q):
+            assert execute(db_path, insert_q) == Ok(1)
+    match prepare("INSERT INTO t (id, name) VALUES (?, ?)", ["8", "grace"]):
+        case Err(error):
+            panic("insert prepare failed: " + error)
+            assert false
+        case Ok(insert_q):
+            assert execute(db_path, insert_q) == Ok(1)
+    match prepare("SELECT name FROM t WHERE id = ?", ["7"]):
+        case Err(error):
+            panic("select prepare failed: " + error)
+            assert false
+        case Ok(select_q):
+            assert query(db_path, select_q) == Ok([["ada"]])
+    match prepare("SELECT name FROM t ORDER BY id", []):
+        case Err(error):
+            panic("select all prepare failed: " + error)
+            assert false
+        case Ok(select_q):
+            assert query(db_path, select_q) == Ok([["ada"], ["grace"]])
+    match prepare("UPDATE t SET name = ? WHERE id = ?", ["ada lovelace", "7"]):
+        case Err(error):
+            panic("update prepare failed: " + error)
+            assert false
+        case Ok(update_q):
+            assert execute(db_path, update_q) == Ok(1)
+    match prepare("SELEC oops FROM t", []):
+        case Err(error):
+            panic("bad sql prepare failed: " + error)
+            assert false
+        case Ok(bad_q):
+            match execute(db_path, bad_q):
+                case Ok(_):
+                    panic("invalid SQL must fail")
+                    assert false
+                case Err(_error):
+                    assert true
+    assert remove(db_path) == Ok(unit)

@@ -1788,6 +1788,264 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
     return pia_ok_value(pia_buf_to_str(&plaintext));
 }
 
+/* SQLite executor behind std_sql, loaded lazily with dlopen (same
+   optional-dependency policy as the EVP/TLS blocks). Parameters
+   are bound as TEXT (the SqlQuery API carries list[str]); cells
+   come back as TEXT via sqlite3_column_text, with SQL NULL mapped
+   to "" (lossy: NULL and empty string are indistinguishable). */
+#if defined(__linux__)
+typedef struct PiaSqliteDb PiaSqliteDb;
+typedef struct PiaSqliteStmt PiaSqliteStmt;
+typedef int (*PiaFnSqlOpen)(const char *, PiaSqliteDb **);
+typedef int (*PiaFnSqlClose)(PiaSqliteDb *);
+typedef int (*PiaFnSqlBusyTimeout)(PiaSqliteDb *, int);
+typedef int (*PiaFnSqlPrepare)(PiaSqliteDb *, const char *, int,
+                               PiaSqliteStmt **, const char **);
+typedef int (*PiaFnSqlBindText)(PiaSqliteStmt *, int, const char *, int, void *);
+typedef int (*PiaFnSqlBindCount)(PiaSqliteStmt *);
+typedef int (*PiaFnSqlStep)(PiaSqliteStmt *);
+typedef const unsigned char *(*PiaFnSqlColumnText)(PiaSqliteStmt *, int);
+typedef int (*PiaFnSqlColumnCount)(PiaSqliteStmt *);
+typedef int (*PiaFnSqlColumnType)(PiaSqliteStmt *, int);
+typedef int (*PiaFnSqlFinalize)(PiaSqliteStmt *);
+typedef const char *(*PiaFnSqlErrmsg)(PiaSqliteDb *);
+typedef int (*PiaFnSqlChanges)(PiaSqliteDb *);
+
+typedef struct {
+    int available;
+    PiaFnSqlOpen open;
+    PiaFnSqlClose close;
+    PiaFnSqlBusyTimeout busy_timeout;
+    PiaFnSqlPrepare prepare;
+    PiaFnSqlBindText bind_text;
+    PiaFnSqlBindCount bind_parameter_count;
+    PiaFnSqlStep step;
+    PiaFnSqlColumnText column_text;
+    PiaFnSqlColumnCount column_count;
+    PiaFnSqlColumnType column_type;
+    PiaFnSqlFinalize finalize;
+    PiaFnSqlErrmsg errmsg;
+    PiaFnSqlChanges changes;
+} PiaSqliteDl;
+
+static PiaSqliteDl pia_sqlite_dl;
+static pthread_once_t pia_sqlite_once = PTHREAD_ONCE_INIT;
+
+static void pia_sqlite_load_once(void) {
+    void *handle = dlopen("libsqlite3.so.3", RTLD_LAZY);
+    if (handle == NULL) handle = dlopen("libsqlite3.so", RTLD_LAZY);
+    if (handle == NULL) return;
+#define PIA_SQL_LOAD(field, name)                                          \
+    do {                                                                   \
+        void *pia_sym = dlsym(handle, name);                               \
+        if (pia_sym != NULL)                                               \
+            memcpy(&pia_sqlite_dl.field, &pia_sym, sizeof(pia_sym));       \
+    } while (0)
+    PIA_SQL_LOAD(open, "sqlite3_open");
+    PIA_SQL_LOAD(close, "sqlite3_close");
+    PIA_SQL_LOAD(busy_timeout, "sqlite3_busy_timeout");
+    PIA_SQL_LOAD(prepare, "sqlite3_prepare_v2");
+    PIA_SQL_LOAD(bind_text, "sqlite3_bind_text");
+    PIA_SQL_LOAD(bind_parameter_count, "sqlite3_bind_parameter_count");
+    PIA_SQL_LOAD(step, "sqlite3_step");
+    PIA_SQL_LOAD(column_text, "sqlite3_column_text");
+    PIA_SQL_LOAD(column_count, "sqlite3_column_count");
+    PIA_SQL_LOAD(column_type, "sqlite3_column_type");
+    PIA_SQL_LOAD(finalize, "sqlite3_finalize");
+    PIA_SQL_LOAD(errmsg, "sqlite3_errmsg");
+    PIA_SQL_LOAD(changes, "sqlite3_changes");
+#undef PIA_SQL_LOAD
+    pia_sqlite_dl.available =
+        pia_sqlite_dl.open != NULL && pia_sqlite_dl.close != NULL
+        && pia_sqlite_dl.busy_timeout != NULL
+        && pia_sqlite_dl.prepare != NULL
+        && pia_sqlite_dl.bind_text != NULL
+        && pia_sqlite_dl.bind_parameter_count != NULL
+        && pia_sqlite_dl.step != NULL
+        && pia_sqlite_dl.column_text != NULL
+        && pia_sqlite_dl.column_count != NULL
+        && pia_sqlite_dl.column_type != NULL
+        && pia_sqlite_dl.finalize != NULL
+        && pia_sqlite_dl.errmsg != NULL
+        && pia_sqlite_dl.changes != NULL;
+}
+
+static int pia_sqlite_available(void) {
+    pthread_once(&pia_sqlite_once, pia_sqlite_load_once);
+    return pia_sqlite_dl.available;
+}
+
+#define PIA_SQLITE_OK 0
+#define PIA_SQLITE_ROW 100
+#define PIA_SQLITE_DONE 101
+#define PIA_SQLITE_INTEGER 1
+#define PIA_SQLITE_FLOAT 2
+#define PIA_SQLITE_BLOB 4
+#define PIA_SQLITE_NULL 5
+
+static PValue pia_sqlite_error(PiaSqliteDb *db, const char *fallback) {
+    const char *message = db != NULL ? pia_sqlite_dl.errmsg(db) : NULL;
+    return pia_err_value(pia_str(message != NULL ? message : fallback));
+}
+
+/* Open [db_path], prepare the single statement in [sql], bind
+   [params] as TEXT. On error returns 0 and sets [*error]. */
+static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
+                                    PValue params, PiaSqliteDb **db_out,
+                                    PiaSqliteStmt **stmt_out,
+                                    PValue *error) {
+    PiaSqliteDb *db = NULL;
+    PiaSqliteStmt *stmt = NULL;
+    const char *tail = NULL;
+    int rc = 0;
+    *db_out = NULL;
+    *stmt_out = NULL;
+    if (db_path.tag != P_STR || sql.tag != P_STR || params.tag != P_LIST) {
+        pia_fail("sql execution requires str path, sql and params");
+    }
+    if (memchr(db_path.data, '\0', db_path.len) != NULL) {
+        *error = pia_err_value(pia_str("invalid database path"));
+        return 0;
+    }
+    rc = pia_sqlite_dl.open(db_path.data, &db);
+    if (rc != PIA_SQLITE_OK) {
+        *error = pia_sqlite_error(db, "cannot open database");
+        if (db != NULL) pia_sqlite_dl.close(db);
+        return 0;
+    }
+    (void)pia_sqlite_dl.busy_timeout(db, 5000);
+    rc = pia_sqlite_dl.prepare(db, sql.data, (int)sql.len, &stmt, &tail);
+    if (rc != PIA_SQLITE_OK || stmt == NULL) {
+        *error = pia_sqlite_error(db, "cannot prepare statement");
+        pia_sqlite_dl.close(db);
+        return 0;
+    }
+    if (tail != NULL) {
+        while (*tail == ' ' || *tail == '\t' || *tail == '\n'
+               || *tail == '\r' || *tail == ';') {
+            tail++;
+        }
+        if (*tail != '\0') {
+            *error = pia_err_value(pia_str("multiple statements not allowed"));
+            pia_sqlite_dl.finalize(stmt);
+            pia_sqlite_dl.close(db);
+            return 0;
+        }
+    }
+    if (pia_sqlite_dl.bind_parameter_count(stmt)
+        != (int)params.item_count) {
+        *error = pia_err_value(pia_str("parameter count mismatch"));
+        pia_sqlite_dl.finalize(stmt);
+        pia_sqlite_dl.close(db);
+        return 0;
+    }
+    for (size_t index = 0; index < params.item_count; index++) {
+        PValue param = params.items[index];
+        if (param.tag != P_STR) pia_fail("sql parameters must be str");
+        rc = pia_sqlite_dl.bind_text(stmt, (int)index + 1, param.data,
+                                     (int)param.len,
+                                     (void *)(uintptr_t)-1);
+        if (rc != PIA_SQLITE_OK) {
+            *error = pia_sqlite_error(db, "cannot bind parameter");
+            pia_sqlite_dl.finalize(stmt);
+            pia_sqlite_dl.close(db);
+            return 0;
+        }
+    }
+    *db_out = db;
+    *stmt_out = stmt;
+    return 1;
+}
+
+PValue pia_sql_exec(PValue db_path, PValue sql, PValue params) {
+    PiaSqliteDb *db = NULL;
+    PiaSqliteStmt *stmt = NULL;
+    PValue error = pia_unit();
+    int changes = 0;
+    int rc = PIA_SQLITE_DONE;
+    if (!pia_sqlite_available()) {
+        return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
+    }
+    if (!pia_sqlite_prepare_bound(db_path, sql, params, &db, &stmt, &error))
+        return error;
+    do {
+        rc = pia_sqlite_dl.step(stmt);
+    } while (rc == PIA_SQLITE_ROW);
+    if (rc != PIA_SQLITE_DONE) {
+        error = pia_sqlite_error(db, "statement execution failed");
+        pia_sqlite_dl.finalize(stmt);
+        pia_sqlite_dl.close(db);
+        return error;
+    }
+    changes = pia_sqlite_dl.changes(db);
+    pia_sqlite_dl.finalize(stmt);
+    pia_sqlite_dl.close(db);
+    return pia_ok_value(pia_int((long long)changes));
+}
+
+PValue pia_sql_query(PValue db_path, PValue sql, PValue params) {
+    PiaSqliteDb *db = NULL;
+    PiaSqliteStmt *stmt = NULL;
+    PValue error = pia_unit();
+    PValue *rows = NULL;
+    size_t row_count = 0;
+    size_t capacity = 0;
+    int rc = PIA_SQLITE_DONE;
+    if (!pia_sqlite_available()) {
+        return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
+    }
+    if (!pia_sqlite_prepare_bound(db_path, sql, params, &db, &stmt, &error))
+        return error;
+    while ((rc = pia_sqlite_dl.step(stmt)) == PIA_SQLITE_ROW) {
+        int columns = pia_sqlite_dl.column_count(stmt);
+        PValue *items = (PValue *)pia_xmalloc(
+            pia_checked_size_mul(sizeof(PValue), columns == 0 ? 1 : (size_t)columns));
+        for (int column = 0; column < columns; column++) {
+            if (pia_sqlite_dl.column_type(stmt, column) == PIA_SQLITE_NULL) {
+                items[column] = pia_str_len("", 0);
+            } else {
+                const unsigned char *text =
+                    pia_sqlite_dl.column_text(stmt, column);
+                items[column] =
+                    pia_str_len(text == NULL ? "" : (const char *)text,
+                                text == NULL ? 0 : strlen((const char *)text));
+            }
+        }
+        if (row_count == capacity) {
+            capacity = capacity == 0 ? 8 : capacity * 2;
+            rows = (PValue *)pia_xrealloc(
+                rows, pia_checked_size_mul(sizeof(PValue), capacity));
+        }
+        rows[row_count++] = pia_list((size_t)columns, items);
+        pia_gc_write_barrier(rows, pia_checked_size_mul(sizeof(PValue), row_count));
+    }
+    if (rc != PIA_SQLITE_DONE) {
+        error = pia_sqlite_error(db, "statement execution failed");
+        pia_sqlite_dl.finalize(stmt);
+        pia_sqlite_dl.close(db);
+        return error;
+    }
+    if (rows == NULL)
+        rows = (PValue *)pia_xmalloc(sizeof(PValue));
+    pia_sqlite_dl.finalize(stmt);
+    pia_sqlite_dl.close(db);
+    return pia_ok_value(pia_list(row_count, rows));
+}
+#else
+PValue pia_sql_exec(PValue db_path, PValue sql, PValue params) {
+    (void)db_path;
+    (void)sql;
+    (void)params;
+    return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
+}
+PValue pia_sql_query(PValue db_path, PValue sql, PValue params) {
+    (void)db_path;
+    (void)sql;
+    (void)params;
+    return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
+}
+#endif
+
 /* Ed25519 / X25519 via libcrypto EVP, loaded lazily with dlopen so
    generated programs do not gain a link-time OpenSSL dependency:
    without libcrypto.so the primitives return Err (sign/derive) or

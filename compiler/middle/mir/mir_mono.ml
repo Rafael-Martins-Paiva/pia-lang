@@ -80,6 +80,8 @@ let call_instantiation_key callee arguments =
             "__ed25519_verify";
             "__x25519_public";
             "__x25519_shared";
+            "__sql_exec";
+            "__sql_query";
             "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";

@@ -346,6 +346,12 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__x25519_shared" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__sql_exec" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__sql_query" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2488,6 +2494,22 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 1) TStr;
       ( TResult (TStr, TStr),
         Ast.Call (Ast.Variable "__x25519_shared", checked_arguments) )
+  | "__sql_exec" ->
+      assert_primitive_module ~allowed:"std_sql" name "execute";
+      check_arity "__sql_exec" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TNamed ("TrustedSqlString", []));
+      unify (List.nth checked_types 2) (TList TStr);
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__sql_exec", checked_arguments) )
+  | "__sql_query" ->
+      assert_primitive_module ~allowed:"std_sql" name "query";
+      check_arity "__sql_query" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TNamed ("TrustedSqlString", []));
+      unify (List.nth checked_types 2) (TList TStr);
+      ( TResult (TList (TList TStr), TStr),
+        Ast.Call (Ast.Variable "__sql_query", checked_arguments) )
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")
