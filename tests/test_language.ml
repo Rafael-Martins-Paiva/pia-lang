@@ -1220,7 +1220,68 @@ let test_frontend_robustness () =
       with _ -> false)
   in
   check "frontend survives token-soup inputs without raising"
-    (List.for_all (fun ok -> ok) survived)
+    (List.for_all (fun ok -> ok) survived);
+  (* Mutation fuzz over real sources: single-byte flips, deletions
+     and truncations of shipped examples must always produce a
+     result (Ok or diagnostics), never an uncaught exception. *)
+  let root_directory =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let read_example name =
+    let path = Filename.concat root_directory ("examples/" ^ name) in
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let sources =
+    List.filter_map
+      (fun name ->
+        try Some (name, read_example name) with Sys_error _ -> None)
+      [ "hello.pia"; "matching.pia"; "generic.pia" ]
+  in
+  let mutation_charset = [| ' '; '\n'; '"'; '#'; '('; ')'; '['; ':'; 'a'; '0'; '_' |] in
+  let mutate source =
+    let length = String.length source in
+    if length = 0 then source
+    else
+      let bytes = Bytes.of_string source in
+      let mode = next_index 3 in
+      if mode = 0 then Bytes.set bytes (next_index length) mutation_charset.(next_index (Array.length mutation_charset))
+      else if mode = 1 then begin
+        let at = next_index length in
+        let span = 1 + next_index 8 in
+        for i = at to min (length - 1) (at + span - 1) do
+          Bytes.set bytes i ' '
+        done
+      end else begin
+        let at = next_index length in
+        for i = at to length - 1 do
+          Bytes.set bytes i ' '
+        done
+      end;
+      Bytes.to_string bytes
+  in
+  let mutation_survived =
+    List.concat_map
+      (fun (name, source) ->
+        List.init 25 (fun _ ->
+          let input = mutate source in
+          try
+            (match
+               Pia.check_source ~source_name:name ~contents:input
+                 ~options:Pia.Driver.default_options ()
+             with
+            | Ok () -> true
+            | Error _ -> true)
+          with _ -> false))
+      sources
+  in
+  check "frontend survives mutated real sources without raising"
+    (mutation_survived <> []
+     && List.for_all (fun ok -> ok) mutation_survived)
 
 let test_diagnostic_spans () =
   let render_of source =

@@ -1,4 +1,4 @@
-#[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_descending, is_sorted)]
+#[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_by, sort_descending, is_sorted)]
 
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
     match items:
@@ -166,6 +166,22 @@ def insert_sorted_descending[T](value: T, items: list[T]) -> list[T] where T: Or
             return [value, first] + rest
         case [first, ...rest]:
             return [first] + insert_sorted_descending(value, rest)
+
+def _insert_sorted_by[T, U](value: T, items: list[T], key: T -> U) -> list[T] where U: Ordered:
+    match items:
+        case []:
+            return [value]
+        case [first, ...rest] if key(value) <= key(first):
+            return [value, first] + rest
+        case [first, ...rest]:
+            return [first] + _insert_sorted_by(value, rest, key)
+
+def sort_by[T, U](items: list[T], key: T -> U) -> list[T] where U: Ordered:
+    match items:
+        case []:
+            return []
+        case [first, ...rest]:
+            return _insert_sorted_by(first, sort_by(rest, key), key)
 
 def sort_descending[T](items: list[T]) -> list[T] where T: Ordered:
     match items:
