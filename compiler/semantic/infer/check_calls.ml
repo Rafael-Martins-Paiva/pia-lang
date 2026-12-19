@@ -352,6 +352,30 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__sql_query" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__sha256_new" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__sha256_update" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__sha256_final" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__aead_enc_new" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__aead_dec_new" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__aead_stream_update" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__aead_enc_final" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__aead_dec_final" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2510,6 +2534,60 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 2) (TList TStr);
       ( TResult (TList (TList TStr), TStr),
         Ast.Call (Ast.Variable "__sql_query", checked_arguments) )
+  | "__sha256_new" ->
+      assert_primitive_module ~allowed:"std_crypto" name "sha256_new";
+      check_arity "__sha256_new" 0 arguments;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__sha256_new", checked_arguments) )
+  | "__sha256_update" ->
+      assert_primitive_module ~allowed:"std_crypto" name "sha256_update";
+      check_arity "__sha256_update" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__sha256_update", checked_arguments) )
+  | "__sha256_final" ->
+      assert_primitive_module ~allowed:"std_crypto" name "sha256_final";
+      let type_ = one "__sha256_final" in
+      unify type_ TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__sha256_final", checked_arguments) )
+  | "__aead_enc_new" ->
+      assert_primitive_module ~allowed:"std_crypto" name "aead_encrypt_new";
+      check_arity "__aead_enc_new" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__aead_enc_new", checked_arguments) )
+  | "__aead_dec_new" ->
+      assert_primitive_module ~allowed:"std_crypto" name "aead_decrypt_new";
+      check_arity "__aead_dec_new" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__aead_dec_new", checked_arguments) )
+  | "__aead_stream_update" ->
+      assert_primitive_module ~allowed:"std_crypto" name "aead_update";
+      check_arity "__aead_stream_update" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__aead_stream_update", checked_arguments) )
+  | "__aead_enc_final" ->
+      assert_primitive_module ~allowed:"std_crypto" name "aead_encrypt_final";
+      let type_ = one "__aead_enc_final" in
+      unify type_ TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__aead_enc_final", checked_arguments) )
+  | "__aead_dec_final" ->
+      assert_primitive_module ~allowed:"std_crypto" name "aead_decrypt_final";
+      check_arity "__aead_dec_final" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__aead_dec_final", checked_arguments) )
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")

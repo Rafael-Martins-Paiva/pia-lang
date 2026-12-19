@@ -668,6 +668,38 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_sql_query(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__sha256_new" ->
+      emitf ctx.emitter "PValue %s = pia_sha256_stream_new(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sha256_update" ->
+      emitf ctx.emitter "PValue %s = pia_sha256_stream_update(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sha256_final" ->
+      emitf ctx.emitter "PValue %s = pia_sha256_stream_final(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__aead_enc_new" ->
+      emitf ctx.emitter "PValue %s = pia_aead_enc_new(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__aead_dec_new" ->
+      emitf ctx.emitter "PValue %s = pia_aead_dec_new(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__aead_stream_update" ->
+      emitf ctx.emitter "PValue %s = pia_aead_stream_update(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__aead_enc_final" ->
+      emitf ctx.emitter "PValue %s = pia_aead_enc_final(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__aead_dec_final" ->
+      emitf ctx.emitter "PValue %s = pia_aead_dec_final(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "len" ->
       emitf ctx.emitter "PValue %s = pia_len_value(%s);" result
         (String.concat ", " argument_names);

@@ -140,6 +140,19 @@ let synthetic_builtin_type name expected =
           (TFun
              ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
               TResult (TInt, TStr)))
+    | "__sha256_new" -> Some (TFun ([], TResult (TInt, TStr)))
+    | "__sha256_update" ->
+        Some (TFun ([ TInt; TStr ], TResult (TUnit, TStr)))
+    | "__sha256_final" -> Some (TFun ([ TInt ], TResult (TStr, TStr)))
+    | "__aead_enc_new" ->
+        Some (TFun ([ TStr; TStr; TStr ], TResult (TInt, TStr)))
+    | "__aead_dec_new" ->
+        Some (TFun ([ TStr; TStr; TStr ], TResult (TInt, TStr)))
+    | "__aead_stream_update" ->
+        Some (TFun ([ TInt; TStr ], TResult (TStr, TStr)))
+    | "__aead_enc_final" -> Some (TFun ([ TInt ], TResult (TStr, TStr)))
+    | "__aead_dec_final" ->
+        Some (TFun ([ TInt; TStr ], TResult (TUnit, TStr)))
     | "__sql_query" ->
         Some
           (TFun

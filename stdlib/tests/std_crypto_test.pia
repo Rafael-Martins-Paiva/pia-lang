@@ -1,4 +1,4 @@
-from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, sha256_new, sha256_update, sha256_final, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final
 from std_string import repeat, starts_with, slice
 
 def main() -> unit:
@@ -169,6 +169,58 @@ def main() -> unit:
         case Ok(okm):
             assert to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     assert hkdf("salt", "ikm", "info", 0) == Err("invalid hkdf length")
+    match sha256_new():
+        case Err(error):
+            panic("sha256_new failed: " + error)
+            assert false
+        case Ok(ctx):
+            assert sha256_update(ctx, "ab") == Ok(unit)
+            assert sha256_update(ctx, "cdef") == Ok(unit)
+            assert sha256_final(ctx) == Ok(sha256("abcdef"))
+            match sha256_final(ctx):
+                case Err(_error):
+                    assert true
+                case Ok(_digest):
+                    panic("double sha256_final must fail")
+                    assert false
+    match encrypt_with_nonce("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "hello streaming world, this is a longer message!", "aad"):
+        case Err(error):
+            panic("one-shot encrypt failed: " + error)
+            assert false
+        case Ok(one_shot):
+            match aead_encrypt_new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "aad"):
+                case Err(error):
+                    panic("aead_encrypt_new failed: " + error)
+                    assert false
+                case Ok(enc_stream):
+                    match aead_update(enc_stream, "hello streaming "):
+                        case Err(error):
+                            panic("aead_update failed: " + error)
+                            assert false
+                        case Ok(chunk1):
+                            match aead_update(enc_stream, "world, this is a longer message!"):
+                                case Err(error):
+                                    panic("aead_update failed: " + error)
+                                    assert false
+                                case Ok(chunk2):
+                                    match aead_encrypt_final(enc_stream):
+                                        case Err(error):
+                                            panic("aead_encrypt_final failed: " + error)
+                                            assert false
+                                        case Ok(tag):
+                                            assert chunk1 + chunk2 + tag == one_shot
+                                            match aead_decrypt_new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "aad"):
+                                                case Err(error):
+                                                    panic("aead_decrypt_new failed: " + error)
+                                                    assert false
+                                                case Ok(dec_stream):
+                                                    match aead_update(dec_stream, chunk1 + chunk2):
+                                                        case Err(error):
+                                                            panic("aead decrypt update failed: " + error)
+                                                            assert false
+                                                        case Ok(plain):
+                                                            assert plain == "hello streaming world, this is a longer message!"
+                                                            assert aead_decrypt_final(dec_stream, tag) == Ok(unit)
     match from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"):
         case Err(error):
             panic("seed hex failed: " + error)

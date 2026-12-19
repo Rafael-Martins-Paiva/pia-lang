@@ -172,6 +172,14 @@ PValue pia_udp_send_to(PValue fd, PValue host, PValue port, PValue data);
 PValue pia_udp_recv_from(PValue fd, PValue max_bytes);
 PValue pia_set_sock_timeout(PValue fd, PValue milliseconds);
 PValue pia_sha256(PValue data);
+PValue pia_sha256_stream_new(void);
+PValue pia_sha256_stream_update(PValue handle, PValue data);
+PValue pia_sha256_stream_final(PValue handle);
+PValue pia_aead_enc_new(PValue key, PValue nonce, PValue aad);
+PValue pia_aead_dec_new(PValue key, PValue nonce, PValue aad);
+PValue pia_aead_stream_update(PValue handle, PValue data);
+PValue pia_aead_enc_final(PValue handle);
+PValue pia_aead_dec_final(PValue handle, PValue tag);
 PValue pia_hmac_sha256(PValue key, PValue data);
 PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations,
                          PValue dklen);

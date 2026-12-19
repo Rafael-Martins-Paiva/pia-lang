@@ -82,6 +82,14 @@ let call_instantiation_key callee arguments =
             "__x25519_shared";
             "__sql_exec";
             "__sql_query";
+            "__sha256_new";
+            "__sha256_update";
+            "__sha256_final";
+            "__aead_enc_new";
+            "__aead_dec_new";
+            "__aead_stream_update";
+            "__aead_enc_final";
+            "__aead_dec_final";
             "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";

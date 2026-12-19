@@ -204,7 +204,7 @@ and scan_call requirements callee =
           add_effect requirements "net" |> fun requirements ->
           add_cap requirements "net" |> fun requirements ->
           add_privilege requirements "net.tls"
-      | "__sha256" ->
+      | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final" ->
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
           add_privilege requirements "crypto.hash"
@@ -216,11 +216,12 @@ and scan_call requirements callee =
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
           add_privilege requirements "crypto.kdf"
-      | "__chacha20_poly1305_encrypt" ->
+      | "__chacha20_poly1305_encrypt" | "__aead_enc_new"
+      | "__aead_stream_update" | "__aead_enc_final" ->
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
           add_privilege requirements "crypto.encrypt"
-      | "__chacha20_poly1305_decrypt" ->
+      | "__chacha20_poly1305_decrypt" | "__aead_dec_new" | "__aead_dec_final" ->
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
           add_privilege requirements "crypto.decrypt"
@@ -1546,11 +1547,12 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__set_sock_timeout" -> [ make "net.timeout" ]
     | "__tls_connect" | "__tls_send" | "__tls_recv" | "__tls_close" ->
         [ make "net.tls" ]
-    | "__sha256" -> [ make "crypto.hash" ]
+    | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final" -> [ make "crypto.hash" ]
     | "__hmac_sha256" -> [ make "crypto.mac" ]
     | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
-    | "__chacha20_poly1305_encrypt" -> [ make "crypto.encrypt" ]
-    | "__chacha20_poly1305_decrypt" -> [ make "crypto.decrypt" ]
+    | "__chacha20_poly1305_encrypt" | "__aead_enc_new"
+    | "__aead_stream_update" | "__aead_enc_final" -> [ make "crypto.encrypt" ]
+    | "__chacha20_poly1305_decrypt" | "__aead_dec_new" | "__aead_dec_final" -> [ make "crypto.decrypt" ]
     | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
     | "__x25519_public" | "__x25519_shared" -> [ make "crypto.sign" ]
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> [ make "process.exec" ]
@@ -1577,8 +1579,11 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__set_sock_timeout" | "__tls_connect" | "__tls_send" | "__tls_recv"
     | "__tls_close" ->
         { caps = [ "net" ]; effects = [ "net" ]; privs }
-    | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
+    | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final"
+    | "__hmac_sha256" | "__pbkdf2_sha256"
     | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt"
+    | "__aead_enc_new" | "__aead_dec_new" | "__aead_stream_update"
+    | "__aead_enc_final" | "__aead_dec_final"
     | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
     | "__x25519_public" | "__x25519_shared" ->
         { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
@@ -2091,6 +2096,14 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__udp_close";
                 "__set_sock_timeout";
                 "__sha256";
+                "__sha256_new";
+                "__sha256_update";
+                "__sha256_final";
+                "__aead_enc_new";
+                "__aead_dec_new";
+                "__aead_stream_update";
+                "__aead_enc_final";
+                "__aead_dec_final";
                 "__hmac_sha256";
                 "__pbkdf2_sha256";
                 "__random_bytes";

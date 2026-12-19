@@ -1607,14 +1607,66 @@ static void pia_poly1305_carry(uint64_t h[5]) {
     h[1] += carry;
 }
 
+static void pia_poly1305_finish(PiaPoly1305 *ctx, const uint64_t pad[5],
+                                unsigned char tag[16]) {
+    uint64_t prime[5];
+    int compare = 0;
+    int index = 0;
+    pia_poly1305_carry(ctx->h);
+    pia_poly1305_carry(ctx->h);
+    prime[0] = PIA_POLY_MASK - 4ULL;
+    prime[1] = PIA_POLY_MASK;
+    prime[2] = PIA_POLY_MASK;
+    prime[3] = PIA_POLY_MASK;
+    prime[4] = PIA_POLY_MASK;
+    for (index = 4; index >= 0; index--) {
+        if (ctx->h[index] > prime[index]) {
+            compare = 1;
+            break;
+        }
+        if (ctx->h[index] < prime[index]) {
+            compare = -1;
+            break;
+        }
+    }
+    if (compare >= 0) {
+        uint64_t borrow = 0;
+        for (index = 0; index < 5; index++) {
+            uint64_t subtrahend = prime[index] + borrow;
+            borrow = ctx->h[index] < subtrahend ? 1 : 0;
+            ctx->h[index] -= subtrahend;
+        }
+    }
+    for (index = 0; index < 5; index++) {
+        ctx->h[index] += pad[index];
+    }
+    pia_poly1305_carry(ctx->h);
+    {
+        uint64_t bits = 0;
+        unsigned int bits_in = 0;
+        unsigned int out_index = 0;
+        for (index = 0; index < 5 && out_index < 16; index++) {
+            bits |= ctx->h[index] << bits_in;
+            bits_in += 26;
+            while (bits_in >= 8 && out_index < 16) {
+                tag[out_index] = (unsigned char)(bits & 0xffULL);
+                bits >>= 8;
+                bits_in -= 8;
+                out_index++;
+            }
+        }
+        while (out_index < 16) {
+            tag[out_index] = 0;
+            out_index++;
+        }
+    }
+}
+
 static void pia_poly1305_mac(const unsigned char *data, size_t len,
                              const unsigned char key[32],
                              unsigned char tag[16]) {
     PiaPoly1305 ctx;
     uint64_t pad[5];
-    uint64_t prime[5];
-    int compare = 0;
-    int index = 0;
     pia_poly1305_init(&ctx, key);
     pia_poly1305_load_limb(key + 16, pad);
     while (len >= 16) {
@@ -1629,54 +1681,8 @@ static void pia_poly1305_mac(const unsigned char *data, size_t len,
         block[len] = 1;
         pia_poly1305_block(&ctx, block, 0);
     }
-    pia_poly1305_carry(ctx.h);
-    pia_poly1305_carry(ctx.h);
-    prime[0] = PIA_POLY_MASK - 4ULL;
-    prime[1] = PIA_POLY_MASK;
-    prime[2] = PIA_POLY_MASK;
-    prime[3] = PIA_POLY_MASK;
-    prime[4] = PIA_POLY_MASK;
-    for (index = 4; index >= 0; index--) {
-        if (ctx.h[index] > prime[index]) {
-            compare = 1;
-            break;
-        }
-        if (ctx.h[index] < prime[index]) {
-            compare = -1;
-            break;
-        }
-    }
-    if (compare >= 0) {
-        uint64_t borrow = 0;
-        for (index = 0; index < 5; index++) {
-            uint64_t subtrahend = prime[index] + borrow;
-            borrow = ctx.h[index] < subtrahend ? 1 : 0;
-            ctx.h[index] -= subtrahend;
-        }
-    }
-    for (index = 0; index < 5; index++) {
-        ctx.h[index] += pad[index];
-    }
-    pia_poly1305_carry(ctx.h);
-    {
-        uint64_t bits = 0;
-        unsigned int bits_in = 0;
-        unsigned int out_index = 0;
-        for (index = 0; index < 5 && out_index < 16; index++) {
-            bits |= ctx.h[index] << bits_in;
-            bits_in += 26;
-            while (bits_in >= 8 && out_index < 16) {
-                tag[out_index] = (unsigned char)(bits & 0xffULL);
-                bits >>= 8;
-                bits_in -= 8;
-                out_index++;
-            }
-        }
-        while (out_index < 16) {
-            tag[out_index] = 0;
-            out_index++;
-        }
-    }
+    pia_poly1305_finish(&ctx, pad, tag);
+
 }
 
 static void pia_poly1305_aead_tag(const unsigned char key[32],
@@ -1786,6 +1792,306 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
                        (const unsigned char *)ciphertext.data, ciphertext_len,
                        &plaintext);
     return pia_ok_value(pia_buf_to_str(&plaintext));
+}
+
+/* Streaming hashes/AEAD: fixed handle tables of heap contexts.
+   SHA-256 contexts wrap the one-shot streaming state directly;
+   ChaCha20-Poly1305 streams absorb AAD, then ciphertext, then the
+   length block through a re-filtered Poly1305 (see
+   pia_poly1305_finish). Decrypt streams release plaintext before
+   the tag is checked at finalization — verify the tag before
+   trusting streamed plaintext. */
+#define PIA_STREAM_MAX_HANDLES 64
+
+static PiaSha256 *pia_sha256_handles[PIA_STREAM_MAX_HANDLES];
+static pthread_mutex_t pia_sha256_stream_lock = PTHREAD_MUTEX_INITIALIZER;
+
+PValue pia_sha256_stream_new(void) {
+    PiaSha256 *ctx = NULL;
+    int handle = -1;
+    pthread_mutex_lock(&pia_sha256_stream_lock);
+    for (int index = 0; index < PIA_STREAM_MAX_HANDLES; index++) {
+        if (pia_sha256_handles[index] == NULL) {
+            handle = index;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    if (handle < 0) return pia_err_value(pia_str("too many hash contexts"));
+    ctx = (PiaSha256 *)pia_xmalloc(sizeof(PiaSha256));
+    pia_sha256_init(ctx);
+    pthread_mutex_lock(&pia_sha256_stream_lock);
+    pia_sha256_handles[handle] = ctx;
+    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    return pia_ok_value(pia_int((long long)handle + 1));
+}
+
+static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value,
+                                           const char *operation) {
+    long long handle = 0;
+    PiaSha256 *ctx = NULL;
+    if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
+    handle = handle_value.int_value;
+    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) return NULL;
+    pthread_mutex_lock(&pia_sha256_stream_lock);
+    ctx = pia_sha256_handles[handle - 1];
+    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    return ctx;
+}
+
+PValue pia_sha256_stream_update(PValue handle_value, PValue data) {
+    PiaSha256 *ctx = pia_sha256_stream_lookup(handle_value, "sha256_update");
+    if (ctx == NULL) return pia_err_value(pia_str("invalid hash context"));
+    pia_crypto_require_str(data, "sha256_update");
+    pia_sha256_update(ctx, (const unsigned char *)data.data, data.len);
+    return pia_ok_value(pia_unit());
+}
+
+PValue pia_sha256_stream_final(PValue handle_value) {
+    long long handle = 0;
+    PiaSha256 *ctx = NULL;
+    unsigned char digest[32];
+    if (handle_value.tag != P_INT) pia_fail("sha256_final requires int handle");
+    handle = handle_value.int_value;
+    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) {
+        return pia_err_value(pia_str("invalid hash context"));
+    }
+    pthread_mutex_lock(&pia_sha256_stream_lock);
+    ctx = pia_sha256_handles[handle - 1];
+    pia_sha256_handles[handle - 1] = NULL;
+    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    if (ctx == NULL) return pia_err_value(pia_str("invalid hash context"));
+    pia_sha256_final(ctx, digest);
+    pia_gc_free(ctx);
+    return pia_ok_value(pia_str_len((const char *)digest, 32));
+}
+
+typedef struct {
+    unsigned char key[32];
+    unsigned char nonce[12];
+    uint32_t counter;
+    unsigned char keystream[64];
+    size_t keystream_pos;
+    PiaPoly1305 mac;
+    uint64_t poly_pad[5];
+    unsigned char pending[16];
+    size_t pending_len;
+    uint64_t aad_len;
+    uint64_t ct_len;
+    int in_data_phase;
+    int decrypt;
+} PiaAeadStream;
+
+static PiaAeadStream *pia_aead_handles[PIA_STREAM_MAX_HANDLES];
+static pthread_mutex_t pia_aead_stream_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void pia_polystream_absorb(PiaAeadStream *stream,
+                                  const unsigned char *data, size_t len) {
+    while (len > 0) {
+        size_t take = 16 - stream->pending_len;
+        if (take > len) take = len;
+        memcpy(stream->pending + stream->pending_len, data, take);
+        stream->pending_len += take;
+        data += take;
+        len -= take;
+        if (stream->pending_len == 16) {
+            pia_poly1305_block(&stream->mac, stream->pending, 1);
+            stream->pending_len = 0;
+        }
+    }
+}
+
+static void pia_polystream_pad16(PiaAeadStream *stream) {
+    static const unsigned char zeros[16] = {0};
+    if (stream->pending_len != 0)
+        pia_polystream_absorb(stream, zeros, 16 - stream->pending_len);
+}
+
+static void pia_aead_stream_begin_data(PiaAeadStream *stream) {
+    if (!stream->in_data_phase) {
+        pia_polystream_pad16(stream);
+        stream->in_data_phase = 1;
+    }
+}
+
+static void pia_aead_stream_finish_tag(PiaAeadStream *stream,
+                                       unsigned char tag[16]) {
+    unsigned char lengths[16];
+    pia_aead_stream_begin_data(stream);
+    pia_polystream_pad16(stream);
+    for (int index = 0; index < 8; index++) {
+        lengths[index] =
+            (unsigned char)((stream->aad_len >> (index * 8)) & 0xff);
+        lengths[8 + index] =
+            (unsigned char)((stream->ct_len >> (index * 8)) & 0xff);
+    }
+    pia_polystream_absorb(stream, lengths, 16);
+    if (stream->pending_len > 0) {
+        unsigned char block[16];
+        memset(block, 0, sizeof(block));
+        memcpy(block, stream->pending, stream->pending_len);
+        block[stream->pending_len] = 1;
+        pia_poly1305_block(&stream->mac, block, 0);
+        stream->pending_len = 0;
+    }
+    pia_poly1305_finish(&stream->mac, stream->poly_pad, tag);
+}
+
+static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad,
+                                  int decrypt, const char *operation) {
+    PiaAeadStream *stream = NULL;
+    unsigned char first_block[64];
+    unsigned char poly_key[32];
+    int handle = -1;
+    if (!pia_aead_check_key_nonce(key, nonce, operation)) {
+        return pia_err_value(pia_str("key must be 32 bytes, nonce 12 bytes"));
+    }
+    pia_crypto_require_str(aad, operation);
+    pthread_mutex_lock(&pia_aead_stream_lock);
+    for (int index = 0; index < PIA_STREAM_MAX_HANDLES; index++) {
+        if (pia_aead_handles[index] == NULL) {
+            handle = index;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pia_aead_stream_lock);
+    if (handle < 0) return pia_err_value(pia_str("too many AEAD contexts"));
+    stream = (PiaAeadStream *)pia_xmalloc(sizeof(PiaAeadStream));
+    memset(stream, 0, sizeof(PiaAeadStream));
+    memcpy(stream->key, key.data, 32);
+    memcpy(stream->nonce, nonce.data, 12);
+    stream->counter = 1;
+    stream->keystream_pos = 64;
+    stream->aad_len = aad.len;
+    stream->decrypt = decrypt;
+    pia_chacha20_block(stream->key, stream->nonce, 0, first_block);
+    memcpy(poly_key, first_block, 32);
+    pia_poly1305_init(&stream->mac, poly_key);
+    pia_poly1305_load_limb(poly_key + 16, stream->poly_pad);
+    if (aad.len > 0)
+        pia_polystream_absorb(stream, (const unsigned char *)aad.data,
+                              aad.len);
+    pthread_mutex_lock(&pia_aead_stream_lock);
+    pia_aead_handles[handle] = stream;
+    pthread_mutex_unlock(&pia_aead_stream_lock);
+    return pia_ok_value(pia_int((long long)handle + 1));
+}
+
+PValue pia_aead_enc_new(PValue key, PValue nonce, PValue aad) {
+    return pia_aead_stream_new(key, nonce, aad, 0, "aead_enc_new");
+}
+
+PValue pia_aead_dec_new(PValue key, PValue nonce, PValue aad) {
+    return pia_aead_stream_new(key, nonce, aad, 1, "aead_dec_new");
+}
+
+static PiaAeadStream *pia_aead_stream_lookup(PValue handle_value,
+                                             const char *operation) {
+    long long handle = 0;
+    PiaAeadStream *stream = NULL;
+    if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
+    handle = handle_value.int_value;
+    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) return NULL;
+    pthread_mutex_lock(&pia_aead_stream_lock);
+    stream = pia_aead_handles[handle - 1];
+    pthread_mutex_unlock(&pia_aead_stream_lock);
+    return stream;
+}
+
+static PiaAeadStream *pia_aead_stream_take(PValue handle_value,
+                                           const char *operation) {
+    long long handle = 0;
+    PiaAeadStream *stream = NULL;
+    if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
+    handle = handle_value.int_value;
+    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) return NULL;
+    pthread_mutex_lock(&pia_aead_stream_lock);
+    stream = pia_aead_handles[handle - 1];
+    pia_aead_handles[handle - 1] = NULL;
+    pthread_mutex_unlock(&pia_aead_stream_lock);
+    return stream;
+}
+
+PValue pia_aead_stream_update(PValue handle_value, PValue data) {
+    PiaAeadStream *stream =
+        pia_aead_stream_lookup(handle_value, "aead_stream_update");
+    PiaBuf output;
+    size_t offset = 0;
+    if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
+    pia_crypto_require_str(data, "aead_stream_update");
+    pia_aead_stream_begin_data(stream);
+    pia_buf_init(&output);
+    while (offset < (size_t)data.len) {
+        unsigned char chunk[64];
+        size_t take = 0;
+        size_t index = 0;
+        if (stream->keystream_pos >= 64) {
+            pia_chacha20_block(stream->key, stream->nonce, stream->counter,
+                               stream->keystream);
+            stream->counter++;
+            stream->keystream_pos = 0;
+        }
+        take = 64 - stream->keystream_pos;
+        if (take > (size_t)data.len - offset)
+            take = (size_t)data.len - offset;
+        for (index = 0; index < take; index++) {
+            chunk[index] = (unsigned char)(
+                (unsigned char)data.data[offset + index]
+                ^ stream->keystream[stream->keystream_pos + index]);
+        }
+        if (stream->decrypt) {
+            pia_polystream_absorb(
+                stream, (const unsigned char *)data.data + offset, take);
+        } else {
+            pia_polystream_absorb(stream, chunk, take);
+        }
+        pia_buf_add_len(&output, (const char *)chunk, take);
+        stream->ct_len += take;
+        stream->keystream_pos += take;
+        offset += take;
+    }
+    return pia_ok_value(pia_buf_to_str(&output));
+}
+
+PValue pia_aead_enc_final(PValue handle_value) {
+    PiaAeadStream *stream =
+        pia_aead_stream_take(handle_value, "aead_enc_final");
+    unsigned char tag[16];
+    if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
+    if (stream->decrypt) {
+        pia_gc_free(stream);
+        return pia_err_value(pia_str("AEAD context is for decryption"));
+    }
+    pia_aead_stream_finish_tag(stream, tag);
+    pia_gc_free(stream);
+    return pia_ok_value(pia_str_len((const char *)tag, 16));
+}
+
+PValue pia_aead_dec_final(PValue handle_value, PValue tag_value) {
+    PiaAeadStream *stream =
+        pia_aead_stream_take(handle_value, "aead_dec_final");
+    unsigned char expected[16];
+    unsigned char difference = 0;
+    if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
+    pia_crypto_require_str(tag_value, "aead_dec_final");
+    if (!stream->decrypt) {
+        pia_gc_free(stream);
+        return pia_err_value(pia_str("AEAD context is for encryption"));
+    }
+    pia_aead_stream_finish_tag(stream, expected);
+    pia_gc_free(stream);
+    if (tag_value.len != 16) {
+        return pia_err_value(pia_str("tag must be 16 bytes"));
+    }
+    for (int index = 0; index < 16; index++) {
+        difference = (unsigned char)(
+            difference
+            | (expected[index] ^ (unsigned char)tag_value.data[index]));
+    }
+    if (difference != 0) {
+        return pia_err_value(pia_str("authentication failed"));
+    }
+    return pia_ok_value(pia_unit());
 }
 
 /* SQLite executor behind std_sql, loaded lazily with dlopen (same
