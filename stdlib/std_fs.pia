@@ -25,6 +25,11 @@ def read_file_safe(path: FilePathSafe) -> result[str, str]:
 def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
     return __write_file(__file_path_text(path), content)
 
+record FileInfo:
+    size: int
+    is_dir: bool
+    modified_unix_ms: int
+
 def exists(path: str) -> bool:
     __file_exists(path)
 
