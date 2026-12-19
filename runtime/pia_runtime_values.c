@@ -723,16 +723,160 @@ PValue pia_array_new(size_t count, PValue *items) {
     return pia_named_list("array", count, items);
 }
 
+/* Hash index for map/set collections: open addressing over a
+   power-of-two table of 1-based entry indices (0 = empty), stored
+   in the PValue aux_index slot with the capacity in a size_t
+   header word before the slots. The index is read-only after
+   construction (map index-assign replaces values in place, which
+   does not affect key positions; merges rebuild via pia_map_new),
+   so PValue copies may share it freely. Lookups fall back to the
+   linear scan when aux_index is NULL (e.g. clones) or a collection
+   was built by other paths. Iteration order is untouched. */
+static uint64_t pia_hash_mix(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return x;
+}
+
+static uint64_t pia_hash_bytes(const unsigned char *data, size_t len,
+                               uint64_t hash) {
+    for (size_t index = 0; index < len; index++) {
+        hash ^= (uint64_t)data[index];
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+static uint64_t pia_hash_string(const char *text, uint64_t hash) {
+    return pia_hash_bytes((const unsigned char *)text,
+                          text == NULL ? 0 : strlen(text), hash);
+}
+
+/* Consistent with pia_equal: numeric int/float hash by their
+   shared double value, composites combine structurally. */
+static uint64_t pia_hash_value(PValue value) {
+    switch (value.tag) {
+        case P_UNIT: return 0x9e3779b97f4a7c15ULL;
+        case P_BOOL: return pia_hash_mix(value.bool_value ? 11ULL : 7ULL);
+        case P_INT:
+        case P_FLOAT: {
+            double number = value.tag == P_INT ? (double)value.int_value
+                                               : value.float_value;
+            uint64_t bits = 0;
+            memcpy(&bits, &number, sizeof(bits));
+            return pia_hash_mix(bits);
+        }
+        case P_STR:
+        case P_BYTES: {
+            uint64_t hash = value.tag == P_STR ? 1469598103934665603ULL
+                                               : 1099511628211ULL;
+            hash = pia_hash_bytes((const unsigned char *)value.data,
+                                  value.len, hash);
+            return pia_hash_mix(hash ^ (uint64_t)value.len);
+        }
+        case P_LIST:
+        case P_TUPLE: {
+            uint64_t hash = value.name == NULL
+                                 ? 1469598103934665603ULL
+                                 : pia_hash_string(value.name,
+                                                   1469598103934665603ULL);
+            for (size_t index = 0; index < value.item_count; index++) {
+                hash = pia_hash_mix(hash ^ pia_hash_value(value.items[index])
+                                    ^ (uint64_t)index);
+            }
+            return hash;
+        }
+        case P_ENUM:
+        case P_EXCEPTION: {
+            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name,
+                                            1469598103934665603ULL);
+            for (size_t index = 0; index < value.item_count; index++) {
+                hash = pia_hash_mix(hash ^ pia_hash_value(value.items[index])
+                                    ^ (uint64_t)index);
+            }
+            return hash;
+        }
+        case P_RECORD: {
+            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name,
+                                            1469598103934665603ULL);
+            for (size_t index = 0; index < value.item_count; index++) {
+                hash = pia_hash_mix(hash ^ pia_hash_value(value.items[index])
+                                    ^ (uint64_t)index);
+                if (value.field_names != NULL)
+                    hash = pia_hash_string(value.field_names[index], hash);
+            }
+            return hash;
+        }
+        case P_FUNCTION:
+            return pia_hash_mix((uint64_t)(uintptr_t)value.function_value
+                                ^ (uint64_t)(uintptr_t)value.function_env);
+        case P_DICTIONARY:
+            return pia_hash_mix((uint64_t)(uintptr_t)value.dictionary_value);
+        case P_BUILDER:
+            return pia_hash_mix((uint64_t)(uintptr_t)value.data);
+    }
+    return 0;
+}
+
+static uint32_t *pia_hash_slots_alloc(size_t count_hint) {
+    size_t capacity = 16;
+    size_t *header = NULL;
+    while (capacity < count_hint * 2 + 1) capacity *= 2;
+    header = (size_t *)pia_xmalloc(
+        pia_checked_size_add(sizeof(size_t),
+                             pia_checked_size_mul(sizeof(uint32_t), capacity)));
+    header[0] = capacity;
+    memset(header + 1, 0, pia_checked_size_mul(sizeof(uint32_t), capacity));
+    return (uint32_t *)(header + 1);
+}
+
+static size_t pia_hash_capacity(const uint32_t *slots) {
+    return ((const size_t *)slots)[-1];
+}
+
 PValue pia_set_new(size_t count, PValue *items) {
     PValue *kept = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count == 0 ? 1 : count));
+    uint32_t *slots = pia_hash_slots_alloc(count);
+    size_t mask = pia_hash_capacity(slots) - 1;
     size_t kept_count = 0;
+    PValue result;
     for (size_t index = 0; index < count; index++) {
-        int seen = 0;
-        for (size_t kept_index = 0; kept_index < kept_count; kept_index++)
-            if (pia_equal(items[index], kept[kept_index])) { seen = 1; break; }
-        if (!seen) kept[kept_count++] = items[index];
+        size_t pos = (size_t)pia_hash_value(items[index]) & mask;
+        while (slots[pos] != 0
+               && !pia_equal(items[index], kept[slots[pos] - 1])) {
+            pos = (pos + 1) & mask;
+        }
+        if (slots[pos] == 0) {
+            kept[kept_count] = items[index];
+            slots[pos] = (uint32_t)(kept_count + 1);
+            kept_count++;
+        }
     }
-    return pia_named_list("set", kept_count, kept);
+    result = pia_named_list("set", kept_count, kept);
+    result.aux_index = slots;
+    return result;
+}
+
+int pia_set_contains_indexed(PValue collection, PValue key) {
+    uint32_t *slots = NULL;
+    size_t mask = 0;
+    size_t pos = 0;
+    if (collection.aux_index == NULL) {
+        for (size_t index = 0; index < collection.item_count; index++)
+            if (pia_equal(key, collection.items[index])) return 1;
+        return 0;
+    }
+    slots = (uint32_t *)collection.aux_index;
+    mask = pia_hash_capacity(slots) - 1;
+    pos = (size_t)pia_hash_value(key) & mask;
+    while (slots[pos] != 0) {
+        if (pia_equal(key, collection.items[slots[pos] - 1])) return 1;
+        pos = (pos + 1) & mask;
+    }
+    return 0;
 }
 
 static int pia_map_find_in(PValue *pairs, size_t count, PValue key) {
@@ -743,26 +887,60 @@ static int pia_map_find_in(PValue *pairs, size_t count, PValue key) {
 
 PValue pia_map_new(size_t pair_count, PValue *items) {
     PValue *pairs = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), pair_count == 0 ? 1 : pair_count));
+    uint32_t *slots = pia_hash_slots_alloc(pair_count);
+    size_t mask = pia_hash_capacity(slots) - 1;
     size_t kept_count = 0;
+    PValue result;
     for (size_t index = 0; index < pair_count; index++) {
         PValue pair_values[2];
+        size_t pos = 0;
         pair_values[0] = items[2 * index];
         pair_values[1] = items[2 * index + 1];
-        int found = pia_map_find_in(pairs, kept_count, pair_values[0]);
-        if (found >= 0) pairs[found] = pia_tuple(2, pair_values);
-        else pairs[kept_count++] = pia_tuple(2, pair_values);
+        pos = (size_t)pia_hash_value(pair_values[0]) & mask;
+        while (slots[pos] != 0
+               && !pia_equal(pair_values[0],
+                             pairs[slots[pos] - 1].items[0])) {
+            pos = (pos + 1) & mask;
+        }
+        if (slots[pos] != 0) {
+            pairs[slots[pos] - 1] = pia_tuple(2, pair_values);
+        } else {
+            pairs[kept_count] = pia_tuple(2, pair_values);
+            slots[pos] = (uint32_t)(kept_count + 1);
+            kept_count++;
+        }
     }
-    return pia_named_list("map", kept_count, pairs);
+    result = pia_named_list("map", kept_count, pairs);
+    result.aux_index = slots;
+    return result;
+}
+
+static int pia_map_find_indexed(PValue collection, PValue key) {
+    uint32_t *slots = NULL;
+    size_t mask = 0;
+    size_t pos = 0;
+    if (collection.aux_index == NULL) {
+        return pia_map_find_in(collection.items, collection.item_count, key);
+    }
+    slots = (uint32_t *)collection.aux_index;
+    mask = pia_hash_capacity(slots) - 1;
+    pos = (size_t)pia_hash_value(key) & mask;
+    while (slots[pos] != 0) {
+        size_t found = slots[pos] - 1;
+        if (pia_equal(collection.items[found].items[0], key)) return (int)found;
+        pos = (pos + 1) & mask;
+    }
+    return -1;
 }
 
 int pia_map_contains(PValue collection, PValue key) {
     if (!pia_named_is(collection, "map")) pia_fail("map operation requires map");
-    return pia_map_find_in(collection.items, collection.item_count, key) >= 0;
+    return pia_map_find_indexed(collection, key) >= 0;
 }
 
 PValue pia_map_get(PValue collection, PValue key) {
     if (!pia_named_is(collection, "map")) pia_fail("map indexing requires map");
-    int found = pia_map_find_in(collection.items, collection.item_count, key);
+    int found = pia_map_find_indexed(collection, key);
     if (found < 0) pia_fail("map key not found");
     return collection.items[found].items[1];
 }
@@ -1129,16 +1307,13 @@ int pia_equal(PValue left, PValue right) {
                 if (left.name == NULL || right.name == NULL || strcmp(left.name, right.name) != 0) return 0;
                 if (pia_named_is(left, "set")) {
                     for (size_t index = 0; index < left.item_count; index++) {
-                        int found = 0;
-                        for (size_t other = 0; other < right.item_count; other++)
-                            if (pia_equal(left.items[index], right.items[other])) { found = 1; break; }
-                        if (!found) return 0;
+                        if (!pia_set_contains_indexed(right, left.items[index])) return 0;
                     }
                     return 1;
                 }
                 if (pia_named_is(left, "map")) {
                     for (size_t index = 0; index < left.item_count; index++) {
-                        int found = pia_map_find_in(right.items, right.item_count, left.items[index].items[0]);
+                        int found = pia_map_find_indexed(right, left.items[index].items[0]);
                         if (found < 0 || !pia_equal(left.items[index].items[1], right.items[found].items[1])) return 0;
                     }
                     return 1;
@@ -1200,7 +1375,7 @@ void pia_field_set(PValue value, const char *field_name, PValue replacement) {
 
 void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
     if (pia_named_is(collection, "map")) {
-        int found = pia_map_find_in(collection.items, collection.item_count, index_value);
+        int found = pia_map_find_indexed(collection, index_value);
         if (found < 0) pia_fail("map key not found");
         collection.items[found].items[1] = replacement;
         pia_gc_write_barrier(&collection.items[found].items[1], sizeof(PValue));

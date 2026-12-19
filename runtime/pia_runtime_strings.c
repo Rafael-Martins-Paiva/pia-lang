@@ -283,6 +283,8 @@ PValue pia_starts_with(PValue value, PValue prefix) {
 PValue pia_in(PValue needle, PValue haystack) {
     if (haystack.tag == P_LIST && haystack.name != NULL && strcmp(haystack.name, "map") == 0)
         return pia_bool(pia_map_contains(haystack, needle));
+    if (haystack.tag == P_LIST && haystack.name != NULL && strcmp(haystack.name, "set") == 0)
+        return pia_bool(pia_set_contains_indexed(haystack, needle));
     if (haystack.tag == P_LIST) {
         for (size_t index = 0; index < haystack.item_count; index++) if (pia_equal(needle, haystack.items[index])) return pia_bool(1);
         return pia_bool(0);

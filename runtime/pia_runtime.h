@@ -52,6 +52,8 @@ struct PValue {
     PFn function_value;
     void *function_env;
     PiaDict *dictionary_value;
+    /* Hash index for map/set collections (NULL = linear scan). */
+    void *aux_index;
 };
 
 typedef struct PiaExnFrame PiaExnFrame;
@@ -113,6 +115,7 @@ PValue pia_set_new(size_t count, PValue *items);
 PValue pia_map_new(size_t pair_count, PValue *items);
 PValue pia_map_get(PValue collection, PValue key);
 int pia_map_contains(PValue collection, PValue key);
+int pia_set_contains_indexed(PValue collection, PValue key);
 PValue pia_iter_items(PValue collection);
 PValue pia_tuple(size_t count, PValue *items);
 PValue pia_record_new(const char *name, size_t count, const char **field_names, PValue *items);
