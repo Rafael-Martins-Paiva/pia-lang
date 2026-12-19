@@ -2474,6 +2474,66 @@ static PValue pia_crypto_unavailable(void) {
 #define PIA_NID_X25519 1034
 #define PIA_NID_ED25519 1087
 
+typedef int (*PiaFnPwhash)(unsigned char *, unsigned long long,
+                               const char *, unsigned long long,
+                               const unsigned char *, unsigned long long,
+                               size_t, int);
+
+static PiaFnPwhash pia_sodium_pwhash = NULL;
+static int pia_sodium_checked = 0;
+
+static int pia_sodium_available(void) {
+    if (!pia_sodium_checked) {
+        void *handle = dlopen("libsodium.so.23", RTLD_LAZY);
+        if (handle == NULL) handle = dlopen("libsodium.so", RTLD_LAZY);
+        if (handle != NULL) {
+            void *pia_sym = dlsym(handle, "crypto_pwhash");
+            if (pia_sym != NULL)
+                memcpy(&pia_sodium_pwhash, &pia_sym, sizeof(pia_sym));
+        }
+        pia_sodium_checked = 1;
+    }
+    return pia_sodium_pwhash != NULL;
+}
+
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value,
+                    PValue ops_value, PValue mem_value) {
+    unsigned char *derived = NULL;
+    int ok = 0;
+    if (!pia_sodium_available()) {
+        return pia_err_value(pia_str("crypto library unavailable (libsodium)"));
+    }
+    pia_crypto_require_str(password, "argon2id");
+    pia_crypto_require_str(salt, "argon2id");
+    if (salt.len != 16) {
+        return pia_err_value(pia_str("argon2id salt must be 16 bytes"));
+    }
+    if (out_len_value.tag != P_INT || ops_value.tag != P_INT
+        || mem_value.tag != P_INT) {
+        pia_fail("argon2id requires int length and limits");
+    }
+    if (out_len_value.int_value <= 0 || out_len_value.int_value > 1048576
+        || ops_value.int_value <= 0 || mem_value.int_value <= 0) {
+        return pia_err_value(pia_str("invalid argon2id parameters"));
+    }
+    derived = (unsigned char *)pia_xmalloc(
+        pia_checked_size_add((size_t)out_len_value.int_value, 1));
+    /* crypto_pwhash_ALG_ARGON2ID13 = 2 */
+    ok = pia_sodium_pwhash(
+             derived, (unsigned long long)out_len_value.int_value,
+             password.data, (unsigned long long)password.len,
+             (const unsigned char *)salt.data,
+             (unsigned long long)ops_value.int_value,
+             (size_t)mem_value.int_value, 2)
+         == 0;
+    if (!ok) {
+        pia_gc_free(derived);
+        return pia_err_value(pia_str("argon2id derivation failed"));
+    }
+    return pia_ok_value(pia_str_len((const char *)derived,
+                                    (size_t)out_len_value.int_value));
+}
+
 PValue pia_ed25519_public(PValue secret) {
     PiaEvpPkey pkey = NULL;
     unsigned char pub[32];
@@ -2606,6 +2666,15 @@ PValue pia_x25519_shared(PValue secret, PValue peer_public) {
     return pia_ok_value(pia_str_len((const char *)shared, 32));
 }
 #else
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len,
+                    PValue opslimit, PValue memlimit) {
+    (void)password;
+    (void)salt;
+    (void)out_len;
+    (void)opslimit;
+    (void)memlimit;
+    return pia_err_value(pia_str("crypto library unavailable (libsodium)"));
+}
 PValue pia_ed25519_public(PValue secret) {
     (void)secret;
     return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));

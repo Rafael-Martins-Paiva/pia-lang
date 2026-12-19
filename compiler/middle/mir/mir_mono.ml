@@ -80,6 +80,7 @@ let call_instantiation_key callee arguments =
             "__ed25519_verify";
             "__x25519_public";
             "__x25519_shared";
+            "__argon2id";
             "__sql_exec";
             "__sql_query";
             "__sha256_new";

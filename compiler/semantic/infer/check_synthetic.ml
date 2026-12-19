@@ -135,6 +135,10 @@ let synthetic_builtin_type name expected =
     | "__x25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
     | "__x25519_shared" ->
         Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
+    | "__argon2id" ->
+        Some
+          (TFun
+             ([ TStr; TStr; TInt; TInt; TInt ], TResult (TStr, TStr)))
     | "__sql_exec" ->
         Some
           (TFun

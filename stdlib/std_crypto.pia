@@ -1,4 +1,4 @@
-#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, Sha256Ctx, sha256_new, sha256_update, sha256_final, AeadStream, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared)]
+#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, Sha256Ctx, sha256_new, sha256_update, sha256_final, AeadStream, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, argon2id)]
 #[privileges(crypto.hash, crypto.mac, crypto.kdf, crypto.encrypt, crypto.decrypt, crypto.sign, rng.bytes)]
 
 from std_string import slice, split, trim
@@ -314,6 +314,12 @@ def aead_encrypt_final(stream: AeadStream) -> result[str, str]:
 
 def aead_decrypt_final(stream: AeadStream, tag: str) -> result[unit, str]:
     __aead_dec_final(stream.handle, tag)
+
+# Argon2id (via libsodium crypto_pwhash when available):
+# salt must be 16 bytes; opslimit/memlimit are passed through to
+# the library (typical interactive values: ops=2, mem=64MiB).
+def argon2id(password: str, salt: str, out_len: int, opslimit: int, memlimit: int) -> result[str, str]:
+    __argon2id(password, salt, out_len, opslimit, memlimit)
 
 def secure_eq(left: str, right: str) -> bool:
     let mut difference = 0

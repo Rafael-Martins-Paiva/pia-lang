@@ -346,6 +346,9 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__x25519_shared" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__argon2id" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__sql_exec" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2518,6 +2521,16 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 1) TStr;
       ( TResult (TStr, TStr),
         Ast.Call (Ast.Variable "__x25519_shared", checked_arguments) )
+  | "__argon2id" ->
+      assert_primitive_module ~allowed:"std_crypto" name "argon2id";
+      check_arity "__argon2id" 5 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TInt;
+      unify (List.nth checked_types 3) TInt;
+      unify (List.nth checked_types 4) TInt;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__argon2id", checked_arguments) )
   | "__sql_exec" ->
       assert_primitive_module ~allowed:"std_sql" name "execute";
       check_arity "__sql_exec" 3 arguments;

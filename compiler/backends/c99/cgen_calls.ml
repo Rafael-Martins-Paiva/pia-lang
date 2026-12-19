@@ -660,6 +660,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_x25519_shared(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__argon2id" ->
+      emitf ctx.emitter "PValue %s = pia_argon2id(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__sql_exec" ->
       emitf ctx.emitter "PValue %s = pia_sql_exec(%s);" result
         (String.concat ", " argument_names);

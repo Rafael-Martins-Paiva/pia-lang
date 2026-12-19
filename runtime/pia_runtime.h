@@ -212,6 +212,8 @@ PValue pia_ed25519_sign(PValue secret, PValue message);
 PValue pia_ed25519_verify(PValue public_key, PValue message, PValue signature);
 PValue pia_x25519_public(PValue secret);
 PValue pia_x25519_shared(PValue secret, PValue peer_public);
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len,
+                    PValue opslimit, PValue memlimit);
 PValue pia_sql_exec(PValue db_path, PValue sql, PValue params);
 PValue pia_sql_query(PValue db_path, PValue sql, PValue params);
 PValue pia_wipe_buffer(PValue value);

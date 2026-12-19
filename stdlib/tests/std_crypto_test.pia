@@ -1,4 +1,4 @@
-from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, sha256_new, sha256_update, sha256_final, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, argon2id, sha256_new, sha256_update, sha256_final, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final
 from std_string import repeat, starts_with, slice
 
 def main() -> unit:
@@ -169,6 +169,14 @@ def main() -> unit:
         case Ok(okm):
             assert to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     assert hkdf("salt", "ikm", "info", 0) == Err("invalid hkdf length")
+    match argon2id("password", "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f", 32, 2, 67108864):
+        case Ok(derived):
+            assert to_hex(derived) == "3fde0023e9c90652edac14784971e4258e084751bce00b5965d995c639b15cff"
+        case Err("crypto library unavailable (libsodium)"):
+            assert true
+        case Err(error):
+            panic("argon2id failed: " + error)
+            assert false
     match sha256_new():
         case Err(error):
             panic("sha256_new failed: " + error)
