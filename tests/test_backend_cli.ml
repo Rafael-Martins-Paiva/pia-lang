@@ -464,7 +464,41 @@ let test_test_snapshots () =
     && (not
           (Sys.file_exists (Filename.concat directory "sample_test.build.log")))
     && not (Sys.file_exists (Filename.concat directory "sample_test.test.log"))
-    )
+    );
+  let slow_name = Filename.concat directory "slow_test.pia" in
+  let slow_channel = open_out_bin slow_name in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr slow_channel)
+    (fun () ->
+      output_string slow_channel
+        "from std_time import sleep_ms\n\ndef main() -> unit:\n    sleep_ms(3000)\n");
+  let run_full args =
+    let log = Filename.temp_file "pia-test-options" ".log" in
+    let status =
+      Sys.command
+        (Filename.quote executable ^ " test " ^ Filename.quote directory
+         ^ " " ^ args ^ " > " ^ Filename.quote log ^ " 2>&1")
+    in
+    let output =
+      let channel = open_in_bin log in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () ->
+          really_input_string channel (in_channel_length channel))
+    in
+    (try Sys.remove log with Sys_error _ -> ());
+    (status, output)
+  in
+  let timeout_status, timeout_output = run_full "--timeout 1 --filter slow" in
+  check "pia test --timeout kills slow tests"
+    (timeout_status <> 0 && string_contains timeout_output "timed out"
+     && string_contains timeout_output "tests=1 failures=1");
+  let filter_status, filter_output = run_full "--filter sample --timeout 5" in
+  check "pia test --filter selects matching tests"
+    (filter_status = 0 && string_contains filter_output "tests=1 failures=0");
+  let jobs_status, jobs_output = run_full "-j 2 --timeout 10" in
+  check "pia test -j runs tests in parallel workers"
+    (jobs_status = 0 && string_contains jobs_output "tests=2 failures=0")
 
 let test_formatter () =
   let source = "from std_io import print\n\ndef main() -> unit:\r\n\r\n\n\tprint(\"x\")   \n\n\n" in

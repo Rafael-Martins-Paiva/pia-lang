@@ -19,7 +19,7 @@ let run_watch_action request action =
       match run_program request [] with
       | Ok _ -> ()
       | Error diagnostics -> print_diagnostics diagnostics)
-  | "test" -> print_result (run_tests request)
+  | "test" -> print_result (run_tests request default_test_options)
   | _ -> (
       match run_check request with
       | Ok () -> print_endline "ok"

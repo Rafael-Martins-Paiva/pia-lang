@@ -66,14 +66,14 @@ let main argv =
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
-  | Ok (Test request) -> (
-      match run_tests request with
+  | Ok (Test (request, test_options)) -> (
+      match run_tests request test_options with
       | Ok () -> 0
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
-  | Ok (Test_snapshot (request, update_snapshots)) -> (
-      match run_tests_snapshot request true update_snapshots with
+  | Ok (Test_snapshot ((request, test_options), update_snapshots)) -> (
+      match run_tests_snapshot request true update_snapshots test_options with
       | Ok () -> 0
       | Error diagnostics ->
           print_diagnostics diagnostics;

@@ -17,7 +17,8 @@ let usage =
        <file.pia> [-- <program-args>...]";
       "  pia cache info|clear [--cache-dir <dir>]";
       "  pia keygen <keyfile>";
-      "  pia test [file-or-directory] [--snapshot|--update-snapshots]";
+      "  pia test [file-or-directory] [--timeout <secs>] [--filter <substr>] \
+       [-j <jobs>] [--snapshot|--update-snapshots]";
       "  pia fmt [--check|--write] <file.pia>";
       "  pia doc <file.pia>";
       "  pia new <directory>";

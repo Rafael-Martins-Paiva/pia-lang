@@ -5,14 +5,23 @@ open Cli_common
 
 type check_request = { source_name : string; options : Driver.options }
 
+type test_options = {
+  test_timeout_secs : int; (* 0 = no timeout *)
+  test_filter : string option;
+  test_jobs : int;
+}
+
+let default_test_options =
+  { test_timeout_secs = 0; test_filter = None; test_jobs = 1 }
+
 type command =
   | Check of check_request
   | Check_json of check_request
   | Contract of check_request
   | Build of check_request
   | Run of check_request * string list
-  | Test of check_request
-  | Test_snapshot of check_request * bool
+  | Test of check_request * test_options
+  | Test_snapshot of (check_request * test_options) * bool
   | Fmt of string * bool * bool
   | Doc of check_request
   | New of string
@@ -218,20 +227,76 @@ let parse_argv argv =
             List.mem "--snapshot" rest || List.mem "--update-snapshots" rest
           in
           let update_snapshots = List.mem "--update-snapshots" rest in
-          let rest =
-            List.filter
-              (fun argument ->
-                argument <> "--snapshot" && argument <> "--update-snapshots")
-              rest
+          let positive_int flag value =
+            match int_of_string_opt value with
+            | Some n when n > 0 -> Ok n
+            | _ ->
+                Error [ usage_diagnostic ("`" ^ flag ^ "` expects a positive integer") ]
           in
-          let request =
-            parse_check (match rest with [] -> [ "." ] | _ -> rest)
+          let rec extract options remaining =
+            match remaining with
+            | [] -> Ok (options, [])
+            | "--timeout" :: value :: rest -> (
+                match positive_int "--timeout" value with
+                | Error _ as error -> error
+                | Ok n ->
+                    extract { options with test_timeout_secs = n } rest)
+            | "--timeout" :: [] ->
+                Error [ usage_diagnostic "`--timeout` expects seconds" ]
+            | arg :: rest when String.starts_with ~prefix:"--timeout=" arg ->
+                let value =
+                  String.sub arg 10 (String.length arg - 10)
+                in
+                (match positive_int "--timeout" value with
+                | Error _ as error -> error
+                | Ok n ->
+                    extract { options with test_timeout_secs = n } rest)
+            | "--filter" :: value :: rest ->
+                extract { options with test_filter = Some value } rest
+            | "--filter" :: [] ->
+                Error [ usage_diagnostic "`--filter` expects a substring" ]
+            | arg :: rest when String.starts_with ~prefix:"--filter=" arg ->
+                let value =
+                  String.sub arg 9 (String.length arg - 9)
+                in
+                extract { options with test_filter = Some value } rest
+            | "-j" :: value :: rest | "--jobs" :: value :: rest -> (
+                match positive_int "--jobs" value with
+                | Error _ as error -> error
+                | Ok n -> extract { options with test_jobs = n } rest)
+            | ("-j" | "--jobs") :: [] ->
+                Error [ usage_diagnostic "`--jobs` expects a positive integer" ]
+            | arg :: rest when String.starts_with ~prefix:"--jobs=" arg ->
+                let value =
+                  String.sub arg 7 (String.length arg - 7)
+                in
+                (match positive_int "--jobs" value with
+                | Error _ as error -> error
+                | Ok n -> extract { options with test_jobs = n } rest)
+            | arg :: rest -> (
+                match extract options rest with
+                | Error _ as error -> error
+                | Ok (options, rest) -> Ok (options, arg :: rest))
           in
-          Result.map
-            (fun request ->
-              if snapshot then Test_snapshot (request, update_snapshots)
-              else Test request)
-            request
+          let extracted =
+            rest
+            |> List.filter
+                 (fun argument ->
+                   argument <> "--snapshot" && argument <> "--update-snapshots")
+            |> extract default_test_options
+          in
+          (match extracted with
+          | Error diagnostics -> Error diagnostics
+          | Ok (test_options, rest) ->
+              let request =
+                parse_check (match rest with [] -> [ "." ] | _ -> rest)
+              in
+              Result.map
+                (fun request ->
+                  if snapshot then
+                    Test_snapshot ((request, test_options), update_snapshots)
+                  else Test (request, test_options))
+                request)
       | "fmt" :: rest ->
           Result.map
             (fun (source_name, write, check) -> Fmt (source_name, write, check))
