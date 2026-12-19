@@ -414,7 +414,17 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/serialization.pia`: round-trips `serialize`/`deserialize` de records, enums e `map`; entrada malformada ou incompatível vira `None`.
 - `examples/ownership.pia`: `#[linear]` (move exatamente uma vez), regiões `borrow`/`borrow mut`, referências `&'a T`/`&'a mut T` e borrows tipados por lifetime (`borrow t as 'a:`).
 - `examples/basics.pia`: `while`, `elif`/`else`, `not`, `!=`/`>=`, literais `1_000`, `float`/`to_float`, `bytes` (`b"..."`, `len`, índice, `==`, `+`), expressão condicional `a if c else b`, tuplas + tuple patterns.
-- `examples/refs.pia`: refs como parâmetros/retorno, lifetimes elididos (`&T`, `&mut t`), bounds `'long: 'short`, lifetime fantasma em `Box['a, T]`, leitura `*r`/`**rr`, e a visibilidade real do snapshot (`*r = v` não muda a variável original; escrita de campo/índice via `&mut` muda). Não há tipo ponteiro cru nem ref-para-campo/índice (`&'a t.field`/`&'a xs[i]` → `E_BORROW`).
+- `examples/refs.pia`: refs como parâmetros/retorno, lifetimes elididos (`&T`, `&mut t`), bounds `'long: 'short`, lifetime fantasma em `Box['a, T]`, leitura `*r`/`**rr`, e a visibilidade real das refs (`*r = v` e escrita de campo/índice via `&mut` mudam a variável original, cuja célula a ref aliasa). Não há tipo ponteiro cru nem ref-para-campo/índice (`&'a t.field`/`&'a xs[i]` → `E_BORROW`).
+- `examples/control_flow.pia`: `break`/`continue` em `while`/`for` + tail recursion constante em stack.
+- `examples/bounded_channel.pia`: canal limitado (`channel_with_capacity`) com backpressure e fechamento.
+- `examples/task_errors.pia`: `raise` não capturado em task falha a task, não o processo (`spawn_scope` sobrevive).
+- `examples/streaming_crypto.pia`: SHA-256 e ChaCha20-Poly1305 em streaming (iguais ao one-shot) + HKDF.
+- `examples/curves.pia`: Ed25519 (RFC 8032) e X25519 via `std_crypto`.
+- `examples/fs_tour.pia`: `std_fs` completo (mkdir/write/append/read/read_bytes/read_chunks/stat/list_dir/rename/remove).
+- `examples/unicode_text.pia`: codepoints, validação UTF-8, encode e case mapping Unicode.
+- `examples/sqlite_tour.pia`: executor SQLite (`execute`/`query`) sobre SQL preparado com parâmetros.
+- `examples/http_servers.pia`: servidor HTTP reutilizável (`http_serve`) exercitado pelo cliente `std_net` na mesma execução.
+- `examples/cli_parse.pia`: `std_cli` + `try_parse_int` sobre `argv` (defaults quando sem argumentos).
 - `examples/declared.pia`: envelopes declarados `#[cap]`/`#[effect]` (incl. `pure`)/`#[data]`/`#[policy]`, bloco `with fs: Fs:`, FFI isolado: `extern def` + `#[extern(...)]` só dentro do módulo `UnsafeFFI` com `#[privileges(ffi.native)]`, chamadas diretas dentro de `with unsafe: Unsafe:` na camada, wrapper seguro exposto.
 - `examples/traits_advanced.pia`: tipos associados (`trait Container[T]`, `Self::Item`, `X::Item`, `type Item = int` no impl), supertraits `extends` com propagação, método de trait com corpo default, constraints `Num`/`Clone`.
 - `examples/io.pia`: `std_fs` (`read_file` → `Err` determinístico), `std_env`, `std_time`, `std_rng`, `std_process` (`command`/`run`).

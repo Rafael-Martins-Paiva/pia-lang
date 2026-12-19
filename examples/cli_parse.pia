@@ -1,0 +1,25 @@
+#[expose(main)]
+
+from std_io import print
+from std_cli import flag_value, has_flag, positionals, help_requested
+from std_string import try_parse_int
+
+def main(argv: list[str]) -> unit:
+    if help_requested(argv):
+        print("usage: cli_parse [--name <name>] [--count <n>] [files...]")
+    else:
+        match flag_value(argv, "name"):
+            case Some(name):
+                print("name=" + name)
+            case None:
+                print("name=anonymous")
+        match flag_value(argv, "count"):
+            case Some(text):
+                match try_parse_int(text):
+                    case Some(count):
+                        print("count=" + to_str(count))
+                    case None:
+                        print("count=invalid")
+            case None:
+                print("count=0")
+        print(positionals(argv))

@@ -1,0 +1,61 @@
+#[expose(main)]
+
+from std_io import print
+from std_fs import exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat, write_file, read_file, read_chunks
+
+def _ok(result: result[unit, str]) -> bool:
+    match result:
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+
+def _contains(values: list[str], needle: str) -> bool:
+    let mut index = 0
+    while index < len(values):
+        if values[index] == needle:
+            return true
+        index = index + 1
+    return false
+
+def main() -> unit:
+    let dir = "fs_tour_tmp"
+    let _ignored = remove(dir)
+    print(_ok(make_dir(dir)))
+    print(exists(dir))
+    print(is_dir(dir))
+    print(_ok(write_file(dir + "/a.txt", "hello")))
+    print(_ok(append(dir + "/a.txt", "!")))
+    match read_file(dir + "/a.txt"):
+        case Ok(content):
+            print(content)
+        case Err(error):
+            print("read failed: " + error)
+    match read_bytes(dir + "/a.txt"):
+        case Ok(content):
+            print(len(content))
+            print(content[0])
+        case Err(error):
+            print("read_bytes failed: " + error)
+    match read_chunks(dir + "/a.txt", 2):
+        case Ok(chunks):
+            print(chunks)
+        case Err(error):
+            print("read_chunks failed: " + error)
+    match stat(dir + "/a.txt"):
+        case Ok(info):
+            print(info.size)
+            print(info.is_dir)
+            print(info.modified_unix_ms > 0)
+        case Err(error):
+            print("stat failed: " + error)
+    match list_dir(dir):
+        case Ok(names):
+            print(_contains(names, "a.txt"))
+        case Err(error):
+            print("list failed: " + error)
+    print(_ok(rename(dir + "/a.txt", dir + "/b.txt")))
+    print(exists(dir + "/b.txt"))
+    print(_ok(remove(dir + "/b.txt")))
+    print(_ok(remove(dir)))
+    print(exists(dir))

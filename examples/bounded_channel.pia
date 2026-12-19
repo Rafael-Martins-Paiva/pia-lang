@@ -1,0 +1,34 @@
+#[expose(main)]
+
+from std_io import print
+
+def produce(ch: channel[int]) -> unit:
+    send(ch, 1)
+    send(ch, 2)
+    send(ch, 3)
+    close(ch)
+
+def main() -> unit:
+    let ch: channel[int] = channel_with_capacity(1)
+    let producer = spawn(fn() -> unit: produce(ch))
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    match recv_blocking(ch):
+        case Some(v):
+            print(v)
+        case None:
+            print(0)
+    match recv_blocking(ch):
+        case Some(_v):
+            print(99)
+        case None:
+            print("closed")
+    block_on(producer)

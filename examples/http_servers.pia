@@ -1,0 +1,55 @@
+#[expose(main)]
+
+from std_io import print
+from std_time import sleep_ms
+from std_net import tcp_listen, tcp_close, tcp_connect, local_port, http_serve, http_get, http_post, HttpRequest, HttpResponse
+
+def handler(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=200, status_text="", headers=[], body="echo:" + request.method + " " + request.path + " " + request.body)
+
+def serve(port: int) -> unit:
+    match http_serve("127.0.0.1", port, handler):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+
+def free_port() -> int:
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("tcp_listen failed: " + error)
+            return 0
+        case Ok(listener):
+            match local_port(listener):
+                case Ok(port):
+                    tcp_close(listener)
+                    return port
+                case Err(error):
+                    panic("local_port failed: " + error)
+                    return 0
+
+def main() -> unit:
+    let port = free_port()
+    let server_task = spawn(fn() -> unit: serve(port))
+    let mut ready = false
+    let mut attempts = 0
+    while not ready and attempts < 100:
+        match tcp_connect("127.0.0.1", port):
+            case Err(_error):
+                sleep_ms(20)
+                attempts = attempts + 1
+            case Ok(probe):
+                tcp_close(probe)
+                ready = true
+    match http_get("127.0.0.1", port, "/hello"):
+        case Err(error):
+            print("get failed: " + error)
+        case Ok(response):
+            print(response.status)
+            print(response.body)
+    match http_post("127.0.0.1", port, "/submit", "payload"):
+        case Err(error):
+            print("post failed: " + error)
+        case Ok(response):
+            print(response.body)
+    print(ready)

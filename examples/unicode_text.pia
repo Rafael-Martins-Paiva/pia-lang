@@ -1,0 +1,15 @@
+#[expose(main)]
+
+from std_io import print
+from std_string import codepoints, char_count, utf8_valid, from_codepoints, lower_unicode, upper_unicode
+
+def main() -> unit:
+    print(codepoints("héllo"))
+    print(char_count("héllo"))
+    print(utf8_valid("héllo"))
+    print(utf8_valid("\x80"))
+    print(utf8_valid("\xc0\x80"))
+    print(from_codepoints([104, 233, 8364]))
+    print(lower_unicode("ÄÖÜ ÀÉÎ ΣΣ"))
+    print(upper_unicode("äöü ß"))
+    print(lower_unicode("MixedCASE"))

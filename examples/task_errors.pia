@@ -1,0 +1,15 @@
+#[expose(main)]
+
+from std_io import print
+
+exception Boom(str)
+
+def failer() -> unit:
+    raise Boom("kaboom")
+
+def main() -> unit:
+    spawn_scope:
+        spawn(fn() -> unit: failer())
+        let fine = spawn_value(fn() -> int: 5)
+        print(await(fine))
+    print("survived scope")

@@ -1,0 +1,31 @@
+#[expose(main)]
+
+from std_io import print
+
+def countdown(n: int, acc: int) -> int:
+    if n == 0:
+        return acc
+    return countdown(n - 1, acc + n)
+
+def main() -> unit:
+    let mut total = 0
+    let mut i = 0
+    while i < 20:
+        i = i + 1
+        if i == 3:
+            continue
+        if i > 6:
+            break
+        total = total + i
+    print(total)
+    let mut sum = 0
+    for x in [10, 20, 30, 40]:
+        if x == 30:
+            break
+        sum = sum + x
+    print(sum)
+    for y in [1, 2, 3]:
+        if y == 2:
+            continue
+        print(y)
+    print(countdown(200000, 0))

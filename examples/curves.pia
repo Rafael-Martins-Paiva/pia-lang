@@ -1,0 +1,36 @@
+#[expose(main)]
+
+from std_io import print
+from std_crypto import from_hex, to_hex, ed25519_public, ed25519_sign, ed25519_verify, x25519_public, x25519_shared
+
+def main() -> unit:
+    match from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"):
+        case Err(error):
+            print("hex failed: " + error)
+        case Ok(secret):
+            match ed25519_public(secret):
+                case Ok(public):
+                    print(to_hex(public))
+                    match ed25519_sign(secret, ""):
+                        case Ok(signature):
+                            print(to_hex(signature))
+                            print(ed25519_verify(public, "", signature))
+                            print(ed25519_verify(public, "tampered", signature))
+                        case Err(error):
+                            print("sign failed: " + error)
+                case Err(error):
+                    print("public failed: " + error)
+            match x25519_public(secret):
+                case Ok(pub):
+                    print(to_hex(pub))
+                case Err(error):
+                    print("x25519 public failed: " + error)
+            match from_hex("ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59"):
+                case Ok(peer):
+                    match x25519_shared(secret, peer):
+                        case Ok(shared):
+                            print(to_hex(shared))
+                        case Err(error):
+                            print("shared failed: " + error)
+                case Err(_error):
+                    print("peer hex failed")

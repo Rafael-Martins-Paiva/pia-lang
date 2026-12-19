@@ -1,0 +1,8 @@
+Ok(0)
+Ok(1)
+Ok(1)
+Ok([[ada], [grace]])
+Ok(1)
+Ok([[ada lovelace]])
+Err(near "SELEC": syntax error)
+Ok(unit)

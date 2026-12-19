@@ -1,0 +1,45 @@
+#[expose(main)]
+
+from std_io import print
+from std_sql import prepare, execute, query
+from std_fs import remove
+
+def main() -> unit:
+    let db = "examples_sqlite.db"
+    let _stale = remove(db)
+    match prepare("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)", []):
+        case Err(error):
+            print("create failed: " + error)
+        case Ok(q):
+            print(execute(db, q))
+    match prepare("INSERT INTO users (id, name) VALUES (?, ?)", ["7", "ada"]):
+        case Err(error):
+            print("insert failed: " + error)
+        case Ok(q):
+            print(execute(db, q))
+    match prepare("INSERT INTO users (id, name) VALUES (?, ?)", ["8", "grace"]):
+        case Err(error):
+            print("insert failed: " + error)
+        case Ok(q):
+            print(execute(db, q))
+    match prepare("SELECT name FROM users ORDER BY id", []):
+        case Err(error):
+            print("select failed: " + error)
+        case Ok(q):
+            print(query(db, q))
+    match prepare("UPDATE users SET name = ? WHERE id = ?", ["ada lovelace", "7"]):
+        case Err(error):
+            print("update failed: " + error)
+        case Ok(q):
+            print(execute(db, q))
+    match prepare("SELECT name FROM users WHERE id = ?", ["7"]):
+        case Err(error):
+            print("select failed: " + error)
+        case Ok(q):
+            print(query(db, q))
+    match prepare("SELEC oops FROM users", []):
+        case Err(error):
+            print("prepare: " + error)
+        case Ok(q):
+            print(execute(db, q))
+    print(remove(db))
