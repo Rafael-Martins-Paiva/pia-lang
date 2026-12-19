@@ -1845,6 +1845,31 @@ def main() -> unit:
     print(middle(21))
 |pia}
    in
+   let tail_status, tail_output =
+     run_caps_program "tailcall.pia"
+       {pia|
+#[expose(main)]
+
+from std_io import print
+
+def countdown(n: int, acc: int) -> int:
+    if n == 0:
+        return acc
+    return countdown(n - 1, acc + n)
+
+def sum_down(n: int) -> int:
+    if n == 0:
+        return 0
+    return n + sum_down(n - 1)
+
+def main() -> unit:
+    print(countdown(1000000, 0))
+    print(sum_down(500))
+|pia}
+   in
+   check "self tail calls run in constant stack"
+     (tail_status = 0
+      && String.equal tail_output "500000500000\n125250\n");
    check "runtime failure prints backtrace with Pia function names"
      (bt_status <> 0
       && string_contains bt_output "backtrace:"

@@ -312,14 +312,56 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       let value_name = S.gen_mir_expression ctx value in
       emitf ctx.emitter "pia_index_set(*%s, %s, %s);" (local_name name) index_name value_name
   | Mir_types.Return (value, _) -> (
-      match value with
-      | None ->
+      (* Self tail calls (outside spawn_scope, in dictionary-free
+         functions) become param reassignments + goto retry, so
+         unbounded recursion in tail position runs in constant
+         stack. Arguments are evaluated to temps and finalizers
+         run before any parameter cell is overwritten. *)
+      let tail_arguments =
+        if ctx.emitter.no_tail_call_depth <> 0 then None
+        else
+          match ctx.emitter.current_function_name with
+          | None -> None
+          | Some fname -> (
+              match value with
+              | None -> None
+              | Some value -> (
+                  match value.Mir_types.node with
+                  | Mir_types.Call (callee, arguments)
+                    when List.length arguments
+                         = List.length ctx.emitter.current_param_names
+                    -> (
+                      match callee.Mir_types.node with
+                      | Mir_types.Variable callee_name
+                        when callee_name = fname ->
+                          Some arguments
+                      | _ -> None)
+                  | _ -> None))
+      in
+      match tail_arguments with
+      | Some arguments ->
+          let arg_names =
+            List.map
+              (fun argument -> S.gen_mir_expression ctx argument.Mir_types.value)
+              arguments
+          in
           emit_return_cleanup ctx;
-          emit ctx.emitter "return pia_unit();"
-      | Some value ->
-          let value_name = S.gen_mir_expression ctx value in
-          emit_return_cleanup ctx;
-          emitf ctx.emitter "return %s;" value_name)
+          List.iter2
+            (fun param_name arg_name ->
+              emitf ctx.emitter "*%s = %s;" (local_name param_name) arg_name;
+              emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+                (local_name param_name))
+            ctx.emitter.current_param_names arg_names;
+          emit ctx.emitter "goto pia_tail_retry;"
+      | None -> (
+          match value with
+          | None ->
+              emit_return_cleanup ctx;
+              emit ctx.emitter "return pia_unit();"
+          | Some value ->
+              let value_name = S.gen_mir_expression ctx value in
+              emit_return_cleanup ctx;
+              emitf ctx.emitter "return %s;" value_name))
   | Mir_types.If if_stmt ->
       let rec emit_if condition then_body elifs else_body =
         let condition_name = S.gen_mir_expression ctx condition in
@@ -365,7 +407,9 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
       emit_mir_block_ast ctx body
   | Mir_types.SpawnScope (body, _) ->
       emit ctx.emitter "pia_scope_enter();";
+      ctx.emitter.no_tail_call_depth <- ctx.emitter.no_tail_call_depth + 1;
       emit_mir_block_ast ctx body;
+      ctx.emitter.no_tail_call_depth <- ctx.emitter.no_tail_call_depth - 1;
       emit ctx.emitter "pia_scope_exit();"
   | Mir_types.Select (cases, _) ->
       let done_name = temp ctx.emitter "select_done" in

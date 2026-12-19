@@ -31,6 +31,95 @@ module Make (S : S) = struct
   open Cgen_mono
   open Cgen_decls
 
+(* A tail-call candidate is a `return <self>(...)` reachable
+   without crossing a spawn_scope boundary or a closure body;
+   the label is emitted only when at least one exists. *)
+let hir_has_tail_candidate ~fname statements =
+  let is_self_call expr =
+    match expr.Hir.node with
+    | Hir.Call (callee, _) -> (
+        match callee.Hir.node with
+        | Hir.Variable n -> n = fname
+        | _ -> false)
+    | _ -> false
+  in
+  let rec expr_has depth expr =
+    match expr.Hir.node with
+    | Hir.Closure _ -> false
+    | Hir.Match (_, cases) ->
+        List.exists
+          (fun case -> List.exists (stmt_has depth) case.Hir.body)
+          cases
+    | Hir.Try (body, cases) | Hir.TryFinally (body, cases, _) ->
+        List.exists (stmt_has depth) body
+        || List.exists
+             (fun case -> List.exists (stmt_has depth) case.Hir.body)
+             cases
+    | Hir.Call (callee, args) ->
+        expr_has depth callee
+        || List.exists (fun (arg : Hir.argument) -> expr_has depth arg.value) args
+    | Hir.CallIndirect (callee, args) ->
+        expr_has depth callee
+        || List.exists (fun (arg : Hir.argument) -> expr_has depth arg.value) args
+    | Hir.List items | Hir.Tuple items | Hir.SetLiteral items
+    | Hir.ArrayLiteral items ->
+        List.exists (expr_has depth) items
+    | Hir.MapLiteral pairs ->
+        List.exists
+          (fun (k, v) -> expr_has depth k || expr_has depth v)
+          pairs
+    | Hir.Field (e, _) | Hir.Unary (_, e) | Hir.Raise e -> expr_has depth e
+    | Hir.Index (collection, index) ->
+        expr_has depth collection || expr_has depth index
+    | Hir.Binary (_, left, right) ->
+        expr_has depth left || expr_has depth right
+    | Hir.Conditional (condition, then_value, else_value) ->
+        expr_has depth condition
+        || expr_has depth then_value
+        || expr_has depth else_value
+    | Hir.FString parts ->
+        List.exists
+          (fun part ->
+            match part with
+            | Hir.FExpression e -> expr_has depth e
+            | Hir.FLiteral _ -> false)
+          parts
+    | Hir.Literal _ | Hir.Variable _ | Hir.Constructor _
+    | Hir.ConstructorValue _ ->
+        false
+  and stmt_has depth stmt =
+    match stmt with
+    | Hir.Return (Some expr, _) -> depth = 0 && is_self_call expr
+    | Hir.Return (None, _) -> false
+    | Hir.Expr e -> expr_has depth e
+    | Hir.Let decl -> expr_has depth decl.Hir.let_value
+    | Hir.Assign (_, e, _) | Hir.FieldAssign (_, _, e, _)
+    | Hir.NestedFieldAssign (_, _, e, _) ->
+        expr_has depth e
+    | Hir.IndexAssign (_, index, e, _) ->
+        expr_has depth index || expr_has depth e
+    | Hir.If if_stmt ->
+        List.exists (stmt_has depth) if_stmt.Hir.then_body
+        || List.exists
+             (fun (_, body) -> List.exists (stmt_has depth) body)
+             if_stmt.Hir.elifs
+        || (match if_stmt.Hir.else_body with
+            | Some body -> List.exists (stmt_has depth) body
+            | None -> false)
+    | Hir.While (_, body, _) | Hir.For (_, _, body, _)
+    | Hir.With (_, body, _) | Hir.Borrow (_, _, _, body, _) ->
+        List.exists (stmt_has depth) body
+    | Hir.SpawnScope (body, _) ->
+        List.exists (stmt_has (depth + 1)) body
+    | Hir.Select (cases, _) ->
+        List.exists
+          (fun case -> List.exists (stmt_has depth) case.Hir.select_body)
+          cases
+    | Hir.Errdefer body -> List.exists (stmt_has depth) body
+    | Hir.Break | Hir.Continue -> false
+  in
+  List.exists (stmt_has 0) statements
+
 let emit_function_named emitter registry current_module ~name checked_function =
   let info = checked_function.Checker.checked_function_info in
   let dictionary_requirements =
@@ -66,6 +155,21 @@ let emit_function_named emitter registry current_module ~name checked_function =
       emitf emitter "*%s = %s;" cell (cell ^ "_arg");
       emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell)
     dictionary_requirements;
+  let previous_function_name = emitter.current_function_name in
+  let previous_param_names = emitter.current_param_names in
+  let previous_no_tail_depth = emitter.no_tail_call_depth in
+  emitter.current_function_name <- Some name;
+  emitter.current_param_names <-
+    List.map
+      (fun param -> param.Check_registry.param_name)
+      info.func_params;
+  emitter.no_tail_call_depth <-
+    (if dictionary_requirements = [] then 0 else 1);
+  if
+    emitter.no_tail_call_depth = 0
+    && hir_has_tail_candidate ~fname:name
+         checked_function.Checker.checked_function_body_hir
+  then emit emitter "pia_tail_retry:;";
   let result = temp emitter "result" in
   let previous_dictionary_params = emitter.current_dictionary_params in
   emitter.current_dictionary_params <-
@@ -77,7 +181,10 @@ let emit_function_named emitter registry current_module ~name checked_function =
     checked_function.checked_function_body_hir result;
   emitf emitter "return %s;" result;
   emit emitter "}";
-  emitter.current_dictionary_params <- previous_dictionary_params
+  emitter.current_dictionary_params <- previous_dictionary_params;
+  emitter.current_function_name <- previous_function_name;
+  emitter.current_param_names <- previous_param_names;
+  emitter.no_tail_call_depth <- previous_no_tail_depth
 
 let emit_function emitter registry current_module checked_function =
   let info = checked_function.Checker.checked_function_info in

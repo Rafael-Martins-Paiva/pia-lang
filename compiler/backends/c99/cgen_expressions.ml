@@ -340,11 +340,17 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
   let saved_output = ctx.emitter.output in
   let saved_exn_frames = ctx.emitter.exn_frames in
   let saved_finalizers = ctx.emitter.finalizers in
+  let saved_function_name = ctx.emitter.current_function_name in
+  let saved_param_names = ctx.emitter.current_param_names in
+  let saved_no_tail_depth = ctx.emitter.no_tail_call_depth in
   let generated_body = Buffer.create 1024 in
   ctx.emitter.output <- generated_body;
   let segment_state = Cgen_emitter.begin_aux_segment ctx.emitter in
   ctx.emitter.exn_frames <- [];
   ctx.emitter.finalizers <- [];
+  ctx.emitter.current_function_name <- None;
+  ctx.emitter.current_param_names <- [];
+  ctx.emitter.no_tail_call_depth <- saved_no_tail_depth + 1;
   let result = temp ctx.emitter "closure_result" in
   emitf ctx.emitter "PValue %s = pia_unit();" result;
   S.emit_mir_block_value ctx
@@ -356,6 +362,9 @@ and emit_converted_closure (ctx : Cgen_context.t) converted =
   Cgen_emitter.end_aux_segment ctx.emitter segment_state;
   ctx.emitter.exn_frames <- saved_exn_frames;
   ctx.emitter.finalizers <- saved_finalizers;
+  ctx.emitter.current_function_name <- saved_function_name;
+  ctx.emitter.current_param_names <- saved_param_names;
+  ctx.emitter.no_tail_call_depth <- saved_no_tail_depth;
   emitf_aux ctx.emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {" closure_name;
   if captures = [] then emit_aux ctx.emitter "    (void)pia_env;"
   else emit_aux ctx.emitter "    PValue **pia_captures = (PValue **)pia_env;";

@@ -17,6 +17,9 @@ type emitter = {
   mutable exn_frames : string list;
   mutable finalizers : finalizer_scope list;
   mutable current_dictionary_params : string list;
+  mutable current_function_name : string option;
+  mutable current_param_names : string list;
+  mutable no_tail_call_depth : int;
   mono_clones : (string, string) Hashtbl.t;
   mono_value_clones : (string, unit) Hashtbl.t;
   mutable inline_functions : (string * Mir_inline_named.inline_candidate) list;
@@ -36,6 +39,9 @@ let create_emitter () =
     exn_frames = [];
     finalizers = [];
     current_dictionary_params = [];
+    current_function_name = None;
+    current_param_names = [];
+    no_tail_call_depth = 1;
     mono_clones = Hashtbl.create 16;
     mono_value_clones = Hashtbl.create 16;
     inline_functions = [];
