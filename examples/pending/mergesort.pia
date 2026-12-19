@@ -1,8 +1,6 @@
 # EXECUTABLE TODAY (not a sketch): mergesort written in Pia.
-# The stdlib `sort` is still insertion sort (docs/APLICACOES_REAIS.md,
-# Fase 2 "Execução"); this file shows a stable mergesort is
-# expressible today with take/drop + a linear merge. It lives in
-# pending/ only to track the stdlib replacement.
+# stdlib `sort`/`sort_by` now use this same mergesort; the file
+# stays in pending/ as the reference implementation it came from.
 
 #[expose(main)]
 
