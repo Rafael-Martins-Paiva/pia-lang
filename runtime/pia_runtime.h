@@ -167,6 +167,8 @@ PValue pia_tls_connect(PValue host, PValue port);
 PValue pia_tls_send(PValue handle, PValue data);
 PValue pia_tls_recv(PValue handle, PValue max_bytes);
 PValue pia_tls_close(PValue handle);
+PValue pia_tls_listen(PValue port, PValue cert_path, PValue key_path);
+PValue pia_tls_accept(PValue handle);
 PValue pia_udp_bind(PValue port);
 PValue pia_udp_send_to(PValue fd, PValue host, PValue port, PValue data);
 PValue pia_udp_recv_from(PValue fd, PValue max_bytes);

@@ -1,4 +1,4 @@
-#[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, http_serve, https_request, https_get, https_post, TlsSocket, tls_connect, tls_send, tls_recv, tls_recv_all, tls_close, trust_url, trust_url_text, http_get_trusted)]
+#[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, http_serve, https_request, https_get, https_post, https_serve, TlsSocket, tls_connect, tls_send, tls_recv, tls_recv_all, tls_close, TlsListener, tls_listen, tls_accept, tls_listener_close, trust_url, trust_url_text, http_get_trusted)]
 #[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, net.udp, net.timeout, net.tls)]
 
 from std_string import slice, split, join, trim, lower, starts_with
@@ -7,6 +7,9 @@ record Socket:
     fd: int
 
 record TlsSocket:
+    handle: int
+
+record TlsListener:
     handle: int
 
 record Url:
@@ -136,6 +139,23 @@ def tls_recv_all(socket: TlsSocket) -> result[str, str]:
 
 def tls_close(socket: TlsSocket) -> result[unit, str]:
     return __tls_close(socket.handle)
+
+def tls_listen(port: int, cert_path: str, key_path: str) -> result[TlsListener, str]:
+    match __tls_listen(port, cert_path, key_path):
+        case Err(error):
+            return Err(error)
+        case Ok(handle):
+            return Ok(TlsListener(handle=handle))
+
+def tls_accept(listener: TlsListener) -> result[TlsSocket, str]:
+    match __tls_accept(listener.handle):
+        case Err(error):
+            return Err(error)
+        case Ok(handle):
+            return Ok(TlsSocket(handle=handle))
+
+def tls_listener_close(listener: TlsListener) -> result[unit, str]:
+    return __tls_close(listener.handle)
 
 def _is_digit(character: str) -> bool:
     return character >= "0" and character <= "9"
@@ -594,10 +614,27 @@ def _server_request(method: str, path: str, headers: list[(str, str)], body: str
             unit
     return HttpRequest(method=method, host=host, port=port, path=path, headers=headers, body=body)
 
-def _read_body_by_length(socket: Socket, rest: str, expected: int) -> result[str, str]:
+def _fd_recv(fd: int, use_tls: bool, max_bytes: int) -> result[str, str]:
+    if use_tls:
+        return __tls_recv(fd, max_bytes)
+    return __tcp_recv(fd, max_bytes)
+
+def _fd_send(fd: int, use_tls: bool, data: str) -> result[int, str]:
+    let mut offset = 0
+    while offset < len(data):
+        match (__tls_send(fd, slice(data, offset, len(data))) if use_tls else __tcp_send(fd, slice(data, offset, len(data)))):
+            case Err(error):
+                return Err(error)
+            case Ok(sent):
+                if sent == 0:
+                    return Err("connection closed while sending")
+                offset = offset + sent
+    return Ok(offset)
+
+def _read_body_by_length(fd: int, use_tls: bool, rest: str, expected: int) -> result[str, str]:
     let mut raw = rest
     while len(raw) < expected:
-        match tcp_recv(socket, 8192):
+        match _fd_recv(fd, use_tls, 8192):
             case Err(error):
                 return Err(error)
             case Ok(""):
@@ -606,11 +643,11 @@ def _read_body_by_length(socket: Socket, rest: str, expected: int) -> result[str
                 raw = raw + chunk
     return Ok(slice(raw, 0, expected))
 
-def _read_request(socket: Socket) -> result[HttpRequest, str]:
+def _read_request(fd: int, use_tls: bool) -> result[HttpRequest, str]:
     let mut raw = ""
     let mut head_end = -1
     while head_end < 0:
-        match tcp_recv(socket, 8192):
+        match _fd_recv(fd, use_tls, 8192):
             case Err(error):
                 return Err(error)
             case Ok(""):
@@ -640,7 +677,7 @@ def _read_request(socket: Socket) -> result[HttpRequest, str]:
                             body = decoded
                             done = true
                         case Err("truncated chunk"):
-                            match tcp_recv(socket, 8192):
+                            match _fd_recv(fd, use_tls, 8192):
                                 case Err(error):
                                     return Err(error)
                                 case Ok(""):
@@ -648,7 +685,7 @@ def _read_request(socket: Socket) -> result[HttpRequest, str]:
                                 case Ok(chunk):
                                     body_raw = body_raw + chunk
                         case Err("unterminated chunk size"):
-                            match tcp_recv(socket, 8192):
+                            match _fd_recv(fd, use_tls, 8192):
                                 case Err(error):
                                     return Err(error)
                                 case Ok(""):
@@ -666,7 +703,7 @@ def _read_request(socket: Socket) -> result[HttpRequest, str]:
                         case None:
                             return Err("invalid content-length")
                         case Some(expected):
-                            match _read_body_by_length(socket, rest, expected):
+                            match _read_body_by_length(fd, use_tls, rest, expected):
                                 case Err(error):
                                     return Err(error)
                                 case Ok(body):
@@ -689,7 +726,7 @@ def _status_text(status: int) -> str:
         case _:
             return "Status"
 
-def _send_response(socket: Socket, response: HttpResponse) -> result[unit, str]:
+def _send_response(fd: int, use_tls: bool, response: HttpResponse) -> result[unit, str]:
     let status_text = response.status_text if response.status_text != "" else _status_text(response.status)
     let mut head = "HTTP/1.1 " + to_str(response.status) + " " + status_text + "\r\n"
     let mut index = 0
@@ -701,7 +738,7 @@ def _send_response(socket: Socket, response: HttpResponse) -> result[unit, str]:
                     head = head + name + ": " + value + "\r\n"
         index = index + 1
     head = head + "Content-Length: " + to_str(len(response.body)) + "\r\nConnection: close\r\n\r\n"
-    match tcp_send(socket, head + response.body):
+    match _fd_send(fd, use_tls, head + response.body):
         case Err(error):
             return Err(error)
         case Ok(_sent):
@@ -726,13 +763,13 @@ def http_serve(host: str, port: int, handler: HttpRequest -> HttpResponse) -> re
                         failure = error
                         serving = false
                     case Ok(client):
-                        match _read_request(client):
+                        match _read_request(client.fd, false):
                             case Err(_error):
-                                let _sent = _send_response(client, HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
+                                let _sent = _send_response(client.fd, false, HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
                                 let _closed = tcp_close(client)
                                 unit
                             case Ok(request):
-                                let _sent = _send_response(client, handler(request))
+                                let _sent = _send_response(client.fd, false, handler(request))
                                 let _closed = tcp_close(client)
                                 unit
             let _closed = tcp_close(listener)
@@ -765,3 +802,31 @@ def https_get(host: str, port: int, path: str) -> result[HttpResponse, str]:
 
 def https_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
     return https_request(HttpRequest(method="POST", host=host, port=port, path=path, body=body, headers=[("Content-Type", content_type)]))
+
+# HTTPS counterpart of http_serve: same request/response handling
+# over TLS connections (certificate and key are filesystem paths
+# in PEM form, loaded by the runtime's TLS context).
+def https_serve(port: int, cert_path: str, key_path: str, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
+    match tls_listen(port, cert_path, key_path):
+        case Err(error):
+            return Err(error)
+        case Ok(listener):
+            let mut failure = "server stopped"
+            let mut serving = true
+            while serving:
+                match tls_accept(listener):
+                    case Err(error):
+                        failure = error
+                        serving = false
+                    case Ok(client):
+                        match _read_request(client.handle, true):
+                            case Err(_error):
+                                let _sent = _send_response(client.handle, true, HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
+                                let _closed = tls_close(client)
+                                unit
+                            case Ok(request):
+                                let _sent = _send_response(client.handle, true, handler(request))
+                                let _closed = tls_close(client)
+                                unit
+            let _closed = tls_listener_close(listener)
+            return Err(failure)

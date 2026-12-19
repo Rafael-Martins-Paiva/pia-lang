@@ -51,6 +51,8 @@ let call_instantiation_key callee arguments =
             "__tls_send";
             "__tls_recv";
             "__tls_close";
+            "__tls_listen";
+            "__tls_accept";
             "__sha256";
             "__hmac_sha256";
             "__pbkdf2_sha256";

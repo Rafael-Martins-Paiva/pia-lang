@@ -48,6 +48,9 @@ let synthetic_builtin_type name expected =
     | "__tls_recv" ->
         Some (TFun ([ TInt; TInt ], TResult (TStr, TStr)))
     | "__tls_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
+    | "__tls_listen" ->
+        Some (TFun ([ TInt; TStr; TStr ], TResult (TInt, TStr)))
+    | "__tls_accept" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
     | "__sha256" -> Some (TFun ([ TStr ], TStr))
     | "__hmac_sha256" -> Some (TFun ([ TStr; TStr ], TStr))
     | "__pbkdf2_sha256" ->

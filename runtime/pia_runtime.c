@@ -581,9 +581,13 @@ PValue pia_tcp_listen(PValue host, PValue port_value) {
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
-    if (getaddrinfo(host.len == 0 ? NULL : host.data, NULL, &hints,
-                    &addresses) != 0) {
-        return pia_err_value(pia_str("cannot resolve host"));
+    {
+        char service[16];
+        snprintf(service, sizeof(service), "%d", port);
+        if (getaddrinfo(host.len == 0 ? NULL : host.data, service, &hints,
+                        &addresses) != 0) {
+            return pia_err_value(pia_str("cannot resolve host"));
+        }
     }
     for (current = addresses; current != NULL; current = current->ai_next) {
         int enabled = 1;
@@ -880,6 +884,9 @@ typedef PiaSslCtx *(*PiaFnSslCtxNew)(const void *);
 typedef PiaSsl *(*PiaFnSslNew)(PiaSslCtx *);
 typedef int (*PiaFnSslSetFd)(PiaSsl *, int);
 typedef int (*PiaFnSslConnect)(PiaSsl *);
+typedef int (*PiaFnSslAccept)(PiaSsl *);
+typedef int (*PiaFnSslCtxUseFile)(PiaSslCtx *, const char *, int);
+typedef int (*PiaFnSslCtxCheckKey)(const PiaSslCtx *);
 typedef int (*PiaFnSslRead)(PiaSsl *, void *, int);
 typedef int (*PiaFnSslWrite)(PiaSsl *, const void *, int);
 typedef int (*PiaFnSslShutdown)(PiaSsl *);
@@ -901,6 +908,11 @@ typedef struct {
     PiaFnSslShutdown shutdown;
     PiaFnSslFree ssl_free;
     PiaFnSslCtxFree ctx_free;
+    PiaFnTlsMethod server_method;
+    PiaFnSslCtxUseFile ctx_use_certificate_file;
+    PiaFnSslCtxUseFile ctx_use_private_key_file;
+    PiaFnSslCtxCheckKey ctx_check_private_key;
+    PiaFnSslAccept accept;
     PiaFnSslGetError get_error;
     PiaFnErrGet err_get;
     PiaFnErrString err_string;
@@ -933,6 +945,11 @@ static void pia_tls_load_once(void) {
     PIA_TLS_LOAD(ssl_free, "SSL_free");
     PIA_TLS_LOAD(ctx_free, "SSL_CTX_free");
     PIA_TLS_LOAD(get_error, "SSL_get_error");
+    PIA_TLS_LOAD(server_method, "TLS_server_method");
+    PIA_TLS_LOAD(ctx_use_certificate_file, "SSL_CTX_use_certificate_file");
+    PIA_TLS_LOAD(ctx_use_private_key_file, "SSL_CTX_use_PrivateKey_file");
+    PIA_TLS_LOAD(ctx_check_private_key, "SSL_CTX_check_private_key");
+    PIA_TLS_LOAD(accept, "SSL_accept");
     void *pia_crypto_handle = dlopen("libcrypto.so.3", RTLD_LAZY);
     if (pia_crypto_handle == NULL)
         pia_crypto_handle = dlopen("libcrypto.so", RTLD_LAZY);
@@ -955,7 +972,12 @@ static void pia_tls_load_once(void) {
         && pia_tls_dl.shutdown != NULL
         && pia_tls_dl.ssl_free != NULL
         && pia_tls_dl.ctx_free != NULL
-        && pia_tls_dl.get_error != NULL;
+        && pia_tls_dl.get_error != NULL
+        && pia_tls_dl.server_method != NULL
+        && pia_tls_dl.ctx_use_certificate_file != NULL
+        && pia_tls_dl.ctx_use_private_key_file != NULL
+        && pia_tls_dl.ctx_check_private_key != NULL
+        && pia_tls_dl.accept != NULL;
     if (pia_tls_dl.available) {
         pia_tls_ctx = pia_tls_dl.ctx_new(pia_tls_dl.client_method());
         if (pia_tls_ctx == NULL) pia_tls_dl.available = 0;
@@ -972,6 +994,7 @@ static int pia_tls_available(void) {
 #define PIA_TLS_MAX_HANDLES 256
 static PiaSsl *pia_tls_handles[PIA_TLS_MAX_HANDLES];
 static int pia_tls_handle_fds[PIA_TLS_MAX_HANDLES];
+static PiaSslCtx *pia_tls_listener_ctxs[PIA_TLS_MAX_HANDLES];
 static pthread_mutex_t pia_tls_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int pia_tls_slot_of(PValue value, const char *operation) {
@@ -1084,20 +1107,126 @@ PValue pia_tls_recv(PValue handle_value, PValue max_bytes_value) {
     return pia_ok_value(pia_str_len(buffer, (size_t)count));
 }
 
+PValue pia_tls_listen(PValue port_value, PValue cert_value,
+                      PValue key_value) {
+    PiaSslCtx *ctx = NULL;
+    PValue listened;
+    int fd = -1;
+    int slot = -1;
+    if (!pia_tls_available()) {
+        return pia_err_value(pia_str("TLS library unavailable (libssl)"));
+    }
+    pia_require_cstr(cert_value, "tls_listen");
+    pia_require_cstr(key_value, "tls_listen");
+    if (pia_net_port_of(port_value, "tls_listen", 1) < 0) {
+        return pia_err_value(pia_str("invalid port"));
+    }
+    ctx = pia_tls_dl.ctx_new(pia_tls_dl.server_method());
+    if (ctx == NULL) return pia_err_value(pia_str("TLS context creation failed"));
+    if (pia_tls_dl.ctx_use_certificate_file(ctx, cert_value.data, 1) != 1
+        || pia_tls_dl.ctx_use_private_key_file(ctx, key_value.data, 1) != 1
+        || pia_tls_dl.ctx_check_private_key(ctx) != 1) {
+        pia_tls_dl.ctx_free(ctx);
+        return pia_err_value(pia_str("cannot load TLS certificate/key"));
+    }
+    listened = pia_tcp_listen(pia_str_len("", 0), port_value);
+    if (listened.tag == P_ENUM && listened.name != NULL
+        && strcmp(listened.name, "Err") == 0) {
+        pia_tls_dl.ctx_free(ctx);
+        return listened;
+    }
+    fd = (int)listened.items[0].int_value;
+    pthread_mutex_lock(&pia_tls_lock);
+    for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
+        if (pia_tls_handles[index] == NULL
+            && pia_tls_listener_ctxs[index] == NULL) {
+            slot = index;
+            pia_tls_listener_ctxs[index] = ctx;
+            pia_tls_handle_fds[index] = fd;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pia_tls_lock);
+    if (slot < 0) {
+        pia_tls_dl.ctx_free(ctx);
+        pia_net_unregister(fd);
+        (void)close(fd);
+        return pia_err_value(pia_str("too many TLS listeners"));
+    }
+    return pia_ok_value(pia_int((long long)slot + 1));
+}
+
+PValue pia_tls_accept(PValue handle_value) {
+    int slot = pia_tls_slot_of(handle_value, "tls_accept");
+    PiaSslCtx *ctx = NULL;
+    PiaSsl *ssl = NULL;
+    PValue accepted;
+    int listen_fd = -1;
+    int accepted_fd = -1;
+    int conn_slot = -1;
+    if (slot < 0) return pia_invalid_socket();
+    if (!pia_tls_available()) {
+        return pia_err_value(pia_str("TLS library unavailable (libssl)"));
+    }
+    pthread_mutex_lock(&pia_tls_lock);
+    ctx = pia_tls_listener_ctxs[slot];
+    listen_fd = pia_tls_handle_fds[slot];
+    pthread_mutex_unlock(&pia_tls_lock);
+    if (ctx == NULL || listen_fd < 0) return pia_invalid_socket();
+    accepted = pia_tcp_accept(pia_int((long long)listen_fd));
+    if (accepted.tag == P_ENUM && accepted.name != NULL
+        && strcmp(accepted.name, "Err") == 0) {
+        return accepted;
+    }
+    accepted_fd = (int)accepted.items[0].int_value;
+    ssl = pia_tls_dl.ssl_new(ctx);
+    if (ssl == NULL || pia_tls_dl.set_fd(ssl, accepted_fd) != 1
+        || pia_tls_dl.accept(ssl) != 1) {
+        if (ssl != NULL) pia_tls_dl.ssl_free(ssl);
+        pia_net_unregister(accepted_fd);
+        (void)close(accepted_fd);
+        return pia_err_value(pia_str("TLS handshake failed"));
+    }
+    pthread_mutex_lock(&pia_tls_lock);
+    for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
+        if (pia_tls_handles[index] == NULL
+            && pia_tls_listener_ctxs[index] == NULL) {
+            conn_slot = index;
+            pia_tls_handles[index] = ssl;
+            pia_tls_handle_fds[index] = accepted_fd;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&pia_tls_lock);
+    if (conn_slot < 0) {
+        pia_tls_dl.ssl_free(ssl);
+        pia_net_unregister(accepted_fd);
+        (void)close(accepted_fd);
+        return pia_err_value(pia_str("too many TLS connections"));
+    }
+    return pia_ok_value(pia_int((long long)conn_slot + 1));
+}
+
 PValue pia_tls_close(PValue handle_value) {
     int slot = pia_tls_slot_of(handle_value, "tls_close");
     PiaSsl *ssl = NULL;
+    PiaSslCtx *ctx = NULL;
     int fd = -1;
     if (slot < 0) return pia_invalid_socket();
     pthread_mutex_lock(&pia_tls_lock);
     ssl = pia_tls_handles[slot];
+    ctx = pia_tls_listener_ctxs[slot];
     fd = pia_tls_handle_fds[slot];
     pia_tls_handles[slot] = NULL;
+    pia_tls_listener_ctxs[slot] = NULL;
     pia_tls_handle_fds[slot] = -1;
     pthread_mutex_unlock(&pia_tls_lock);
-    if (ssl == NULL) return pia_invalid_socket();
-    (void)pia_tls_dl.shutdown(ssl);
-    pia_tls_dl.ssl_free(ssl);
+    if (ssl == NULL && ctx == NULL) return pia_invalid_socket();
+    if (ssl != NULL) {
+        (void)pia_tls_dl.shutdown(ssl);
+        pia_tls_dl.ssl_free(ssl);
+    }
+    if (ctx != NULL) pia_tls_dl.ctx_free(ctx);
     pia_net_unregister(fd);
     (void)close(fd);
     return pia_ok_value(pia_unit());
@@ -1119,6 +1248,16 @@ PValue pia_tls_recv(PValue handle_value, PValue max_bytes_value) {
     return pia_err_value(pia_str("TLS library unavailable (libssl)"));
 }
 PValue pia_tls_close(PValue handle_value) {
+    (void)handle_value;
+    return pia_err_value(pia_str("TLS library unavailable (libssl)"));
+}
+PValue pia_tls_listen(PValue port_value, PValue cert_value, PValue key_value) {
+    (void)port_value;
+    (void)cert_value;
+    (void)key_value;
+    return pia_err_value(pia_str("TLS library unavailable (libssl)"));
+}
+PValue pia_tls_accept(PValue handle_value) {
     (void)handle_value;
     return pia_err_value(pia_str("TLS library unavailable (libssl)"));
 }

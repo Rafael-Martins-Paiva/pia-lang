@@ -250,6 +250,12 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__tls_close" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__tls_listen" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__tls_accept" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__sha256" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2289,6 +2295,20 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TInt;
       ( TResult (TUnit, TStr),
         Ast.Call (Ast.Variable "__tls_close", checked_arguments) )
+  | "__tls_listen" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_listen";
+      check_arity "__tls_listen" 3 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tls_listen", checked_arguments) )
+  | "__tls_accept" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_accept";
+      let type_ = one "__tls_accept" in
+      unify type_ TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tls_accept", checked_arguments) )
   | "__sha256" ->
       assert_primitive_module ~allowed:"std_crypto" name "sha256";
       let type_ = one "__sha256" in

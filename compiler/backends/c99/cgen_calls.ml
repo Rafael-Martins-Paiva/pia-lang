@@ -508,6 +508,14 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_tls_close(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__tls_listen" ->
+      emitf ctx.emitter "PValue %s = pia_tls_listen(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__tls_accept" ->
+      emitf ctx.emitter "PValue %s = pia_tls_accept(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tcp_local_port" ->
       emitf ctx.emitter "PValue %s = pia_tcp_local_port(%s);" result
         (String.concat ", " argument_names);
