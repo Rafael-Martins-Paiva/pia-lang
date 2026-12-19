@@ -120,6 +120,14 @@ let synthetic_builtin_type name expected =
         Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TStr))
     | "__builder_len" -> Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TInt))
     | "__wipe_buffer" -> Some (TFun ([ fresh_var () ], TUnit))
+    | "__ed25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__ed25519_sign" ->
+        Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
+    | "__ed25519_verify" ->
+        Some (TFun ([ TStr; TStr; TStr ], TBool))
+    | "__x25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__x25519_shared" ->
+        Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
     | "to_int" -> Some (TFun ([ TStr ], TInt))

@@ -624,6 +624,26 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_wipe_buffer(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__ed25519_public" ->
+      emitf ctx.emitter "PValue %s = pia_ed25519_public(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__ed25519_sign" ->
+      emitf ctx.emitter "PValue %s = pia_ed25519_sign(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__ed25519_verify" ->
+      emitf ctx.emitter "PValue %s = pia_ed25519_verify(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__x25519_public" ->
+      emitf ctx.emitter "PValue %s = pia_x25519_public(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__x25519_shared" ->
+      emitf ctx.emitter "PValue %s = pia_x25519_shared(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "len" ->
       emitf ctx.emitter "PValue %s = pia_len_value(%s);" result
         (String.concat ", " argument_names);

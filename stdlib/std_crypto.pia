@@ -1,5 +1,5 @@
-#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text)]
-#[privileges(crypto.hash, crypto.mac, crypto.kdf, crypto.encrypt, crypto.decrypt, rng.bytes)]
+#[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared)]
+#[privileges(crypto.hash, crypto.mac, crypto.kdf, crypto.encrypt, crypto.decrypt, crypto.sign, rng.bytes)]
 
 from std_string import slice, split, trim
 
@@ -246,6 +246,32 @@ def wipe_text(value: str) -> unit:
 
 def wipe_bytes(value: bytes) -> unit:
     __wipe_buffer(value)
+
+def ed25519_public(secret: str) -> result[str, str]:
+    __ed25519_public(secret)
+
+def ed25519_sign(secret: str, message: str) -> result[str, str]:
+    __ed25519_sign(secret, message)
+
+def ed25519_verify(public: str, message: str, signature: str) -> bool:
+    __ed25519_verify(public, message, signature)
+
+def ed25519_new_keypair() -> result[(str, str), str]:
+    match __random_bytes(32):
+        case Err(error):
+            return Err(error)
+        case Ok(secret):
+            match __ed25519_public(secret):
+                case Err(error):
+                    return Err(error)
+                case Ok(public):
+                    return Ok((secret, public))
+
+def x25519_public(secret: str) -> result[str, str]:
+    __x25519_public(secret)
+
+def x25519_shared(secret: str, peer_public: str) -> result[str, str]:
+    __x25519_shared(secret, peer_public)
 
 def secure_eq(left: str, right: str) -> bool:
     let mut difference = 0

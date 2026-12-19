@@ -319,6 +319,21 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__wipe_buffer" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__ed25519_public" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__ed25519_sign" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__ed25519_verify" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__x25519_public" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__x25519_shared" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2401,6 +2416,39 @@ and check_builtin_call_regular (ctx : Check_context.t)
                ("wipe requires str or bytes operand, got " ^ type_name other)
              ());
       (TUnit, Ast.Call (Ast.Variable "__wipe_buffer", checked_arguments))
+  | "__ed25519_public" ->
+      assert_primitive_module ~allowed:"std_crypto" name "ed25519_public";
+      let type_ = one "__ed25519_public" in
+      unify type_ TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__ed25519_public", checked_arguments) )
+  | "__ed25519_sign" ->
+      assert_primitive_module ~allowed:"std_crypto" name "ed25519_sign";
+      check_arity "__ed25519_sign" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__ed25519_sign", checked_arguments) )
+  | "__ed25519_verify" ->
+      assert_primitive_module ~allowed:"std_crypto" name "ed25519_verify";
+      check_arity "__ed25519_verify" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TStr;
+      (TBool, Ast.Call (Ast.Variable "__ed25519_verify", checked_arguments))
+  | "__x25519_public" ->
+      assert_primitive_module ~allowed:"std_crypto" name "x25519_public";
+      let type_ = one "__x25519_public" in
+      unify type_ TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__x25519_public", checked_arguments) )
+  | "__x25519_shared" ->
+      assert_primitive_module ~allowed:"std_crypto" name "x25519_shared";
+      check_arity "__x25519_shared" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      ( TResult (TStr, TStr),
+        Ast.Call (Ast.Variable "__x25519_shared", checked_arguments) )
   | _ ->
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:("unknown name `" ^ name ^ "`")

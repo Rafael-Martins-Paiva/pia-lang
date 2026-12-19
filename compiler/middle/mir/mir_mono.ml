@@ -71,6 +71,11 @@ let call_instantiation_key callee arguments =
             "__builder_build";
             "__builder_len";
             "__wipe_buffer";
+            "__ed25519_public";
+            "__ed25519_sign";
+            "__ed25519_verify";
+            "__x25519_public";
+            "__x25519_shared";
             "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";

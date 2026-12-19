@@ -209,6 +209,7 @@ let privilege_catalog =
     spec "crypto.kdf" "crypto" "crypto" None [ ("max_iterations", positive_int) ];
     spec "crypto.encrypt" "crypto" "crypto" None [ ("max_bytes", positive_int) ];
     spec "crypto.decrypt" "crypto" "crypto" None [ ("max_bytes", positive_int) ];
+    spec "crypto.sign" "crypto" "crypto" None [];
     spec "process.exec" "process" "process" None [ ("commands", PrivStrListParam) ];
     (* Native calls and external memory live only behind this privilege:
        `extern def` declarations must sit in a module declaring it, and

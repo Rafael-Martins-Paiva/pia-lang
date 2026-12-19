@@ -1527,6 +1527,286 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
     return pia_ok_value(pia_buf_to_str(&plaintext));
 }
 
+/* Ed25519 / X25519 via libcrypto EVP, loaded lazily with dlopen so
+   generated programs do not gain a link-time OpenSSL dependency:
+   without libcrypto.so the primitives return Err (sign/derive) or
+   false (verify). Algorithm IDs are the stable NIDs from
+   obj_mac.h (NID_ED25519=1087, NID_X25519=1034); every other type
+   is an opaque pointer to avoid depending on OpenSSL headers. */
+#if defined(__linux__)
+#include <dlfcn.h>
+#include <pthread.h>
+
+typedef void *PiaEvpPkey;
+typedef void *PiaEvpCtx;
+typedef PiaEvpPkey *(*PiaFnNewRaw)(int, void *, const unsigned char *, size_t);
+typedef int (*PiaFnGetRawPublic)(const PiaEvpPkey *, unsigned char *, size_t *);
+typedef PiaEvpCtx *(*PiaFnCtxNew)(void);
+typedef void (*PiaFnCtxFree)(PiaEvpCtx *);
+typedef int (*PiaFnDigestInit)(PiaEvpCtx *, void **, const void *, void *,
+                               PiaEvpPkey *);
+typedef int (*PiaFnDigestUpdate)(PiaEvpCtx *, const void *, size_t);
+typedef int (*PiaFnDigestFinal)(PiaEvpCtx *, unsigned char *, size_t *);
+typedef int (*PiaFnDigestVerifyFinal)(PiaEvpCtx *, const unsigned char *,
+                                       size_t);
+typedef int (*PiaFnDigestSign)(PiaEvpCtx *, unsigned char *, size_t *,
+                                const unsigned char *, size_t);
+typedef int (*PiaFnDigestVerify)(PiaEvpCtx *, const unsigned char *, size_t,
+                                  const unsigned char *, size_t);
+typedef void (*PiaFnPkeyFree)(PiaEvpPkey *);
+typedef PiaEvpCtx *(*PiaFnPkeyCtxNew)(PiaEvpPkey *, void *);
+typedef int (*PiaFnDeriveInit)(PiaEvpCtx *);
+typedef int (*PiaFnDeriveSetPeer)(PiaEvpCtx *, PiaEvpPkey *);
+typedef int (*PiaFnDerive)(PiaEvpCtx *, unsigned char *, size_t *);
+
+typedef struct {
+    int available;
+    PiaFnNewRaw new_private;
+    PiaFnNewRaw new_public;
+    PiaFnGetRawPublic get_public;
+    PiaFnCtxNew ctx_new;
+    PiaFnCtxFree ctx_free;
+    PiaFnDigestInit sign_init;
+    PiaFnDigestInit verify_init;
+    PiaFnDigestUpdate sign_update;
+    PiaFnDigestUpdate verify_update;
+    PiaFnDigestFinal sign_final;
+    PiaFnDigestVerifyFinal verify_final;
+    PiaFnDigestSign sign_oneshot;
+    PiaFnDigestVerify verify_oneshot;
+    PiaFnPkeyFree pkey_free;
+    PiaFnPkeyCtxNew pkey_ctx_new;
+    PiaFnDeriveInit derive_init;
+    PiaFnDeriveSetPeer derive_set_peer;
+    PiaFnDerive derive;
+} PiaCryptoDl;
+
+static PiaCryptoDl pia_crypto_dl;
+static pthread_once_t pia_crypto_once = PTHREAD_ONCE_INIT;
+
+#define PIA_CRYPTO_LOAD(field, name)                                       \
+    do {                                                                   \
+        void *pia_sym = dlsym(pia_crypto_handle, name);                    \
+        if (pia_sym != NULL)                                               \
+            memcpy(&pia_crypto_dl.field, &pia_sym, sizeof(pia_sym));       \
+    } while (0)
+
+static void pia_crypto_load_once(void) {
+    void *pia_crypto_handle = dlopen("libcrypto.so.3", RTLD_LAZY);
+    if (pia_crypto_handle == NULL)
+        pia_crypto_handle = dlopen("libcrypto.so", RTLD_LAZY);
+    if (pia_crypto_handle == NULL) return;
+    PIA_CRYPTO_LOAD(new_private, "EVP_PKEY_new_raw_private_key");
+    PIA_CRYPTO_LOAD(new_public, "EVP_PKEY_new_raw_public_key");
+    PIA_CRYPTO_LOAD(get_public, "EVP_PKEY_get_raw_public_key");
+    PIA_CRYPTO_LOAD(ctx_new, "EVP_MD_CTX_new");
+    PIA_CRYPTO_LOAD(ctx_free, "EVP_MD_CTX_free");
+    PIA_CRYPTO_LOAD(sign_init, "EVP_DigestSignInit");
+    PIA_CRYPTO_LOAD(verify_init, "EVP_DigestVerifyInit");
+    PIA_CRYPTO_LOAD(sign_update, "EVP_DigestSignUpdate");
+    PIA_CRYPTO_LOAD(verify_update, "EVP_DigestVerifyUpdate");
+    PIA_CRYPTO_LOAD(sign_final, "EVP_DigestSignFinal");
+    PIA_CRYPTO_LOAD(verify_final, "EVP_DigestVerifyFinal");
+    PIA_CRYPTO_LOAD(sign_oneshot, "EVP_DigestSign");
+    PIA_CRYPTO_LOAD(verify_oneshot, "EVP_DigestVerify");
+    PIA_CRYPTO_LOAD(pkey_free, "EVP_PKEY_free");
+    PIA_CRYPTO_LOAD(pkey_ctx_new, "EVP_PKEY_CTX_new");
+    PIA_CRYPTO_LOAD(derive_init, "EVP_PKEY_derive_init");
+    PIA_CRYPTO_LOAD(derive_set_peer, "EVP_PKEY_derive_set_peer");
+    PIA_CRYPTO_LOAD(derive, "EVP_PKEY_derive");
+    pia_crypto_dl.available =
+        pia_crypto_dl.new_private != NULL
+        && pia_crypto_dl.new_public != NULL
+        && pia_crypto_dl.get_public != NULL
+        && pia_crypto_dl.ctx_new != NULL
+        && pia_crypto_dl.ctx_free != NULL
+        && pia_crypto_dl.sign_init != NULL
+        && pia_crypto_dl.verify_init != NULL
+        && pia_crypto_dl.sign_update != NULL
+        && pia_crypto_dl.verify_update != NULL
+        && pia_crypto_dl.sign_final != NULL
+        && pia_crypto_dl.verify_final != NULL
+        && pia_crypto_dl.sign_oneshot != NULL
+        && pia_crypto_dl.verify_oneshot != NULL
+        && pia_crypto_dl.pkey_free != NULL
+        && pia_crypto_dl.pkey_ctx_new != NULL
+        && pia_crypto_dl.derive_init != NULL
+        && pia_crypto_dl.derive_set_peer != NULL
+        && pia_crypto_dl.derive != NULL;
+}
+
+#undef PIA_CRYPTO_LOAD
+
+static int pia_crypto_available(void) {
+    pthread_once(&pia_crypto_once, pia_crypto_load_once);
+    return pia_crypto_dl.available;
+}
+
+static PValue pia_crypto_unavailable(void) {
+    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+}
+
+#define PIA_NID_X25519 1034
+#define PIA_NID_ED25519 1087
+
+PValue pia_ed25519_public(PValue secret) {
+    PiaEvpPkey pkey = NULL;
+    unsigned char pub[32];
+    size_t pub_len = sizeof(pub);
+    if (!pia_crypto_available()) return pia_crypto_unavailable();
+    pia_crypto_require_str(secret, "ed25519_public");
+    if (secret.len != 32) {
+        return pia_err_value(pia_str("ed25519 secret key must be 32 bytes"));
+    }
+    pkey = pia_crypto_dl.new_private(
+        PIA_NID_ED25519, NULL, (const unsigned char *)secret.data, 32);
+    if (pkey == NULL) return pia_err_value(pia_str("ed25519 key rejected"));
+    if (pia_crypto_dl.get_public(pkey, pub, &pub_len) != 1 || pub_len != 32) {
+        pia_crypto_dl.pkey_free(pkey);
+        return pia_err_value(pia_str("ed25519 public key derivation failed"));
+    }
+    pia_crypto_dl.pkey_free(pkey);
+    return pia_ok_value(pia_str_len((const char *)pub, 32));
+}
+
+PValue pia_ed25519_sign(PValue secret, PValue message) {
+    PiaEvpPkey pkey = NULL;
+    PiaEvpCtx *ctx = NULL;
+    unsigned char signature[64];
+    size_t signature_len = sizeof(signature);
+    int ok = 0;
+    if (!pia_crypto_available()) return pia_crypto_unavailable();
+    pia_crypto_require_str(secret, "ed25519_sign");
+    pia_crypto_require_str(message, "ed25519_sign");
+    if (secret.len != 32) {
+        return pia_err_value(pia_str("ed25519 secret key must be 32 bytes"));
+    }
+    pkey = pia_crypto_dl.new_private(
+        PIA_NID_ED25519, NULL, (const unsigned char *)secret.data, 32);
+    if (pkey == NULL) return pia_err_value(pia_str("ed25519 key rejected"));
+    ctx = pia_crypto_dl.ctx_new();
+    if (ctx != NULL
+        && pia_crypto_dl.sign_init(ctx, NULL, NULL, NULL, pkey) == 1
+        && pia_crypto_dl.sign_oneshot(
+               ctx, signature, &signature_len,
+               (const unsigned char *)message.data, message.len)
+               == 1
+        && signature_len == 64) {
+        ok = 1;
+    }
+    if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
+    pia_crypto_dl.pkey_free(pkey);
+    if (!ok) return pia_err_value(pia_str("ed25519 signing failed"));
+    return pia_ok_value(pia_str_len((const char *)signature, 64));
+}
+
+PValue pia_ed25519_verify(PValue public_key, PValue message,
+                          PValue signature) {
+    PiaEvpPkey pkey = NULL;
+    PiaEvpCtx *ctx = NULL;
+    int verified = 0;
+    if (!pia_crypto_available()) return pia_bool(0);
+    pia_crypto_require_str(public_key, "ed25519_verify");
+    pia_crypto_require_str(message, "ed25519_verify");
+    pia_crypto_require_str(signature, "ed25519_verify");
+    if (public_key.len != 32 || signature.len != 64) return pia_bool(0);
+    pkey = pia_crypto_dl.new_public(
+        PIA_NID_ED25519, NULL, (const unsigned char *)public_key.data, 32);
+    if (pkey == NULL) return pia_bool(0);
+    ctx = pia_crypto_dl.ctx_new();
+    if (ctx != NULL
+        && pia_crypto_dl.verify_init(ctx, NULL, NULL, NULL, pkey) == 1
+        && pia_crypto_dl.verify_oneshot(
+               ctx, (const unsigned char *)signature.data, 64,
+               (const unsigned char *)message.data, message.len)
+               == 1) {
+        verified = 1;
+    }
+    if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
+    pia_crypto_dl.pkey_free(pkey);
+    return pia_bool(verified);
+}
+
+PValue pia_x25519_public(PValue secret) {
+    PiaEvpPkey pkey = NULL;
+    unsigned char pub[32];
+    size_t pub_len = sizeof(pub);
+    if (!pia_crypto_available()) return pia_crypto_unavailable();
+    pia_crypto_require_str(secret, "x25519_public");
+    if (secret.len != 32) {
+        return pia_err_value(pia_str("x25519 secret key must be 32 bytes"));
+    }
+    pkey = pia_crypto_dl.new_private(
+        PIA_NID_X25519, NULL, (const unsigned char *)secret.data, 32);
+    if (pkey == NULL) return pia_err_value(pia_str("x25519 key rejected"));
+    if (pia_crypto_dl.get_public(pkey, pub, &pub_len) != 1 || pub_len != 32) {
+        pia_crypto_dl.pkey_free(pkey);
+        return pia_err_value(pia_str("x25519 public key derivation failed"));
+    }
+    pia_crypto_dl.pkey_free(pkey);
+    return pia_ok_value(pia_str_len((const char *)pub, 32));
+}
+
+PValue pia_x25519_shared(PValue secret, PValue peer_public) {
+    PiaEvpPkey priv = NULL;
+    PiaEvpPkey peer = NULL;
+    PiaEvpCtx *ctx = NULL;
+    unsigned char shared[32];
+    size_t shared_len = sizeof(shared);
+    int ok = 0;
+    if (!pia_crypto_available()) return pia_crypto_unavailable();
+    pia_crypto_require_str(secret, "x25519_shared");
+    pia_crypto_require_str(peer_public, "x25519_shared");
+    if (secret.len != 32 || peer_public.len != 32) {
+        return pia_err_value(pia_str("x25519 keys must be 32 bytes"));
+    }
+    priv = pia_crypto_dl.new_private(
+        PIA_NID_X25519, NULL, (const unsigned char *)secret.data, 32);
+    peer = pia_crypto_dl.new_public(
+        PIA_NID_X25519, NULL, (const unsigned char *)peer_public.data, 32);
+    if (priv != NULL && peer != NULL) {
+        ctx = pia_crypto_dl.pkey_ctx_new(priv, NULL);
+        if (ctx != NULL
+            && pia_crypto_dl.derive_init(ctx) == 1
+            && pia_crypto_dl.derive_set_peer(ctx, peer) == 1
+            && pia_crypto_dl.derive(ctx, shared, &shared_len) == 1
+            && shared_len == 32) {
+            ok = 1;
+        }
+    }
+    if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
+    if (peer != NULL) pia_crypto_dl.pkey_free(peer);
+    if (priv != NULL) pia_crypto_dl.pkey_free(priv);
+    if (!ok) return pia_err_value(pia_str("x25519 agreement failed"));
+    return pia_ok_value(pia_str_len((const char *)shared, 32));
+}
+#else
+PValue pia_ed25519_public(PValue secret) {
+    (void)secret;
+    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+}
+PValue pia_ed25519_sign(PValue secret, PValue message) {
+    (void)secret;
+    (void)message;
+    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+}
+PValue pia_ed25519_verify(PValue public_key, PValue message, PValue signature) {
+    (void)public_key;
+    (void)message;
+    (void)signature;
+    return pia_bool(0);
+}
+PValue pia_x25519_public(PValue secret) {
+    (void)secret;
+    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+}
+PValue pia_x25519_shared(PValue secret, PValue peer_public) {
+    (void)secret;
+    (void)peer_public;
+    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+}
+#endif
+
 /* IFC label wrappers behind `std_security`: labels are erased at
    runtime, so wrapping is the identity on values; the checker owns
    the label semantics. */

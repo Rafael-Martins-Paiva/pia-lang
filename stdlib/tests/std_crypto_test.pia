@@ -1,4 +1,4 @@
-from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared
 from std_string import repeat, starts_with, slice
 
 def main() -> unit:
@@ -169,6 +169,55 @@ def main() -> unit:
         case Ok(okm):
             assert to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     assert hkdf("salt", "ikm", "info", 0) == Err("invalid hkdf length")
+    match from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"):
+        case Err(error):
+            panic("seed hex failed: " + error)
+            assert false
+        case Ok(seed):
+            match ed25519_public(seed):
+                case Err(error):
+                    panic("ed25519_public failed: " + error)
+                    assert false
+                case Ok(public):
+                    assert to_hex(public) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+                    match ed25519_sign(seed, ""):
+                        case Err(error):
+                            panic("ed25519_sign failed: " + error)
+                            assert false
+                        case Ok(signature):
+                            assert to_hex(signature) == "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+                            assert ed25519_verify(public, "", signature)
+                            assert not ed25519_verify(public, "tampered", signature)
+            match x25519_public(seed):
+                case Err(error):
+                    panic("x25519_public failed: " + error)
+                    assert false
+                case Ok(xpub):
+                    assert to_hex(xpub) == "b755ced64d4a27ce32afcf199f18a3ed1f31897028b0ff6e55191ea449db2644"
+                    match from_hex("ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59"):
+                        case Err(error):
+                            panic("peer hex failed: " + error)
+                            assert false
+                        case Ok(peer):
+                            match x25519_shared(seed, peer):
+                                case Err(error):
+                                    panic("x25519_shared failed: " + error)
+                                    assert false
+                                case Ok(shared):
+                                    assert to_hex(shared) == "7d711e168edd5654e99aceaedc293048176172ccff565a271fd93378ed7efe1c"
+    match ed25519_new_keypair():
+        case Err(error):
+            panic("ed25519_new_keypair failed: " + error)
+            assert false
+        case Ok(pair):
+            match pair:
+                case (secret, public):
+                    match ed25519_sign(secret, "msg"):
+                        case Err(error):
+                            panic("keypair sign failed: " + error)
+                            assert false
+                        case Ok(signature):
+                            assert ed25519_verify(public, "msg", signature)
     let wipe_target = sha256("secret")
     wipe_text(wipe_target)
     assert wipe_target == repeat("\x00", 32)

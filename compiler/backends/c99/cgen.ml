@@ -877,6 +877,7 @@ let build checked ~output_path ~object_mode ~extra_objects =
           (* Symbol table for the runtime backtrace on fatal errors;
              ignored by -c object compiles. *)
           "-rdynamic";
+          "-ldl";
           repro_flags;
           "-I" ^ shell_quote runtime_dir;
         ]

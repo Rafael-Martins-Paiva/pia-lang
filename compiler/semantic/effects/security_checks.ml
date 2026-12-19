@@ -220,6 +220,11 @@ and scan_call requirements callee =
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
           add_privilege requirements "crypto.decrypt"
+      | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
+      | "__x25519_public" | "__x25519_shared" ->
+          add_effect requirements "crypto" |> fun requirements ->
+          add_cap requirements "crypto" |> fun requirements ->
+          add_privilege requirements "crypto.sign"
       | "__random_bytes" ->
           add_effect requirements "rng" |> fun requirements ->
           add_cap requirements "rng" |> fun requirements ->
@@ -1536,6 +1541,8 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
     | "__chacha20_poly1305_encrypt" -> [ make "crypto.encrypt" ]
     | "__chacha20_poly1305_decrypt" -> [ make "crypto.decrypt" ]
+    | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
+    | "__x25519_public" | "__x25519_shared" -> [ make "crypto.sign" ]
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> [ make "process.exec" ]
     | _ -> []
   in
@@ -1559,7 +1566,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__set_sock_timeout" ->
         { caps = [ "net" ]; effects = [ "net" ]; privs }
     | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
-    | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
+    | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt"
+    | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
+    | "__x25519_public" | "__x25519_shared" ->
         { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
     | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
@@ -2074,6 +2083,11 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__random_bytes";
                 "__chacha20_poly1305_encrypt";
                 "__chacha20_poly1305_decrypt";
+                "__ed25519_public";
+                "__ed25519_sign";
+                "__ed25519_verify";
+                "__x25519_public";
+                "__x25519_shared";
                 "__exec_argv";
                 "__exec_argv_ex";
                 "__exec_argv_capture";
