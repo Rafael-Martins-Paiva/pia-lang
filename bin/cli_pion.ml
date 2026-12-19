@@ -5,6 +5,28 @@ let with_project directory action =
   | Error diagnostics -> Error diagnostics
   | Ok project -> action project
 
+let run_pion_add name path directory =
+  match Pia.Project.add_dependency directory name path with
+  | Ok () ->
+      print_endline ("added " ^ name ^ " -> " ^ path);
+      Ok ()
+  | Error diagnostics -> Error diagnostics
+
+let run_pion_remove name directory =
+  match Pia.Project.remove_dependency directory name with
+  | Ok () ->
+      print_endline ("removed " ^ name);
+      Ok ()
+  | Error diagnostics -> Error diagnostics
+
+let run_pion_update name_opt directory =
+  match Pia.Project.update_dependencies directory name_opt with
+  | Ok () ->
+      print_endline
+        (Filename.concat directory "pia.lock" ^ " updated");
+      Ok ()
+  | Error diagnostics -> Error diagnostics
+
 let run_pion action directory =
   let directory = if directory = "" then "." else directory in
   match action with

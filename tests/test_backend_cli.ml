@@ -748,6 +748,56 @@ let test_cli_tools () =
   (try Unix.kill watch_pid Sys.sigterm with Unix.Unix_error _ -> ());
   ignore (Unix.waitpid [] watch_pid);
   check "pia watch follows import graph dependencies" watch_detected;
+  let pion_project = Filename.concat directory "pionproj" in
+  Sys.mkdir pion_project 0o700;
+  let pion_dep = Filename.concat directory "piondep" in
+  Sys.mkdir pion_dep 0o700;
+  write (Filename.concat pion_dep "piondep.pia")
+    "#[expose(answer)]\n\ndef answer() -> int:\n    return 42\n";
+  write (Filename.concat pion_project "pia.toml")
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+  write (Filename.concat pion_project "main.pia")
+    "from piondep import answer\nfrom std_io import print\n\ndef main() -> unit:\n    print(answer())\n";
+  let pion_add_status, _ =
+    command
+      ("pion add piondep " ^ Filename.quote pion_dep ^ " "
+     ^ Filename.quote pion_project)
+      ""
+  in
+  let pion_toml =
+    match read_file (Filename.concat pion_project "pia.toml") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion add writes manifest and lock"
+    (pion_add_status = 0
+     && string_contains pion_toml ("piondep = { path = \"" ^ pion_dep ^ "\" }")
+     && Sys.file_exists (Filename.concat pion_project "pia.lock"));
+  let pion_run_status, pion_run_output =
+    command ("run " ^ Filename.quote (Filename.concat pion_project "main.pia")) ""
+  in
+  check "pia pion added dependency resolves at run"
+    (pion_run_status = 0 && string_contains pion_run_output "42");
+  let pion_dup_status, _ =
+    command
+      ("pion add piondep " ^ Filename.quote pion_dep ^ " "
+     ^ Filename.quote pion_project)
+      ""
+  in
+  check "pia pion add rejects duplicates" (pion_dup_status <> 0);
+  let pion_remove_status, _ =
+    command
+      ("pion remove piondep " ^ Filename.quote pion_project)
+      ""
+  in
+  let pion_toml_after =
+    match read_file (Filename.concat pion_project "pia.toml") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion remove deletes manifest entry"
+    (pion_remove_status = 0
+     && not (string_contains pion_toml_after "piondep ="));
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input

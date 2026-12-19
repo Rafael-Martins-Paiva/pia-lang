@@ -887,3 +887,258 @@ let init_project directory =
           Diagnostic.error ~code:"E_IO" ~message
             ~span:(Span.empty ~file:toml_path) ();
         ]
+
+(* ---- manifest editing: pion add/remove/update (path deps) ---- *)
+
+let toml_escape value =
+  let buffer = Buffer.create (String.length value + 8) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buffer "\\\""
+      | '\\' -> Buffer.add_string buffer "\\\\"
+      | '\n' -> Buffer.add_string buffer "\\n"
+      | '\r' -> Buffer.add_string buffer "\\r"
+      | '\t' -> Buffer.add_string buffer "\\t"
+      | c -> Buffer.add_char buffer c)
+    value;
+  Buffer.contents buffer
+
+let write_text_file path contents =
+  try
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents);
+    Ok ()
+  with Sys_error message ->
+    Error
+      [
+        Diagnostic.error ~code:"E_IO" ~message
+          ~span:(Span.empty ~file:path) ();
+      ]
+
+let valid_dependency_name name =
+  let length = String.length name in
+  let is_name_char c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '_'
+    || c = '-'
+  in
+  length > 0
+  && (match name.[0] with
+      | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
+      | _ -> false)
+  && (let rec loop index =
+        index >= length || (is_name_char name.[index] && loop (index + 1))
+      in
+      loop 1)
+
+let section_header_of_line line =
+  let trimmed = String.trim (strip_comment line) in
+  let length = String.length trimmed in
+  if length >= 2 && trimmed.[0] = '[' && trimmed.[length - 1] = ']' then
+    Some (String.trim (String.sub trimmed 1 (length - 2)))
+  else None
+
+let find_section lines wanted =
+  let headers =
+    List.filter_map
+      (fun (index, line) ->
+        match section_header_of_line line with
+        | Some name when name = wanted -> Some index
+        | _ -> None)
+      (List.mapi (fun index line -> (index, line)) lines)
+  in
+  match headers with
+  | [] -> None
+  | header_index :: _ ->
+      let next_index =
+        let rec scan index =
+          if index >= List.length lines then List.length lines
+          else
+            match section_header_of_line (List.nth lines index) with
+            | Some _ when index > header_index -> index
+            | _ -> scan (index + 1)
+        in
+        scan (header_index + 1)
+      in
+      Some (header_index, next_index)
+
+let dependency_line_in lines header_index next_index name =
+  let is_dependency_line line =
+    let trimmed = String.trim (strip_comment line) in
+    let name_length = String.length name in
+    String.length trimmed > name_length
+    && String.sub trimmed 0 name_length = name
+    &&
+    let following = trimmed.[name_length] in
+    following = ' ' || following = '\t' || following = '='
+  in
+  let rec scan index =
+    if index >= next_index then None
+    else if is_dependency_line (List.nth lines index) then Some index
+    else scan (index + 1)
+  in
+  scan (header_index + 1)
+
+let remove_lines lines ~first ~count =
+  List.filteri
+    (fun index _ -> index < first || index >= first + count)
+    lines
+
+let join_lines lines =
+  String.concat "\n" lines
+  ^ (if lines = [] then "" else "\n")
+
+let take_lines lines count =
+  List.filteri (fun index _ -> index < count) lines
+
+let drop_lines lines count =
+  List.filteri (fun index _ -> index >= count) lines
+
+let add_dependency root name path_text =
+  if not (valid_dependency_name name) then
+    Error
+      [
+        lock_error (Filename.concat root "pia.toml")
+          ("invalid dependency name `" ^ name ^ "`");
+      ]
+  else
+    match load_project_at root with
+    | Error diagnostics -> Error diagnostics
+    | Ok project ->
+        if List.exists (fun dep -> dep.dep_name = name) project.dependencies
+        then
+          Error
+            [
+              lock_error project.toml_path
+                ("dependency `" ^ name ^ "` already exists in pia.toml");
+            ]
+        else if not (Sys.file_exists (resolve_relative root path_text)) then
+          Error
+            [
+              lock_error project.toml_path
+                ("dependency path `" ^ path_text ^ "` does not exist");
+            ]
+        else if
+          not
+            (Sys.file_exists
+               (Filename.concat (resolve_relative root path_text)
+                  (name ^ ".pia"))
+             || Sys.file_exists
+                  (Filename.concat (resolve_relative root path_text) name))
+        then
+          Error
+            [
+              lock_error project.toml_path
+                ("dependency path `" ^ path_text
+               ^ "` does not contain module `" ^ name
+               ^ "` (expected `" ^ name
+               ^ ".pia` at the dependency root)");
+            ]
+        else
+          (match read_file project.toml_path with
+           | Error message ->
+               Error
+                 [
+                   Diagnostic.error ~code:"E_IO" ~message
+                     ~span:(Span.empty ~file:project.toml_path) ();
+                 ]
+           | Ok contents ->
+               let lines = String.split_on_char '\n' contents in
+               (* A trailing newline yields a final empty line; drop
+                  it so insertions land at real line boundaries. *)
+               let lines =
+                 match List.rev lines with
+                 | "" :: rest -> List.rev rest
+                 | _ -> lines
+               in
+               let entry =
+                 name ^ " = { path = \"" ^ toml_escape path_text ^ "\" }"
+               in
+               let new_lines =
+                 match find_section lines "dependencies" with
+                 | None -> lines @ [ ""; "[dependencies]"; entry ]
+                 | Some (header_index, _) ->
+                     let before, after =
+                       ( take_lines lines (header_index + 1),
+                         drop_lines lines (header_index + 1) )
+                     in
+                     before @ [ entry ] @ after
+               in
+               (match write_text_file project.toml_path (join_lines new_lines) with
+                | Error _ as failure -> failure
+                | Ok () -> (
+                    match load_project_at root with
+                    | Error diagnostics -> Error diagnostics
+                    | Ok project -> write_lock project)))
+
+let remove_dependency root name =
+  match load_project_at root with
+  | Error diagnostics -> Error diagnostics
+  | Ok project ->
+      if not (List.exists (fun dep -> dep.dep_name = name) project.dependencies)
+      then
+        Error
+          [
+            lock_error project.toml_path
+              ("dependency `" ^ name ^ "` is not in pia.toml");
+          ]
+      else
+        (match read_file project.toml_path with
+         | Error message ->
+             Error
+               [
+                 Diagnostic.error ~code:"E_IO" ~message
+                   ~span:(Span.empty ~file:project.toml_path) ();
+               ]
+         | Ok contents ->
+             let lines = String.split_on_char '\n' contents in
+             let lines =
+               match List.rev lines with
+               | "" :: rest -> List.rev rest
+               | _ -> lines
+             in
+             let lines =
+               match find_section lines "dependencies" with
+               | None -> lines
+               | Some (header_index, next_index) -> (
+                   match
+                     dependency_line_in lines header_index next_index name
+                   with
+                   | None -> lines
+                   | Some index -> remove_lines lines ~first:index ~count:1)
+             in
+             let lines =
+               match find_section lines ("permissions." ^ name) with
+               | None -> lines
+               | Some (header_index, next_index) ->
+                   remove_lines lines ~first:header_index
+                     ~count:(next_index - header_index)
+             in
+             (match write_text_file project.toml_path (join_lines lines) with
+              | Error _ as failure -> failure
+              | Ok () -> (
+                  match load_project_at root with
+                  | Error diagnostics -> Error diagnostics
+                  | Ok project -> write_lock project)))
+
+let update_dependencies root name_opt =
+  match load_project_at root with
+  | Error diagnostics -> Error diagnostics
+  | Ok project -> (
+      match name_opt with
+      | Some name
+        when not
+               (List.exists
+                  (fun dep -> dep.dep_name = name)
+                  project.dependencies) ->
+          Error
+            [
+              lock_error project.toml_path
+                ("dependency `" ^ name ^ "` is not in pia.toml");
+            ]
+      | _ -> write_lock project)
