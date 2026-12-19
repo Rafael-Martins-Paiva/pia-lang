@@ -172,6 +172,8 @@ let rec expression_json_opt expression =
       obj "int" [ ("value", json_string raw) ]
   | Ast.Literal (Ast.FloatLiteral raw) ->
       obj "float" [ ("value", json_string raw) ]
+  | Ast.Literal (Ast.CharLiteral codepoint) ->
+      obj "char" [ ("value", json_string (string_of_int codepoint)) ]
   | Ast.Literal (Ast.BoolLiteral value) ->
       obj "bool" [ ("value", if value then "true" else "false") ]
   | Ast.Literal (Ast.StringLiteral value) ->

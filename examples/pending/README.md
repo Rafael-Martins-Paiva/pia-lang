@@ -11,7 +11,6 @@ atual; o `sort` da stdlib permanece insertion sort.)
 
 | Arquivo | Feature pendente |
 | --- | --- |
-| `char_type.pia` | Tipo `char` e literais de caractere |
 | `thread_pool.pia` | Pool de threads limitado |
 | `cancel_finally.pia` | Cancelamento atravessando `finally`/`errdefer` |
 | `tenant_ifc.pia` | `TenantId` tipado e IFC multi-rótulo |

@@ -425,6 +425,7 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/sqlite_tour.pia`: executor SQLite (`execute`/`query`) sobre SQL preparado com parâmetros.
 - `examples/http_servers.pia`: servidor HTTP reutilizável (`http_serve`) exercitado pelo cliente `std_net` na mesma execução.
 - `examples/cli_parse.pia`: `std_cli` + `try_parse_int` sobre `argv` (defaults quando sem argumentos).
+- `examples/char_tour.pia`: tipo `char` (literais, padrões, `to_char`/`char_code`/`char_at`/`chars` e case mapping por caractere).
 - `examples/operators.pia`: tour de operadores — literais hex/binário/expoente, aritmética e promoção int→float, bitwise/shift/`~`, atribuição composta (variável/campo/índice/ref), `in`, condicional e propagação `?` para `option`/`result`.
 - `examples/declared.pia`: envelopes declarados `#[cap]`/`#[effect]` (incl. `pure`)/`#[data]`/`#[policy]`, bloco `with fs: Fs:`, FFI isolado: `extern def` + `#[extern(...)]` só dentro do módulo `UnsafeFFI` com `#[privileges(ffi.native)]`, chamadas diretas dentro de `with unsafe: Unsafe:` na camada, wrapper seguro exposto.
 - `examples/traits_advanced.pia`: tipos associados (`trait Container[T]`, `Self::Item`, `X::Item`, `type Item = int` no impl), supertraits `extends` com propagação, método de trait com corpo default, constraints `Num`/`Clone`.

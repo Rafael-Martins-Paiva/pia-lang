@@ -5,6 +5,7 @@ type kind =
   | FloatLit of string
   | StrLit of string
   | BytesLit of string
+  | CharLit of int
   | FStringLit of (bool * string) list
   | Attribute of string
   | Op of string
@@ -86,6 +87,7 @@ let kind_name = function
   | FloatLit _ -> "float literal"
   | StrLit _ -> "string literal"
   | BytesLit _ -> "bytes literal"
+  | CharLit _ -> "character literal"
   | FStringLit _ -> "f-string"
   | Attribute _ -> "attribute"
   | Op op -> "`" ^ op ^ "`"

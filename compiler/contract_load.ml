@@ -261,6 +261,11 @@ let rec expression_of_json value =
       Option.map
         (fun raw -> Ast.Literal (Ast.FloatLiteral raw))
         (get_string_opt value "value")
+  | Some "char" ->
+      Option.bind (get_string_opt value "value") (fun raw ->
+          Option.map
+            (fun codepoint -> Ast.Literal (Ast.CharLiteral codepoint))
+            (int_of_string_opt raw))
   | Some "bool" ->
       Option.map
         (fun flag -> Ast.Literal (Ast.BoolLiteral flag))

@@ -1,0 +1,28 @@
+#[expose(main)]
+
+from std_io import print
+
+def classify(c: char) -> str:
+    match c:
+        case 'a':
+            return "alpha"
+        case '\n':
+            return "newline"
+        case _:
+            return "other"
+
+def main() -> unit:
+    let greeting: char = 'h'
+    print(greeting == 'h')
+    print(classify('a'))
+    print(classify('\n'))
+    print(classify('\x41'))
+    print(classify('\u{1F600}'))
+    print(to_char(233))
+    print(to_char(55296))
+    print(char_code('é'))
+    print(char_at("héllo", 1))
+    print(char_at("héllo", 9))
+    print(chars("hé"))
+    print(char_lower('Ä'))
+    print(char_upper('ß'))

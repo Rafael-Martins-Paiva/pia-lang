@@ -138,6 +138,14 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def f(a: int, b: float) -> int:\n    return a % b";
   expect_error "two live mutable references rejected" "E_BORROW"
     "def main() -> unit:\n    let mut n = 1\n    let a = &'a mut n\n    let b = &'a mut n\n    *a = *b";
+  check_ok "char literal has char type"
+    "def f(c: char) -> char:\n    return c";
+  check_ok "char literal patterns"
+    "def f(c: char) -> int:\n    match c:\n        case 'a':\n            return 1\n        case _: \n            return 0";
+  expect_error "empty char literal rejected" "E_LEX_BAD_CHAR"
+    "def f() -> char:\n    return ''";
+  expect_error "invalid char escape rejected" "E_LEX_BAD_CHAR"
+    "def f() -> char:\n    return '\\q'";
   check_ok "sequential mutable references in disjoint scopes"
     "def main() -> unit:\n    let mut n = 1\n    if true:\n        let a = &'a mut n\n        *a = 2\n    let b = &'a mut n\n    *b = 3";
   check_ok "propagate option with ?"

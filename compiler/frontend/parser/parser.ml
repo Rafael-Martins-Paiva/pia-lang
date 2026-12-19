@@ -364,6 +364,9 @@ and parse_primary state =
   | Token.BytesLit value ->
       ignore (advance state);
       Ast.Literal (Ast.BytesLiteral value)
+  | Token.CharLit codepoint ->
+      ignore (advance state);
+      Ast.Literal (Ast.CharLiteral codepoint)
   | Token.FStringLit parts ->
       ignore (advance state);
       Ast.FString (parse_fstring_parts parts)
@@ -1132,6 +1135,9 @@ and parse_pattern_single state =
   | Token.BytesLit value ->
       ignore (advance state);
       Ast.LiteralPattern (Ast.BytesLiteral value)
+  | Token.CharLit codepoint ->
+      ignore (advance state);
+      Ast.LiteralPattern (Ast.CharLiteral codepoint)
   | Token.Keyword "true" ->
       ignore (advance state);
       Ast.LiteralPattern (Ast.BoolLiteral true)

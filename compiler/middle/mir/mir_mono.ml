@@ -100,6 +100,12 @@ let call_instantiation_key callee arguments =
             "__file_path_safe";
             "__file_path_text";
             "len";
+            "to_char";
+            "char_code";
+            "char_at";
+            "chars";
+            "char_lower";
+            "char_upper";
             "serialize";
             "deserialize";
             "spawn";

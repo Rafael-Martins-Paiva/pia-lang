@@ -46,6 +46,10 @@ module Make (P : S) = struct
               emitf emitter "PValue %s = pia_float(%s);" result
                 (clean_number raw);
               result
+          | Ast.CharLiteral codepoint ->
+              let result = temp emitter "pattern" in
+              emitf emitter "PValue %s = pia_int(%d);" result codepoint;
+              result
           | Ast.StringLiteral value -> P.literal_string emitter value
           | Ast.BytesLiteral value ->
               let result = temp emitter "pattern" in

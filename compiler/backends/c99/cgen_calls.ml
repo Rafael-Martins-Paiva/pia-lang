@@ -716,6 +716,30 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_len_value(%s);" result
         (String.concat ", " argument_names);
       result
+  | "to_char" ->
+      emitf ctx.emitter "PValue %s = pia_to_char(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "char_code" ->
+      emitf ctx.emitter "PValue %s = pia_char_code(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "char_at" ->
+      emitf ctx.emitter "PValue %s = pia_char_at(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "chars" ->
+      emitf ctx.emitter "PValue %s = pia_chars(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "char_lower" ->
+      emitf ctx.emitter "PValue %s = pia_char_lower(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "char_upper" ->
+      emitf ctx.emitter "PValue %s = pia_char_upper(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "pia_gc_safepoint" ->
       emitf ctx.emitter "pia_gc_safepoint();";
       emitf ctx.emitter "PValue %s = pia_unit();" result;

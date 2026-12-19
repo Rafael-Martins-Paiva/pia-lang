@@ -388,6 +388,24 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "to_char" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "char_code" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "char_at" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "chars" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "char_lower" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "char_upper" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "clone" then
             check_builtin_call ctx
               vars callee name arguments
@@ -1760,6 +1778,38 @@ and check_builtin_call_regular (ctx : Check_context.t)
           ~hints:[ "use `secure_log` if authorized; `declassify` is explicit" ]
           ();
       (TUnit, Ast.Call (Ast.Variable "__eprint", [ List.hd checked_arguments ]))
+  | "to_char" ->
+      let type_ = one "to_char" in
+      unify type_ TInt;
+      ( TOption (TNamed ("char", [])),
+        Ast.Call (Ast.Variable "to_char", checked_arguments) )
+  | "char_code" ->
+      let type_ = one "char_code" in
+      let label, base = Check_types.label_of_type type_ in
+      unify (TNamed ("char", [])) base;
+      ( Check_types.wrap_label label TInt,
+        Ast.Call (Ast.Variable "char_code", [ List.hd checked_arguments ]) )
+  | "char_at" ->
+      check_arity "char_at" 2 arguments;
+      let text_label, text_base =
+        Check_types.label_of_type (List.nth checked_types 0)
+      in
+      unify text_base TStr;
+      unify (List.nth checked_types 1) TInt;
+      ( Check_types.wrap_label text_label (TOption (TNamed ("char", []))),
+        Ast.Call (Ast.Variable "char_at", checked_arguments) )
+  | "chars" ->
+      let type_ = one "chars" in
+      let label, base = Check_types.label_of_type type_ in
+      unify base TStr;
+      ( Check_types.wrap_label label (TList (TNamed ("char", []))),
+        Ast.Call (Ast.Variable "chars", [ List.hd checked_arguments ]) )
+  | "char_lower" | "char_upper" ->
+      let type_ = one name in
+      let label, base = Check_types.label_of_type type_ in
+      unify (TNamed ("char", [])) base;
+      ( Check_types.wrap_label label (TNamed ("char", [])),
+        Ast.Call (Ast.Variable name, [ List.hd checked_arguments ]) )
   | "len" ->
       let type_ = one "len" in
       release_borrowed 0;

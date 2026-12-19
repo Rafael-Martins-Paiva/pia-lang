@@ -448,6 +448,8 @@ let literal_type = function
       (TFloat, Ast.Literal (Ast.FloatLiteral raw))
   | Ast.StringLiteral value -> (TStr, Ast.Literal (Ast.StringLiteral value))
   | Ast.BytesLiteral value -> (TBytes, Ast.Literal (Ast.BytesLiteral value))
+  | Ast.CharLiteral codepoint ->
+      (TNamed ("char", []), Ast.Literal (Ast.CharLiteral codepoint))
   | Ast.UnitLiteral -> (TUnit, Ast.Literal Ast.UnitLiteral)
 
 (* Type rendering (formerly Check_driver_pure). *)

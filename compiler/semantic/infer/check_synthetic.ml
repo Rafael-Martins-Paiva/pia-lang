@@ -166,6 +166,13 @@ let synthetic_builtin_type name expected =
              ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
               TResult (TList (TList TStr), TStr)))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
+    | "to_char" -> Some (TFun ([ TInt ], TOption (TNamed ("char", []))))
+    | "char_code" -> Some (TFun ([ TNamed ("char", []) ], TInt))
+    | "char_at" ->
+        Some (TFun ([ TStr; TInt ], TOption (TNamed ("char", []))))
+    | "chars" -> Some (TFun ([ TStr ], TList (TNamed ("char", []))))
+    | "char_lower" -> Some (TFun ([ TNamed ("char", []) ], TNamed ("char", [])))
+    | "char_upper" -> Some (TFun ([ TNamed ("char", []) ], TNamed ("char", [])))
     | "to_str" -> Some (TFun ([ fresh_var () ], TStr))
     | "to_int" -> Some (TFun ([ TStr ], TInt))
     | "to_float" -> Some (TFun ([ TStr ], TFloat))

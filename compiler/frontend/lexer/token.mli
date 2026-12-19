@@ -5,6 +5,7 @@ type kind =
   | FloatLit of string
   | StrLit of string
   | BytesLit of string
+  | CharLit of int
   | FStringLit of (bool * string) list
   | Attribute of string
   | Op of string

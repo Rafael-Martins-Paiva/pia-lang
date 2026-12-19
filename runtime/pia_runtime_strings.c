@@ -147,6 +147,153 @@ PValue pia_builder_build(PValue builder_value) {
                        builder->buffer.len);
 }
 
+/* `char` values are codepoints carried as P_INT (the checker
+   keeps them statically distinct from int). Decoding is strict
+   UTF-8 validation mirroring std_string's Pia implementation;
+   `chars` is lossy (invalid bytes become U+FFFD), `char_at` is
+   strict (invalid encoding before the target yields None). */
+static int pia_char_scalar_ok(long long codepoint) {
+    return codepoint >= 0 && codepoint <= 0x10FFFF
+           && !(codepoint >= 0xD800 && codepoint <= 0xDFFF);
+}
+
+static size_t pia_utf8_decode_one(const unsigned char *data, size_t len,
+                                  size_t pos, long long *codepoint) {
+    unsigned char first = data[pos];
+    size_t needed = 0;
+    size_t offset = 0;
+    long long value = 0;
+    long long minimum = 0;
+    if (first < 0x80) {
+        *codepoint = first;
+        return 1;
+    }
+    if (first >= 0xC2 && first <= 0xDF) {
+        needed = 1;
+        value = first & 0x1F;
+        minimum = 0x80;
+    } else if (first >= 0xE0 && first <= 0xEF) {
+        needed = 2;
+        value = first & 0x0F;
+        minimum = 0x800;
+    } else if (first >= 0xF0 && first <= 0xF4) {
+        needed = 3;
+        value = first & 0x07;
+        minimum = 0x10000;
+    } else {
+        return 0;
+    }
+    if (pos + needed >= len) return 0;
+    for (offset = 1; offset <= needed; offset++) {
+        unsigned char cont = data[pos + offset];
+        if (cont < 0x80 || cont > 0xBF) return 0;
+        value = value * 64 + (cont - 0x80);
+    }
+    if (value < minimum || !pia_char_scalar_ok(value)) return 0;
+    *codepoint = value;
+    return needed + 1;
+}
+
+PValue pia_to_char(PValue value) {
+    if (value.tag != P_INT) pia_fail("to_char requires int codepoint");
+    if (!pia_char_scalar_ok(value.int_value)) return pia_enum_new("None", 0, NULL);
+    {
+        PValue codepoint = pia_int(value.int_value);
+        return pia_enum_new("Some", 1, &codepoint);
+    }
+}
+
+PValue pia_char_code(PValue value) {
+    if (value.tag != P_INT) pia_fail("char_code requires char");
+    return value;
+}
+
+PValue pia_char_at(PValue text, PValue index_value) {
+    size_t target = 0;
+    size_t pos = 0;
+    size_t seen = 0;
+    if (text.tag != P_STR) pia_fail("char_at requires str");
+    if (index_value.tag != P_INT) pia_fail("char_at requires int index");
+    if (index_value.int_value < 0) return pia_enum_new("None", 0, NULL);
+    target = (size_t)index_value.int_value;
+    while (pos < text.len) {
+        long long codepoint = 0;
+        size_t size = pia_utf8_decode_one(
+            (const unsigned char *)text.data, text.len, pos, &codepoint);
+        if (size == 0) return pia_enum_new("None", 0, NULL);
+        if (seen == target) {
+            PValue result = pia_int(codepoint);
+            return pia_enum_new("Some", 1, &result);
+        }
+        seen++;
+        pos += size;
+    }
+    return pia_enum_new("None", 0, NULL);
+}
+
+PValue pia_chars(PValue text) {
+    PValue *items = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    size_t pos = 0;
+    if (text.tag != P_STR) pia_fail("chars requires str");
+    while (pos < text.len) {
+        long long codepoint = 0;
+        size_t size = pia_utf8_decode_one(
+            (const unsigned char *)text.data, text.len, pos, &codepoint);
+        if (size == 0) {
+            codepoint = 0xFFFD;
+            size = 1;
+        }
+        if (count == capacity) {
+            capacity = capacity == 0 ? 8 : capacity * 2;
+            items = (PValue *)pia_xrealloc(
+                items, pia_checked_size_mul(sizeof(PValue), capacity));
+        }
+        items[count++] = pia_int(codepoint);
+        pos += size;
+    }
+    if (items == NULL) items = (PValue *)pia_xmalloc(sizeof(PValue));
+    pia_gc_write_barrier(items, pia_checked_size_mul(sizeof(PValue), count));
+    return pia_list(count, items);
+}
+
+static long long pia_char_lower_codepoint(long long cp) {
+    if (cp >= 65 && cp <= 90) return cp + 32;
+    if (cp >= 192 && cp <= 222 && cp != 215) return cp + 32;
+    if (cp >= 256 && cp <= 303 && cp != 304)
+        return cp % 2 == 1 ? cp : cp + 1;
+    if (cp >= 913 && cp <= 929) return cp + 32;
+    if (cp >= 931 && cp <= 939) return cp + 32;
+    if (cp >= 1040 && cp <= 1071) return cp + 32;
+    if (cp >= 1024 && cp <= 1039) return cp + 80;
+    return cp;
+}
+
+static long long pia_char_upper_codepoint(long long cp) {
+    if (cp >= 97 && cp <= 122) return cp - 32;
+    if (cp == 305) return 73;
+    if (cp >= 224 && cp <= 254 && cp != 247) return cp - 32;
+    if (cp >= 256 && cp <= 303 && cp != 304)
+        return cp % 2 == 0 ? cp : cp - 1;
+    if (cp == 962) return 931;
+    if (cp >= 945 && cp <= 961) return cp - 32;
+    if (cp >= 963 && cp <= 971) return cp - 32;
+    if (cp >= 1072 && cp <= 1103) return cp - 32;
+    if (cp >= 1104 && cp <= 1119) return cp - 80;
+    return cp;
+}
+
+PValue pia_char_lower(PValue value) {
+    if (value.tag != P_INT) pia_fail("char_lower requires char");
+    return pia_int(pia_char_lower_codepoint(value.int_value));
+}
+
+PValue pia_char_upper(PValue value) {
+    if (value.tag != P_INT) pia_fail("char_upper requires char");
+    return pia_int(pia_char_upper_codepoint(value.int_value));
+}
+
 PValue pia_builder_len(PValue builder_value) {
     return pia_int((long long)pia_builder_of(builder_value)->buffer.len);
 }

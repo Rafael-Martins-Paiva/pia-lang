@@ -23,6 +23,7 @@ type literal =
   | FloatLiteral of string
   | StringLiteral of string
   | BytesLiteral of string
+  | CharLiteral of int
   | UnitLiteral
 
 type pattern =

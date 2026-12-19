@@ -6,6 +6,7 @@ from std_string import try_parse_int
 record Box:
     n: int
 
+# Parses an integer from text and adds a default offset (10) for demonstration of option propagation
 def parse_pair(text: str) -> option[int]:
     let a = try_parse_int(text)?
     let b = try_parse_int("10")?
@@ -13,21 +14,26 @@ def parse_pair(text: str) -> option[int]:
 
 def parse_or_err(text: str) -> result[int, str]:
     match try_parse_int(text):
+        case Some(v) if v > 100:
+            return Ok(v) # Large numbers accepted with guard condition
         case Some(v):
             return Ok(v)
         case None:
             return Err("bad int: " + text)
+        case _:
+            return Err("unknown error state")
 
 def double(text: str) -> result[int, str]:
     let v = parse_or_err(text)?
     return Ok(v * 2)
 
 def main() -> unit:
-    # Numeric literals: underscores, hex, binary, exponent floats
+    # --- Numeric Literals ---
     print(1_000 + 0xFF + 0b1010)
     print(1e3)
     print(1.5e2)
-    # Arithmetic, integer division/modulo, int->float promotion
+
+    # --- Arithmetic, Division & Promotion ---
     print(17 / 5)
     print(17 % 5)
     print(1 + 2.5)
@@ -35,7 +41,8 @@ def main() -> unit:
     print(7.0 / 2)
     print(1 == 1.0)
     print(2 >= 1.5)
-    # Bitwise and shifts (ints only; shift counts 0..63)
+
+    # --- Bitwise & Shifts (ints only; shift counts 0..63) ---
     print(0b1100 & 0b1010)
     print(0b1100 | 0b1010)
     print(0b1100 ^ 0b1010)
@@ -43,12 +50,14 @@ def main() -> unit:
     print(256 >> 4)
     print(~0)
     print(1 << 2 + 1)
-    # Comparisons, membership, conditional expression
+
+    # --- Comparisons, Membership & Conditional Expression ---
     print(3 < 4 and 4 != 5)
     print(2 in [1, 2, 3])
     print("ell" in "hello")
     print(7 if 1 < 2 else 9)
-    # Compound assignment on variables, fields and elements
+
+    # --- Uniform Compound Assignment ---
     let mut total = 10
     total += 5
     total -= 3
@@ -56,25 +65,33 @@ def main() -> unit:
     total /= 4
     total %= 4
     print(total)
+
     let mut flags = 0b0001
     flags |= 0b0100
     flags <<= 2
     flags &= 0b101111
     print(flags)
+
     let mut box = Box(n=1)
     box.n += 41
     print(box.n)
+
     let mut xs = [1, 2, 3]
     xs[1] += 40
     xs[0] <<= 3
     print(xs)
-    # Whole-value writes through a mutable reference, compound form
+
+    # Whole-value writes through a mutable reference with borrow region lifetime
     let mut counter = 10
     let counter_ref = &'a mut counter
     *counter_ref += 5
     print(counter)
-    # ? propagation for option and result
+
+    # --- ? Propagation for Option & Result ---
     print(parse_pair("32"))
     print(parse_pair("nope"))
     print(double("21"))
     print(double("x"))
+
+    # Type safety check demo (uncommenting below causes a compile-time E_TYPE error):
+    # let invalid_type: int = "not an int"
