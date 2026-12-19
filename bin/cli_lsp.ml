@@ -1864,6 +1864,56 @@ let ident_at_cursor line byte_offset =
   else if byte_offset > 0 then around (byte_offset - 1)
   else ("", 0, 0)
 
+let utf16_of_byte_offset line byte_count =
+  let rec loop index total remaining =
+    if remaining <= 0 || index >= String.length line then total
+    else
+      let codepoint, size = utf8_at line index in
+      if size = 0 then total
+      else loop (index + size) (total + utf16_units codepoint) (remaining - size)
+  in
+  loop 0 0 byte_count
+
+(* Whole-word occurrences of [name] in [text] as (line, start_utf16,
+   end_utf16), skipping strings and `#` line comments (attribute
+   brackets are not comments). F-string interpolations are treated
+   as string content and not scanned. *)
+let word_occurrences text name =
+  let occurrences = ref [] in
+  List.iteri
+    (fun line_no line ->
+      let length = String.length line in
+      let in_string = ref false in
+      let escaped = ref false in
+      let index = ref 0 in
+      while !index < length do
+        let c = line.[!index] in
+        if !in_string then (
+          if !escaped then escaped := false
+          else if c = '\\' then escaped := true
+          else if c = '"' then in_string := false;
+          incr index)
+        else if c = '"' then (
+          in_string := true;
+          incr index)
+        else if c = '#' && (!index + 1 >= length || line.[!index + 1] <> '[') then
+          index := length
+        else if is_ident_char c then (
+          let start = !index in
+          while !index < length && is_ident_char line.[!index] do
+            incr index
+          done;
+          if String.sub line start (!index - start) = name then
+            occurrences :=
+              ( line_no,
+                utf16_of_byte_offset line start,
+                utf16_of_byte_offset line !index )
+              :: !occurrences)
+        else incr index
+      done)
+    (String.split_on_char '\n' text);
+  List.rev !occurrences
+
 let resolve_at_cursor index ancestors locals line byte_offset =
   let name, _start, stop = ident_at_cursor line byte_offset in
   if name = "" then None
@@ -1994,6 +2044,41 @@ let run_lsp () =
             let locals = locals_before_cursor lines line_number in
             Some (uri, text, lines, line_number, byte_offset, index, ancestors, locals))
   in
+  let range_json sl sc el ec =
+    Json.Obj
+      [
+        ("start", Json.Obj [ ("line", Json.Int sl); ("character", Json.Int sc) ]);
+        ("end", Json.Obj [ ("line", Json.Int el); ("character", Json.Int ec) ]);
+      ]
+  in
+  let span_position_in lines (pos : Span.pos) =
+    let line = max 0 (pos.line - 1) in
+    let line_text = Option.value ~default:"" (List.nth_opt lines line) in
+    (line, utf16_of_byte_offset line_text (max 0 (pos.column - 1)))
+  in
+  (* Resolution for references/rename: the cursor resolver often
+     misses call sites, so fall back to the word at the cursor
+     matched against this document's top-level symbols. *)
+  let resolve_or_word index ancestors locals line byte_offset =
+    match resolve_at_cursor index ancestors locals line byte_offset with
+    | Some _ as found -> found
+    | None ->
+        let word, _, _ = ident_at_cursor line byte_offset in
+        if word = "" then None
+        else
+          let candidates =
+            List.filter
+              (fun sym -> sym.s_name = word)
+              index.idx_symbols
+          in
+          (match
+             List.find_opt
+               (fun sym -> sym.s_module = index.idx_root_key)
+               candidates
+           with
+           | Some _ as found -> found
+           | None -> List.find_opt (fun _ -> true) candidates)
+  in
   let handle message =
     let method_name =
       Option.bind (obj_get "method" message) as_string
@@ -2038,6 +2123,11 @@ let run_lsp () =
                                  Json.Arr [ Json.Str "," ] );
                              ] );
                          ("definitionProvider", Json.Bool true);
+                          ("documentFormattingProvider", Json.Bool true);
+                          ("documentSymbolProvider", Json.Bool true);
+                          ("referencesProvider", Json.Bool true);
+                          ( "renameProvider",
+                            Json.Obj [ ("prepareProvider", Json.Bool false) ] );
                        ] );
                    ( "serverInfo",
                      Json.Obj [ ("name", Json.Str "pia"); ("version", Json.Str Pia.version) ]
@@ -2446,6 +2536,202 @@ let run_lsp () =
             Hashtbl.remove documents uri;
             publish_empty uri
         | None -> ())
+    | Some "textDocument/formatting" -> (
+        let result =
+          match document_uri params with
+          | None -> Json.Null
+          | Some uri -> (
+              match document_text uri with
+              | None -> Json.Null
+              | Some text ->
+                  let formatted = Pia.Pia_format.format_source text in
+                  if String.equal formatted text then Json.Arr []
+                  else
+                    let lines = String.split_on_char '\n' text in
+                    let last_line = max 0 (List.length lines - 1) in
+                    let last_text =
+                      Option.value ~default:"" (List.nth_opt lines last_line)
+                    in
+                    Json.Arr
+                      [
+                        Json.Obj
+                          [
+                            ( "range",
+                              range_json 0 0 last_line
+                                (utf16_of_byte_offset last_text
+                                   (String.length last_text)) );
+                            ("newText", Json.Str formatted);
+                          ];
+                      ])
+        in
+        match id with Some id -> respond id result | None -> ())
+    | Some "textDocument/documentSymbol" -> (
+        let result =
+          match document_uri params with
+          | None -> Json.Arr []
+          | Some uri -> (
+              match document_text uri with
+              | None -> Json.Arr []
+              | Some text ->
+                  let index = get_index uri text in
+                  let lines = String.split_on_char '\n' text in
+                  let kind_of category =
+                    match category with
+                    | "function" -> 12
+                    | "method" -> 6
+                    | "constructor" -> 9
+                    | "trait" -> 11
+                    | "type" -> 23
+                    | "module" -> 2
+                    | _ -> 13
+                  in
+                  let symbols =
+                    index.idx_symbols
+                    |> List.filter (fun sym ->
+                           sym.s_span <> None
+                           && (sym.s_origin = ""
+                               || sym.s_origin = index.idx_root_path))
+                    |> List.sort (fun a b ->
+                           let span_of sym = Option.get sym.s_span in
+                           compare
+                             (span_of a).start_pos.line
+                             (span_of b).start_pos.line)
+                  in
+                  Json.Arr
+                    (List.map
+                       (fun sym ->
+                         let span = Option.get sym.s_span in
+                         let sl, sc =
+                           span_position_in lines span.start_pos
+                         in
+                         let el, ec =
+                           span_position_in lines span.end_pos
+                         in
+                         let el, ec =
+                           if (el, ec) = (sl, sc) then
+                             (el, ec + String.length sym.s_name)
+                           else (el, ec)
+                         in
+                         Json.Obj
+                           [
+                             ("name", Json.Str sym.s_name);
+                             ("kind", Json.Int (kind_of sym.s_category));
+                             ("range", range_json sl sc el ec);
+                             ( "selectionRange",
+                               range_json sl sc sl
+                                 (sc
+                                  + utf16_of_byte_offset sym.s_name
+                                      (String.length sym.s_name)) );
+                             ("children", Json.Arr []);
+                           ])
+                       symbols))
+        in
+        match id with Some id -> respond id result | None -> ())
+    | Some "textDocument/references" -> (
+        let result =
+          match context_for params with
+          | None -> Json.Null
+          | Some (_uri, text, lines, line_number, byte_offset, index, ancestors, locals) ->
+              let line =
+                Option.value ~default:""
+                  (List.nth_opt lines line_number)
+              in
+              (match resolve_or_word index ancestors locals line byte_offset with
+               | None -> Json.Null
+               | Some sym ->
+                   let include_declaration =
+                     match obj_get "context" params with
+                     | Some ctx -> (
+                         match obj_get "includeDeclaration" ctx with
+                         | Some (Json.Bool value) -> value
+                         | _ -> true)
+                     | None -> true
+                   in
+                   let occurrences = word_occurrences text sym.s_name in
+                   let occurrences =
+                     if include_declaration then occurrences
+                     else
+                       (match sym.s_span with
+                        | None -> occurrences
+                        | Some span ->
+                            (* Declaration spans start at the `def`
+                               keyword, before the name; exclude the
+                               occurrence on the declaration line
+                               whose name starts at or after it. *)
+                            let dl, dc =
+                              span_position_in lines span.start_pos
+                            in
+                            let removed = ref false in
+                            List.filter
+                              (fun (l, s, _) ->
+                                if (not !removed) && l = dl && s >= dc then (
+                                  removed := true;
+                                  false)
+                                else true)
+                              occurrences)
+                   in
+                   Json.Arr
+                     (List.map
+                        (fun (l, s, e) ->
+                          Json.Obj
+                            [
+                              ("uri", Json.Str _uri);
+                              ("range", range_json l s l e);
+                            ])
+                        occurrences))
+        in
+        match id with Some id -> respond id result | None -> ())
+    | Some "textDocument/rename" -> (
+        let result =
+          match context_for params with
+          | None -> Json.Null
+          | Some (uri, text, lines, line_number, byte_offset, index, ancestors, locals) ->
+              let valid_new_name name =
+                let length = String.length name in
+                let first_ok =
+                  length > 0
+                  && (match name.[0] with
+                      | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
+                      | _ -> false)
+                in
+                let rest_ok =
+                  let rec loop i =
+                    i >= length
+                    || (is_ident_char name.[i] && loop (i + 1))
+                  in
+                  loop 1
+                in
+                first_ok && rest_ok && not (Pia__Token.is_keyword name)
+              in
+              let line =
+                Option.value ~default:""
+                  (List.nth_opt lines line_number)
+              in
+              (match
+                 ( Option.bind (obj_get "newName" params) as_string,
+                   resolve_or_word index ancestors locals line byte_offset )
+               with
+               | Some new_name, Some sym when valid_new_name new_name ->
+                   Json.Obj
+                     [
+                       ( "changes",
+                         Json.Obj
+                           [
+                             ( uri,
+                               Json.Arr
+                                 (List.map
+                                    (fun (l, s, e) ->
+                                      Json.Obj
+                                        [
+                                          ("range", range_json l s l e);
+                                          ("newText", Json.Str new_name);
+                                        ])
+                                    (word_occurrences text sym.s_name)) );
+                           ] );
+                     ]
+               | _ -> Json.Null)
+        in
+        match id with Some id -> respond id result | None -> ())
     | Some name -> (
         match id with
         | Some id -> respond_error id (-32601) ("method not found: " ^ name)

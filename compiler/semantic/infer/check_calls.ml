@@ -1771,6 +1771,26 @@ and check_builtin_call_regular (ctx : Check_context.t)
             ("variable `" ^ var_name
            ^ "` is already borrowed; cannot create a mutable reference")
           ();
+      if is_mut then
+        (match
+           List.find_opt
+             (fun (binding, origin) ->
+               origin = var_name
+               && (match List.assoc_opt binding vars with
+                   | Some (TNamed (ref_name, _), _, _) ->
+                       String.starts_with ~prefix:"&" ref_name
+                       && String.ends_with ~suffix:" mut" ref_name
+                   | _ -> false))
+             !(ctx.ref_origins)
+         with
+         | Some (binding, _) ->
+             fail ~code:"E_BORROW"
+               ~message:
+                 ("variable `" ^ var_name
+                ^ "` is already mutably borrowed by `" ^ binding
+                ^ "`; only one live mutable reference is allowed")
+               ()
+         | None -> ());
       if
         List.exists
           (fun (borrowed_name, _, region) ->

@@ -139,7 +139,7 @@ from std_io import print\n\ndef main() -> unit:\n\
   expect_error "two live mutable references rejected" "E_BORROW"
     "def main() -> unit:\n    let mut n = 1\n    let a = &'a mut n\n    let b = &'a mut n\n    *a = *b";
   check_ok "sequential mutable references in disjoint scopes"
-    "def main() -> unit:\n    let mut n = 1\n    if true:\n        let a = &'a mut n\n        *a = 2\n    let b = &'a mut n\n    *b = 3"
+    "def main() -> unit:\n    let mut n = 1\n    if true:\n        let a = &'a mut n\n        *a = 2\n    let b = &'a mut n\n    *b = 3";
   check_ok "propagate option with ?"
     "def f(x: option[int]) -> option[int]:\n    let v = x?\n    return Some(v)";
   check_ok "propagate result with ?"
@@ -1379,6 +1379,20 @@ let test_lsp_protocol () =
         (Printf.sprintf
            "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":17}}"
            uri);
+      request 10 "textDocument/documentSymbol"
+        (Printf.sprintf "{\"textDocument\":{\"uri\":\"%s\"}}" uri);
+      request 11 "textDocument/references"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":11},\"context\":{\"includeDeclaration\":false}}"
+           uri);
+      request 12 "textDocument/rename"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"position\":{\"line\":11,\"character\":11},\"newName\":\"sum\"}"
+           uri);
+      request 13 "textDocument/formatting"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"options\":{\"tabSize\":4,\"insertSpaces\":true}}"
+           bad_uri);
       frame "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
       frame "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
     ]
@@ -1430,7 +1444,17 @@ let test_lsp_protocol () =
      && string_contains output "\"start\":{\"line\":6");
   check "pia lsp signature help tracks the active parameter"
     (string_contains output "\"activeParameter\":1"
-     && string_contains output "\"label\":\"left: int\"")
+     && string_contains output "\"label\":\"left: int\"");
+  check "pia lsp documentSymbol lists top-level declarations"
+    (string_contains output "\"name\":\"main\""
+     && string_contains output "\"selectionRange\"");
+  check "pia lsp references finds occurrences in the document"
+    (string_contains output "\"id\":11"
+     && string_contains output "\"line\":11");
+  check "pia lsp rename edits all document occurrences"
+    (string_contains output "\"newText\":\"sum\"");
+  check "pia lsp formatting returns no edits for formatted source"
+    (string_contains output "\"id\":13,\"result\":[]")
 
 let test_gc_stress () =
   let directory = Filename.temp_file "pia-gc" ".pia" in
