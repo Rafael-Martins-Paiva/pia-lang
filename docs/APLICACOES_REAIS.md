@@ -278,6 +278,15 @@ lockfile local fase 1, suíte de testes extensa.
   multi-rótulo e `TenantId` são mudanças de design do sistema
   de tipos.
 
+## Exemplos de features pendentes
+
+Sketches comentados do comportamento desejado para features
+ainda não implementadas estão em `examples/pending/` (tipo
+`char`, thread pool, cancelamento via `finally`, `TenantId`/IFC
+multi-rótulo, fontes git no `pion`, `--strict` default,
+codeAction/DAP) — cada arquivo diz o que falta e o substituto
+atual. `mergesort.pia` nessa pasta é executável hoje.
+
 ## Tooling (contínuo)
 
 - [~] LSP: `rename`, `references`, `formatting`, `codeAction`,

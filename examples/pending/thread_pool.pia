@@ -1,0 +1,19 @@
+# PENDING FEATURE — thread pool limitado
+#
+# Hoje `spawn` cria uma thread do sistema por task (OS threads
+# detachadas, sem teto além da tabela de tasks). O desejado:
+# um pool com `n` workers e fila de submissões, para limitar
+# threads vivas e dar backpressure natural na submissão.
+#
+# def main() -> unit:
+#     let pool = thread_pool(4)
+#     let mut futures = []
+#     let mut index = 0
+#     while index < 100:
+#         futures = futures + [pool.submit(fn() -> int: index * index)]
+#         index = index + 1
+#     pool.shutdown()
+#     print(await(futures[99]))
+#
+# Await/block_on/cancel continuariam a mesma API sobre futures;
+# a diferença é só a execução por trás de `submit`.

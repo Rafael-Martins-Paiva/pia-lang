@@ -1,0 +1,39 @@
+# EXECUTABLE TODAY (not a sketch): mergesort written in Pia.
+# The stdlib `sort` is still insertion sort (docs/APLICACOES_REAIS.md,
+# Fase 2 "Execução"); this file shows a stable mergesort is
+# expressible today with take/drop + a linear merge. It lives in
+# pending/ only to track the stdlib replacement.
+
+#[expose(main)]
+
+from std_io import print
+from std_list import take, drop, is_sorted
+
+def merge(left: list[int], right: list[int]) -> list[int]:
+    match left:
+        case []:
+            return right
+        case [first_left, ...rest_left]:
+            match right:
+                case []:
+                    return left
+                case [first_right, ...rest_right]:
+                    if first_left <= first_right:
+                        return [first_left] + merge(rest_left, right)
+                    return [first_right] + merge(left, rest_right)
+
+def mergesort(items: list[int]) -> list[int]:
+    match items:
+        case []:
+            return []
+        case [_only]:
+            return items
+        case _:
+            let half = len(items) / 2
+            return merge(mergesort(take(items, half)), mergesort(drop(items, half)))
+
+def main() -> unit:
+    let input = [9, 3, 7, 1, 8, 2, 6, 4, 5, 0, 3, 7]
+    let sorted = mergesort(input)
+    print(sorted)
+    print(is_sorted(sorted))

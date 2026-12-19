@@ -1,0 +1,15 @@
+# PENDING FEATURE — codeAction no LSP e debugger (DAP)
+#
+# codeAction (LSP): hoje o servidor anuncia hover/completion/
+# definition/signatureHelp/formatting/documentSymbol/references/
+# rename. Ações de correção rápidas (ex.: "adicionar declaração
+# de cap que falta", "extrair função") dependem de diagnósticos
+# com correções estruturadas — ainda não emitidas pelo checker.
+#
+# DAP: um debugger sobre stdio (mesmo framing Content-Length do
+# LSP) consumiria os source maps `<name>.exe.c.map.json` já
+# emitidos pelo build, mas breakpoints/step exigem instrumentação
+# de debug no C gerado (hooks por statement), que ainda não existe.
+#
+# def main() -> unit:
+#     unit

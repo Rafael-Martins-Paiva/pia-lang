@@ -1,0 +1,19 @@
+# PENDING FEATURE — `--strict` como perfil default (decisão de política)
+#
+# Hoje o modo default aceita código sem declarações explícitas
+# de caps/efeitos/privilégios por item; `--strict`/`--release`
+# exigem a declaração completa (ADR 0005). Virar o default é
+# uma mudança de política quebrante (código fora do perfil
+# estrito passa a falhar), então está pendente de decisão
+# explícita do mantenedor — não de implementação: o mecanismo
+# já existe via `pia check --strict`.
+#
+# # Código aceito hoje no modo default (sem #[cap]/#[effect]):
+# from std_io import print
+#
+# def main() -> unit:
+#     print("checked, but undeclared")
+#
+# # Com o strict como default, o programa acima seria rejeitado
+# # até declarar #[cap(stdio)]/#[effect(stdio)] (ou o projeto
+# # optar por um perfil default não-estrito em pia.toml).
