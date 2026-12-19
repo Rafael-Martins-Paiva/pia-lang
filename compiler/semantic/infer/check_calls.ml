@@ -223,6 +223,21 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__tcp_local_port" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__udp_bind" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__udp_send_to" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__udp_recv_from" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__udp_close" then
+            check_builtin_call ctx
+              vars callee name arguments
+          else if name = "__set_sock_timeout" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__sha256" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2149,6 +2164,41 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TInt;
       ( TResult (TInt, TStr),
         Ast.Call (Ast.Variable "__tcp_local_port", checked_arguments) )
+  | "__udp_bind" ->
+      assert_primitive_module ~allowed:"std_net" name "udp_bind";
+      let type_ = one "__udp_bind" in
+      unify type_ TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__udp_bind", checked_arguments) )
+  | "__udp_send_to" ->
+      assert_primitive_module ~allowed:"std_net" name "udp_send_to";
+      check_arity "__udp_send_to" 4 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TStr;
+      unify (List.nth checked_types 2) TInt;
+      unify (List.nth checked_types 3) TStr;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__udp_send_to", checked_arguments) )
+  | "__udp_recv_from" ->
+      assert_primitive_module ~allowed:"std_net" name "udp_recv_from";
+      check_arity "__udp_recv_from" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TTuple [ TStr; TStr; TInt ], TStr),
+        Ast.Call (Ast.Variable "__udp_recv_from", checked_arguments) )
+  | "__udp_close" ->
+      assert_primitive_module ~allowed:"std_net" name "udp_close";
+      let type_ = one "__udp_close" in
+      unify type_ TInt;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__udp_close", checked_arguments) )
+  | "__set_sock_timeout" ->
+      assert_primitive_module ~allowed:"std_net" name "set_timeout";
+      check_arity "__set_sock_timeout" 2 arguments;
+      unify (List.nth checked_types 0) TInt;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TUnit, TStr),
+        Ast.Call (Ast.Variable "__set_sock_timeout", checked_arguments) )
   | "__sha256" ->
       assert_primitive_module ~allowed:"std_crypto" name "sha256";
       let type_ = one "__sha256" in

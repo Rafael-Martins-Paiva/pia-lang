@@ -192,6 +192,14 @@ and scan_call requirements callee =
           add_effect requirements "net" |> fun requirements ->
           add_cap requirements "net" |> fun requirements ->
           add_privilege requirements "net.local_port"
+      | "__udp_bind" | "__udp_send_to" | "__udp_recv_from" | "__udp_close" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.udp"
+      | "__set_sock_timeout" ->
+          add_effect requirements "net" |> fun requirements ->
+          add_cap requirements "net" |> fun requirements ->
+          add_privilege requirements "net.timeout"
       | "__sha256" ->
           add_effect requirements "crypto" |> fun requirements ->
           add_cap requirements "crypto" |> fun requirements ->
@@ -1520,6 +1528,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__tcp_recv" -> [ make "net.recv" ]
     | "__tcp_close" -> [ make "net.close" ]
     | "__tcp_local_port" -> [ make "net.local_port" ]
+    | "__udp_bind" | "__udp_send_to" | "__udp_recv_from" | "__udp_close" ->
+        [ make "net.udp" ]
+    | "__set_sock_timeout" -> [ make "net.timeout" ]
     | "__sha256" -> [ make "crypto.hash" ]
     | "__hmac_sha256" -> [ make "crypto.mac" ]
     | "__pbkdf2_sha256" -> [ make "crypto.kdf" ]
@@ -1543,7 +1554,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
         { caps = [ "time" ]; effects = [ "time" ]; privs }
     | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
-    | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" ->
+    | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" | "__udp_bind"
+    | "__udp_send_to" | "__udp_recv_from" | "__udp_close"
+    | "__set_sock_timeout" ->
         { caps = [ "net" ]; effects = [ "net" ]; privs }
     | "__sha256" | "__hmac_sha256" | "__pbkdf2_sha256"
     | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt" ->
@@ -2050,6 +2063,11 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__tcp_recv";
                 "__tcp_close";
                 "__tcp_local_port";
+                "__udp_bind";
+                "__udp_send_to";
+                "__udp_recv_from";
+                "__udp_close";
+                "__set_sock_timeout";
                 "__sha256";
                 "__hmac_sha256";
                 "__pbkdf2_sha256";

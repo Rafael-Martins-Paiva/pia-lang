@@ -699,6 +699,151 @@ PValue pia_tcp_close(PValue fd_value) {
     return pia_ok_value(pia_unit());
 }
 
+PValue pia_udp_bind(PValue port_value) {
+    int port = pia_net_port_of(port_value, "udp_bind", 1);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    struct addrinfo *current = NULL;
+    int last_error = EINVAL;
+    if (port < 0) return pia_err_value(pia_str("invalid port"));
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = AI_PASSIVE;
+    {
+        char service[8];
+        snprintf(service, sizeof(service), "%d", port);
+        if (getaddrinfo(NULL, service, &hints, &addresses) != 0) {
+            return pia_err_value(pia_str("cannot resolve host"));
+        }
+    }
+    for (current = addresses; current != NULL; current = current->ai_next) {
+        int fd = socket(current->ai_family, current->ai_socktype,
+                        current->ai_protocol);
+        if (fd < 0) {
+            last_error = errno;
+            continue;
+        }
+        if (bind(fd, current->ai_addr, current->ai_addrlen) < 0) {
+            last_error = errno;
+            (void)close(fd);
+            continue;
+        }
+        pia_net_set_timeouts(fd);
+        if (!pia_net_register(fd)) {
+            (void)close(fd);
+            freeaddrinfo(addresses);
+            return pia_err_value(pia_str("too many open sockets"));
+        }
+        freeaddrinfo(addresses);
+        return pia_ok_value(pia_int(fd));
+    }
+    freeaddrinfo(addresses);
+    return pia_errno_error(last_error);
+}
+
+PValue pia_udp_send_to(PValue fd_value, PValue host, PValue port_value,
+                       PValue data) {
+    int fd = pia_net_fd_of(fd_value, "udp_send_to");
+    int port = pia_net_port_of(port_value, "udp_send_to", 0);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    struct addrinfo *current = NULL;
+    ssize_t sent = -1;
+    int last_error = EINVAL;
+    if (!pia_net_contains(fd)) return pia_invalid_socket();
+    if (port < 0) return pia_err_value(pia_str("invalid port"));
+    if (data.tag != P_STR) pia_fail("udp_send_to requires str data");
+    pia_require_cstr(host, "udp_send_to");
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo(host.data, NULL, &hints, &addresses) != 0) {
+        return pia_err_value(pia_str("cannot resolve host"));
+    }
+    for (current = addresses; current != NULL && sent < 0;
+         current = current->ai_next) {
+        if (current->ai_family == AF_INET) {
+            struct sockaddr_in *address =
+                (struct sockaddr_in *)current->ai_addr;
+            address->sin_port = htons((unsigned short)port);
+        } else if (current->ai_family == AF_INET6) {
+            struct sockaddr_in6 *address =
+                (struct sockaddr_in6 *)current->ai_addr;
+            address->sin6_port = htons((unsigned short)port);
+        } else {
+            continue;
+        }
+        do {
+            sent = sendto(fd, data.data, data.len, 0, current->ai_addr,
+                          current->ai_addrlen);
+        } while (sent < 0 && errno == EINTR);
+        if (sent < 0) last_error = errno;
+    }
+    freeaddrinfo(addresses);
+    if (sent < 0) return pia_errno_error(last_error);
+    return pia_ok_value(pia_int((long long)sent));
+}
+
+PValue pia_udp_recv_from(PValue fd_value, PValue max_bytes_value) {
+    int fd = pia_net_fd_of(fd_value, "udp_recv_from");
+    char buffer[65536];
+    struct sockaddr_storage sender;
+    socklen_t sender_len = sizeof(sender);
+    size_t requested = 0;
+    ssize_t count = 0;
+    if (!pia_net_contains(fd)) return pia_invalid_socket();
+    if (max_bytes_value.tag != P_INT) pia_fail("udp_recv_from requires int size");
+    if (max_bytes_value.int_value <= 0) {
+        return pia_err_value(pia_str("invalid recv size"));
+    }
+    requested = (size_t)max_bytes_value.int_value;
+    if (requested > sizeof(buffer)) requested = sizeof(buffer);
+    do {
+        count = recvfrom(fd, buffer, requested, 0,
+                         (struct sockaddr *)&sender, &sender_len);
+    } while (count < 0 && errno == EINTR);
+    if (count < 0) return pia_errno_error(errno);
+    {
+        char host[128];
+        host[0] = '\0';
+        long long port = 0;
+        if (sender.ss_family == AF_INET) {
+            struct sockaddr_in *address =
+                (struct sockaddr_in *)&sender;
+            (void)inet_ntop(AF_INET, &address->sin_addr, host, sizeof(host));
+            port = ntohs(address->sin_port);
+        } else if (sender.ss_family == AF_INET6) {
+            struct sockaddr_in6 *address =
+                (struct sockaddr_in6 *)&sender;
+            (void)inet_ntop(AF_INET6, &address->sin6_addr, host, sizeof(host));
+            port = ntohs(address->sin6_port);
+        }
+        PValue items[3];
+        items[0] = pia_str_len(buffer, (size_t)count);
+        items[1] = pia_str(host);
+        items[2] = pia_int(port);
+        return pia_ok_value(pia_tuple(3, items));
+    }
+}
+
+PValue pia_set_sock_timeout(PValue fd_value, PValue ms_value) {
+    int fd = pia_net_fd_of(fd_value, "set_timeout");
+    struct timeval timeout;
+    if (!pia_net_contains(fd)) return pia_invalid_socket();
+    if (ms_value.tag != P_INT) pia_fail("set_timeout requires int milliseconds");
+    if (ms_value.int_value < 0) {
+        return pia_err_value(pia_str("invalid timeout"));
+    }
+    timeout.tv_sec = (time_t)(ms_value.int_value / 1000);
+    timeout.tv_usec = (suseconds_t)((ms_value.int_value % 1000) * 1000);
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0
+        || setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
+        return pia_errno_error(errno);
+    }
+    return pia_ok_value(pia_unit());
+}
+
 PValue pia_tcp_local_port(PValue fd_value) {
     int fd = pia_net_fd_of(fd_value, "tcp_local_port");
     struct sockaddr_storage address;

@@ -1,5 +1,5 @@
-#[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, trust_url, trust_url_text, http_get_trusted)]
-#[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port)]
+#[expose(Socket, tcp_connect, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, Url, parse_url, HttpRequest, HttpResponse, header_value, http_request, http_get, http_post, http_get_url, http_post_url, http_serve, trust_url, trust_url_text, http_get_trusted)]
+#[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, net.udp, net.timeout)]
 
 from std_string import slice, split, join, trim, lower, starts_with
 
@@ -77,6 +77,21 @@ def tcp_close(socket: Socket) -> result[unit, str]:
 
 def local_port(socket: Socket) -> result[int, str]:
     return __tcp_local_port(socket.fd)
+
+def udp_bind(port: int) -> result[Socket, str]:
+    return _socket_result(__udp_bind(port))
+
+def udp_send_to(socket: Socket, host: str, port: int, data: str) -> result[int, str]:
+    return __udp_send_to(socket.fd, host, port, data)
+
+def udp_recv_from(socket: Socket, max_bytes: int) -> result[(str, str, int), str]:
+    return __udp_recv_from(socket.fd, max_bytes)
+
+def udp_close(socket: Socket) -> result[unit, str]:
+    return __udp_close(socket.fd)
+
+def set_timeout(socket: Socket, milliseconds: int) -> result[unit, str]:
+    return __set_sock_timeout(socket.fd, milliseconds)
 
 def _is_digit(character: str) -> bool:
     return character >= "0" and character <= "9"
@@ -504,3 +519,177 @@ def http_get_trusted(url: UrlTrusted) -> result[HttpResponse, str]:
             return Err(error)
         case Ok(parsed):
             return http_get(parsed.host, parsed.port, parsed.path)
+
+def _server_request(method: str, path: str, headers: list[(str, str)], body: str) -> HttpRequest:
+    let mut host = ""
+    let mut port = 0
+    match header_value(headers, "host"):
+        case Some(value):
+            if starts_with(value, "["):
+                let close = _find_char(value, "]", 0)
+                if close >= 0:
+                    host = slice(value, 0, close + 1)
+                    if close + 1 < len(value) and value[close + 1] == ":":
+                        match _parse_uint(slice(value, close + 2, len(value))):
+                            case Some(parsed_port):
+                                port = parsed_port
+                            case None:
+                                unit
+            else:
+                let colon = _find_char(value, ":", 0)
+                if colon >= 0:
+                    host = slice(value, 0, colon)
+                    match _parse_uint(slice(value, colon + 1, len(value))):
+                        case Some(parsed_port):
+                            port = parsed_port
+                        case None:
+                            unit
+                else:
+                    host = value
+        case None:
+            unit
+    return HttpRequest(method=method, host=host, port=port, path=path, headers=headers, body=body)
+
+def _read_body_by_length(socket: Socket, rest: str, expected: int) -> result[str, str]:
+    let mut raw = rest
+    while len(raw) < expected:
+        match tcp_recv(socket, 8192):
+            case Err(error):
+                return Err(error)
+            case Ok(""):
+                return Err("truncated http body")
+            case Ok(chunk):
+                raw = raw + chunk
+    return Ok(slice(raw, 0, expected))
+
+def _read_request(socket: Socket) -> result[HttpRequest, str]:
+    let mut raw = ""
+    let mut head_end = -1
+    while head_end < 0:
+        match tcp_recv(socket, 8192):
+            case Err(error):
+                return Err(error)
+            case Ok(""):
+                return Err("connection closed")
+            case Ok(chunk):
+                raw = raw + chunk
+                if len(raw) > 67108864:
+                    return Err("request too large")
+                head_end = _find_text(raw, "\r\n\r\n", 0)
+    let head = slice(raw, 0, head_end)
+    let rest = slice(raw, head_end + 4, len(raw))
+    let lines = split(head, "\r\n")
+    let parts = split(lines[0], " ")
+    if len(parts) != 3 or not starts_with(parts[2], "HTTP/"):
+        return Err("malformed request line")
+    match _parse_headers(lines, 1):
+        case Err(error):
+            return Err(error)
+        case Ok(headers):
+            if _has_chunked(headers):
+                let mut body_raw = rest
+                let mut body = ""
+                let mut done = false
+                while not done:
+                    match _decode_chunked(body_raw):
+                        case Ok(decoded):
+                            body = decoded
+                            done = true
+                        case Err("truncated chunk"):
+                            match tcp_recv(socket, 8192):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(""):
+                                    return Err("truncated chunked body")
+                                case Ok(chunk):
+                                    body_raw = body_raw + chunk
+                        case Err("unterminated chunk size"):
+                            match tcp_recv(socket, 8192):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(""):
+                                    return Err("truncated chunked body")
+                                case Ok(chunk):
+                                    body_raw = body_raw + chunk
+                        case Err(error):
+                            return Err(error)
+                return Ok(_server_request(parts[0], parts[1], headers, body))
+            match header_value(headers, "content-length"):
+                case None:
+                    return Ok(_server_request(parts[0], parts[1], headers, ""))
+                case Some(text):
+                    match _parse_uint(trim(text)):
+                        case None:
+                            return Err("invalid content-length")
+                        case Some(expected):
+                            match _read_body_by_length(socket, rest, expected):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(body):
+                                    return Ok(_server_request(parts[0], parts[1], headers, body))
+
+def _status_text(status: int) -> str:
+    match status:
+        case 200:
+            return "OK"
+        case 201:
+            return "Created"
+        case 204:
+            return "No Content"
+        case 400:
+            return "Bad Request"
+        case 404:
+            return "Not Found"
+        case 500:
+            return "Internal Server Error"
+        case _:
+            return "Status"
+
+def _send_response(socket: Socket, response: HttpResponse) -> result[unit, str]:
+    let status_text = response.status_text if response.status_text != "" else _status_text(response.status)
+    let mut head = "HTTP/1.1 " + to_str(response.status) + " " + status_text + "\r\n"
+    let mut index = 0
+    while index < len(response.headers):
+        match response.headers[index]:
+            case (name, value):
+                let lowered = lower(name)
+                if lowered != "content-length" and lowered != "connection" and lowered != "transfer-encoding":
+                    head = head + name + ": " + value + "\r\n"
+        index = index + 1
+    head = head + "Content-Length: " + to_str(len(response.body)) + "\r\nConnection: close\r\n\r\n"
+    match tcp_send(socket, head + response.body):
+        case Err(error):
+            return Err(error)
+        case Ok(_sent):
+            return Ok(unit)
+
+# Blocking HTTP/1.1 server loop: accept one request at a time,
+# dispatch to `handler`, respond with `Connection: close`, and
+# close the client socket. Malformed requests get a 500 response
+# and serving continues; an accept failure stops the loop and is
+# returned as Err. Request bodies are framed by Content-Length
+# or chunked Transfer-Encoding (64 MiB cap, matching the client).
+def http_serve(host: str, port: int, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
+    match tcp_listen(host, port):
+        case Err(error):
+            return Err(error)
+        case Ok(listener):
+            let mut failure = "server stopped"
+            let mut serving = true
+            while serving:
+                match tcp_accept(listener):
+                    case Err(error):
+                        failure = error
+                        serving = false
+                    case Ok(client):
+                        match _read_request(client):
+                            case Err(_error):
+                                let _sent = _send_response(client, HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
+                                let _closed = tcp_close(client)
+                                unit
+                            case Ok(request):
+                                let _sent = _send_response(client, handler(request))
+                                let _closed = tcp_close(client)
+                                unit
+            let _closed = tcp_close(listener)
+            return Err(failure)

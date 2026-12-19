@@ -472,6 +472,26 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_tcp_close(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__udp_bind" ->
+      emitf ctx.emitter "PValue %s = pia_udp_bind(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__udp_send_to" ->
+      emitf ctx.emitter "PValue %s = pia_udp_send_to(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__udp_recv_from" ->
+      emitf ctx.emitter "PValue %s = pia_udp_recv_from(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__udp_close" ->
+      emitf ctx.emitter "PValue %s = pia_tcp_close(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__set_sock_timeout" ->
+      emitf ctx.emitter "PValue %s = pia_set_sock_timeout(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tcp_local_port" ->
       emitf ctx.emitter "PValue %s = pia_tcp_local_port(%s);" result
         (String.concat ", " argument_names);

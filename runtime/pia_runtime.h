@@ -163,6 +163,10 @@ PValue pia_tcp_send(PValue fd, PValue data);
 PValue pia_tcp_recv(PValue fd, PValue max_bytes);
 PValue pia_tcp_close(PValue fd);
 PValue pia_tcp_local_port(PValue fd);
+PValue pia_udp_bind(PValue port);
+PValue pia_udp_send_to(PValue fd, PValue host, PValue port, PValue data);
+PValue pia_udp_recv_from(PValue fd, PValue max_bytes);
+PValue pia_set_sock_timeout(PValue fd, PValue milliseconds);
 PValue pia_sha256(PValue data);
 PValue pia_hmac_sha256(PValue key, PValue data);
 PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations,

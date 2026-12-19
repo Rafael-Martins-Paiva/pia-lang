@@ -1,4 +1,4 @@
-from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, parse_url, header_value, http_get, http_post, trust_url_text, trust_url
+from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, parse_url, header_value, http_get, http_post, http_serve, HttpRequest, HttpResponse, trust_url_text, trust_url
 from std_string import split
 
 def _must_port(socket: Socket) -> int:
@@ -87,6 +87,16 @@ def _serve_raw(listener: Socket) -> int:
                     return 501
                 case Ok(_request):
                     return _send_response(connection, "pong")
+
+def _echo_handler(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=200, status_text="", headers=[], body="echo:" + request.method + " " + request.path + " " + request.body)
+
+def _serve_forever() -> unit:
+    match http_serve("127.0.0.1", 18232, _echo_handler):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
 
 def main() -> unit:
     match parse_url("http://example.com/path?q=1"):
@@ -236,3 +246,64 @@ def main() -> unit:
                             assert false
                         case Err(error):
                             assert len(error) > 0
+
+    match udp_bind(0):
+        case Err(error):
+            panic("udp_bind failed: " + error)
+            assert false
+        case Ok(sock):
+            let udp_port = _must_port(sock)
+            assert udp_port > 0
+            match udp_send_to(sock, "127.0.0.1", udp_port, "ping"):
+                case Err(error):
+                    panic("udp_send_to failed: " + error)
+                    assert false
+                case Ok(sent):
+                    assert sent == 4
+            match udp_recv_from(sock, 64):
+                case Err(error):
+                    panic("udp_recv_from failed: " + error)
+                    assert false
+                case Ok(msg):
+                    match msg:
+                        case (data, host, from_port):
+                            assert data == "ping"
+                            assert host == "127.0.0.1"
+                            assert from_port == udp_port
+            match set_timeout(sock, 50):
+                case Err(error):
+                    panic("set_timeout failed: " + error)
+                    assert false
+                case Ok(_):
+                    match udp_recv_from(sock, 64):
+                        case Ok(_msg):
+                            panic("recv on idle socket must time out")
+                            assert false
+                        case Err(_error):
+                            assert true
+            match udp_close(sock):
+                case Err(error):
+                    panic("udp_close failed: " + error)
+                    assert false
+                case Ok(_):
+                    assert true
+    let server_task = spawn(fn() -> unit: _serve_forever())
+    match tcp_connect("127.0.0.1", 18232):
+        case Err(_):
+            assert false
+        case Ok(probe):
+            tcp_close(probe)
+            assert true
+    match http_get("127.0.0.1", 18232, "/hello"):
+        case Err(error):
+            panic("http_serve get failed: " + error)
+            assert false
+        case Ok(response):
+            assert response.status == 200
+            assert response.body == "echo:GET /hello "
+    match http_post("127.0.0.1", 18232, "/submit", "payload"):
+        case Err(error):
+            panic("http_serve post failed: " + error)
+            assert false
+        case Ok(response):
+            assert response.body == "echo:POST /submit payload"
