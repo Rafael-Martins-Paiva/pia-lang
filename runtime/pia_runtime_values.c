@@ -1687,17 +1687,108 @@ int pia_compare(PValue left, PValue right) {
     return 0;
 }
 
+/* Field-index cache: (record name, field name, arity) hash ->
+   slot index, validated against the current value's own
+   field_names before use, so a collision can only cause a miss,
+   never a wrong slot. Entries are plain integers touched only
+   atomically (pool workers share the table). */
+#define PIA_FIELD_CACHE_SIZE 1024
+#define PIA_FIELD_CACHE_MASK (PIA_FIELD_CACHE_SIZE - 1)
+#define PIA_FIELD_CACHE_PROBES 8
+
+typedef struct PiaFieldCacheEntry {
+    unsigned long long hash;
+    int index;
+} PiaFieldCacheEntry;
+
+static PiaFieldCacheEntry pia_field_cache[PIA_FIELD_CACHE_SIZE];
+
+static unsigned long long pia_field_cache_hash(PValue value,
+                                               const char *field_name) {
+    const char *record_name = value.name != NULL ? value.name : "";
+    unsigned long long hash = 1469598103934665603ULL;
+    const unsigned char *cursor = (const unsigned char *)record_name;
+    while (*cursor != '\0') {
+        hash ^= *cursor++;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= 0xFFULL;
+    hash *= 1099511628211ULL;
+    cursor = (const unsigned char *)field_name;
+    while (*cursor != '\0') {
+        hash ^= *cursor++;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= (unsigned long long)value.item_count + 0x9E3779B97F4A7C15ULL;
+    hash *= 1099511628211ULL;
+    return hash == 0 ? 1 : hash;
+}
+
+static int pia_field_lookup(PValue value, const char *field_name,
+                            size_t *index_out) {
+    unsigned long long hash = pia_field_cache_hash(value, field_name);
+    size_t slot = (size_t)hash & PIA_FIELD_CACHE_MASK;
+    for (int probe = 0; probe < PIA_FIELD_CACHE_PROBES; probe++) {
+        PiaFieldCacheEntry *entry =
+            &pia_field_cache[(slot + probe) & PIA_FIELD_CACHE_MASK];
+        unsigned long long cached =
+            __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
+        if (cached == 0) break;
+        if (cached == hash) {
+            int index = __atomic_load_n(&entry->index, __ATOMIC_ACQUIRE);
+            if (index >= 0 && (size_t)index < value.item_count
+                && strcmp(value.field_names[index], field_name) == 0) {
+                *index_out = (size_t)index;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void pia_field_remember(PValue value, const char *field_name,
+                               size_t index) {
+    unsigned long long hash = pia_field_cache_hash(value, field_name);
+    size_t slot = (size_t)hash & PIA_FIELD_CACHE_MASK;
+    for (int probe = 0; probe < PIA_FIELD_CACHE_PROBES; probe++) {
+        PiaFieldCacheEntry *entry =
+            &pia_field_cache[(slot + probe) & PIA_FIELD_CACHE_MASK];
+        unsigned long long cached =
+            __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
+        if (cached == 0 || cached == hash) {
+            __atomic_store_n(&entry->index, (int)index, __ATOMIC_RELEASE);
+            __atomic_store_n(&entry->hash, hash, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+}
+
 PValue pia_field(PValue value, const char *field_name) {
+    size_t index = 0;
     if (value.tag != P_RECORD) pia_fail("field access on non-record value");
-    for (size_t index = 0; index < value.item_count; index++) if (strcmp(value.field_names[index], field_name) == 0) return value.items[index];
+    if (pia_field_lookup(value, field_name, &index))
+        return value.items[index];
+    for (index = 0; index < value.item_count; index++) {
+        if (strcmp(value.field_names[index], field_name) == 0) {
+            pia_field_remember(value, field_name, index);
+            return value.items[index];
+        }
+    }
     pia_fail2("unknown field", field_name);
     return pia_unit();
 }
 
 void pia_field_set(PValue value, const char *field_name, PValue replacement) {
+    size_t index = 0;
     if (value.tag != P_RECORD) pia_fail("field assignment on non-record value");
-    for (size_t index = 0; index < value.item_count; index++) {
+    if (pia_field_lookup(value, field_name, &index)) {
+        value.items[index] = replacement;
+        pia_gc_write_barrier(&value.items[index], sizeof(PValue));
+        return;
+    }
+    for (index = 0; index < value.item_count; index++) {
         if (strcmp(value.field_names[index], field_name) == 0) {
+            pia_field_remember(value, field_name, index);
             value.items[index] = replacement;
             pia_gc_write_barrier(&value.items[index], sizeof(PValue));
             return;
