@@ -1128,6 +1128,7 @@ else {
 pia_t211_caught = pia_t210_exn_frame.value;
 pia_exn_top = pia_t210_exn_frame.prev;
 int pia_t212_catch_done = 0;
+if (pia_is_cancelled_exception(pia_t211_caught)) {} else {
 if (!pia_t212_catch_done) {
 if (pia_t211_caught.tag == P_EXCEPTION && strcmp(pia_t211_caught.name, "Failure") == 0 && pia_t211_caught.item_count == 2) {
 PValue *pia_var_message = pia_alloc();
@@ -1159,6 +1160,7 @@ PValue pia_t227_call = pia_fn_std_io__print__mono_str(pia_t226_var);
 pia_t209_try = pia_t227_call;
 }
 pia_t212_catch_done = 1;
+}
 }
 }
 if (!pia_t212_catch_done) pia_raise(pia_t211_caught);

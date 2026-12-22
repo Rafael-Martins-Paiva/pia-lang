@@ -1,0 +1,25 @@
+#[expose(main)]
+
+from std_io import print
+from std_time import sleep_ms
+
+record Cell:
+    value: int
+
+def worker(cell: &mut Cell) -> unit:
+    try:
+        try:
+            while true:
+                sleep_ms(10)
+        case _:
+            cell.value = -1
+    finally:
+        cell.value = 42
+
+def main() -> unit:
+    let mut cell = Cell(value=0)
+    let task = spawn(fn() -> unit: worker(&mut cell))
+    sleep_ms(50)
+    cancel(task)
+    block_on(task)
+    print(cell.value)

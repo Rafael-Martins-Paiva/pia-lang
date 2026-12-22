@@ -234,6 +234,7 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
       emitf ctx.emitter "%s = %s.value;" caught frame;
       emitf ctx.emitter "pia_exn_top = %s.prev;" frame;
       emitf ctx.emitter "int %s = 0;" catch_done;
+      emitf ctx.emitter "if (pia_is_cancelled_exception(%s)) {} else {" caught;
       ctx.emitter.exn_frames <- frame :: ctx.emitter.exn_frames;
       S.gen_mir_match_cases ctx caught result
         catch_done
@@ -241,6 +242,7 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
       (match ctx.emitter.exn_frames with
       | _ :: rest -> ctx.emitter.exn_frames <- rest
       | [] -> ());
+      emit ctx.emitter "}";
       emitf ctx.emitter "if (!%s) pia_raise(%s);" catch_done caught;
       emit ctx.emitter "}";
       result

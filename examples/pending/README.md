@@ -12,7 +12,6 @@ atual; o `sort` da stdlib permanece insertion sort.)
 | Arquivo | Feature pendente |
 | --- | --- |
 | `thread_pool.pia` | Pool de threads limitado |
-| `cancel_finally.pia` | Cancelamento atravessando `finally`/`errdefer` |
 | `tenant_ifc.pia` | `TenantId` tipado e IFC multi-rótulo |
 | `pion_git.pia` | Fontes git/registry no `pion` |
 | `strict_default.pia` | `--strict` como perfil default |

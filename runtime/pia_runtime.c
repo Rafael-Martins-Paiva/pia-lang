@@ -355,6 +355,7 @@ PValue pia_sleep_ms(PValue value) {
     remaining.tv_sec = (time_t)(milliseconds / 1000LL);
     remaining.tv_nsec = (long)((milliseconds % 1000LL) * 1000000LL);
     while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+        pia_task_check_cancel();
     }
     return pia_unit();
 }

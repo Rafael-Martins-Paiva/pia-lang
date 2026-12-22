@@ -125,6 +125,7 @@ PValue pia_tuple(size_t count, PValue *items);
 PValue pia_record_new(const char *name, size_t count, const char **field_names, PValue *items);
 PValue pia_enum_new(const char *name, size_t count, PValue *items);
 PValue pia_exception_new(const char *name, size_t count, PValue *items);
+int pia_is_cancelled_exception(PValue value);
 PValue pia_clone(PValue value);
 int pia_truth(PValue value);
 PValue pia_neg(PValue value);

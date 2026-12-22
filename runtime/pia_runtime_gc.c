@@ -741,6 +741,7 @@ static void pia_gc_free_all_at_exit(void) {
         /* Tasks are still running (stuck in foreign code): exiting
            without freeing avoids racing their GC accesses; the
            OS reclaims everything at process termination. */
+        fflush(stdout);
         _exit(0);
     }
     pia_enter_critical();

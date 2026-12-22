@@ -83,8 +83,26 @@ static int pia_tasks_rooted = 0;
 static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
 static int pia_cooperative_mode = -1;
 static __thread size_t pia_current_task = (size_t)-1;
-static __thread jmp_buf pia_cancel_envs[64];
-static __thread int pia_cancel_depth = 0;
+int pia_is_cancelled_exception(PValue value) {
+    return value.tag == P_EXCEPTION && value.name != NULL && strcmp(value.name, "__pia_cancelled") == 0;
+}
+
+static __thread int pia_raising_cancel = 0;
+
+void pia_raise_cancel(void) {
+    if (pia_raising_cancel) return;
+    pia_raising_cancel = 1;
+    if (pia_current_task != (size_t)-1) {
+        __atomic_store_n(&pia_task_at(pia_current_task)->cancelled, 1, __ATOMIC_RELEASE);
+    }
+    PValue ex = pia_exception_new("__pia_cancelled", 0, NULL);
+    /* Flag stays set for the whole propagation (finally blocks
+       run under it and must not re-raise); pia_call_catching
+       clears it when the task settles. Allocation above hits
+       safepoints, whose nested check is suppressed by the flag. */
+    pia_raise(ex);
+    pia_raising_cancel = 0;
+}
 static __thread size_t pia_scope_marks[PIA_MAX_SCOPES];
 static __thread int pia_scope_depth = 0;
 
@@ -130,10 +148,8 @@ void pia_exit_critical(void) {
 
 static void pia_preempt_handler(int signal_number) {
     (void)signal_number;
-    if (pia_critical_depth > 0) return;
-    if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
-    if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
-        longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
+    /* Async-signal-safe: interrupts blocking system calls (e.g. nanosleep)
+       so they can check cancellation and raise safely. */
 }
 
 static pthread_once_t pia_preempt_once = PTHREAD_ONCE_INIT;
@@ -150,16 +166,23 @@ static void pia_install_preempt_handler(void) {
 static void pia_request_preempt(size_t id) {
     PiaTask *task = pia_task_at(id);
     pthread_once(&pia_preempt_once, pia_install_preempt_handler);
-    if (task->started && !task->joined
+    /* worker_thread is written by the executing worker without
+       other synchronization; read it under the task lock. */
+    pthread_mutex_lock(&pia_task_lock);
+    pthread_t worker = task->worker_thread;
+    int started = task->started;
+    int joined = task->joined;
+    pthread_mutex_unlock(&pia_task_lock);
+    if (started && !joined
         && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)
-        && task->worker_thread)
-        (void)pthread_kill(task->worker_thread, SIGURG);
+        && worker)
+        (void)pthread_kill(worker, SIGURG);
 }
 
 void pia_task_check_cancel(void) {
-    if (pia_cancel_depth <= 0 || pia_current_task == (size_t)-1) return;
+    if (pia_current_task == (size_t)-1) return;
     if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
-        longjmp(pia_cancel_envs[pia_cancel_depth - 1], 1);
+        pia_raise_cancel();
 }
 
 /* Call a task thunk with a catch-all exception frame installed:
@@ -173,12 +196,18 @@ static int pia_call_catching(PValue thunk, PValue *result, PValue *failure) {
     frame.prev = pia_exn_top;
     pia_exn_top = &frame;
     if (setjmp(frame.env) == 0) {
+        /* Checked here, with the frame installed: raising before
+           the frame exists would reach pia_raise's no-handler
+           path (render + allocate + safepoint + re-raise). */
+        pia_task_check_cancel();
         *result = pia_indirect_call(thunk, NULL);
         pia_exn_top = frame.prev;
+        pia_raising_cancel = 0;
         return 0;
     }
     pia_exn_top = frame.prev;
     *failure = frame.value;
+    pia_raising_cancel = 0;
     return 1;
 }
 
@@ -194,31 +223,25 @@ static void pia_taskfail_now(PiaTask *task) {
 
 static void pia_run_task_body(size_t id) {
     pia_current_task = id;
+    pthread_mutex_lock(&pia_task_lock);
     pia_task_at(id)->worker_thread = pthread_self();
-    PiaExnFrame *saved_exn_top = pia_exn_top;
-    if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
-        pia_cancel_depth++;
-        /* A preemption signal delivered before the trampoline was
-           installed is lost; the flag check here catches it before
-           any user code runs. */
-        pia_task_check_cancel();
-        PiaTask *task = pia_task_at(id);
-        PValue result;
-        PValue failure;
-        if (pia_call_catching(task->thunk, &result, &failure)) {
+    pthread_mutex_unlock(&pia_task_lock);
+    PiaTask *task = pia_task_at(id);
+    PValue result = pia_unit();
+    PValue failure;
+    if (pia_call_catching(task->thunk, &result, &failure)) {
+        if (pia_is_cancelled_exception(failure)) {
+            __atomic_store_n(&task->cancelled, 1, __ATOMIC_RELEASE);
+            task->result = pia_unit();
+        } else {
             __atomic_store_n(&task->failed, 1, __ATOMIC_RELEASE);
             task->failure = failure;
-            result = pia_unit();
+            task->result = pia_unit();
         }
-        task->result = result;
-        pia_cancel_depth--;
     } else {
-        /* Cancellation longjmp abandons inner frames; restore the
-           exception chain saved before the trampoline. */
-        pia_exn_top = saved_exn_top;
-        pia_task_at(id)->result = pia_unit();
+        task->result = result;
     }
-    __atomic_store_n(&pia_task_at(id)->done, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&task->done, 1, __ATOMIC_RELEASE);
     pia_wakeup_signal();
 }
 
@@ -417,22 +440,20 @@ static void pia_run_task_inline(size_t index) {
         return;
     }
     size_t saved_current = pia_current_task;
-    PiaExnFrame *saved_exn_top = pia_exn_top;
     pia_current_task = index;
-    if (pia_cancel_depth < 64 && setjmp(pia_cancel_envs[pia_cancel_depth]) == 0) {
-        pia_cancel_depth++;
-        PValue result;
-        PValue failure;
-        if (pia_call_catching(task->thunk, &result, &failure)) {
+    PValue result = pia_unit();
+    PValue failure;
+    if (pia_call_catching(task->thunk, &result, &failure)) {
+        if (pia_is_cancelled_exception(failure)) {
+            __atomic_store_n(&task->cancelled, 1, __ATOMIC_RELEASE);
+            task->result = pia_unit();
+        } else {
             __atomic_store_n(&task->failed, 1, __ATOMIC_RELEASE);
             task->failure = failure;
-            result = pia_unit();
+            task->result = pia_unit();
         }
-        task->result = result;
-        pia_cancel_depth--;
     } else {
-        pia_exn_top = saved_exn_top;
-        task->result = pia_unit();
+        task->result = result;
     }
     pia_current_task = saved_current;
 }
