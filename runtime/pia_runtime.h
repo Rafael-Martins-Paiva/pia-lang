@@ -172,6 +172,7 @@ PValue pia_tcp_recv(PValue fd, PValue max_bytes);
 PValue pia_tcp_close(PValue fd);
 PValue pia_tcp_local_port(PValue fd);
 PValue pia_tls_connect(PValue host, PValue port);
+PValue pia_tls_connect_verified(PValue host, PValue port);
 PValue pia_tls_send(PValue handle, PValue data);
 PValue pia_tls_recv(PValue handle, PValue max_bytes);
 PValue pia_tls_close(PValue handle);

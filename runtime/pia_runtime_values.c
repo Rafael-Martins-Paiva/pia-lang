@@ -174,6 +174,8 @@ static void pia_preempt_handler(int signal_number) {
 }
 
 static pthread_once_t pia_preempt_once = PTHREAD_ONCE_INIT;
+static struct sigaction pia_preempt_prev;
+static int pia_preempt_prev_valid = 0;
 
 static void pia_install_preempt_handler(void) {
     struct sigaction action;
@@ -181,7 +183,15 @@ static void pia_install_preempt_handler(void) {
     action.sa_handler = pia_preempt_handler;
     sigemptyset(&action.sa_mask);
     action.sa_flags = 0; /* no SA_RESTART: interrupt blocking calls */
-    (void)sigaction(SIGURG, &action, NULL);
+    /* Save the host program's previous disposition so process
+       exit can restore it (no permanent signal hijack). */
+    if (sigaction(SIGURG, &action, &pia_preempt_prev) == 0)
+        pia_preempt_prev_valid = 1;
+}
+
+void pia_preempt_restore_handler(void) {
+    if (pia_preempt_prev_valid)
+        (void)sigaction(SIGURG, &pia_preempt_prev, NULL);
 }
 
 static void pia_request_preempt(size_t id) {

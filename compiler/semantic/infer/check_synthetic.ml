@@ -43,6 +43,8 @@ let synthetic_builtin_type name expected =
         Some (TFun ([ TInt; TInt ], TResult (TUnit, TStr)))
     | "__tls_connect" ->
         Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+    | "__tls_connect_verified" ->
+        Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
     | "__tls_send" ->
         Some (TFun ([ TInt; TStr ], TResult (TInt, TStr)))
     | "__tls_recv" ->

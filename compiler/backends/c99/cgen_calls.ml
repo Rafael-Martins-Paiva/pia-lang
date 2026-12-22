@@ -496,6 +496,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_tls_connect(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__tls_connect_verified" ->
+      emitf ctx.emitter "PValue %s = pia_tls_connect_verified(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tls_send" ->
       emitf ctx.emitter "PValue %s = pia_tls_send(%s);" result
         (String.concat ", " argument_names);

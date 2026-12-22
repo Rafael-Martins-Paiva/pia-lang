@@ -25,6 +25,8 @@ int pia_tasks_wait_all_done(int max_attempts);
 /* TLS critical-section depth: the preemption signal handler
    refuses to unwind while > 0 (runtime mutexes, malloc, GC and
    park locks); the next safepoint is the backstop there. */
+void pia_preempt_restore_handler(void);
+void pia_gc_restore_signals(void);
 void pia_enter_critical(void);
 void pia_exit_critical(void);
 size_t pia_len(PValue value);

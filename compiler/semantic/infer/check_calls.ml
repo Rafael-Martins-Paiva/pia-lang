@@ -238,7 +238,7 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__set_sock_timeout" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__tls_connect" then
+          else if name = "__tls_connect" || name = "__tls_connect_verified" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__tls_send" then
@@ -2362,6 +2362,13 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 1) TInt;
       ( TResult (TInt, TStr),
         Ast.Call (Ast.Variable "__tls_connect", checked_arguments) )
+  | "__tls_connect_verified" ->
+      assert_primitive_module ~allowed:"std_net" name "tls_connect_verified";
+      check_arity "__tls_connect_verified" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__tls_connect_verified", checked_arguments) )
   | "__tls_send" ->
       assert_primitive_module ~allowed:"std_net" name "tls_send";
       check_arity "__tls_send" 2 arguments;

@@ -334,17 +334,33 @@ static volatile char *pia_gc_stack_bottom = NULL;
 
 static void pia_gc_free_all_at_exit(void);
 
+static struct sigaction pia_gc_prev_sigusr2;
+static int pia_gc_prev_sigusr2_valid = 0;
+static void (*pia_gc_prev_sigpipe)(int) = NULL;
+static int pia_gc_prev_sigpipe_valid = 0;
+
+void pia_gc_restore_signals(void) {
+    if (pia_gc_prev_sigusr2_valid)
+        (void)sigaction(SIGUSR2, &pia_gc_prev_sigusr2, NULL);
+    if (pia_gc_prev_sigpipe_valid)
+        (void)signal(SIGPIPE, pia_gc_prev_sigpipe);
+    pia_preempt_restore_handler();
+}
+
 static void pia_gc_init_once(void) {
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     action.sa_handler = pia_gc_capture_handler;
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
-    (void)sigaction(SIGUSR2, &action, NULL);
+    if (sigaction(SIGUSR2, &action, &pia_gc_prev_sigusr2) == 0)
+        pia_gc_prev_sigusr2_valid = 1;
     /* Socket writes to closed peers must surface as EPIPE errors,
        not kill the process with SIGPIPE (SSL_write and other raw
-       send paths do not pass MSG_NOSIGNAL). */
-    (void)signal(SIGPIPE, SIG_IGN);
+       send paths do not pass MSG_NOSIGNAL). Previous disposition
+       is saved and restored at exit. */
+    pia_gc_prev_sigpipe = signal(SIGPIPE, SIG_IGN);
+    pia_gc_prev_sigpipe_valid = 1;
     pia_gc_main_thread = pthread_self();
     __atomic_store_n(&pia_gc_stop_requested, 0, __ATOMIC_RELEASE);
     pia_gc_initialized = 1;
@@ -733,6 +749,7 @@ void pia_gc_mark_work_chunk(void) {
 }
 
 static void pia_gc_free_all_at_exit(void) {
+    pia_gc_restore_signals();
     /* Give detached task threads a bounded chance to unwind before
        freeing the registry they still read (cancelled tasks stop
        at their next safepoint; a thread stuck in foreign code is

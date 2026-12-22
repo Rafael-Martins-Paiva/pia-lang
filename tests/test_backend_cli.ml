@@ -331,6 +331,190 @@ def main() -> unit:
       check "C backend runs" (status = 0);
       check_string "C backend output" "total=3\n" output
 
+let test_tls_and_routes () =
+  let directory = Filename.temp_file "pia-tls-routes" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_all path =
+    let channel = open_in_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let run_program name source expected =
+    let source_name = Filename.concat directory (name ^ ".pia") in
+    write source_name source;
+    match
+      Pia.build_source ~source_name ~contents:source
+        ~options:Pia.Driver.default_options ()
+    with
+    | Error diagnostics ->
+        check (name ^ " builds") false;
+        prerr_endline (Diagnostic.render_all diagnostics)
+    | Ok artifact ->
+        let log_path = artifact ^ ".test.log" in
+        let status =
+          Sys.command
+            ("timeout 60 " ^ Filename.quote artifact ^ " > "
+           ^ Filename.quote log_path ^ " 2>&1")
+        in
+        let output = read_all log_path in
+        check (name ^ " runs") (status = 0);
+        check_string (name ^ " output") expected output
+  in
+  (* HTTP routing over http_serve_routes. *)
+  let routes_source =
+    {pia|#[expose(main)]
+#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]
+
+from std_io import print
+from std_time import sleep_ms
+from std_net import HttpRequest, HttpResponse, HttpRoutes, http_route, http_routes, http_serve_routes, http_get, http_post, tcp_listen, tcp_close, local_port
+
+def hello(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=200, status_text="OK", headers=[], body="hello " + request.path)
+
+def echo(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=201, status_text="Created", headers=[], body="echo:" + request.body)
+
+def serve_routes(port: int, routes: HttpRoutes) -> unit:
+    match http_serve_routes("127.0.0.1", port, routes):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+
+def free_port() -> int:
+    match tcp_listen("127.0.0.1", 0):
+        case Err(_error):
+            return 0
+        case Ok(listener):
+            match local_port(listener):
+                case Ok(port):
+                    let _closed = tcp_close(listener)
+                    return port
+                case Err(_error):
+                    return 0
+
+def main() -> unit:
+    let port = free_port()
+    let routes = http_routes(
+        [http_route("GET", "/hello"), http_route("POST", "/echo"), http_route("GET", "/api/*")],
+        [hello, echo, hello])
+    let server = spawn(fn() -> unit: serve_routes(port, routes))
+    sleep_ms(200)
+    match http_get("127.0.0.1", port, "/hello"):
+        case Ok(response):
+            print(response.status)
+            print(response.body)
+        case Err(_error):
+            print("get failed")
+    match http_post("127.0.0.1", port, "/echo", "data1"):
+        case Ok(response):
+            print(response.status)
+            print(response.body)
+        case Err(_error):
+            print("post failed")
+    match http_get("127.0.0.1", port, "/api/users"):
+        case Ok(response):
+            print(response.body)
+        case Err(_error):
+            print("api failed")
+    match http_get("127.0.0.1", port, "/missing"):
+        case Ok(response):
+            print(response.status)
+            print(response.body)
+        case Err(_error):
+            print("missing failed")
+    print("routes done")
+|pia}
+  in
+  run_program "http routes" routes_source
+    "200\nhello /hello\n201\necho:data1\nhello /api/users\n404\nnot found\nroutes done\n";
+  (* TLS: verified client rejects a self-signed server cert;
+     the unverified client still completes the handshake. *)
+  let cert_path = Filename.concat directory "cert.pem" in
+  let key_path = Filename.concat directory "key.pem" in
+  let openssl_status =
+    Sys.command
+      ("openssl req -x509 -newkey rsa:2048 -nodes -keyout "
+     ^ Filename.quote key_path ^ " -out " ^ Filename.quote cert_path
+     ^ " -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1,DNS:localhost >/dev/null 2>&1")
+  in
+  if openssl_status <> 0 then
+    check "tls verified rejects self-signed (openssl unavailable, skipped)"
+      true
+  else begin
+    let tls_source =
+      "#[expose(main)]\n"
+      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
+      ^ "from std_io import print\n"
+      ^ "from std_time import sleep_ms\n"
+      ^ "from std_net import TlsListener, tls_listen, tls_accept, tls_listener_close, tls_connect, tls_connect_verified, tls_send, tls_recv, tls_close, tcp_listen, tcp_close, local_port\n\n"
+      ^ "def serve_one(listener: TlsListener) -> unit:\n"
+      ^ "    match tls_accept(listener):\n"
+      ^ "        case Err(_error):\n"
+      ^ "            unit\n"
+      ^ "        case Ok(client):\n"
+      ^ "            match tls_recv(client, 1024):\n"
+      ^ "                case Ok(_data):\n"
+      ^ "                    let _sent = tls_send(client, \"pong\")\n"
+      ^ "                    let _closed = tls_close(client)\n"
+      ^ "                    unit\n"
+      ^ "                case Err(_error):\n"
+      ^ "                    let _closed = tls_close(client)\n"
+      ^ "                    unit\n\n"
+      ^ "def free_port() -> int:\n"
+      ^ "    match tcp_listen(\"127.0.0.1\", 0):\n"
+      ^ "        case Err(_error):\n"
+      ^ "            return 0\n"
+      ^ "        case Ok(listener):\n"
+      ^ "            match local_port(listener):\n"
+      ^ "                case Ok(port):\n"
+      ^ "                    let _closed = tcp_close(listener)\n"
+      ^ "                    return port\n"
+      ^ "                case Err(_error):\n"
+      ^ "                    return 0\n\n"
+      ^ "def main() -> unit:\n"
+      ^ "    let port = free_port()\n"
+      ^ "    match tls_listen(port, \"" ^ cert_path ^ "\", \"" ^ key_path ^ "\"):\n"
+      ^ "        case Err(error):\n"
+      ^ "            panic(\"tls_listen failed: \" + error)\n"
+      ^ "        case Ok(listener):\n"
+      ^ "            let first = spawn(fn() -> unit: serve_one(listener))\n"
+      ^ "            let second = spawn(fn() -> unit: serve_one(listener))\n"
+      ^ "            sleep_ms(100)\n"
+      ^ "            match tls_connect_verified(\"127.0.0.1\", port):\n"
+      ^ "                case Ok(_sock):\n"
+      ^ "                    print(\"verified-ok\")\n"
+      ^ "                case Err(_error):\n"
+      ^ "                    print(\"verified-rejected\")\n"
+      ^ "            match tls_connect(\"127.0.0.1\", port):\n"
+      ^ "                case Err(_error):\n"
+      ^ "                    print(\"plain-failed\")\n"
+      ^ "                case Ok(client):\n"
+      ^ "                    let _sent = tls_send(client, \"ping\")\n"
+      ^ "                    match tls_recv(client, 1024):\n"
+      ^ "                        case Ok(data):\n"
+      ^ "                            print(\"plain-got: \" + data)\n"
+      ^ "                        case Err(_error):\n"
+      ^ "                            print(\"plain-recv-failed\")\n"
+      ^ "                    let _closed = tls_close(client)\n"
+      ^ "            block_on(first)\n"
+      ^ "            block_on(second)\n"
+      ^ "            let _closed = tls_listener_close(listener)\n"
+      ^ "            print(\"done\")\n"
+    in
+    run_program "tls verified" tls_source
+      "verified-rejected\nplain-got: pong\ndone\n"
+  end
+
 let test_runtime_errors_catchable () =
   let directory = Filename.temp_file "pia-runtime-errors" ".pia" in
   Sys.remove directory;
@@ -3580,6 +3764,7 @@ let () =
     test_c_backend;
     test_extended_c_backend;
     test_runtime_errors_catchable;
+    test_tls_and_routes;
     test_generic_stdlib;
     test_stdlib_libraries;
     test_local_module_precedence;
