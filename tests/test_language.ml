@@ -1318,7 +1318,14 @@ let test_diagnostic_spans () =
   in
   check "type error diagnostic spans the declaration"
     (string_contains type_rendered "E_TYPE_MISMATCH"
-     && string_contains type_rendered "^^^")
+     && string_contains type_rendered "^^^");
+  let let_rendered =
+    render_of "def main() -> unit:\n    let x: int = \"hello\"\n    print(x)"
+  in
+  check "let annotation error anchors at the let statement"
+    (string_contains let_rendered "E_TYPE_MISMATCH"
+     && string_contains let_rendered ":2:"
+     && string_contains let_rendered "let x")
 
 let test_multi_error_recovery () =
   expect_errors "independent function errors reported together"

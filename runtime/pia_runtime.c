@@ -3148,7 +3148,7 @@ static void pia_apply_cwd_env(PValue cwd, PValue env) {
             char *path_str = (char *)pia_xmalloc(path.len + 1);
             memcpy(path_str, path.data, path.len);
             path_str[path.len] = '\0';
-            (void)chdir(path_str);
+            if (chdir(path_str) != 0) _exit(127);
             pia_gc_free(path_str);
         }
     }

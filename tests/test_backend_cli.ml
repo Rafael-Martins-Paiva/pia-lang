@@ -142,6 +142,10 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def f(a: list[int]) -> list[int]:\n    return array_to_list(to_array(a))";
   expect_error "to_array rejects non-list" "E_TYPE_MISMATCH"
     "def f(a: array[int]) -> array[int]:\n    return to_array(a)";
+  check_ok "trailing comma in list literal"
+    "def f() -> list[int]:\n    return [\n        1,\n        2,\n    ]";
+  check_ok "trailing comma in map and set literals"
+    "def f() -> int:\n    let m = {\n        \"a\": 1,\n    }\n    let s = set[\n        1,\n    ]\n    return m[\"a\"] + len(s)";
   check_ok "array_push typing"
     "def f(a: array[int]) -> array[int]:\n    return array_push(a, 1)";
   check_ok "array_reserve typing"
@@ -1252,7 +1256,7 @@ let test_cli_tools () =
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
-    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\n:type counter\n:type [1, 2]\n:help\n";
+    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\nlet trailing = [\n1,\n2,\n]\ntrailing\n:type counter\n:type [1, 2]\n:help\n";
   let repl_status =
     Sys.command
       (Filename.quote executable ^ " repl < " ^ Filename.quote repl_input
@@ -1273,6 +1277,8 @@ let test_cli_tools () =
     (string_contains repl_contents "[1, 2, 3]"
      && string_contains repl_contents "15"
      && string_contains repl_contents "abcd");
+  check "pia repl multiline trailing comma list"
+    (string_contains repl_contents "[1, 2]");
   check "pia repl multiline statement blocks"
     (string_contains repl_contents "branch-yes"
      && string_contains repl_contents "matched-one");

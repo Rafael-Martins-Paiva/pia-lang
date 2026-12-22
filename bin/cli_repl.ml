@@ -685,20 +685,22 @@ let run_repl () =
              convenience; bracketed continuations are left alone
              because the parser already accepts newlines there.
              Block body lines keep the indentation the user typed. *)
-          let rec join_continuations = function
+          let rec join_continuations seen = function
             | [] -> []
             | [ line ] -> [ line ]
             | first :: second :: rest ->
                 if
                   String.trim second <> ""
                   && trailing_continuation [ first ]
-                  && not (bracket_or_string [ first ])
+                  && not (bracket_or_string (seen @ [ first ]))
                 then
-                  join_continuations
+                  join_continuations seen
                     ((rtrim first ^ " " ^ String.trim second) :: rest)
-                else first :: join_continuations (second :: rest)
+                else
+                  first :: join_continuations (seen @ [ first ])
+                               (second :: rest)
           in
-          let trimmed_lines = join_continuations trimmed_lines in
+          let trimmed_lines = join_continuations [] trimmed_lines in
           let block = String.concat "\n" trimmed_lines ^ "\n" in
           if is_declaration_start first || is_assignment first then (
             let candidate = decls ^ block in

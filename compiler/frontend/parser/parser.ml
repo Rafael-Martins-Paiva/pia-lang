@@ -383,13 +383,15 @@ and parse_primary state =
           else
             let rec loop accumulated =
               skip_newlines state;
-              let item = parse_expression state in
-              let accumulated = item :: accumulated in
-              skip_newlines state;
-              if match_op state "," then loop accumulated
-              else (
-                expect_op state "]";
-                List.rev accumulated)
+              if match_op state "]" then List.rev accumulated
+              else
+                let item = parse_expression state in
+                let accumulated = item :: accumulated in
+                skip_newlines state;
+                if match_op state "," then loop accumulated
+                else (
+                  expect_op state "]";
+                  List.rev accumulated)
             in
             loop []
         in
@@ -468,15 +470,17 @@ and parse_primary state =
       else
         let rec entries accumulated =
           skip_newlines state;
-          let key = parse_expression state in
-          expect_op state ":";
-          let value = parse_expression state in
-          let accumulated = (key, value) :: accumulated in
-          skip_newlines state;
-          if match_op state "," then entries accumulated
-          else (
-            expect_op state "}";
-            List.rev accumulated)
+          if match_op state "}" then List.rev accumulated
+          else
+            let key = parse_expression state in
+            expect_op state ":";
+            let value = parse_expression state in
+            let accumulated = (key, value) :: accumulated in
+            skip_newlines state;
+            if match_op state "," then entries accumulated
+            else (
+              expect_op state "}";
+              List.rev accumulated)
         in
         Ast.MapLiteral (entries [])
   | _ ->
@@ -577,9 +581,12 @@ and parse_list_literal state =
       let rec loop accumulated =
         skip_newlines state;
         if match_op state "]" then List.rev accumulated
-        else if match_op state "," then
-          let item = parse_expression state in
-          loop (item :: accumulated)
+        else if match_op state "," then (
+          skip_newlines state;
+          if match_op state "]" then List.rev accumulated
+          else
+            let item = parse_expression state in
+            loop (item :: accumulated))
         else (
           expect_op state "]";
           List.rev accumulated)

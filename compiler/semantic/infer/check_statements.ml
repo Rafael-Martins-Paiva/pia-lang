@@ -301,6 +301,25 @@ and checked_function_alias (ctx : Check_context.t) vars expression =
 
 and check_statement (ctx : Check_context.t) vars
     statement =
+  (* Anchor diagnostics at this statement instead of the whole
+     function: statements carry spans, expressions do not yet. *)
+  (match
+     (match statement with
+      | Ast.Assign (_, _, span) | Ast.FieldAssign (_, _, _, span)
+      | Ast.NestedFieldAssign (_, _, _, span)
+      | Ast.IndexAssign (_, _, _, span) | Ast.Return (_, span) ->
+          span
+      | Ast.Let let_decl -> let_decl.let_span
+      | Ast.If if_stmt -> if_stmt.if_span
+      | Ast.While (_, _, span) | Ast.For (_, _, _, span)
+      | Ast.With (_, _, span) | Ast.Borrow (_, _, _, _, span)
+      | Ast.SpawnScope (_, span) | Ast.Select (_, span) ->
+          span
+      | Ast.Expr _ | Ast.Errdefer _ | Ast.Break | Ast.Continue ->
+          None)
+   with
+   | Some span -> Check_session.current_span := Some span
+   | None -> ());
   match statement with
   | Ast.Expr expression ->
       let expression_type, checked_expression =

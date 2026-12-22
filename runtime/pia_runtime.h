@@ -1,6 +1,11 @@
 #ifndef PIA_RUNTIME_H
 #define PIA_RUNTIME_H
 
+/* ABI version of the runtime headers/objects: module objects
+   and libpia_runtime.a built against different values are
+   not link-compatible. Bump on incompatible changes. */
+#define PIA_RUNTIME_ABI_VERSION 1
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
