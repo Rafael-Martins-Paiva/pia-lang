@@ -320,6 +320,56 @@ let apply_join_label label type_ =
   let existing, inner = label_of_type type_ in
   wrap_label (join_labels label existing) inner
 
+(* Multi-label sets: a type may carry several labels at once,
+   represented as nested TNamed wrappers in canonical priority
+   order (Secret outermost, then TenantScoped, Untrusted,
+   Trusted innermost). Joins are set unions — combining Secret
+   with TenantScoped values yields Secret[TenantScoped[T]]
+   instead of dropping one label. *)
+let label_priority = function
+  | LSecret -> 4
+  | LTenant -> 3
+  | LUntrusted -> 2
+  | LPlain -> 1
+  | LTrusted -> 0
+
+let normalize_label_set labels =
+  let sorted =
+    List.sort
+      (fun left right -> compare (label_priority right) (label_priority left))
+      (List.filter (fun label -> label <> LPlain) labels)
+  in
+  let rec dedup = function
+    | a :: (b :: _ as rest) when a = b -> dedup rest
+    | (a :: _ as all) -> a :: dedup (List.tl all)
+    | [] -> []
+  in
+  dedup sorted
+
+let labels_of_type type_ =
+  let rec collect acc type_ =
+    match prune type_ with
+    | TNamed (name, [ inner ]) when is_ifc_label_name name -> (
+        match label_of_name name with
+        | Some label -> collect (label :: acc) inner
+        | None -> (acc, prune type_))
+    | type_ -> (acc, type_)
+  in
+  let labels, base = collect [] type_ in
+  (normalize_label_set labels, base)
+
+let wrap_labels labels type_ =
+  List.fold_left
+    (fun inner label -> wrap_label label inner)
+    type_ (List.rev (normalize_label_set labels))
+
+let join_label_sets left right =
+  normalize_label_set (left @ right)
+
+let apply_join_labels labels type_ =
+  let existing, inner = labels_of_type type_ in
+  wrap_labels (join_label_sets labels existing) inner
+
 let rec contains_label label type_ =
   match prune type_ with
   | TNamed (name, args) ->

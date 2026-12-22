@@ -1796,30 +1796,30 @@ and check_builtin_call_regular (ctx : Check_context.t)
         Ast.Call (Ast.Variable "to_char", checked_arguments) )
   | "char_code" ->
       let type_ = one "char_code" in
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       unify (TNamed ("char", [])) base;
-      ( Check_types.wrap_label label TInt,
+      ( Check_types.wrap_labels labels TInt,
         Ast.Call (Ast.Variable "char_code", [ List.hd checked_arguments ]) )
   | "char_at" ->
       check_arity "char_at" 2 arguments;
-      let text_label, text_base =
-        Check_types.label_of_type (List.nth checked_types 0)
+      let text_labels, text_base =
+        Check_types.labels_of_type (List.nth checked_types 0)
       in
       unify text_base TStr;
       unify (List.nth checked_types 1) TInt;
-      ( Check_types.wrap_label text_label (TOption (TNamed ("char", []))),
+      ( Check_types.wrap_labels text_labels (TOption (TNamed ("char", []))),
         Ast.Call (Ast.Variable "char_at", checked_arguments) )
   | "chars" ->
       let type_ = one "chars" in
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       unify base TStr;
-      ( Check_types.wrap_label label (TList (TNamed ("char", []))),
+      ( Check_types.wrap_labels labels (TList (TNamed ("char", []))),
         Ast.Call (Ast.Variable "chars", [ List.hd checked_arguments ]) )
   | "char_lower" | "char_upper" ->
       let type_ = one name in
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       unify (TNamed ("char", [])) base;
-      ( Check_types.wrap_label label (TNamed ("char", [])),
+      ( Check_types.wrap_labels labels (TNamed ("char", [])),
         Ast.Call (Ast.Variable name, [ List.hd checked_arguments ]) )
   | "to_array" ->
       check_arity "to_array" 1 arguments;
@@ -1874,14 +1874,14 @@ and check_builtin_call_regular (ctx : Check_context.t)
   | "len" ->
       let type_ = one "len" in
       release_borrowed 0;
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       (match prune base with
       | TList _ | TStr | TBytes | TTuple _ | TVar _ -> ()
       | TNamed ("map", _) | TNamed ("set", _) | TNamed ("array", _) -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"len requires list/str/bytes/array/set/map" ());
-      ( Check_types.wrap_label label TInt,
+      ( Check_types.wrap_labels labels TInt,
         Ast.Call (Ast.Variable "len", [ List.hd checked_arguments ]) )
   | "clone" -> (
       let type_ = one "clone" in
@@ -1920,8 +1920,8 @@ and check_builtin_call_regular (ctx : Check_context.t)
       with
       | Some result -> result
       | None ->
-          ( Check_types.wrap_label
-              (fst (Check_types.label_of_type type_))
+          ( Check_types.wrap_labels
+              (fst (Check_types.labels_of_type type_))
               TStr,
             Ast.Call (Ast.Variable "to_str", [ List.hd checked_arguments ]) )
       )
@@ -2203,23 +2203,23 @@ and check_builtin_call_regular (ctx : Check_context.t)
         Ast.Call (Ast.Variable "await", [ List.hd checked_arguments ]) )
   | "to_int" ->
       let type_ = one "to_int" in
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       (match prune base with
       | TStr | TInt | TFloat | TBool | TVar _ -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"to_int requires str/int/float/bool" ());
-      ( Check_types.wrap_label label TInt,
+      ( Check_types.wrap_labels labels TInt,
         Ast.Call (Ast.Variable "to_int", [ List.hd checked_arguments ]) )
   | "to_float" ->
       let type_ = one "to_float" in
-      let label, base = Check_types.label_of_type type_ in
+      let labels, base = Check_types.labels_of_type type_ in
       (match prune base with
       | TStr | TInt | TFloat | TVar _ -> ()
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"to_float requires str/int/float" ());
-      ( Check_types.wrap_label label TFloat,
+      ( Check_types.wrap_labels labels TFloat,
         Ast.Call (Ast.Variable "to_float", [ List.hd checked_arguments ]) )
   | "panic" ->
       let type_ = one "panic" in

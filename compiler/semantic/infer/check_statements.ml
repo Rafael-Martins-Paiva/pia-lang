@@ -185,8 +185,8 @@ and check_match (ctx : Check_context.t) vars scrutinee
     S.check_expression ctx vars
       scrutinee
   in
-  let scrutinee_label, scrutinee_base =
-    Check_types.label_of_type scrutinee_type
+  let scrutinee_labels, scrutinee_base =
+    Check_types.labels_of_type scrutinee_type
   in
   let result_type = fresh_var () in
   let snapshot = Check_context.linear_snapshot ctx in
@@ -204,7 +204,7 @@ and check_match (ctx : Check_context.t) vars scrutinee
           List.map
             (fun (pattern_name, (pattern_type, mutable_, source)) ->
               ( pattern_name,
-                ( Check_types.apply_join_label scrutinee_label pattern_type,
+                ( Check_types.apply_join_labels scrutinee_labels pattern_type,
                   mutable_,
                   source ) ))
             pattern_vars

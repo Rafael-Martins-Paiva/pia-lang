@@ -1728,6 +1728,8 @@ let test_gated_primitives () =
   expect_error "internal __try_parse_float primitive outside std_string"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __try_parse_float(\"1.5\")";
+  expect_error "print of Secret and TenantScoped combined reject" "E_SECRET_PUBLIC"
+    "from std_io import print\nfrom std_security import secret, tenant_scoped\n\ndef main() -> unit:\n    print(secret(\"ab\") + tenant_scoped(\"cd\"))";
   expect_error "print of Secret value" "E_SECRET_PUBLIC"
     "from std_io import print\nfrom std_security import secret\n\n\
      def main() -> unit:\n    print(secret(\"x\"))";

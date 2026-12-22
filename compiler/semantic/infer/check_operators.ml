@@ -39,13 +39,14 @@ let rec check_field (ctx : Check_context.t) record_type checked_record
             [ { Ast.name = None; Ast.value = checked_record } ] )
       in
       check_field ctx inner deref_call field_name
-  | TNamed (name, [ inner ]) when is_ifc_label_name name -> (
+  | TNamed (name, [ _inner ]) when is_ifc_label_name name -> (
       match label_of_name name with
-      | Some label ->
+      | Some _label ->
+          let labels, base = labels_of_type record_type in
           let field_type, checked =
-            check_field ctx inner checked_record field_name
+            check_field ctx base checked_record field_name
           in
-          (apply_join_label label field_type, checked)
+          (apply_join_labels labels field_type, checked)
       | None -> assert false)
   | TNamed (type_name, type_args) -> (
       match find_in ctx.registry.types type_name with
@@ -148,17 +149,17 @@ let check_binary (ctx : Check_context.t) vars operator
   in
   match operator with
   | Ast.And | Ast.Or ->
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
       unify TBool left_base;
       unify TBool right_base;
       output operator checked_left checked_right
-        (wrap_label (join_labels left_label right_label) TBool)
+        (wrap_labels (join_label_sets left_labels right_labels) TBool)
   | Ast.Equal | Ast.NotEqual -> (
       reject_scheme_var "equality" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
-      let joined = join_labels left_label right_label in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
+      let joined_labels = join_label_sets left_labels right_labels in
       if not (numeric_promotes left_base right_base) then
         unify left_base right_base;
       (* Equality borrows linear operands instead of moving them. *)
@@ -174,21 +175,21 @@ let check_binary (ctx : Check_context.t) vars operator
         match operator with Ast.Equal -> "equal" | _ -> "not_equal"
       in
       if numeric_promotes left_base right_base then
-        output operator checked_left checked_right (wrap_label joined TBool)
+        output operator checked_left checked_right (wrap_labels joined_labels TBool)
       else
         match
           S.checked_kind_dispatch ctx left_base "Eq" method_name
             [ checked_left; checked_right ]
             TBool
         with
-        | Some (result_type, expr) -> (wrap_label joined result_type, expr)
+        | Some (result_type, expr) -> (wrap_labels joined_labels result_type, expr)
         | None ->
-            output operator checked_left checked_right (wrap_label joined TBool))
+            output operator checked_left checked_right (wrap_labels joined_labels TBool))
   | Ast.Less | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual -> (
       reject_scheme_var "ordering" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
-      let joined = join_labels left_label right_label in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
+      let joined_labels = join_label_sets left_labels right_labels in
       let promoted = numeric_promotes left_base right_base in
       if not promoted then unify left_base right_base;
       (match prune left_base with
@@ -204,22 +205,22 @@ let check_binary (ctx : Check_context.t) vars operator
         | _ -> "greater_equal"
       in
       if promoted then
-        output operator checked_left checked_right (wrap_label joined TBool)
+        output operator checked_left checked_right (wrap_labels joined_labels TBool)
       else
         match
           S.checked_kind_dispatch ctx left_base "Ordered" method_name
             [ checked_left; checked_right ]
             TBool
         with
-        | Some (result_type, expr) -> (wrap_label joined result_type, expr)
+        | Some (result_type, expr) -> (wrap_labels joined_labels result_type, expr)
         | None ->
-            output operator checked_left checked_right (wrap_label joined TBool))
+            output operator checked_left checked_right (wrap_labels joined_labels TBool))
   | Ast.Add -> (
       reject_scheme_var "`+`" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
-      let joined = join_labels left_label right_label in
-      let wrap_result type_ = wrap_label joined (strip_labels type_) in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
+      let joined_labels = join_label_sets left_labels right_labels in
+      let wrap_result type_ = wrap_labels joined_labels (strip_labels type_) in
       if numeric_promotes left_base right_base then
         output operator checked_left checked_right (wrap_result TFloat)
       else begin
@@ -251,12 +252,12 @@ let check_binary (ctx : Check_context.t) vars operator
       end)
   | Ast.Subtract | Ast.Multiply | Ast.Divide -> (
       reject_scheme_var "arithmetic" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
-      let joined = join_labels left_label right_label in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
+      let joined_labels = join_label_sets left_labels right_labels in
       if numeric_promotes left_base right_base then
         output operator checked_left checked_right
-          (wrap_label joined TFloat)
+          (wrap_labels joined_labels TFloat)
       else begin
       unify left_base right_base;
       (match prune left_base with
@@ -276,59 +277,59 @@ let check_binary (ctx : Check_context.t) vars operator
           (prune left_base)
       with
       | Some (result_type, expr) ->
-          (wrap_label joined (strip_labels result_type), expr)
+          (wrap_labels joined_labels (strip_labels result_type), expr)
       | None ->
           output operator checked_left checked_right
-            (wrap_label joined (prune left_base))
+            (wrap_labels joined_labels (prune left_base))
       end)
   | Ast.Modulo ->
       reject_scheme_var "modulo" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
       unify TInt left_base;
       unify TInt right_base;
       output operator checked_left checked_right
-        (wrap_label (join_labels left_label right_label) TInt)
+        (wrap_labels (join_label_sets left_labels right_labels) TInt)
   | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
       reject_scheme_var "bitwise" left_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
       unify TInt left_base;
       unify TInt right_base;
       output operator checked_left checked_right
-        (wrap_label (join_labels left_label right_label) TInt)
+        (wrap_labels (join_label_sets left_labels right_labels) TInt)
   | Ast.In -> (
       if scheme_type_var right_type then
         reject_scheme_var "membership" right_type;
-      let left_label, left_base = label_of_type left_type in
-      let right_label, right_base = label_of_type right_type in
+      let left_labels, left_base = labels_of_type left_type in
+      let right_labels, right_base = labels_of_type right_type in
       let join_all extra =
-        join_labels (join_labels left_label right_label) extra
+        join_label_sets (join_label_sets left_labels right_labels) extra
       in
       match prune right_base with
       | TList element ->
-          let elem_label, elem_base = label_of_type element in
+          let elem_labels, elem_base = labels_of_type element in
           unify left_base elem_base;
           output operator checked_left checked_right
-            (wrap_label (join_all elem_label) TBool)
+            (wrap_labels (join_all elem_labels) TBool)
       | TNamed ("set", [ element ]) | TNamed ("array", [ element ]) ->
-          let elem_label, elem_base = label_of_type element in
+          let elem_labels, elem_base = labels_of_type element in
           unify left_base elem_base;
           output operator checked_left checked_right
-            (wrap_label (join_all elem_label) TBool)
+            (wrap_labels (join_all elem_labels) TBool)
       | TNamed ("map", [ key; _ ]) ->
-          let key_label, key_base = label_of_type key in
+          let key_labels, key_base = labels_of_type key in
           unify left_base key_base;
           output operator checked_left checked_right
-            (wrap_label (join_all key_label) TBool)
+            (wrap_labels (join_all key_labels) TBool)
       | TStr ->
           unify left_base TStr;
           output operator checked_left checked_right
-            (wrap_label (join_all LPlain) TBool)
+            (wrap_labels (join_all []) TBool)
       | TVar _ ->
           unify right_base (TList left_base);
           output operator checked_left checked_right
-            (wrap_label (join_all LPlain) TBool)
+            (wrap_labels (join_all []) TBool)
       | _ ->
           fail ~code:"E_TYPE_MISMATCH"
             ~message:"`in` requires list, str, array, set, or map" ())
@@ -341,9 +342,9 @@ let check_unary (ctx : Check_context.t) vars operator
   in
   match operator with
   | Ast.Not ->
-      let operand_label, operand_base = label_of_type operand_type in
+      let operand_labels, operand_base = labels_of_type operand_type in
       unify TBool operand_base;
-      (wrap_label operand_label TBool, Ast.Unary (operator, checked_operand))
+      (wrap_labels operand_labels TBool, Ast.Unary (operator, checked_operand))
   | Ast.Negate -> (
       let scheme_type_var =
         match operand_type with
@@ -363,7 +364,7 @@ let check_unary (ctx : Check_context.t) vars operator
                  "negation requires concrete numeric operand, not an \
                   unconstrained type parameter"
                ());
-      let operand_label, operand_base = label_of_type operand_type in
+      let operand_labels, operand_base = labels_of_type operand_type in
       (match prune operand_base with
       | TInt | TFloat | TVar _ -> ()
       | _ ->
@@ -374,14 +375,14 @@ let check_unary (ctx : Check_context.t) vars operator
           [ checked_operand ] (prune operand_base)
       with
       | Some (result_type, expr) ->
-          (wrap_label operand_label (strip_labels result_type), expr)
+          (wrap_labels operand_labels (strip_labels result_type), expr)
       | None ->
-          ( wrap_label operand_label (prune operand_base),
+          ( wrap_labels operand_labels (prune operand_base),
             Ast.Unary (operator, checked_operand) ))
   | Ast.BitNot ->
-      let operand_label, operand_base = label_of_type operand_type in
+      let operand_labels, operand_base = labels_of_type operand_type in
       unify TInt operand_base;
-      ( wrap_label operand_label TInt,
+      ( wrap_labels operand_labels TInt,
         Ast.Unary (operator, checked_operand) )
 
 let check_index (ctx : Check_context.t) vars collection
@@ -402,12 +403,12 @@ let check_index (ctx : Check_context.t) vars collection
   let index_type, checked_index =
     S.check_expression ctx vars index
   in
-  let collection_label, collection_base = label_of_type collection_type in
-  let index_label, index_base = label_of_type index_type in
-  let joined = join_labels collection_label index_label in
+  let collection_labels, collection_base = labels_of_type collection_type in
+  let index_labels, index_base = labels_of_type index_type in
+  let joined_labels = join_label_sets collection_labels index_labels in
   let result_for element =
-    let elem_label, elem_base = label_of_type element in
-    wrap_label (join_labels joined elem_label) elem_base
+    let elem_labels, elem_base = labels_of_type element in
+    wrap_labels (join_label_sets joined_labels elem_labels) elem_base
   in
   match prune collection_base with
   | TList element ->
@@ -417,20 +418,20 @@ let check_index (ctx : Check_context.t) vars collection
       unify TInt index_base;
       (result_for element, Ast.Index (checked_collection, checked_index))
   | TNamed ("map", [ key; value ]) ->
-      let _, key_base = label_of_type key in
+      let _, key_base = labels_of_type key in
       unify key_base index_base;
       (result_for value, Ast.Index (checked_collection, checked_index))
   | TStr ->
       unify TInt index_base;
-      (wrap_label joined TStr, Ast.Index (checked_collection, checked_index))
+      (wrap_labels joined_labels TStr, Ast.Index (checked_collection, checked_index))
   | TBytes ->
       unify TInt index_base;
-      (wrap_label joined TInt, Ast.Index (checked_collection, checked_index))
+      (wrap_labels joined_labels TInt, Ast.Index (checked_collection, checked_index))
   | TVar _ ->
       unify TInt index_base;
       let element = fresh_var () in
       unify collection_base (TList element);
-      (wrap_label joined element, Ast.Index (checked_collection, checked_index))
+      (wrap_labels joined_labels element, Ast.Index (checked_collection, checked_index))
   | _ ->
       fail ~code:"E_TYPE_MISMATCH"
         ~message:"indexing requires list, str, bytes, array, or map" ()

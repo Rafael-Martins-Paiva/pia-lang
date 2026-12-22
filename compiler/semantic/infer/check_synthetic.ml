@@ -1465,15 +1465,15 @@ let rec typed_expression registry aliases current_module type_env vars
         fill_child (fresh_var ()) collection
       in
       let _, index_hir = fill_child TInt index in
-      let collection_label, collection_base =
-        Check_types.label_of_type collection_type
+      let collection_labels, collection_base =
+        Check_types.labels_of_type collection_type
       in
       let result_type =
         match prune collection_base with
         | TList element ->
-            Check_types.apply_join_label collection_label element
-        | TStr -> Check_types.wrap_label collection_label TStr
-        | TBytes -> Check_types.wrap_label collection_label TInt
+            Check_types.apply_join_labels collection_labels element
+        | TStr -> Check_types.wrap_labels collection_labels TStr
+        | TBytes -> Check_types.wrap_labels collection_labels TInt
         | _ -> expected
       in
       ( result_type,

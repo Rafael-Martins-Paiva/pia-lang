@@ -45,6 +45,10 @@ val strip_labels : ty -> ty
 val wrap_label : label -> ty -> ty
 val join_labels : label -> label -> label
 val apply_join_label : label -> ty -> ty
+val labels_of_type : ty -> label list * ty
+val wrap_labels : label list -> ty -> ty
+val join_label_sets : label list -> label list -> label list
+val apply_join_labels : label list -> ty -> ty
 val contains_label : label -> ty -> bool
 val contains_ifc_label : ty -> bool
 val contains_confidential : ty -> bool
