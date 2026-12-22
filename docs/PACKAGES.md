@@ -6,7 +6,10 @@
 > fica como especificação histórica da implementação embutida
 > (a camada `Pia.Project` de manifesto/lock permanece na
 > biblioteca para o loader; a extração da ferramenta é trabalho
-> futuro fora do `pia`).
+> futuro fora do `pia`). Um protótipo mínimo já foi escrito em
+> Pia (`tools/pion/main.pia`): `init`/`add`/`remove`/`install`/
+> `verify` para dependências `path`, gerando manifesto/lock/
+> vendor que o loader consome (com teste de regressão).
 >
 > **Status anterior: fase 1 (local) implementada, incluindo fechamento
 > transitivo.** `pia.toml`/`pia.lock` com dependências `path`

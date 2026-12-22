@@ -3592,6 +3592,113 @@ def main() -> unit:
     ];
   (try Sys.rmdir directory with Sys_error _ -> ())
 
+let test_pia_pion_program () =
+  (* The standalone package manager prototype is written in Pia
+     itself (tools/pion/main.pia): build it with pia, then drive
+     init/add/verify/install/remove and a real dependency run. *)
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let directory = Filename.temp_file "pia-pia-pion" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    if not (Sys.file_exists path) then ""
+    else
+      let channel = open_in_bin path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let run_in dir commandline log_name =
+    let log_path = Filename.concat directory log_name in
+    let status =
+      Sys.command
+        (Printf.sprintf "cd %s && timeout 300 %s > %s 2>&1"
+           (Filename.quote dir)
+           commandline
+           (Filename.quote log_path))
+    in
+    (status, read_text log_path)
+  in
+  let pion_src = Filename.concat project_root "tools/pion/main.pia" in
+  let pion_copy = Filename.concat directory "main.pia" in
+  write_text pion_copy (read_text pion_src);
+  let build_status, build_log =
+    run_in directory
+      (Printf.sprintf "%s build --no-cache %s"
+         (Filename.quote executable)
+         (Filename.quote pion_copy))
+      "pion-build.log"
+  in
+  check "pia-written pion builds with pia" (build_status = 0);
+  if build_status <> 0 then prerr_endline build_log;
+  let pion_bin = Filename.concat directory "main.exe" in
+  let dep_dir = Filename.concat directory "dep" in
+  Sys.mkdir dep_dir 0o700;
+  write_text (Filename.concat dep_dir "pia.toml")
+    "[package]\nname = \"piondep\"\nversion = \"0.2.0\"\n";
+  write_text (Filename.concat dep_dir "piondep.pia")
+    "#[expose(answer)]\n\ndef answer() -> int:\n    return 42\n";
+  let app_dir = Filename.concat directory "app" in
+  let init_status, _ =
+    run_in directory
+      (Printf.sprintf "%s init app" (Filename.quote pion_bin))
+      "pion-init.log"
+  in
+  check "pia-written pion init" (init_status = 0
+    && string_contains
+         (read_text (Filename.concat app_dir "pia.toml")) "strict = true");
+  let add_status, _ =
+    run_in app_dir
+      (Printf.sprintf "%s add piondep ../dep" (Filename.quote pion_bin))
+      "pion-add.log"
+  in
+  check "pia-written pion add writes manifest and lock" (add_status = 0
+    && string_contains (read_text (Filename.concat app_dir "pia.toml"))
+         "piondep = { path = \"../dep\" }"
+    && string_contains (read_text (Filename.concat app_dir "pia.lock"))
+         "\"kind\":\"path\"");
+  let verify_status, verify_log =
+    run_in app_dir (Filename.quote pion_bin ^ " verify") "pion-verify.log"
+  in
+  check "pia-written pion verify accepts lock" (verify_status = 0
+    && string_contains verify_log "lock ok: 1 dependencies");
+  let install_status, _ =
+    run_in app_dir (Filename.quote pion_bin ^ " install") "pion-install.log"
+  in
+  check "pia-written pion install materializes vendor" (install_status = 0
+    && Sys.file_exists
+         (Filename.concat app_dir ".pion/vendor/piondep/piondep.pia"));
+  write_text (Filename.concat app_dir "main.pia")
+    "#[expose(main)]\n#[privileges(stdio.print)]\n#[cap(stdio)]\n#[effect(stdio)]\n\nfrom std_io import print\nfrom piondep import answer\n\ndef main() -> unit:\n    print(answer())\n";
+  let run_status, run_log =
+    run_in app_dir
+      (Printf.sprintf "%s run --no-cache %s"
+         (Filename.quote executable)
+         (Filename.quote (Filename.concat app_dir "main.pia")))
+      "app-run.log"
+  in
+  check "pia-written pion dependency resolves at run"
+    (run_status = 0 && string_contains run_log "42");
+  let remove_status, _ =
+    run_in app_dir
+      (Printf.sprintf "%s remove piondep" (Filename.quote pion_bin))
+      "pion-remove.log"
+  in
+  check "pia-written pion remove deletes entry" (remove_status = 0
+    && not (string_contains (read_text (Filename.concat app_dir "pia.toml")) "piondep ="));
+  ignore (Sys.command ("rm -rf " ^ Filename.quote directory))
+
 let test_privileges () =
   check_ok "privileges: nested module ceiling with narrowed function"
     {pia|#[expose(main)]
@@ -4086,6 +4193,7 @@ let () =
     test_dap_protocol;
     test_build_cache;
     test_user_c_link;
+    test_pia_pion_program;
     test_gc_stress;
     test_piai_consumable;
     test_contract_roundtrip;

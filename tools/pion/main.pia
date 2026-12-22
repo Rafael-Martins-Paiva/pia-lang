@@ -1,0 +1,502 @@
+#[expose(main)]
+#[privileges(crypto.hash, env.read, filesystem.read, filesystem.write, process.exec, stdio.print)]
+#[cap(crypto, env, fs, process, stdio)]
+#[effect(crypto, env, fail, fs, process, stdio)]
+
+-- pion (minimum): a tiny package manager written in Pia itself,
+-- to prove the language/stdlib can carry the tool.
+-- Commands: init [dir] | add <name> <path> [dir] | remove <name> [dir]
+--           install [dir] | verify [dir]
+-- Path dependencies only. The manifest is manipulated line-wise
+-- over the subset this tool writes; the lock is JSON with the
+-- same shape the compiler loader verifies (see docs/PACKAGES.md).
+-- Tree copies are text-only (.pia/.piai/.toml and other text files).
+-- Known bound (loader side): the compiler re-verifies the lock
+-- against the original source tree on every build, so a vendored
+-- install is not yet usable with the source deleted.
+
+from std_io import print, eprint
+from std_fs import read_file, write_file, list_dir, make_dir, exists, is_dir, remove
+from std_string import split, trim, starts_with, ends_with, replace, StringBuilder, new_builder, builder_push, builder_build
+from std_crypto import sha256_hex
+from std_path import join, basename, dirname, is_absolute, normalize
+from std_process import command, run_capture
+from std_json import Json, parse, field, as_str, as_list
+from std_list import sort_by
+
+record Dep:
+    name: str
+    path: str
+
+record LockDep:
+    name: str
+    path_text: str
+    checksum: str
+    contract_checksum: str
+
+record TreeFile:
+    rel: str
+    path: str
+
+def cwd() -> str:
+    match command("pwd", []):
+        case Err(_):
+            return "."
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Err(_):
+                    return "."
+                case Ok(out):
+                    if out.status == 0:
+                        return trim(out.stdout)
+                    return "."
+
+def absolute(path: str) -> str:
+    if is_absolute(path):
+        return normalize(path)
+    return normalize(join(cwd(), path))
+
+def resolve_in(dir_abs: str, path: str) -> str:
+    if is_absolute(path):
+        return normalize(path)
+    return normalize(join(dir_abs, path))
+
+def components(path: str) -> list[str]:
+    let mut result = []
+    for part in split(path, "/"):
+        if part != "" and part != ".":
+            result = result + [part]
+    return result
+
+def join_slashes(parts: list[str]) -> str:
+    let builder = new_builder()
+    let mut first = true
+    for part in parts:
+        if not first:
+            builder_push(builder, "/")
+        first = false
+        builder_push(builder, part)
+    return builder_build(builder)
+
+def relative_from(from_abs: str, to_abs: str) -> str:
+    let from_parts = components(normalize(from_abs))
+    let to_parts = components(normalize(to_abs))
+    let mut common = 0
+    let mut done = false
+    for _part in from_parts:
+        if not done and common < len(to_parts) and from_parts[common] == to_parts[common]:
+            common = common + 1
+        else:
+            done = true
+    let mut result = []
+    let mut index = common
+    for _part in from_parts:
+        if index < len(from_parts):
+            result = result + [".."]
+            index = index + 1
+    index = common
+    for _part in to_parts:
+        if index < len(to_parts):
+            result = result + [to_parts[index]]
+            index = index + 1
+    if result == []:
+        return "."
+    return join_slashes(result)
+
+def mkdir_p(path: str) -> bool:
+    if exists(path):
+        return true
+    let parent = dirname(path)
+    if parent != path and parent != "":
+        let _ignored = mkdir_p(parent)
+    match make_dir(path):
+        case Ok(_):
+            return true
+        case Err(_):
+            return exists(path) and is_dir(path)
+
+def skipped(entry: str) -> bool:
+    return starts_with(entry, ".") or entry == "_build"
+
+def walk(dir: str, prefix: str, depth: int, acc: list[TreeFile]) -> list[TreeFile]:
+    if depth > 32:
+        return acc
+    match list_dir(dir):
+        case Err(_):
+            return acc
+        case Ok(entries):
+            let mut result = acc
+            for entry in entries:
+                if not skipped(entry):
+                    let path = join(dir, entry)
+                    let mut rel = entry
+                    if prefix != "":
+                        rel = prefix + "/" + entry
+                    if is_dir(path):
+                        result = walk(path, rel, depth + 1, result)
+                    else:
+                        if ends_with(entry, ".pia") or ends_with(entry, ".piai"):
+                            result = result + [TreeFile(rel=rel, path=path)]
+            return result
+
+def tree_checksum(root: str, contracts_only: bool) -> str:
+    let mut selected = []
+    for file in walk(root, "", 0, []):
+        if (not contracts_only) or ends_with(file.rel, ".piai"):
+            selected = selected + [file]
+    let sorted = sort_by(selected, fn(file: TreeFile) -> str: file.rel)
+    let builder = new_builder()
+    for file in sorted:
+        builder_push(builder, file.rel + "\x00")
+        match read_file(file.path):
+            case Ok(contents):
+                builder_push(builder, contents)
+            case Err(_):
+                unit
+        builder_push(builder, "\x00")
+    return "sha256:" + sha256_hex(builder_build(builder))
+
+def dep_from_line(line: str) -> option[Dep]:
+    let head = split(line, " = {")
+    if len(head) != 2:
+        return None
+    let quoted = split(head[1], "\"")
+    if len(quoted) < 2:
+        return None
+    return Some(Dep(name=trim(head[0]), path=quoted[1]))
+
+def dep_entries(text: str) -> list[Dep]:
+    let mut in_deps = false
+    let mut result = []
+    for line in split(text, "\n"):
+        let trimmed = trim(line)
+        if starts_with(trimmed, "["):
+            in_deps = trimmed == "[dependencies]"
+        else:
+            if in_deps and trimmed != "":
+                match dep_from_line(trimmed):
+                    case Some(dep):
+                        result = result + [dep]
+                    case None:
+                        unit
+    return result
+
+def dep_line(name: str, path: str) -> str:
+    return name + " = { path = \"" + path + "\" }"
+
+def join_lines(lines: list[str]) -> str:
+    let builder = new_builder()
+    for line in lines:
+        builder_push(builder, line + "\n")
+    return builder_build(builder)
+
+def rebuild_manifest(text: str, name: str, path: str, adding: bool) -> str:
+    let mut out = []
+    let mut in_deps = false
+    let mut inserted = false
+    for line in split(text, "\n"):
+        let trimmed = trim(line)
+        if starts_with(trimmed, "["):
+            if adding and in_deps and not inserted:
+                out = out + [dep_line(name, path)]
+                inserted = true
+            in_deps = trimmed == "[dependencies]"
+            out = out + [line]
+        else:
+            if in_deps and not adding:
+                match dep_from_line(trimmed):
+                    case Some(dep):
+                        if dep.name != name:
+                            out = out + [line]
+                    case None:
+                        out = out + [line]
+            else:
+                out = out + [line]
+    if adding and not inserted:
+        if in_deps:
+            out = out + [dep_line(name, path)]
+        else:
+            out = out + ["", "[dependencies]", dep_line(name, path)]
+    return join_lines(out)
+
+def package_version(dep_root: str) -> str:
+    match read_file(join(dep_root, "pia.toml")):
+        case Err(_):
+            return "0.0.0"
+        case Ok(text):
+            for line in split(text, "\n"):
+                let trimmed = trim(line)
+                if starts_with(trimmed, "version = \""):
+                    let parts = split(trimmed, "\"")
+                    if len(parts) >= 2:
+                        return parts[1]
+            return "0.0.0"
+
+def json_escape(value: str) -> str:
+    let escaped = replace(value, "\\", "\\\\")
+    return replace(escaped, "\"", "\\\"")
+
+def write_lock(dir_abs: str) -> result[unit, str]:
+    match read_file(join(dir_abs, "pia.toml")):
+        case Err(error):
+            return Err(error)
+        case Ok(text):
+            let builder = new_builder()
+            builder_push(builder, "{\"version\":1,\"dependencies\":[")
+            let mut first = true
+            for dep in dep_entries(text):
+                let dep_abs = resolve_in(dir_abs, dep.path)
+                if not first:
+                    builder_push(builder, ",")
+                first = false
+                builder_push(builder,
+                    "{\"name\":\"" + json_escape(dep.name)
+                    + "\",\"version\":\"" + json_escape(package_version(dep_abs))
+                    + "\",\"source\":{\"kind\":\"path\",\"path\":\""
+                    + json_escape(relative_from(dir_abs, dep_abs))
+                    + "\"},\"checksum\":\"" + tree_checksum(dep_abs, false)
+                    + "\",\"contract_sha256\":\"" + tree_checksum(dep_abs, true)
+                    + "\"}")
+            builder_push(builder, "]}\n")
+            return write_file(join(dir_abs, "pia.lock"), builder_build(builder))
+
+def opt_str(value: option[str]) -> str:
+    match value:
+        case Some(text):
+            return text
+        case None:
+            return ""
+
+def json_field_str(value: Json, name: str) -> str:
+    match field(value, name):
+        case Some(item):
+            return opt_str(as_str(item))
+        case None:
+            return ""
+
+def lock_deps(dir_abs: str) -> result[list[LockDep], str]:
+    match read_file(join(dir_abs, "pia.lock")):
+        case Err(error):
+            return Err(error)
+        case Ok(text):
+            match parse(text):
+                case Err(error):
+                    return Err(error)
+                case Ok(root):
+                    match field(root, "dependencies"):
+                        case None:
+                            return Err("pia.lock: missing dependencies")
+                        case Some(deps_json):
+                            match as_list(deps_json):
+                                case None:
+                                    return Err("pia.lock: dependencies is not a list")
+                                case Some(items):
+                                    let mut result = []
+                                    for item in items:
+                                        match field(item, "source"):
+                                            case Some(source):
+                                                result = result + [LockDep(
+                                                    name=json_field_str(item, "name"),
+                                                    path_text=json_field_str(source, "path"),
+                                                    checksum=json_field_str(item, "checksum"),
+                                                    contract_checksum=json_field_str(item, "contract_sha256"))]
+                                            case None:
+                                                result = result + [LockDep(
+                                                    name=json_field_str(item, "name"),
+                                                    path_text="",
+                                                    checksum=json_field_str(item, "checksum"),
+                                                    contract_checksum=json_field_str(item, "contract_sha256"))]
+                                    return Ok(result)
+
+def verify_lock(dir_abs: str) -> result[int, str]:
+    match lock_deps(dir_abs):
+        case Err(error):
+            return Err(error)
+        case Ok(deps):
+            for dep in deps:
+                let dep_abs = resolve_in(dir_abs, dep.path_text)
+                if tree_checksum(dep_abs, false) != dep.checksum:
+                    return Err("checksum mismatch for " + dep.name)
+                if tree_checksum(dep_abs, true) != dep.contract_checksum:
+                    return Err("contract checksum mismatch for " + dep.name)
+            return Ok(len(deps))
+
+def copy_tree(src: str, dst: str) -> bool:
+    if not mkdir_p(dst):
+        return false
+    match list_dir(src):
+        case Err(_):
+            return false
+        case Ok(entries):
+            let mut ok = true
+            for entry in entries:
+                if not skipped(entry):
+                    let src_path = join(src, entry)
+                    let dst_path = join(dst, entry)
+                    if is_dir(src_path):
+                        if not copy_tree(src_path, dst_path):
+                            ok = false
+                    else:
+                        match read_file(src_path):
+                            case Err(_):
+                                ok = false
+                            case Ok(contents):
+                                match write_file(dst_path, contents):
+                                    case Err(_):
+                                        ok = false
+                                    case Ok(_):
+                                        unit
+            return ok
+
+def do_init(dir: str) -> int:
+    if dir != "." and not exists(dir):
+        if not mkdir_p(dir):
+            eprint("pion init: cannot create directory " + dir)
+            return 1
+    let toml_path = join(dir, "pia.toml")
+    if exists(toml_path):
+        eprint("pion init: pia.toml already exists in " + dir)
+        return 1
+    let mut name = basename(cwd())
+    if dir != ".":
+        for part in split(dir, "/"):
+            if part != "" and part != ".":
+                name = part
+    let text = "[package]\nname = \"" + name + "\"\nversion = \"0.0.1\"\n\n[dependencies]\n\n[policy]\nstrict = true\nrequire_trusted_imports = false\n"
+    match write_file(toml_path, text):
+        case Err(error):
+            eprint("pion init: " + error)
+            return 1
+        case Ok(_):
+            print("created " + toml_path)
+            return 0
+
+def do_add(name: str, path: str, dir: str) -> int:
+    let dir_abs = absolute(dir)
+    match read_file(join(dir_abs, "pia.toml")):
+        case Err(error):
+            eprint("pion add: " + error)
+            return 1
+        case Ok(text):
+            for dep in dep_entries(text):
+                if dep.name == name:
+                    eprint("pion add: dependency " + name + " already exists")
+                    return 1
+            if not is_dir(absolute(path)):
+                eprint("pion add: not a directory: " + path)
+                return 1
+            match write_file(join(dir_abs, "pia.toml"), rebuild_manifest(text, name, path, true)):
+                case Err(error):
+                    eprint("pion add: " + error)
+                    return 1
+                case Ok(_):
+                    match write_lock(dir_abs):
+                        case Err(error):
+                            eprint("pion add: " + error)
+                            return 1
+                        case Ok(_):
+                            print("added " + name)
+                            return 0
+
+def do_remove(name: str, dir: str) -> int:
+    let dir_abs = absolute(dir)
+    match read_file(join(dir_abs, "pia.toml")):
+        case Err(error):
+            eprint("pion remove: " + error)
+            return 1
+        case Ok(text):
+            let mut found = false
+            for dep in dep_entries(text):
+                if dep.name == name:
+                    found = true
+            if not found:
+                eprint("pion remove: no such dependency: " + name)
+                return 1
+            match write_file(join(dir_abs, "pia.toml"), rebuild_manifest(text, name, "", false)):
+                case Err(error):
+                    eprint("pion remove: " + error)
+                    return 1
+                case Ok(_):
+                    match write_lock(dir_abs):
+                        case Err(error):
+                            eprint("pion remove: " + error)
+                            return 1
+                        case Ok(_):
+                            print("removed " + name)
+                            return 0
+
+def do_install(dir: str) -> int:
+    let dir_abs = absolute(dir)
+    match verify_lock(dir_abs):
+        case Err(error):
+            eprint("pion install: " + error)
+            return 1
+        case Ok(count):
+            match lock_deps(dir_abs):
+                case Err(error):
+                    eprint("pion install: " + error)
+                    return 1
+                case Ok(deps):
+                    for dep in deps:
+                        let src = resolve_in(dir_abs, dep.path_text)
+                        let dst = join(join(dir_abs, ".pion/vendor"), dep.name)
+                        match remove(dst):
+                            case Ok(_):
+                                unit
+                            case Err(_):
+                                unit
+                        if not copy_tree(src, dst):
+                            eprint("pion install: failed to copy " + dep.name)
+                            return 1
+                    print("installed " + to_str(count) + " dependencies")
+                    return 0
+
+def do_verify(dir: str) -> int:
+    match verify_lock(absolute(dir)):
+        case Err(error):
+            eprint("pion verify: " + error)
+            return 1
+        case Ok(count):
+            print("lock ok: " + to_str(count) + " dependencies")
+            return 0
+
+def usage() -> int:
+    eprint("usage: pion init [dir] | add <name> <path> [dir] | remove <name> [dir] | install [dir] | verify [dir]")
+    return 1
+
+def main(argv: list[str]) -> int:
+    match argv:
+        case []:
+            return usage()
+        case [cmd, ...rest]:
+            if cmd == "init":
+                if len(rest) == 0:
+                    return do_init(".")
+                if len(rest) == 1:
+                    return do_init(rest[0])
+                return usage()
+            if cmd == "add":
+                if len(rest) == 2:
+                    return do_add(rest[0], rest[1], ".")
+                if len(rest) == 3:
+                    return do_add(rest[0], rest[1], rest[2])
+                return usage()
+            if cmd == "remove":
+                if len(rest) == 1:
+                    return do_remove(rest[0], ".")
+                if len(rest) == 2:
+                    return do_remove(rest[0], rest[1])
+                return usage()
+            if cmd == "install":
+                if len(rest) == 0:
+                    return do_install(".")
+                if len(rest) == 1:
+                    return do_install(rest[0])
+                return usage()
+            if cmd == "verify":
+                if len(rest) == 0:
+                    return do_verify(".")
+                if len(rest) == 1:
+                    return do_verify(rest[0])
+                return usage()
+            return usage()
