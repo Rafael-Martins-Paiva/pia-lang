@@ -2128,6 +2128,13 @@ let run_lsp () =
                           ("referencesProvider", Json.Bool true);
                           ( "renameProvider",
                             Json.Obj [ ("prepareProvider", Json.Bool false) ] );
+                          ( "codeActionProvider",
+                            Json.Obj
+                              [
+                                ( "codeActionKinds",
+                                  Json.Arr
+                                    [ Json.Str "quickfix"; Json.Str "source.format" ] );
+                              ] );
                        ] );
                    ( "serverInfo",
                      Json.Obj [ ("name", Json.Str "pia"); ("version", Json.Str Pia.version) ]
@@ -2730,6 +2737,231 @@ let run_lsp () =
                            ] );
                      ]
                | _ -> Json.Null)
+        in
+        match id with Some id -> respond id result | None -> ())
+    | Some "textDocument/codeAction" -> (
+        let result =
+          match document_uri params with
+          | None -> Json.Null
+          | Some uri -> (
+              match document_text uri with
+              | None -> Json.Null
+              | Some text ->
+                  let lines = String.split_on_char '\n' text in
+                  let pos_of json =
+                    match json with
+                    | Some point ->
+                        ( Option.value ~default:0
+                            (Option.bind (obj_get "line" point) as_int),
+                          Option.value ~default:0
+                            (Option.bind (obj_get "character" point) as_int) )
+                    | None -> (0, 0)
+                  in
+                  let range_of json =
+                    match json with
+                    | Some range ->
+                        let sl, sc = pos_of (obj_get "start" range) in
+                        let el, ec = pos_of (obj_get "end" range) in
+                        Some (sl, sc, el, ec)
+                    | None -> None
+                  in
+                  let context =
+                    match obj_get "context" params with
+                    | Some ctx -> ctx
+                    | None -> Json.Obj []
+                  in
+                  let diagnostic_ranges =
+                    match obj_get "diagnostics" context with
+                    | Some (Json.Arr diagnostics) ->
+                        List.filter_map
+                          (fun d -> range_of (obj_get "range" d))
+                          diagnostics
+                    | _ -> []
+                  in
+                  let ranges =
+                    (match range_of (obj_get "range" params) with
+                     | Some range -> [ range ]
+                     | None -> [])
+                    @ diagnostic_ranges
+                  in
+                  let only_kinds =
+                    match obj_get "only" context with
+                    | Some (Json.Arr kinds) ->
+                        List.filter_map as_string kinds
+                    | _ -> []
+                  in
+                  let kind_offered kind =
+                    only_kinds = []
+                    || List.exists
+                         (fun wanted ->
+                           String.equal wanted kind
+                           || String.starts_with ~prefix:(wanted ^ ".") kind)
+                         only_kinds
+                  in
+                  let overlaps (line, start_c, end_c) (sl, sc, el, ec) =
+                    (line, start_c) < (el, ec) && (line, end_c) > (sl, sc)
+                  in
+                  let intersects occurrence =
+                    List.exists (overlaps occurrence) ranges
+                  in
+                  let edit_json range new_text =
+                    Json.Obj
+                      [ ("range", range); ("newText", Json.Str new_text) ]
+                  in
+                  let action_json title kind edits =
+                    Json.Obj
+                      [
+                        ("title", Json.Str title);
+                        ("kind", Json.Str kind);
+                        ( "edit",
+                          Json.Obj
+                            [
+                              ( "changes",
+                                Json.Obj [ (uri, Json.Arr edits) ] );
+                            ] );
+                      ]
+                  in
+                  (* --- quickfix: remove unused import --- *)
+                  let binding_of item =
+                    match
+                      List.filter (( <> ) "")
+                        (String.split_on_char ' ' item)
+                    with
+                    | [] -> item
+                    | tokens -> List.hd (List.rev tokens)
+                  in
+                  let parse_import line =
+                    let trimmed = String.trim line in
+                    if String.starts_with ~prefix:"from " trimmed then
+                      match
+                        List.filter (( <> ) "")
+                          (String.split_on_char ' ' trimmed)
+                      with
+                      | "from" :: module_name :: "import" :: rest ->
+                          let rest_text = String.concat " " rest in
+                          let rest_text =
+                            match String.index_opt rest_text '#' with
+                            | Some cut -> String.sub rest_text 0 cut
+                            | None -> rest_text
+                          in
+                          let items =
+                            List.filter (( <> ) "")
+                              (List.map String.trim
+                                 (String.split_on_char ',' rest_text))
+                          in
+                          Some (module_name, items)
+                      | _ -> None
+                    else None
+                  in
+                  let unused_actions =
+                    List.fold_left
+                      (fun actions (line_no, line) ->
+                        match parse_import line with
+                        | None -> actions
+                        | Some (module_name, items) ->
+                            let indent_len =
+                              let rec scan index =
+                                if
+                                  index < String.length line
+                                  && (line.[index] = ' '
+                                      || line.[index] = '\t')
+                                then scan (index + 1)
+                                else index
+                              in
+                              scan 0
+                            in
+                            let indent = String.sub line 0 indent_len in
+                            List.fold_left
+                              (fun actions item ->
+                                let binding = binding_of item in
+                                let occurrences =
+                                  word_occurrences text binding
+                                in
+                                if List.length occurrences > 1 then actions
+                                else
+                                  match
+                                    List.find_opt
+                                      (fun (l, _, _) -> l = line_no)
+                                      occurrences
+                                  with
+                                  | None -> actions
+                                  | Some occurrence ->
+                                      if not (intersects occurrence) then
+                                        actions
+                                      else
+                                        let remaining =
+                                          let rec drop_first = function
+                                            | [] -> []
+                                            | x :: rest when x = item ->
+                                                rest
+                                            | x :: rest ->
+                                                x :: drop_first rest
+                                          in
+                                          drop_first items
+                                        in
+                                        let edit =
+                                          if remaining = [] then begin
+                                            let end_line, end_char =
+                                              if
+                                                line_no + 1
+                                                < List.length lines
+                                              then (line_no + 1, 0)
+                                              else
+                                                ( line_no,
+                                                  utf16_of_byte_offset
+                                                    line
+                                                    (String.length line) )
+                                            in
+                                            edit_json
+                                              (range_json line_no 0
+                                                 end_line end_char)
+                                              ""
+                                          end
+                                          else
+                                            edit_json
+                                              (range_json line_no 0
+                                                 line_no
+                                                 (utf16_of_byte_offset
+                                                    line
+                                                    (String.length line)))
+                                              (indent ^ "from " ^ module_name
+                                             ^ " import "
+                                             ^ String.concat ", " remaining)
+                                        in
+                                        action_json
+                                          ("Remove unused import `" ^ binding
+                                         ^ "`")
+                                          "quickfix" [ edit ]
+                                        :: actions)
+                              actions items)
+                      [] (List.mapi (fun i l -> (i, l)) lines)
+                  in
+                  let unused_actions =
+                    if kind_offered "quickfix" then List.rev unused_actions
+                    else []
+                  in
+                  (* --- source action: format document --- *)
+                  let formatted = Pia.Pia_format.format_source text in
+                  let format_actions =
+                    if kind_offered "source.format" && formatted <> text then
+                      let last_line = max 0 (List.length lines - 1) in
+                      let last_text =
+                        Option.value ~default:""
+                          (List.nth_opt lines last_line)
+                      in
+                      [
+                        action_json "Format document" "source.format"
+                          [
+                            edit_json
+                              (range_json 0 0 last_line
+                                 (utf16_of_byte_offset last_text
+                                    (String.length last_text)))
+                              formatted;
+                          ];
+                      ]
+                    else []
+                  in
+                  Json.Arr (unused_actions @ format_actions))
         in
         match id with Some id -> respond id result | None -> ())
     | Some name -> (

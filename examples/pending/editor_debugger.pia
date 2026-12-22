@@ -1,10 +1,12 @@
-# PENDING FEATURE — codeAction no LSP e debugger (DAP)
+# PENDING FEATURE — debugger (DAP); codeAction já implementado
 #
-# codeAction (LSP): hoje o servidor anuncia hover/completion/
-# definition/signatureHelp/formatting/documentSymbol/references/
-# rename. Ações de correção rápidas (ex.: "adicionar declaração
-# de cap que falta", "extrair função") dependem de diagnósticos
-# com correções estruturadas — ainda não emitidas pelo checker.
+# codeAction (LSP): implementado — o servidor anuncia também
+# codeAction com duas ações: quickfix "Remove unused import"
+# (binding usado uma única vez no texto, respeitando aliases e
+# o filtro `context.only`) e a ação de fonte "Format document".
+# Ações ligadas a diagnósticos estruturados do checker (ex.:
+# "adicionar declaração de cap que falta", "extrair função")
+# seguem futuras: dependem de diagnósticos com correções.
 #
 # DAP: um debugger sobre stdio (mesmo framing Content-Length do
 # LSP) consumiria os source maps `<name>.exe.c.map.json` já

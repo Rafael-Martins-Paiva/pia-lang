@@ -1531,6 +1531,12 @@ let test_lsp_protocol () =
   write_text main_path main_source;
   let uri = "file://" ^ main_path in
   let bad_uri = "file://" ^ Filename.concat directory "bad.pia" in
+  let actions_source =
+    "from std_io import print, eprint\n\ndef main() -> unit:\n    print(\"x\")   \n"
+  in
+  let actions_path = Filename.concat directory "actions.pia" in
+  write_text actions_path actions_source;
+  let actions_uri = "file://" ^ actions_path in
   let bad_source = "def main() -> int:\n    return \"x\"\n" in
   let frame payload =
     Printf.sprintf "Content-Length: %d\r\n\r\n%s" (String.length payload) payload
@@ -1570,6 +1576,10 @@ let test_lsp_protocol () =
         (Printf.sprintf
            "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
            bad_uri (json_escape bad_source));
+      notification "textDocument/didOpen"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
+           actions_uri (json_escape actions_source));
       (* Incremental edit: replace `"x"` with `1`, fixing the document. *)
       notification "textDocument/didChange"
         (Printf.sprintf
@@ -1622,7 +1632,15 @@ let test_lsp_protocol () =
         (Printf.sprintf
            "{\"textDocument\":{\"uri\":\"%s\"},\"options\":{\"tabSize\":4,\"insertSpaces\":true}}"
            bad_uri);
-      frame "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
+      request 14 "textDocument/codeAction"
+         (Printf.sprintf
+            "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":31}},\"context\":{\"diagnostics\":[],\"only\":[\"quickfix\"]}}"
+            actions_uri);
+       request 15 "textDocument/codeAction"
+         (Printf.sprintf
+            "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":3,\"character\":4}},\"context\":{\"diagnostics\":[]}}"
+            actions_uri);
+       frame "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
       frame "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
     ]
   in
@@ -1644,6 +1662,7 @@ let test_lsp_protocol () =
   (try Sys.remove output_path with Sys_error _ -> ());
   (try Sys.remove main_path with Sys_error _ -> ());
   (try Sys.remove helper_path with Sys_error _ -> ());
+  (try Sys.remove actions_path with Sys_error _ -> ());
   (try Sys.rmdir directory with Sys_error _ -> ());
   check "pia lsp initialize and shutdown lifecycle"
     (status = 0
@@ -1683,7 +1702,38 @@ let test_lsp_protocol () =
   check "pia lsp rename edits all document occurrences"
     (string_contains output "\"newText\":\"sum\"");
   check "pia lsp formatting returns no edits for formatted source"
-    (string_contains output "\"id\":13,\"result\":[]")
+    (string_contains output "\"id\":13,\"result\":[]");
+  let slice_between start_marker end_marker =
+    let find_from haystack needle from_index =
+      let needle_length = String.length needle in
+      let rec loop index =
+        if index + needle_length > String.length haystack then None
+        else if String.sub haystack index needle_length = needle then
+          Some index
+        else loop (index + 1)
+      in
+      loop from_index
+    in
+    match find_from output start_marker 0 with
+    | None -> ""
+    | Some start -> (
+        let available =
+          String.sub output start (String.length output - start)
+        in
+        match find_from available end_marker (String.length start_marker) with
+        | None -> available
+        | Some stop -> String.sub available 0 stop)
+  in
+  let code_action_quickfix = slice_between "\"id\":14" "\"id\":15" in
+  let code_action_all = slice_between "\"id\":15" "\"id\":9" in
+  check "pia lsp codeAction offers remove-unused-import quickfix"
+    (string_contains code_action_quickfix "Remove unused import `eprint`"
+     && string_contains code_action_quickfix
+          "\"newText\":\"from std_io import print\""
+     && not (string_contains code_action_quickfix "Format document"));
+  check "pia lsp codeAction offers format source action"
+    (string_contains code_action_all "\"title\":\"Format document\""
+     && string_contains code_action_all "\"kind\":\"source.format\"")
 
 let test_gc_stress () =
   let directory = Filename.temp_file "pia-gc" ".pia" in
