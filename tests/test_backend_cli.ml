@@ -806,6 +806,72 @@ let test_cli_tools () =
   check "pia pion remove deletes manifest entry"
     (pion_remove_status = 0
      && not (string_contains pion_toml_after "piondep ="));
+  let git_repo = Filename.concat directory "piongitrepo" in
+  Sys.mkdir git_repo 0o700;
+  write (Filename.concat git_repo "piondep.pia")
+    "#[expose(answer)]\n\ndef answer() -> int:\n    return 42\n";
+  write (Filename.concat git_repo "pia.toml")
+    "[package]\nname = \"piondep\"\nversion = \"0.2.0\"\n";
+  let git_setup_status =
+    Sys.command
+      ("git -C " ^ Filename.quote git_repo ^ " init --quiet && git -C "
+      ^ Filename.quote git_repo ^ " add -A && git -C "
+      ^ Filename.quote git_repo
+      ^ " -c user.email=pion@test -c user.name=pion commit --quiet -m init")
+  in
+  let git_rev_path = Filename.concat directory "piongit-rev.txt" in
+  let git_rev_status =
+    Sys.command
+      ("git -C " ^ Filename.quote git_repo ^ " rev-parse HEAD > "
+      ^ Filename.quote git_rev_path)
+  in
+  let git_rev =
+    match read_file git_rev_path with
+    | Ok contents -> String.trim contents
+    | Error _ -> ""
+  in
+  check "local git repository fixture"
+    (git_setup_status = 0 && git_rev_status = 0 && String.length git_rev = 40);
+  let previous_pion_cache = Sys.getenv_opt "PIA_PION_CACHE" in
+  Unix.putenv "PIA_PION_CACHE" (Filename.concat directory "pioncache");
+  let pion_git_status, _ =
+    command
+      ("pion add piondep "
+      ^ Filename.quote ("git:" ^ git_repo ^ "@" ^ git_rev) ^ " "
+      ^ Filename.quote pion_project)
+      ""
+  in
+  let pion_git_toml =
+    match read_file (Filename.concat pion_project "pia.toml") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  let pion_git_lock =
+    match read_file (Filename.concat pion_project "pia.lock") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion add git writes manifest and lock"
+    (pion_git_status = 0
+     && string_contains pion_git_toml
+          ("piondep = { git = \"" ^ git_repo ^ "\"")
+     && string_contains pion_git_lock "\"kind\":\"git\""
+     && string_contains pion_git_lock git_rev);
+  let pion_git_run_status, pion_git_run_output =
+    command
+      ("run " ^ Filename.quote (Filename.concat pion_project "main.pia"))
+      ""
+  in
+  check "pia pion git dependency resolves at run"
+    (pion_git_run_status = 0 && string_contains pion_git_run_output "42");
+  let pion_git_verify_status, _ =
+    command ("pion verify " ^ Filename.quote pion_project) ""
+  in
+  check "pia pion verify accepts git lock"
+    (pion_git_verify_status = 0);
+  (match previous_pion_cache with
+   | Some value -> Unix.putenv "PIA_PION_CACHE" value
+   | None -> Unix.putenv "PIA_PION_CACHE" "");
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input

@@ -202,8 +202,15 @@ para a árvore de módulos locais ao arquivo.
    `.pion/vendor/`. Sem rede. Falta desta fase: cache content-addressed
    de pacotes e usar o vendor como fonte preferencial quando os hashes
    baterem.
-2. **Fontes remotas**: git pinado por commit e/ou índice HTTP estático de
-   registry; campo `source` do lock já prevê os dois. Anti
+2. **Fontes remotas**: git pinado por commit — feito:
+   `nome = { git = "<url>", rev = "<sha|branch|tag>" }` no manifesto
+   (ou `pia pion add nome git:<url>[@<rev>]`); clone/checkout via CLI
+   `git` num cache por rev (`PIA_PION_CACHE`, senão
+   `~/.cache/pion/<nome>/<rev>`), lock com `source.kind="git"` +
+   url + sha resolvido (branch repina no `pion update` via fetch +
+   fast-forward), checksums de árvore/contrato como nas deps `path`.
+   Falta: índice HTTP estático de registry (`version`/`registry`) e
+   solver de versão; campo `source` do lock já prevê os dois. Anti
    dependency-confusion: fonte pinada por pacote, registry privado sem
    fallback, nomes possivelmente com escopo (`@dono/pacote`).
 3. **Publish + assinatura de pacote** (§5), com auditoria por `.piai` no

@@ -212,7 +212,7 @@ let parse_argv argv =
                   Error
                     [
                       usage_diagnostic
-                        "`pia pion add` expects <name> <path> [directory]";
+                        "`pia pion add` expects <name> <path|git:url[@rev]> [directory]";
                     ])
           | "remove" -> (
               match rest with

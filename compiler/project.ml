@@ -2,12 +2,16 @@
    `pia.toml` manifests with path dependencies and string-array
    permission grants, `pia.lock` (JSON) pinning exact dependency
    checksums (sha256 over the sorted .pia/.piai tree), and hash
-   verification integrated into loader checks. Registry/git sources
-   and signature verification are later phases. *)
+   verification integrated into loader checks. Git sources clone
+   into the pion cache (rev-keyed) and pin the resolved commit in
+   the lock; registry sources and signature verification are
+   later phases. *)
 
 type dependency = {
   dep_name : string;
   dep_path_text : string option;
+  dep_git_url : string option;
+  dep_git_rev : string option;
   dep_version_req : string option;
   dep_root : string;
 }
@@ -29,6 +33,9 @@ type lock_entry = {
   entry_name : string;
   entry_version : string;
   entry_path_text : string;
+  entry_source_kind : string;
+  entry_git_url : string;
+  entry_git_rev : string;
   entry_checksum : string;
   entry_contract_checksum : string;
 }
@@ -300,6 +307,42 @@ let string_field fields key =
 let resolve_relative root path =
   if Filename.is_relative path then Filename.concat root path else path
 
+(* Git dependencies are cloned into a content-addressed-by-rev
+   cache (PIA_PION_CACHE, else XDG_CACHE_HOME/pion, else
+   ~/.cache/pion). The checkout directory is keyed by the
+   declared rev text (sanitised); the lock pins the resolved
+   commit sha, so a moved branch changes the lock on update. *)
+let pion_cache_dir () =
+  match Sys.getenv_opt "PIA_PION_CACHE" with
+  | Some value when value <> "" -> value
+  | _ -> (
+      match Sys.getenv_opt "XDG_CACHE_HOME" with
+      | Some value when value <> "" -> Filename.concat value "pion"
+      | _ -> (
+          match Sys.getenv_opt "HOME" with
+          | Some home -> Filename.concat (Filename.concat home ".cache") "pion"
+          | None -> Filename.concat ".pion" "cache"))
+
+let sanitize_rev rev =
+  let buffer = Buffer.create (String.length rev) in
+  String.iter
+    (fun c ->
+      if
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c = '.' || c = '_' || c = '-'
+      then Buffer.add_char buffer c
+      else Buffer.add_char buffer '_')
+    rev;
+  Buffer.contents buffer
+
+let git_cache_root name rev =
+  let rev_part =
+    match rev with
+    | Some value when value <> "" -> sanitize_rev value
+    | _ -> "HEAD"
+  in
+  Filename.concat (Filename.concat (pion_cache_dir ()) name) rev_part
+
 let load_project_at root =
   let toml_path = Filename.concat root "pia.toml" in
   match read_file toml_path with
@@ -333,25 +376,46 @@ let load_project_at root =
                           {
                             dep_name = key;
                             dep_path_text = Some path_text;
+                            dep_git_url = None;
+                            dep_git_rev = None;
                             dep_version_req =
                               string_field fields "version";
                             dep_root =
                               resolve_relative root path_text;
                           }
-                    | None ->
-                        Some
-                          {
-                            dep_name = key;
-                            dep_path_text = None;
-                            dep_version_req =
-                              string_field fields "version";
-                            dep_root = "";
-                          })
+                    | None -> (
+                        match string_field fields "git" with
+                        | Some git_url ->
+                            let git_rev = string_field fields "rev" in
+                            Some
+                              {
+                                dep_name = key;
+                                dep_path_text = None;
+                                dep_git_url = Some git_url;
+                                dep_git_rev = git_rev;
+                                dep_version_req =
+                                  string_field fields "version";
+                                dep_root =
+                                  git_cache_root key git_rev;
+                              }
+                        | None ->
+                            Some
+                              {
+                                dep_name = key;
+                                dep_path_text = None;
+                                dep_git_url = None;
+                                dep_git_rev = None;
+                                dep_version_req =
+                                  string_field fields "version";
+                                dep_root = "";
+                              }))
                 | Toml_string version_req ->
                     Some
                       {
                         dep_name = key;
                         dep_path_text = None;
+                        dep_git_url = None;
+                        dep_git_rev = None;
                         dep_version_req = Some version_req;
                         dep_root = "";
                       }
@@ -411,16 +475,27 @@ let discover_project start_dir =
 (* ---- lockfile ---------------------------------------------------------- *)
 
 let lock_entry_json entry =
+  let source =
+    if entry.entry_source_kind = "git" then
+      Json.Obj
+        [
+          ("kind", Json.Str "git");
+          ("url", Json.Str entry.entry_git_url);
+          ("rev", Json.Str entry.entry_git_rev);
+          ("path", Json.Str entry.entry_path_text);
+        ]
+    else
+      Json.Obj
+        [
+          ("kind", Json.Str "path");
+          ("path", Json.Str entry.entry_path_text);
+        ]
+  in
   Json.Obj
     [
       ("name", Json.Str entry.entry_name);
       ("version", Json.Str entry.entry_version);
-      ( "source",
-        Json.Obj
-          [
-            ("kind", Json.Str "path");
-            ("path", Json.Str entry.entry_path_text);
-          ] );
+      ("source", source);
       ("checksum", Json.Str entry.entry_checksum);
       ("contract_sha256", Json.Str entry.entry_contract_checksum);
     ]
@@ -461,10 +536,20 @@ let read_lock path =
                     | Some (Json.Str value) -> Some value
                     | _ -> None
                   in
-                  let source_path =
+                  let source_field key =
                     match Json.get "source" item with
-                    | Some source -> field_in source "path"
+                    | Some source -> field_in source key
                     | None -> None
+                  in
+                  let source_path = source_field "path" in
+                  let source_kind =
+                    Option.value ~default:"path" (source_field "kind")
+                  in
+                  let git_url =
+                    Option.value ~default:"" (source_field "url")
+                  in
+                  let git_rev =
+                    Option.value ~default:"" (source_field "rev")
                   in
                   match
                     ( field "name",
@@ -478,6 +563,9 @@ let read_lock path =
                           entry_name;
                           entry_version;
                           entry_path_text;
+                          entry_source_kind = source_kind;
+                          entry_git_url = git_url;
+                          entry_git_rev = git_rev;
                           entry_checksum;
                           entry_contract_checksum =
                             (match field "contract_sha256" with
@@ -544,11 +632,9 @@ let tree_checksum root =
   "sha256:" ^ Sha256.sha256_hex (Buffer.contents buffer)
 
 let dependency_version dep =
-  if dep.dep_path_text = None then "0.0.0"
-  else
-    match load_project_at dep.dep_root with
-    | Ok project -> project.package_version
-    | Error _ -> "0.0.0"
+  match load_project_at dep.dep_root with
+  | Ok project -> project.package_version
+  | Error _ -> "0.0.0"
 
 (* Lexical absolute normalisation (no symlink resolution): enough to
    key dependencies by location and to render lock paths relative to
@@ -610,6 +696,126 @@ let contract_tree_checksum root =
     files;
   "sha256:" ^ Sha256.sha256_hex (Buffer.contents buffer)
 
+let mkdir_p path =
+  let rec loop dir =
+    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
+    else (
+      (match Filename.dirname dir with parent -> if parent <> dir then loop parent);
+      try Sys.mkdir dir 0o755 with Sys_error _ -> ())
+  in
+  loop path
+
+(* ---- git dependency checkouts ------------------------------------------ *)
+
+let git_quote = Filename.quote
+
+let run_git_quiet command =
+  Sys.command (command ^ " >/dev/null 2>&1") = 0
+
+let ensure_git_checkout declaring_toml dep =
+  match dep.dep_git_url with
+  | None -> Ok ()
+  | Some url ->
+      let root = dep.dep_root in
+      let clone_step =
+        if Sys.file_exists (Filename.concat root ".git") then Ok ()
+        else if Sys.file_exists root then
+          Error
+            [
+              lock_error declaring_toml
+                ("git cache path `" ^ root ^ "` for dependency `"
+               ^ dep.dep_name ^ "` exists but is not a git checkout");
+            ]
+        else (
+          mkdir_p (Filename.dirname root);
+          if
+            run_git_quiet
+              ("git clone --quiet " ^ git_quote url ^ " " ^ git_quote root)
+          then Ok ()
+          else
+            Error
+              [
+                lock_error declaring_toml
+                  ("failed to clone git dependency `" ^ dep.dep_name
+                 ^ "` from `" ^ url ^ "`");
+              ])
+      in
+      (match clone_step with
+       | Error _ as failure -> failure
+       | Ok () ->
+           (* Refresh remote refs when possible (best-effort: an
+              offline sha-pinned checkout still works from cache),
+              then fast-forward branch revs to their remote tip so
+              `pion update` repins them. Full-sha and tag revs are
+              immutable and need no reset. *)
+           ignore
+             (run_git_quiet
+                ("git -C " ^ git_quote root ^ " fetch --quiet origin"));
+           let is_full_sha rev =
+             String.length rev = 40
+             &&
+             let rec loop index =
+               index >= 40
+               ||
+               let c = rev.[index] in
+               ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+                || (c >= 'A' && c <= 'F'))
+               && loop (index + 1)
+             in
+             loop 0
+           in
+           let fast_forward rev =
+             if is_full_sha rev then ()
+             else
+               ignore
+                 (run_git_quiet
+                    ("git -C " ^ git_quote root
+                   ^ " reset --hard --quiet origin/" ^ git_quote rev))
+           in
+           (match dep.dep_git_rev with
+            | None ->
+                ignore
+                  (run_git_quiet
+                     ("git -C " ^ git_quote root
+                    ^ " reset --hard --quiet origin/HEAD"));
+                Ok ()
+            | Some rev ->
+                if
+                  run_git_quiet
+                    ("git -C " ^ git_quote root ^ " checkout --quiet "
+                   ^ git_quote rev)
+                then (
+                  fast_forward rev;
+                  Ok ())
+                else
+                  Error
+                    [
+                      lock_error declaring_toml
+                        ("cannot checkout rev `" ^ rev
+                       ^ "` for git dependency `" ^ dep.dep_name ^ "`");
+                    ]))
+
+let git_resolved_rev dep =
+  match dep.dep_git_url with
+  | None -> ""
+  | Some _ ->
+      let root = dep.dep_root in
+      let tmp = Filename.temp_file "pia-pion-rev" ".txt" in
+      let ok =
+        Sys.command
+          ("git -C " ^ git_quote root ^ " rev-parse HEAD > " ^ git_quote tmp
+         ^ " 2>/dev/null")
+        = 0
+      in
+      let resolved =
+        if ok then
+          (match read_file tmp with Ok contents -> String.trim contents | Error _ -> "")
+        else ""
+      in
+      (try Sys.remove tmp with Sys_error _ -> ());
+      if resolved = "" then Option.value ~default:"" dep.dep_git_rev
+      else resolved
+
 (* Resolution walks the full dependency graph: the locking project,
    then each path dependency's own pia.toml, recursively. Two
    different roots claiming the same package name, a registry
@@ -630,26 +836,56 @@ let collect_resolved project =
     else
       List.iter
         (fun dep ->
-          match dep.dep_path_text with
-          | None ->
-              errors :=
-                lock_error declaring_toml
-                  ("registry dependency `" ^ dep.dep_name
-                 ^ "` is not supported yet (phase 1: path dependencies only)")
-                :: !errors
-          | Some _ ->
+          let entry_opt =
+            match (dep.dep_path_text, dep.dep_git_url) with
+            | None, None ->
+                errors :=
+                  lock_error declaring_toml
+                    ("registry dependency `" ^ dep.dep_name
+                   ^ "` is not supported yet (path and git dependencies only)")
+                  :: !errors;
+                None
+            | _, Some git_url ->
+                (match ensure_git_checkout declaring_toml dep with
+                 | Error diagnostics ->
+                     errors := diagnostics @ !errors;
+                     None
+                 | Ok () ->
+                     let root_key = normalize_absolute dep.dep_root in
+                     Some
+                       {
+                         entry_name = dep.dep_name;
+                         entry_version = dependency_version dep;
+                         entry_path_text =
+                           relative_from ~from_abs:top_abs ~to_abs:root_key;
+                         entry_source_kind = "git";
+                         entry_git_url = git_url;
+                         entry_git_rev = git_resolved_rev dep;
+                         entry_checksum = tree_checksum dep.dep_root;
+                         entry_contract_checksum =
+                           contract_tree_checksum dep.dep_root;
+                       })
+            | Some _, None ->
+                let root_key = normalize_absolute dep.dep_root in
+                Some
+                  {
+                    entry_name = dep.dep_name;
+                    entry_version = dependency_version dep;
+                    entry_path_text =
+                      relative_from ~from_abs:top_abs ~to_abs:root_key;
+                    entry_source_kind = "path";
+                    entry_git_url = "";
+                    entry_git_rev = "";
+                    entry_checksum = tree_checksum dep.dep_root;
+                    entry_contract_checksum =
+                      contract_tree_checksum dep.dep_root;
+                  }
+          in
+          match entry_opt with
+          | None -> ()
+          | Some entry ->
               let root = dep.dep_root in
               let root_key = normalize_absolute root in
-              let entry =
-                {
-                  entry_name = dep.dep_name;
-                  entry_version = dependency_version dep;
-                  entry_path_text =
-                    relative_from ~from_abs:top_abs ~to_abs:root_key;
-                  entry_checksum = tree_checksum root;
-                  entry_contract_checksum = contract_tree_checksum root;
-                }
-              in
               (match Hashtbl.find_opt by_name dep.dep_name with
                | Some (existing_key, _) when existing_key <> root_key ->
                    errors :=
@@ -748,6 +984,22 @@ let verify_project project =
                       ("pia.lock entry for `" ^ expected_entry.entry_name
                      ^ "` has path `" ^ entry.entry_path_text
                      ^ "`, expected `" ^ expected_entry.entry_path_text ^ "`");
+                  if entry.entry_source_kind <> expected_entry.entry_source_kind then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has source kind `" ^ entry.entry_source_kind
+                     ^ "`, expected `" ^ expected_entry.entry_source_kind ^ "`");
+                  if entry.entry_git_url <> expected_entry.entry_git_url then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has git url `" ^ entry.entry_git_url
+                     ^ "`, expected `" ^ expected_entry.entry_git_url ^ "`");
+                  if entry.entry_git_rev <> expected_entry.entry_git_rev then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has git rev `" ^ entry.entry_git_rev
+                     ^ "`, expected `" ^ expected_entry.entry_git_rev
+                     ^ "`; run `pia pion update`");
                   if entry.entry_checksum <> expected_entry.entry_checksum then
                     add
                       ("checksum mismatch for dependency `"
@@ -781,15 +1033,6 @@ let verify_project project =
                       `pia pion lock`"))
               lock.lock_dependencies;
             (match !errors with [] -> Ok () | _ -> Error (List.rev !errors)))
-
-let mkdir_p path =
-  let rec loop dir =
-    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
-    else (
-      (match Filename.dirname dir with parent -> if parent <> dir then loop parent);
-      try Sys.mkdir dir 0o755 with Sys_error _ -> ())
-  in
-  loop path
 
 let copy_file source dest =
   match read_file source with
@@ -1075,6 +1318,149 @@ let add_dependency root name path_text =
                     match load_project_at root with
                     | Error diagnostics -> Error diagnostics
                     | Ok project -> write_lock project)))
+
+let valid_git_url url =
+  let length = String.length url in
+  length > 0
+  && url.[0] <> '-'
+  &&
+  let rec loop index =
+    index >= length
+    ||
+    let c = url.[index] in
+    c <> ' ' && c <> '\t' && c <> '"' && c <> '\'' && c <> '\n' && c <> '\\'
+    && loop (index + 1)
+  in
+  loop 0
+
+let valid_git_rev rev =
+  let length = String.length rev in
+  length > 0
+  && rev.[0] <> '-' && rev.[0] <> '.'
+  && not (String.contains rev ' ')
+  &&
+  let rec no_double_dot index =
+    index + 1 >= length
+    || not (rev.[index] = '.' && rev.[index + 1] = '.')
+       && no_double_dot (index + 1)
+  in
+  no_double_dot 0
+  &&
+  let rec loop index =
+    index >= length
+    ||
+    let c = rev.[index] in
+    ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+     || c = '.' || c = '_' || c = '-' || c = '/')
+    && loop (index + 1)
+  in
+  loop 0
+
+let add_git_dependency root name url rev_opt =
+  if not (valid_dependency_name name) then
+    Error
+      [
+        lock_error (Filename.concat root "pia.toml")
+          ("invalid dependency name `" ^ name ^ "`");
+      ]
+  else if not (valid_git_url url) then
+    Error
+      [
+        lock_error (Filename.concat root "pia.toml")
+          ("invalid git url `" ^ url ^ "`");
+      ]
+  else
+    (match rev_opt with
+     | Some rev when not (valid_git_rev rev) ->
+         Error
+           [
+             lock_error (Filename.concat root "pia.toml")
+               ("invalid git rev `" ^ rev ^ "`");
+           ]
+     | _ -> (
+         match load_project_at root with
+         | Error diagnostics -> Error diagnostics
+         | Ok project ->
+             if
+               List.exists (fun dep -> dep.dep_name = name) project.dependencies
+             then
+               Error
+                 [
+                   lock_error project.toml_path
+                     ("dependency `" ^ name ^ "` already exists in pia.toml");
+                 ]
+             else
+               let dep =
+                 {
+                   dep_name = name;
+                   dep_path_text = None;
+                   dep_git_url = Some url;
+                   dep_git_rev = rev_opt;
+                   dep_version_req = None;
+                   dep_root = git_cache_root name rev_opt;
+                 }
+               in
+               (match ensure_git_checkout project.toml_path dep with
+                | Error diagnostics -> Error diagnostics
+                | Ok () ->
+                    if
+                      not
+                        (Sys.file_exists
+                           (Filename.concat dep.dep_root (name ^ ".pia"))
+                         || Sys.file_exists
+                              (Filename.concat dep.dep_root name))
+                    then
+                      Error
+                        [
+                          lock_error project.toml_path
+                            ("git dependency `" ^ name ^ "` from `" ^ url
+                           ^ "` does not contain module `" ^ name
+                           ^ "` (expected `" ^ name
+                           ^ ".pia` at the repository root)");
+                        ]
+                    else
+                      (match read_file project.toml_path with
+                       | Error message ->
+                           Error
+                             [
+                               Diagnostic.error ~code:"E_IO" ~message
+                                 ~span:(Span.empty ~file:project.toml_path) ();
+                             ]
+                       | Ok contents ->
+                           let lines = String.split_on_char '\n' contents in
+                           let lines =
+                             match List.rev lines with
+                             | "" :: rest -> List.rev rest
+                             | _ -> lines
+                           in
+                           let entry =
+                             name ^ " = { git = \"" ^ toml_escape url ^ "\""
+                             ^
+                             (match rev_opt with
+                              | Some rev ->
+                                  ", rev = \"" ^ toml_escape rev ^ "\""
+                              | None -> "")
+                             ^ " }"
+                           in
+                           let new_lines =
+                             match find_section lines "dependencies" with
+                             | None -> lines @ [ ""; "[dependencies]"; entry ]
+                             | Some (header_index, _) ->
+                                 let before, after =
+                                   ( take_lines lines (header_index + 1),
+                                     drop_lines lines (header_index + 1) )
+                                 in
+                                 before @ [ entry ] @ after
+                           in
+                           (match
+                              write_text_file project.toml_path
+                                (join_lines new_lines)
+                            with
+                            | Error _ as failure -> failure
+                            | Ok () -> (
+                                match load_project_at root with
+                                | Error diagnostics -> Error diagnostics
+                                | Ok project -> write_lock project))))))
 
 let remove_dependency root name =
   match load_project_at root with

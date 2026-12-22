@@ -5,12 +5,42 @@ let with_project directory action =
   | Error diagnostics -> Error diagnostics
   | Ok project -> action project
 
-let run_pion_add name path directory =
-  match Pia.Project.add_dependency directory name path with
-  | Ok () ->
-      print_endline ("added " ^ name ^ " -> " ^ path);
-      Ok ()
-  | Error diagnostics -> Error diagnostics
+let parse_git_spec spec =
+  (* Form: git:<url>[@<rev>]; the rev separator is the last `@`
+     whose tail contains no `/` (ssh urls carry an earlier `@`). *)
+  let rest = String.sub spec 4 (String.length spec - 4) in
+  let length = String.length rest in
+  let rec scan index found =
+    if index >= length then found
+    else
+      match rest.[index] with
+      | '/' -> scan (index + 1) None
+      | '@' -> scan (index + 1) (Some index)
+      | _ -> scan (index + 1) found
+  in
+  match scan 0 None with
+  | Some at_index when at_index + 1 < length ->
+      ( String.sub rest 0 at_index,
+        Some (String.sub rest (at_index + 1) (length - at_index - 1)) )
+  | _ -> (rest, None)
+
+let run_pion_add name spec directory =
+  if String.starts_with ~prefix:"git:" spec then
+    let url, rev_opt = parse_git_spec spec in
+    match Pia.Project.add_git_dependency directory name url rev_opt with
+    | Ok () ->
+        print_endline
+          ("added " ^ name ^ " -> git:" ^ url
+          ^
+          (match rev_opt with Some rev -> "@" ^ rev | None -> ""));
+        Ok ()
+    | Error diagnostics -> Error diagnostics
+  else
+    match Pia.Project.add_dependency directory name spec with
+    | Ok () ->
+        print_endline ("added " ^ name ^ " -> " ^ spec);
+        Ok ()
+    | Error diagnostics -> Error diagnostics
 
 let run_pion_remove name directory =
   match Pia.Project.remove_dependency directory name with
