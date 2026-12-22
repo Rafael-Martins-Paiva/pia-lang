@@ -283,7 +283,7 @@ let is_ifc_label_name name = Option.is_some (label_of_name name)
 
 let is_sink_type_name = function
   | "SafeHtml" | "TrustedSqlString" | "ShellCommand" | "UrlTrusted"
-  | "FilePathSafe" ->
+  | "FilePathSafe" | "TenantId" ->
       true
   | _ -> false
 

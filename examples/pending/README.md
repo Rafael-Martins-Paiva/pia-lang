@@ -12,7 +12,6 @@ atual; o `sort` da stdlib permanece insertion sort.)
 | Arquivo | Feature pendente |
 | --- | --- |
 | `thread_pool.pia` | Pool de threads limitado |
-| `tenant_ifc.pia` | `TenantId` tipado e IFC multi-rótulo |
 | `pion_git.pia` | Fontes git/registry no `pion` |
 | `strict_default.pia` | `--strict` como perfil default |
 | `editor_debugger.pia` | `codeAction` no LSP e DAP (debugger) |

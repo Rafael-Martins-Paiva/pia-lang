@@ -69,6 +69,8 @@ let synthetic_builtin_type name expected =
         let value = fresh_var () in
         Some (TFun ([ value ], TNamed ("Trusted", [ value ])))
     | "__html_escape" -> Some (TFun ([ TStr ], TNamed ("SafeHtml", [])))
+    | "__tenant_id" -> Some (TFun ([ TStr ], TNamed ("TenantId", [])))
+    | "__tenant_id_text" -> Some (TFun ([ TNamed ("TenantId", []) ], TStr))
     | "__sql_template" ->
         Some (TFun ([ TStr ], TResult (TNamed ("TrustedSqlString", []), TStr)))
     | "__shell_command" ->

@@ -1,0 +1,19 @@
+#[expose(main)]
+
+from std_io import print
+from std_security import tenant_id, tenant_same, tenant_scoped_for
+
+def audit(tenant: TenantId, expected: TenantId, note: TenantScoped[str]) -> str:
+    if tenant_same(tenant, expected):
+        return declassify(note, "tenant audit", "audit-log")
+    return "rejected"
+
+def main() -> unit:
+    let acme = tenant_id("acme")
+    let globex = tenant_id("globex")
+    print(tenant_same(acme, globex))
+    print(tenant_same(acme, tenant_id("acme")))
+    print(tenant_same(globex, tenant_id("globex")))
+    let note = tenant_scoped_for(acme, "launch codes")
+    print(audit(globex, acme, note))
+    print(audit(acme, acme, note))

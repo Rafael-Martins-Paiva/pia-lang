@@ -106,7 +106,7 @@ full ownership/borrow proving   async effect handlers
   (async/spawn runs on real threads with cancel + channels + select —
    see examples/concurrency.pia; there is no effect-handler runtime)
 runtime capability grants       no-ambient-capabilities hard enforcement unless checked profile requires it
-cross-tenant identity types (TenantScoped[T] is a single label; per-tenant isolation needs TenantId-indexed types), implicit-flow IFC beyond labeled conditions, a DB executor for TrustedSqlString (parameterized builder only), TLS in std_net, key rotation beyond revocation lists
+compile-time per-tenant isolation (TenantId is an opaque std_security-minted type with explicit tenant_same pairing; TenantScoped[T] remains a single label — full isolation needs TenantId-indexed labels), implicit-flow IFC beyond labeled conditions, a DB executor for TrustedSqlString (parameterized builder only), TLS in std_net, key rotation beyond revocation lists
 advanced `unsafe`, `migration`, `legacy` proof obligations beyond parsing/checks listed above
 contract rendering beyond the generated `.piai` JSON shown above
 ```

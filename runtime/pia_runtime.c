@@ -2850,6 +2850,18 @@ PValue pia_untrusted_wrap(PValue value) { return value; }
 
 PValue pia_tenant_wrap(PValue value) { return value; }
 
+/* TenantId travels as its name string; only std_security mints
+   it (the checker owns the opaque type). */
+PValue pia_tenant_id(PValue name) {
+    if (name.tag != P_STR) pia_fail("tenant_id requires str name");
+    return name;
+}
+
+PValue pia_tenant_id_text(PValue tenant) {
+    if (tenant.tag != P_STR) pia_fail("tenant id value required");
+    return tenant;
+}
+
 PValue pia_trusted_wrap(PValue value) { return value; }
 
 /* Sink-type builders and executors behind `std_html`, `std_sql`,

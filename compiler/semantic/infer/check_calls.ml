@@ -283,6 +283,9 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__html_escape" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__tenant_id" || name = "__tenant_id_text" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__sql_template" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2444,6 +2447,16 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let type_ = one "__html_escape" in
       unify type_ TStr;
       (TNamed ("SafeHtml", []), Ast.Call (Ast.Variable "__html_escape", checked_arguments))
+  | "__tenant_id" ->
+      assert_primitive_module ~allowed:"std_security" name "tenant_id";
+      let type_ = one "__tenant_id" in
+      unify type_ TStr;
+      (TNamed ("TenantId", []), Ast.Call (Ast.Variable "__tenant_id", checked_arguments))
+  | "__tenant_id_text" ->
+      assert_primitive_module ~allowed:"std_security" name "tenant_same";
+      let type_ = one "__tenant_id_text" in
+      unify type_ (TNamed ("TenantId", []));
+      (TStr, Ast.Call (Ast.Variable "__tenant_id_text", checked_arguments))
   | "__sql_template" ->
       assert_primitive_module ~allowed:"std_sql" name "prepare";
       let type_ = one "__sql_template" in

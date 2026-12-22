@@ -201,6 +201,8 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
 PValue pia_secret_wrap(PValue value);
 PValue pia_untrusted_wrap(PValue value);
 PValue pia_tenant_wrap(PValue value);
+PValue pia_tenant_id(PValue name);
+PValue pia_tenant_id_text(PValue tenant);
 PValue pia_trusted_wrap(PValue value);
 PValue pia_html_escape(PValue text);
 PValue pia_sql_template(PValue template);

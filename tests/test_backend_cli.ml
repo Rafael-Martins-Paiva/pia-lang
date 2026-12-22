@@ -1212,6 +1212,11 @@ let test_gated_primitives () =
   expect_error "internal __html_escape primitive outside std_html"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __html_escape(\"x\")";
+  expect_error "internal __tenant_id primitive outside std_security"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __tenant_id(\"acme\")";
+  check_ok "tenant id minted and compared via std_security"
+    "from std_security import tenant_id, tenant_same\n\ndef f() -> bool:\n    return tenant_same(tenant_id(\"a\"), tenant_id(\"a\"))";
   expect_error "internal __exec_argv primitive outside std_process"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __exec_argv(\"x\")";
