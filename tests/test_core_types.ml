@@ -132,9 +132,7 @@ def main() -> unit:
     | None -> "<none>"
   in
   let checked =
-    try
-      Some
-        (Pia__Loader.check_source ~source_name:"test.pia" ~contents:source
+    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
            ~options:
              {
                Pia__Check_session.release = false; strict = false;
@@ -144,8 +142,7 @@ def main() -> unit:
                trust_roots = [];
                trust_revocations = [];
                sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
-             })
-    with Pia__Check_error.Check_error _ -> None
+             } with Ok checked -> Some checked | Error _ -> None)
   in
   match checked with
   | None -> check "typed HIR propagation source checks" false
@@ -278,9 +275,7 @@ def main() -> unit:
           check_string "typed MIR match scrutinee type" "int"
             mir_match_scrutinee_type;
           let generic_checked =
-            try
-              Some
-                (Pia__Loader.check_source ~source_name:"test.pia"
+            (match Pia__Loader.check_source_stage ~source_name:"test.pia"
                    ~contents:
                      {pia|from std_io import print
 
@@ -301,8 +296,7 @@ def main() -> unit:
           trust_roots = [];
           trust_revocations = [];
           sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
-                     })
-            with Pia__Check_error.Check_error _ -> None
+                     } with Ok checked -> Some checked | Error _ -> None)
           in
           match generic_checked with
           | None -> check "generic monomorphization keys source checks" false
@@ -618,9 +612,7 @@ def main() -> unit:
 |pia}
   in
   let checked =
-    try
-      Some
-        (Pia__Loader.check_source ~source_name:"test.pia" ~contents:source
+    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
            ~options:
              {
                Pia__Check_session.release = false; strict = false;
@@ -630,8 +622,7 @@ def main() -> unit:
                trust_roots = [];
                trust_revocations = [];
                sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
-             })
-    with Pia__Check_error.Check_error _ -> None
+             } with Ok checked -> Some checked | Error _ -> None)
   in
   match checked with
   | None -> check "typed Hir type coverage source checks" false
@@ -671,10 +662,7 @@ let test_typed_hir_interleaved_isolation () =
     }
   in
   let check contents =
-    try
-      Some
-        (Pia__Loader.check_source ~source_name:"test.pia" ~contents ~options)
-    with Pia__Check_error.Check_error _ -> None
+    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents ~options with Ok checked -> Some checked | Error _ -> None)
   in
   let source_a =
     {pia|from std_io import print

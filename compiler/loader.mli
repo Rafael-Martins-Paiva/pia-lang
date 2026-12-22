@@ -48,10 +48,3 @@ val check_modules :
 val check_modules_stage :
   source_module list -> options:options -> Checker.result stage_result
 
-val check_source :
-  source_name:string ->
-  contents:string ->
-  options:options ->
-  Checker.result
-
-val check_source_entries : string -> string -> options -> Checker.result

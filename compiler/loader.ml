@@ -32,9 +32,7 @@ let canonical_path path =
    and checking return stage results instead of raising through
    stages. Hard failures (cyclic/unknown imports) short-circuit as
    typed errors; per-dependency parse/contract errors accumulate and
-   surface together at the end of collection, as before. The legacy
-   raising entry points remain as thin wrappers for API compatibility;
-   the driver consumes the staged entry point directly. *)
+   surface together at the end of collection, as before. *)
 
 type 'a stage_result = ('a, Diagnostic.t list) result
 
@@ -763,9 +761,6 @@ and check_modules_stage modules ~options =
             ~message:(Printexc.to_string exception_) ();
         ]
 
-(* Legacy raising entry point, retained for API compatibility with
-   direct Loader.check_source callers (tests); new code should use
-   check_source_stage. *)
 and check_modules_stage_with_project project_opt modules ~options =
   let options =
     {
@@ -783,21 +778,3 @@ and check_modules_stage_with_project project_opt modules ~options =
   match check_modules_stage modules ~options with
   | Error _ as failure -> failure
   | Ok checked -> validate_dep_caps project_opt checked
-
-let check_source ~source_name ~contents ~options =
-  match check_source_stage ~source_name ~contents ~options with
-  | Ok checked -> checked
-  | Error [ diagnostic ] ->
-      raise
-        (Check_error.Check_error
-           {
-             Check_error.code = diagnostic.Diagnostic.code;
-             message = diagnostic.Diagnostic.message;
-             span = diagnostic.Diagnostic.span;
-             notes = diagnostic.Diagnostic.notes;
-             hints = diagnostic.Diagnostic.hints;
-           })
-  | Error diagnostics -> raise (Check_error.Errors diagnostics)
-
-let check_source_entries source_name contents options =
-  check_source ~source_name ~contents ~options

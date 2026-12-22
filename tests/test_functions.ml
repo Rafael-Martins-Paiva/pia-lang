@@ -681,7 +681,8 @@ module Inner:
 |pia}
   in
   let checked =
-    Pia__Loader.check_source ~source_name ~contents
+    match
+      Pia__Loader.check_source_stage ~source_name ~contents
       ~options:
         {
           Pia__Check_session.release = false; strict = false;
@@ -692,6 +693,9 @@ module Inner:
           trust_revocations = [];
           sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
         }
+    with
+    | Ok checked -> checked
+    | Error _ -> failwith "check_source_stage failed"
   in
   match
     List.find_opt
