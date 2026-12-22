@@ -571,7 +571,45 @@ def main() -> unit:
       ^ "            print(\"done\")\n"
     in
     run_program "tls verified" tls_source
-      "verified-rejected\nplain-got: pong\ndone\n"
+      "verified-rejected\nplain-got: pong\ndone\n";
+    let https_source =
+      "#[expose(main)]\n"
+      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
+      ^ "from std_io import print\n"
+      ^ "from std_time import sleep_ms\n"
+      ^ "from std_net import https_get, https_serve, HttpRequest, HttpResponse, tcp_listen, tcp_close, local_port\n\n"
+      ^ "def handler(request: HttpRequest) -> HttpResponse:\n"
+      ^ "    return HttpResponse(status=200, status_text=\"OK\", headers=[], body=\"secret-ok\")\n\n"
+      ^ "def serve_https(port: int, cert_path: str, key_path: str) -> unit:\n"
+      ^ "    match https_serve(port, cert_path, key_path, handler):\n"
+      ^ "        case Ok(_):\n"
+      ^ "            unit\n"
+      ^ "        case Err(_):\n"
+      ^ "            unit\n\n"
+      ^ "def free_port() -> int:\n"
+      ^ "    match tcp_listen(\"127.0.0.1\", 0):\n"
+      ^ "        case Err(_error):\n"
+      ^ "            return 0\n"
+      ^ "        case Ok(listener):\n"
+      ^ "            match local_port(listener):\n"
+      ^ "                case Ok(port):\n"
+      ^ "                    let _closed = tcp_close(listener)\n"
+      ^ "                    return port\n"
+      ^ "                case Err(_error):\n"
+      ^ "                    return 0\n\n"
+      ^ "def main() -> unit:\n"
+      ^ "    let port = free_port()\n"
+      ^ "    let server = spawn(fn() -> unit: serve_https(port, \"" ^ cert_path ^ "\", \"" ^ key_path ^ "\"))\n"
+      ^ "    sleep_ms(200)\n"
+      ^ "    match https_get(\"127.0.0.1\", port, \"/x\"):\n"
+      ^ "        case Err(_error):\n"
+      ^ "            print(\"https-rejected\")\n"
+      ^ "        case Ok(_response):\n"
+      ^ "            print(\"https-accepted\")\n"
+      ^ "    print(\"done\")\n"
+    in
+    run_program "https verified rejects self-signed" https_source
+      "https-rejected\ndone\n"
   end
 
 let test_runtime_errors_catchable () =

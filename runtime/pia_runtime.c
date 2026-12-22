@@ -259,7 +259,9 @@ PValue pia_list_dir(PValue path) {
     (void)closedir(dir);
     if (read_error != 0) return pia_errno_error(read_error);
     if (items == NULL) items = (PValue *)pia_xmalloc(sizeof(PValue));
-    pia_gc_write_barrier(items, pia_checked_size_mul(sizeof(PValue), count));
+    /* No barrier here: pia_list copies into a fresh array and
+       barriers that copy; the staging array is covered by the
+       conservative stack scan while it is live. */
     return pia_ok_value(pia_list(count, items));
 }
 
