@@ -13,8 +13,6 @@ dist/
 # Written by examples/privileges.pia when it runs
 privileges-example.txt
 *.so
-*.dll
-*.dylib
 *.annot
 *.cmt
 *.cmti

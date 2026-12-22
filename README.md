@@ -243,10 +243,6 @@ def main() -> unit:
     print(f"host={config.host} port={config.port}")
 ```
 
-## Architecture review
-
-A avaliação arquitetural completa, pontos fortes + problemas, comparação com OCaml, Rust, Go, Haskell, Elm, Gleam, Koka, Zig, Roc, Lean, F*, arquitetura recomendada + prioridades está em [`docs/ARCHITECTURE_REVIEW.md`](docs/ARCHITECTURE_REVIEW.md).
-
 ## Source style
 
 - readable names; small functions; immutable `let` unless `mut` is required;

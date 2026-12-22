@@ -1,8 +1,11 @@
-# EXECUTABLE TODAY (not a sketch): mergesort written in Pia.
-# stdlib `sort`/`sort_by` now use this same mergesort; the file
-# stays in pending/ as the reference implementation it came from.
+# Mergesort em Pia: a stdlib (std_list.sort) usa merge
+# bottom-up sobre arrays; aqui está a versão recursiva
+# didática sobre listas, com take/drop do topo.
 
 #[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
 
 from std_io import print
 from std_list import take, drop, is_sorted

@@ -395,15 +395,12 @@ deps `path` e `git` pinadas, suíte de testes extensa.
 
 ## Exemplos de features pendentes
 
-Sketches comentados do comportamento desejado para features
-ainda não implementadas estão em `examples/pending/`. Já
-promovidos a exemplos reais: tipo `char` (`char_tour.pia`),
-thread pool (`thread_pool.pia`), cancelamento via `finally`
-(`cancel_finally.pia`), `TenantId` (`tenant_ifc.pia`), fontes
-git/registry no `pion` (sem exemplo `.pia` — é CLI/manifesto) e
-`strict` no template do `pion init`. Resta como sketch: o
-DAP (debugger; `codeAction` já foi implementado no LSP).
-`mergesort.pia` nessa pasta é executável hoje.
+Não restam sketches pendentes: todos os exemplos de features
+promovidos vivem em `examples/` (`char_tour.pia`,
+`thread_pool.pia`, `cancel_finally.pia`, `tenant_ifc.pia`,
+`mergesort.pia`); fontes git/registry no `pion` são CLI/
+manifesto (sem exemplo `.pia`) e `strict` está no template do
+`pion init`. A pasta `examples/pending/` foi removida.
 
 ## Tooling (contínuo)
 
@@ -446,10 +443,6 @@ DAP (debugger; `codeAction` já foi implementado no LSP).
 
 ## Livros de divergência doc × código (corrigir junto)
 
-- [x] `ARCHITECTURE_REVIEW.md` é histórico (sem GC/LSP/async) — marcar
-  ou reescrever o §4/§7.
-  *Estado:* nota de superação no topo (inclui LSP); seções
-  permanecem como registro histórico assinalado.
 - [x] `PROFILE.md`: `1e3` (corrigido pelo lexer na Fase 1), fallback
   `rand` do `__random_int` (runtime é fail-closed), caminho
   `test/test_pia.ml`, contradição `fn[T]`.
