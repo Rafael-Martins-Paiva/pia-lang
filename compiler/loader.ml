@@ -740,7 +740,6 @@ and check_modules modules ~options =
     Checker.check_modules ~registry ~modules:sources_with_traits
       ~unseal:options.Check_session.unseal ~release:options.Check_session.release
       ~no_expose_all:options.Check_session.no_expose_all
-      ~legacy_visibility:options.Check_session.legacy_visibility
   in
   let _inferred_requirements =
     Security_checks.check ~registry

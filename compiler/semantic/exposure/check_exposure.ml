@@ -100,8 +100,8 @@ let verify_exposed_types registry module_name exposed_names exposed_all =
           func.func_return))
     registry.Check_registry.functions
 
-let verify_release registry ~release ~no_expose_all ~unseal ~legacy_visibility
-    ~module_name module_attributes exposed_all =
+let verify_release registry ~release ~no_expose_all ~unseal ~module_name
+    module_attributes exposed_all =
   let _ = registry in
   let _ = module_name in
   let confirmations = Check_attributes.validate_confirm module_attributes in
@@ -129,9 +129,6 @@ let verify_release registry ~release ~no_expose_all ~unseal ~legacy_visibility
   if release && unseal <> [] then
     Check_error.fail ~code:"E_UNSEAL_RELEASE"
       ~message:"`--unseal` is rejected in release builds" ();
-  if release && legacy_visibility then
-    Check_error.fail ~code:"E_LEGACY_RELEASE"
-      ~message:"`--legacy-visibility` is rejected in release builds" ();
   ()
 
 let verify_exposed_signature = check_exposed_signature

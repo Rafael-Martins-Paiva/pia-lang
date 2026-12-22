@@ -2,7 +2,6 @@ type options = {
   release : bool;
   strict : bool;
   unseal : string list;
-  legacy_visibility : bool;
   no_expose_all : bool;
   emit_object : bool;
   debug_hooks : bool;
@@ -18,7 +17,6 @@ let default_options =
     release = false;
     strict = true;
     unseal = [];
-    legacy_visibility = false;
     no_expose_all = false;
     emit_object = false;
     debug_hooks = false;

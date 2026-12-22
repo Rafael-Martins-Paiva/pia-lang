@@ -317,7 +317,6 @@ Se backend OCaml, Pia gera `.mli`. OCaml esconde tudo não listado. Pia precisa 
 build --unseal=storage
 build --unseal=*
 build --release
-build --legacy-visibility
 ```
 
 ### `--unseal`
@@ -381,19 +380,8 @@ Passos:
 7. reduzir lista depois;
 8. rejeitar `all` em release.
 
-Flag temporária:
 
-```bash
-build --legacy-visibility
-```
 
-Warnings:
-
-```text
-warning: "Y" não exposto por "X"
-  main.pia:3
-  modo --legacy-visibility ativo; remova até v2.0
-```
 
 ---
 

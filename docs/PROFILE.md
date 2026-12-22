@@ -337,7 +337,7 @@ Builtins core (primitivas): `len`, `clone`, `to_str`, `to_int`, `to_float`, `pan
 
 `Exposed(m)` = `#[expose]`, ou itens com `expose(all)`/`expose(*)`, + confirmação,, ou vazio. inside sees internal + exposed; outside exposed. `_name` não concede nem remove exposição. `#[expose]` names verificados; duplicatas. Construtores/campos conforme checker. Funções/tipos/valores/exceções. Tipo privado em assinatura pública (`E_TYPE_SIGNATURE_PRIVATE`); construtor não exposto (`E_CONSTRUCTOR_UNEXPOSED`); `E_IMPORT_UNEXPOSED`, `E_IMPORT_UNKNOWN_MODULE`, `E_IMPORT_UNKNOWN_NAME`, `E_EXPOSE_UNKNOWN`, `E_EXPOSE_DUPLICATE`. Contrato `.piai` emite fields/constructors verificados do tipo exposto. `print(secret-derived)` só rejeita flows comprovados.
 
-`unseal=m|*`, `legacy-visibility`; `release` rejeita `unseal`, `legacy`, `dev_only`, expose all/* quando aplicável. `no_expose_all`, `no_expose_all_in_release`. `eval`/`exec` proibidos. `no_dynamic_eval`. `unseal` não edita fonte, não cria trust, não persiste contrato release. 
+`unseal=m|*`; `release` rejeita `unseal`, `legacy`, `dev_only`, expose all/* quando aplicável. `no_expose_all`, `no_expose_all_in_release`. `eval`/`exec` proibidos. `no_dynamic_eval`. `unseal` não edita fonte, não cria trust, não persiste contrato release. 
 
 ### Capacidades
 

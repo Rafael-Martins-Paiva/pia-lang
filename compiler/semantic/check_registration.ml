@@ -640,7 +640,7 @@ let register_values registry module_name (module_ : Ast.module_) aliases =
       | _ -> ())
     module_.items
 
-let register_import registry module_name ~unseal ~release ~legacy_visibility
+let register_import registry module_name ~unseal ~release
     (import_ : Ast.import_decl) aliases =
   let target_module = Check_registry.module_key import_.module_name in
   let short_name = import_.name in
@@ -669,14 +669,13 @@ let register_import registry module_name ~unseal ~release ~legacy_visibility
     || List.mem target_module unseal
     || List.mem import_.module_name unseal
   in
-  let legacy_allowed = legacy_visibility in
   if not name_exists then
     Check_error.fail ~code:"E_IMPORT_UNKNOWN_NAME"
       ~message:
         ("unknown name `" ^ short_name ^ "` in module `" ^ import_.module_name
        ^ "`")
       ?span:import_.span ();
-  if (not name_exposed) && (not unseal_allowed) && not legacy_allowed then
+  if (not name_exposed) && (not unseal_allowed) then
     Check_error.fail ~code:"E_IMPORT_UNEXPOSED"
       ~message:
         ("`" ^ short_name ^ "` is not exposed by module `" ^ import_.module_name

@@ -2,7 +2,6 @@ type options = {
   release : bool;
   strict : bool;
   unseal : string list;
-  legacy_visibility : bool;
   no_expose_all : bool;
   emit_object : bool;
   debug_hooks : bool;

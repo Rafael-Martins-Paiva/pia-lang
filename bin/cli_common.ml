@@ -5,7 +5,7 @@ let usage =
     [
       "Usage:";
       "  pia check [--release] [--strict] [--unseal=module|*] \
-       [--legacy-visibility] [--no-expose-all] [--json] [--trust-root <file>] \
+       [--no-expose-all] [--json] [--trust-root <file>] \
        [--trust-revoke <file>] <file.pia>";
       "  pia contract [--release] [--strict] [--unseal=module|*] \
        [--sign-key <keyfile>] <file.pia>";

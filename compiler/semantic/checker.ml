@@ -2341,8 +2341,7 @@ let rec expand_nested_modules (modules : expanded_module list) =
       own_module :: recursive_nested)
     modules
 
-let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
-    ~legacy_visibility =
+let check_modules ~registry ~modules ~unseal ~release ~no_expose_all =
   let modules = expand_nested_modules modules in
   let checked_modules = ref [] in
   (* Multi-error recovery: failures inside one function or module are
@@ -2368,8 +2367,8 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
         if exposed_all then collect_defined_names module_
         else explicit_exposed_names
       in
-      verify_release registry ~release ~no_expose_all ~unseal ~legacy_visibility
-        ~module_name module_.attributes exposed_all;
+      verify_release registry ~release ~no_expose_all ~unseal ~module_name
+        module_.attributes exposed_all;
       let module_info =
         match Hashtbl.find_opt registry.Check_registry.modules module_name with
         | Some module_info -> module_info
@@ -2391,8 +2390,8 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all
         (fun item ->
           match item with
           | Ast.Import import_ ->
-              register_import registry module_name ~unseal ~release
-                ~legacy_visibility import_ aliases
+              register_import registry module_name ~unseal ~release import_
+                aliases
           | _ -> ())
         module_.items;
       let checked_functions =

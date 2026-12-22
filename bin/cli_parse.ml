@@ -112,8 +112,6 @@ let parse_check args =
             (String.length arg - String.length "--cache-dir=")
         in
         loop { options with Check_session.cache_dir = Some value } source_name rest
-    | "--legacy-visibility" :: rest ->
-        loop { options with Check_session.legacy_visibility = true } source_name rest
     | "--no-expose-all" :: rest ->
         loop { options with Check_session.no_expose_all = true } source_name rest
     | arg :: rest when String.starts_with ~prefix:"--unseal=" arg ->

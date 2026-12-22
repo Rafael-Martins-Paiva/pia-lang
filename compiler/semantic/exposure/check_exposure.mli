@@ -18,7 +18,6 @@ val verify_release :
   release:bool ->
   no_expose_all:bool ->
   unseal:'b list ->
-  legacy_visibility:bool ->
   module_name:'c ->
   Ast.attribute list ->
   bool ->

@@ -148,7 +148,7 @@ pia run examples/hello.pia
 ## CLI
 
 ```text
-pia check [--release] [--strict] [--unseal=module|*] [--legacy-visibility] [--no-expose-all] [--json] <file.pia>
+pia check [--release] [--strict] [--unseal=module|*] [--no-expose-all] [--json] <file.pia>
 pia contract [--release] [--strict] [--unseal=module|*] <file.pia>
 pia build [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia>
 pia run [--release] [--strict] [--unseal=module|*] [--no-cache] [--cache-dir <dir>] <file.pia> [-- <program-args>...]

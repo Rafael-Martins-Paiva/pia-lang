@@ -456,7 +456,6 @@ no #[confirm(dev_only)]
 no #[expose(all)] / #[expose(*)] unless policy explicitly permits, which no_expose_all would forbid
 no --unseal
 no --unseal=*
-no --legacy-visibility
 no unsigned trust where policy requires trusted imports
 no migration confirm for permanent contracts
 no dev cache reused
@@ -474,12 +473,7 @@ unseal cannot persist public contract for release
 cache key includes unseal set + policy + trust roots + allowlist + expose list + confirm flags
 ```
 
-### `legacy`
 
-```text
-build --legacy-visibility   warn instead of reject unexposed imports for migration
-pia migrate --expose-from-imports src/
-```
 
 Migration checks `getattr`, `eval`, reflection, dynamic imports, `_name` imports, untrusted injection. Escape hatches are temporary, confinados e auditáveis.
 

@@ -489,7 +489,6 @@ Flags:
 --release
 --unseal=module
 --unseal=*
---legacy-visibility
 --emit-contract
 --emit-ocaml-mli
 --audit-unsafe

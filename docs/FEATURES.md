@@ -529,7 +529,6 @@ def name(arg: Type, optional: int = 1) -> Return:
 
 ## Migration `[advanced]`
 
-- `build --legacy-visibility`.
 - `#[expose(*)] #[confirm(legacy)]`.
 - `#[expose(*)] #[confirm(migration)]`.
 - `#[confirm(legacy)]`.

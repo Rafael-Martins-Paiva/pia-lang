@@ -140,8 +140,6 @@ let options_fingerprint (options : Check_session.options) =
     [
       Printf.sprintf "release=%b\n" options.Check_session.release;
       Printf.sprintf "strict=%b\n" options.Check_session.strict;
-      Printf.sprintf "legacy_visibility=%b\n"
-        options.Check_session.legacy_visibility;
       Printf.sprintf "no_expose_all=%b\n" options.Check_session.no_expose_all;
       Printf.sprintf "debug_hooks=%b\n" options.Check_session.debug_hooks;
       "unseal=" ^ String.concat "," (sorted options.Check_session.unseal) ^ "\n";

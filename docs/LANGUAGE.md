@@ -197,7 +197,7 @@ Regras:
 - `--unseal` emite warnings explícitos;
 - `--unseal=*` é permitido só em dev, se o projeto não banir;
 - projetos seguros podem rejeitar `--unseal=*`;
-- builds de release rejeitam `#[expose(all)]`, `#[confirm(dev_only)]`, `--unseal`, `--legacy-visibility`, quando proibidos pela política.
+- builds de release rejeitam `#[expose(all)]`, `#[confirm(dev_only)]`, `--unseal`, quando proibidos pela política.
 
 ---
 
@@ -308,6 +308,7 @@ Erro: capacidade faltando
 
     raw = http_get(url)
           ^^^^^^^^ requer "net"
+
 
   chamado de main.pia:33 (dentro de `with fs: Fs`)
 
@@ -733,7 +734,7 @@ Caso clássico OCaml: não se pode expor `f : T.t -> unit` escondendo `T`, se `T
 
 ### Cache, dev e release
 
-Builds `--unseal`, `--legacy-visibility`, `--release`, `dev_only`, trust roots, allowlists e policy `no_expose_all` não podem vazar autoridade ou contrato inseguro de um cache dev para um build release. Chave de cache precisa incluir:
+Builds `--unseal`, `--release`, `dev_only`, trust roots, allowlists e policy `no_expose_all` não podem vazar autoridade ou contrato inseguro de um cache dev para um build release. Chave de cache precisa incluir:
 
 ```text
 modo dev/release
@@ -789,19 +790,8 @@ A ferramenta:
 5. usa `#[expose(*)] #[confirm(migration)]` só como etapa explícita;
 6. rejeita `#[expose(*)]` em `--release` se `no_expose_all`.
 
-### Compatibilidade temporária
 
-```bash
-build --legacy-visibility
-```
 
-Warnings:
-
-```text
-warning: "Y" não exposto por "X"
-  main.pia:3
-  modo --legacy-visibility ativo; remova até v2.0
-```
 
 ### Escape hatch explícito
 

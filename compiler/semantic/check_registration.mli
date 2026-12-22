@@ -42,7 +42,6 @@ val register_import :
   'a ->
   unseal:Ast.ident list ->
   release:'b ->
-  legacy_visibility:bool ->
   Ast.import_decl ->
   Check_types.aliases ->
   unit

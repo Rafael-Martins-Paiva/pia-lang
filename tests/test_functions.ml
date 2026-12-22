@@ -686,8 +686,7 @@ module Inner:
         {
           Pia__Check_session.release = false; strict = false;
           unseal = [];
-          legacy_visibility = false;
-          no_expose_all = false;
+                    no_expose_all = false;
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
