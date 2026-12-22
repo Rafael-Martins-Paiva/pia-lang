@@ -1156,7 +1156,56 @@ static PValue pia_named_list(const char *name, size_t count, PValue *items) {
 }
 
 PValue pia_array_new(size_t count, PValue *items) {
-    return pia_named_list("array", count, items);
+    PValue result = pia_named_list("array", count, items);
+    result.aux_index = (void *)(uintptr_t)count;
+    return result;
+}
+
+/* Mutable array growth: spare capacity lives in aux_index
+   (map/set use it for their hash index; arrays never carry one).
+   PValue copies share the items buffer but keep their own
+   item_count, matching the existing index-assignment aliasing
+   semantics: pushing through one alias is invisible to another
+   alias's length, and growth always copies to a fresh buffer
+   so older aliases keep their (smaller) buffer valid. */
+static size_t pia_array_capacity(PValue value) {
+    if (value.aux_index == NULL) return value.item_count;
+    return (size_t)(uintptr_t)value.aux_index;
+}
+
+static PValue pia_array_with_capacity(PValue value, size_t capacity) {
+    PValue *items = NULL;
+    PValue result = value;
+    if (capacity <= pia_array_capacity(value)) return value;
+    items = (PValue *)pia_xmalloc(
+        pia_checked_size_mul(sizeof(PValue), capacity));
+    if (value.item_count != 0)
+        memcpy(items, value.items,
+               pia_checked_size_mul(sizeof(PValue), value.item_count));
+    pia_gc_write_barrier(
+        items, pia_checked_size_mul(sizeof(PValue), value.item_count));
+    result.items = items;
+    result.aux_index = (void *)(uintptr_t)capacity;
+    return result;
+}
+
+PValue pia_array_push(PValue value, PValue item) {
+    size_t capacity = 0;
+    if (!pia_named_is(value, "array")) pia_fail("array_push requires array");
+    capacity = pia_array_capacity(value);
+    if (value.item_count == capacity)
+        value = pia_array_with_capacity(value, capacity == 0 ? 4 : capacity * 2);
+    value.items[value.item_count] = item;
+    pia_gc_write_barrier(&value.items[value.item_count], sizeof(PValue));
+    value.item_count++;
+    return value;
+}
+
+PValue pia_array_reserve(PValue value, PValue capacity_value) {
+    if (!pia_named_is(value, "array")) pia_fail("array_reserve requires array");
+    if (capacity_value.tag != P_INT || capacity_value.int_value < 0)
+        return pia_runtime_error("array_reserve requires non-negative capacity");
+    return pia_array_with_capacity(value, (size_t)capacity_value.int_value);
 }
 
 /* Hash index for map/set collections: open addressing over a

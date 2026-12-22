@@ -9,7 +9,7 @@ hello...
 [1, 2, 3]
 [3, 2, 1]
 true
-[blue, red, green]
+[red, blue, green]
 3
 true
 Some(10)

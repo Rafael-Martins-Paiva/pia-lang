@@ -138,6 +138,12 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def f(a: int, b: float) -> int:\n    return a % b";
   expect_error "two live mutable references rejected" "E_BORROW"
     "def main() -> unit:\n    let mut n = 1\n    let a = &'a mut n\n    let b = &'a mut n\n    *a = *b";
+  check_ok "array_push typing"
+    "def f(a: array[int]) -> array[int]:\n    return array_push(a, 1)";
+  check_ok "array_reserve typing"
+    "def f(a: array[str]) -> array[str]:\n    return array_reserve(a, 8)";
+  expect_error "array_push rejects non-array" "E_TYPE_MISMATCH"
+    "def f(a: list[int]) -> array[int]:\n    return array_push(a, 1)";
   check_ok "char literal has char type"
     "def f(c: char) -> char:\n    return c";
   check_ok "char literal patterns"

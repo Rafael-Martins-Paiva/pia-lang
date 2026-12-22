@@ -116,6 +116,8 @@ PValue pia_list_rest(PValue value, size_t start);
    set to "array", "set", or "map" (map items are (key, value) pair
    tuples); plain lists have name NULL. */
 PValue pia_array_new(size_t count, PValue *items);
+PValue pia_array_push(PValue array, PValue item);
+PValue pia_array_reserve(PValue array, PValue capacity);
 PValue pia_set_new(size_t count, PValue *items);
 PValue pia_map_new(size_t pair_count, PValue *items);
 PValue pia_map_get(PValue collection, PValue key);

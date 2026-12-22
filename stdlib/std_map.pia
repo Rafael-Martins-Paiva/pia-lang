@@ -1,64 +1,42 @@
 #[expose(Map, empty, get, put, remove, contains_key, keys, values, from_pairs, size, is_empty)]
 
-type Map[K, V] = list[(K, V)]
+# Backed by the native hash-indexed map type (runtime open-addressing
+# index); iteration order is insertion order.
+type Map[K, V] = map[K, V]
 
 def empty[K, V]() -> Map[K, V]:
-    return []
+    return {}
 
 def get[K, V](value: Map[K, V], key: K) -> option[V] where K: Eq:
-    match value:
-        case []:
-            return None
-        case [(entry_key, entry_value), ...rest]:
-            if entry_key == key:
-                return Some(entry_value)
-            return get(rest, key)
+    if key in value:
+        return Some(value[key])
+    return None
 
 def contains_key[K, V](value: Map[K, V], key: K) -> bool where K: Eq:
-    match get(value, key):
-        case Some(_):
-            return true
-        case None:
-            return false
+    return key in value
 
 def put[K, V](value: Map[K, V], key: K, entry: V) -> Map[K, V] where K: Eq:
-    match value:
-        case []:
-            return [(key, entry)]
-        case [(entry_key, entry_value), ...rest]:
-            if entry_key == key:
-                return [(entry_key, entry)] + rest
-            return [(entry_key, entry_value)] + put(rest, key, entry)
+    return value + {key: entry}
 
 def remove[K, V](value: Map[K, V], key: K) -> Map[K, V] where K: Eq:
-    match value:
-        case []:
-            return []
-        case [(entry_key, entry_value), ...rest]:
-            if entry_key == key:
-                return remove(rest, key)
-            return [(entry_key, entry_value)] + remove(rest, key)
+    let mut output: map[K, V] = {}
+    for entry_key in keys(value):
+        if entry_key != key:
+            output = output + {entry_key: value[entry_key]}
+    return output
 
 def keys[K, V](value: Map[K, V]) -> list[K]:
-    match value:
-        case []:
-            return []
-        case [(entry_key, _entry_value), ...rest]:
-            return [entry_key] + keys(rest)
+    return [entry_key for entry_key in value]
 
 def values[K, V](value: Map[K, V]) -> list[V]:
-    match value:
-        case []:
-            return []
-        case [(_entry_key, entry_value), ...rest]:
-            return [entry_value] + values(rest)
+    return [value[entry_key] for entry_key in value]
 
 def from_pairs[K, V](pairs: list[(K, V)]) -> Map[K, V] where K: Eq:
-    let mut output: Map[K, V] = []
+    let mut output: map[K, V] = {}
     for pair in pairs:
         match pair:
             case (key, entry):
-                output = put(output, key, entry)
+                output = output + {key: entry}
     return output
 
 def size[K, V](value: Map[K, V]) -> int:

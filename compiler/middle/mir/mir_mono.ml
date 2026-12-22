@@ -103,6 +103,8 @@ let call_instantiation_key callee arguments =
             "__file_path_safe";
             "__file_path_text";
             "len";
+            "array_push";
+            "array_reserve";
             "to_char";
             "char_code";
             "char_at";

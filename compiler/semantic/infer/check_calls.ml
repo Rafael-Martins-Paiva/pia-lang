@@ -391,6 +391,9 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "array_push" || name = "array_reserve" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "to_char" then
             check_builtin_call ctx
               vars callee name arguments
@@ -1813,6 +1816,32 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (TNamed ("char", [])) base;
       ( Check_types.wrap_label label (TNamed ("char", [])),
         Ast.Call (Ast.Variable name, [ List.hd checked_arguments ]) )
+  | "array_push" ->
+      check_arity "array_push" 2 arguments;
+      let element_type =
+        match prune (List.nth checked_types 0) with
+        | TNamed ("array", [ element ]) -> element
+        | _ ->
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:"array_push requires array[T] as first argument"
+              ()
+      in
+      unify (List.nth checked_types 1) element_type;
+      ( TNamed ("array", [ element_type ]),
+        Ast.Call (Ast.Variable "array_push", checked_arguments) )
+  | "array_reserve" ->
+      check_arity "array_reserve" 2 arguments;
+      let element_type =
+        match prune (List.nth checked_types 0) with
+        | TNamed ("array", [ element ]) -> element
+        | _ ->
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:"array_reserve requires array[T] as first argument"
+              ()
+      in
+      unify (List.nth checked_types 1) TInt;
+      ( TNamed ("array", [ element_type ]),
+        Ast.Call (Ast.Variable "array_reserve", checked_arguments) )
   | "len" ->
       let type_ = one "len" in
       release_borrowed 0;

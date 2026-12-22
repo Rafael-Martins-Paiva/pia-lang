@@ -1,22 +1,21 @@
 #[expose(Set, empty, from_list, to_list, contains, insert, remove, union, intersect, difference, is_subset, size, is_empty)]
 
-type Set[T] = list[T]
+# Backed by the native hash-indexed set type (runtime open-addressing
+# index); iteration order is insertion order.
+type Set[T] = set[T]
 
 def empty[T]() -> Set[T]:
-    return []
+    return set[]
 
 def from_list[T](items: list[T]) -> Set[T] where T: Eq:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            let rest_set = from_list(rest)
-            if first in rest_set:
-                return rest_set
-            return [first] + rest_set
+    let mut output: Set[T] = set[]
+    for item in items:
+        if not (item in output):
+            output = output + set[item]
+    return output
 
 def to_list[T](value: Set[T]) -> list[T]:
-    return value
+    return [item for item in value]
 
 def contains[T](value: Set[T], item: T) -> bool where T: Eq:
     return item in value
@@ -24,40 +23,31 @@ def contains[T](value: Set[T], item: T) -> bool where T: Eq:
 def insert[T](value: Set[T], item: T) -> Set[T] where T: Eq:
     if item in value:
         return value
-    return value + [item]
+    return value + set[item]
 
 def remove[T](value: Set[T], item: T) -> Set[T] where T: Eq:
-    match value:
-        case []:
-            return []
-        case [first, ...rest]:
-            if first == item:
-                return remove(rest, item)
-            return [first] + remove(rest, item)
-
-def union[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
-    let mut output = left
-    for item in right:
-        output = insert(output, item)
+    let mut output: Set[T] = set[]
+    for entry in value:
+        if entry != item:
+            output = output + set[entry]
     return output
 
+def union[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
+    return left + right
+
 def intersect[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
-    match left:
-        case []:
-            return []
-        case [first, ...rest]:
-            if first in right:
-                return [first] + intersect(rest, right)
-            return intersect(rest, right)
+    let mut output: Set[T] = set[]
+    for item in left:
+        if item in right:
+            output = output + set[item]
+    return output
 
 def difference[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
-    match left:
-        case []:
-            return []
-        case [first, ...rest]:
-            if first in right:
-                return difference(rest, right)
-            return [first] + difference(rest, right)
+    let mut output: Set[T] = set[]
+    for item in left:
+        if not (item in right):
+            output = output + set[item]
+    return output
 
 def is_subset[T](left: Set[T], right: Set[T]) -> bool where T: Eq:
     for item in left:
