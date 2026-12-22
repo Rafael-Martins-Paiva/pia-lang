@@ -1678,17 +1678,24 @@ and typed_statement registry aliases current_module type_env vars return_type
                   in
                   ( (binding, (element_type, false, None)) :: vars,
                     Some hir_expr )
+              | Ast.ReadableCase, Some binding, Some expr ->
+                  let _expr_type, hir_expr =
+                    fill_value_with vars (fresh_var ()) expr
+                  in
+                  let socket_type = TNamed ("std_net::Socket", []) in
+                  ( (binding, (socket_type, false, None)) :: vars,
+                    Some hir_expr )
               | Ast.AwaitCase, Some binding, Some expr ->
                   let expr_type, hir_expr =
                     fill_value_with vars (fresh_var ()) expr
                   in
                   let element_type =
                     match prune expr_type with
-                    | TNamed ("future", [ element ]) -> element
-                    | _ -> fresh_var ()
-                  in
-                  ( (binding, (element_type, false, None)) :: vars,
-                    Some hir_expr )
+                     | TNamed ("future", [ element ]) -> element
+                     | _ -> fresh_var ()
+                   in
+                   ( (binding, (element_type, false, None)) :: vars,
+                     Some hir_expr )
               | _, _, _ -> (vars, None)
             in
             let _, body_hir =

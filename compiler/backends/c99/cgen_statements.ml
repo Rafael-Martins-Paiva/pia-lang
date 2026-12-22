@@ -459,6 +459,23 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
               emit_mir_block_ast ctx case.Mir_types.select_body;
               emitf ctx.emitter "%s = 1;" done_name;
               emit ctx.emitter "}"
+          | Ast.ReadableCase, Some expr ->
+              let socket_name = S.gen_mir_expression ctx expr in
+              emitf ctx.emitter
+                "if (!%s && pia_socket_readable(%s, %d)) {"
+                done_name socket_name
+                (if has_default then 0 else 10);
+              (match case.Mir_types.select_name with
+               | Some binding ->
+                   let cell = local_name binding in
+                   emitf ctx.emitter "PValue *%s = pia_alloc();" cell;
+                   emitf ctx.emitter "*%s = %s;" cell socket_name;
+                   emitf ctx.emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
+                     cell
+               | None -> ());
+              emit_mir_block_ast ctx case.Mir_types.select_body;
+              emitf ctx.emitter "%s = 1;" done_name;
+              emit ctx.emitter "}"
           | Ast.DefaultCase, _ -> ()
           | _, _ -> ())
         cases;

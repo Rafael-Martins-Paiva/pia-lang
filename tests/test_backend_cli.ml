@@ -451,6 +451,48 @@ def main() -> unit:
   in
   run_program "http routes" routes_source
     "200\nhello /hello\n201\necho:data1\nhello /api/users\n404\nnot found\nroutes done\n";
+  let select_source =
+    {pia|#[expose(main)]
+#[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]
+
+from std_io import print
+from std_time import sleep_ms
+from std_net import tcp_listen, tcp_close, tcp_connect, local_port
+
+def delayed_send(ch: channel[int]) -> unit:
+    sleep_ms(300)
+    send(ch, 7)
+
+def main() -> unit:
+    match tcp_listen("127.0.0.1", 0):
+        case Err(error):
+            panic("listen failed: " + error)
+        case Ok(listener):
+            match local_port(listener):
+                case Ok(port):
+                    match tcp_connect("127.0.0.1", port):
+                        case Err(error):
+                            panic("connect failed: " + error)
+                        case Ok(client):
+                            let ch: channel[int] = channel()
+                            let sender = spawn(fn() -> unit: delayed_send(ch))
+                            select:
+                                case ready = readable(listener):
+                                    print("listener readable")
+                                    print(ready.fd == listener.fd)
+                                case v = recv(ch):
+                                    print("channel")
+                                    print(v)
+                            block_on(sender)
+                            let _closed_client = tcp_close(client)
+                            let _closed_listener = tcp_close(listener)
+                            print("select done")
+                case Err(error):
+                    panic("local_port failed: " + error)
+|pia}
+  in
+  run_program "select readable" select_source
+    "listener readable\ntrue\nselect done\n";
   (* TLS: verified client rejects a self-signed server cert;
      the unverified client still completes the handshake. *)
   let cert_path = Filename.concat directory "cert.pem" in

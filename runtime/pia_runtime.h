@@ -193,6 +193,7 @@ PValue pia_udp_send_to(PValue fd, PValue host, PValue port, PValue data);
 PValue pia_udp_recv_from(PValue fd, PValue max_bytes);
 PValue pia_set_sock_timeout(PValue fd, PValue milliseconds);
 PValue pia_poll_readable(PValue fds, PValue timeout_ms);
+int pia_socket_readable(PValue socket, int timeout_ms);
 PValue pia_sha256(PValue data);
 PValue pia_sha256_stream_new(void);
 PValue pia_sha256_stream_update(PValue handle, PValue data);

@@ -963,6 +963,21 @@ and check_statement (ctx : Check_context.t) vars
                   if Check_context.is_future_type element_type then
                     Check_context.register_scope_future ctx binding;
                   ((binding, (element_type, false, None)) :: vars, Some checked)
+              | Ast.ReadableCase, Some binding, Some expr ->
+                  let expr_type, checked =
+                    S.check_expression ctx vars expr
+                  in
+                  (match checked with
+                   | Ast.Variable _ -> ()
+                   | _ ->
+                       fail ~code:"E_ASYNC"
+                         ~message:
+                           "select readable cases require a socket variable"
+                         ?span ());
+                  let socket_type = TNamed ("std_net::Socket", []) in
+                  unify expr_type socket_type;
+                  Check_context.linear_bind ctx binding socket_type;
+                  ((binding, (socket_type, false, None)) :: vars, Some checked)
               | Ast.AwaitCase, Some binding, Some expr ->
                   let expr_type, checked =
                     S.check_expression ctx vars expr

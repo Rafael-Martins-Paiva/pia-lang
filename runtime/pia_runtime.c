@@ -913,6 +913,29 @@ PValue pia_poll_readable(PValue fds_value, PValue timeout_value) {
     return pia_ok_value(pia_list(ready_count, ready_items));
 }
 
+/* Single-socket readiness for generated select loops: poll one
+   fd with the given timeout (0 = immediate check; the select
+   loop uses a short blocking poll when no default case exists).
+   The socket value is a std_net.Socket record (field fd). */
+int pia_socket_readable(PValue socket_value, int timeout_ms) {
+    PValue fd_value = pia_field(socket_value, "fd");
+    struct pollfd pollfd;
+    int ready = 0;
+    if (fd_value.tag != P_INT) pia_fail("readable requires a Socket");
+    pollfd.fd = (int)fd_value.int_value;
+    pollfd.events = POLLIN;
+    pollfd.revents = 0;
+    for (;;) {
+        ready = poll(&pollfd, 1, timeout_ms);
+        if (ready < 0 && errno == EINTR) {
+            pia_task_check_cancel();
+            continue;
+        }
+        break;
+    }
+    return ready > 0 && pollfd.revents != 0;
+}
+
 PValue pia_tcp_local_port(PValue fd_value) {
     int fd = pia_net_fd_of(fd_value, "tcp_local_port");
     struct sockaddr_storage address;

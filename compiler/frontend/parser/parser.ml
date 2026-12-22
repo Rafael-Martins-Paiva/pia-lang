@@ -876,7 +876,7 @@ and parse_statement state =
       else (
         expect_keyword state "case";
         let case_span = current_span state in
-        (* `default:` or `<name> = recv(expr)` / `<name> = await(expr)` *)
+        (* `default:` or `<name> = recv(expr)` / `await(expr)` / `readable(expr)` *)
         let kind, name, expr =
           if
             check_keyword state "default"
@@ -897,10 +897,12 @@ and parse_statement state =
               match head with
               | "recv" -> Ast.RecvCase
               | "await" -> Ast.AwaitCase
+              | "readable" -> Ast.ReadableCase
               | _ ->
                   fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
                     ~message:
-                      "select cases must be recv(...) or await(...)"
+                      "select cases must be recv(...), await(...), or \
+                       readable(...)"
                     case_span
             in
             (kind, Some binding, Some argument)

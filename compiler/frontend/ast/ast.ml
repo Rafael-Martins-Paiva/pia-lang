@@ -127,7 +127,7 @@ and statement =
   | Break
   | Continue
 
-and select_kind = RecvCase | AwaitCase | DefaultCase
+and select_kind = RecvCase | AwaitCase | ReadableCase | DefaultCase
 
 and select_case = {
   select_kind : select_kind;
