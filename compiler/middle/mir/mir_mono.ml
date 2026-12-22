@@ -64,6 +64,7 @@ let call_instantiation_key callee arguments =
             "__secret_wrap";
             "__untrusted_wrap";
             "__tenant_wrap";
+            "__scoped_wrap";
             "__tenant_id";
             "__tenant_id_text";
             "__has_grant";

@@ -277,7 +277,7 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__untrusted_wrap" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__tenant_wrap" then
+          else if name = "__tenant_wrap" || name = "__scoped_wrap" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__trusted_wrap" then
@@ -1472,7 +1472,40 @@ and check_function_call (ctx : Check_context.t) vars
             type_args
         in
         let callee = Ast.Variable original_func.func_qualified_name in
-        ( func.func_return,
+        (* Per-tenant compile-time separation: tenant_id("acme")
+           with a string literal argument gets the singleton type
+           TenantId$acme; plain TenantId otherwise. Pairing via
+           Scoped[Tenant, T] then unifies only matching tenants. *)
+        let result_type =
+          if original_func.func_qualified_name = "std_security::tenant_id"
+          then
+            match arguments with
+            | [ argument ] -> (
+                match argument.Ast.value with
+                | Ast.Literal (Ast.StringLiteral literal) ->
+                    let sanitized =
+                      let buffer = Buffer.create (String.length literal) in
+                      String.iter
+                        (fun c ->
+                          let c =
+                            if
+                              (c >= 'a' && c <= 'z')
+                              || (c >= 'A' && c <= 'Z')
+                              || (c >= '0' && c <= '9')
+                              || c = '_' || c = '-' || c = '.'
+                            then c
+                            else '_'
+                          in
+                          Buffer.add_char buffer c)
+                        literal;
+                      Buffer.contents buffer
+                    in
+                    Check_types.TNamed ("TenantId$" ^ sanitized, [])
+                | _ -> func.func_return)
+            | _ -> func.func_return
+          else func.func_return
+        in
+        ( result_type,
           Ast.Call (callee, checked_arguments @ dictionary_arguments) )
 
 and instantiate_function_with_replacements func =
@@ -2509,6 +2542,15 @@ and check_builtin_call_regular (ctx : Check_context.t)
       let type_ = one "__tenant_wrap" in
       ( TNamed ("TenantScoped", [ Check_types.strip_labels type_ ]),
         Ast.Call (Ast.Variable "__tenant_wrap", checked_arguments) )
+  | "__scoped_wrap" ->
+      assert_primitive_module ~allowed:"std_security" name "tenant_scoped_for";
+      check_arity "__scoped_wrap" 2 arguments;
+      let tenant_type = List.nth checked_types 0 in
+      let value_type = List.nth checked_types 1 in
+      ( TNamed
+          ( "Scoped",
+            [ tenant_type; Check_types.strip_labels value_type ] ),
+        Ast.Call (Ast.Variable "__scoped_wrap", checked_arguments) )
   | "__trusted_wrap" ->
       assert_primitive_module ~allowed:"std_security" name "trusted";
       let type_ = one "__trusted_wrap" in

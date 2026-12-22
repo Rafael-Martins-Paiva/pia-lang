@@ -140,7 +140,15 @@ let rec unify left right =
       unify a1 a2;
       unify e1 e2
   | TNamed (name1, args1), TNamed (name2, args2) ->
-      if name1 <> name2 || List.length args1 <> List.length args2 then
+      if
+        name1 = "TenantId" && args1 = []
+        && String.starts_with ~prefix:"TenantId$" name2 && args2 = []
+      then
+        (* Directional singleton widening: a literal tenant id
+           (TenantId$<literal>) flows into a plain TenantId slot,
+           never the reverse. *)
+        ()
+      else if name1 <> name2 || List.length args1 <> List.length args2 then
         type_mismatch left right
       else List.iter2 unify args1 args2
   | TFun (params1, return1), TFun (params2, return2) ->
@@ -276,6 +284,7 @@ let label_of_name = function
   | "Secret" -> Some LSecret
   | "Untrusted" -> Some LUntrusted
   | "TenantScoped" -> Some LTenant
+  | "Scoped" -> Some LTenant
   | "Trusted" -> Some LTrusted
   | _ -> None
 
@@ -298,6 +307,7 @@ let label_of_type type_ =
 let rec strip_labels type_ =
   match prune type_ with
   | TNamed (name, [ inner ]) when is_ifc_label_name name -> strip_labels inner
+  | TNamed ("Scoped", [ _tenant; inner ]) -> strip_labels inner
   | type_ -> type_
 
 let wrap_label label type_ =
@@ -353,6 +363,7 @@ let labels_of_type type_ =
         match label_of_name name with
         | Some label -> collect (label :: acc) inner
         | None -> (acc, prune type_))
+    | TNamed ("Scoped", [ _tenant; inner ]) -> collect (LTenant :: acc) inner
     | type_ -> (acc, type_)
   in
   let labels, base = collect [] type_ in

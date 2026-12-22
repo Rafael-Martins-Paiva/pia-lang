@@ -3116,6 +3116,11 @@ PValue pia_untrusted_wrap(PValue value) { return value; }
 
 PValue pia_tenant_wrap(PValue value) { return value; }
 
+PValue pia_scoped_wrap(PValue tenant, PValue value) {
+    (void)tenant;
+    return value;
+}
+
 /* TenantId travels as its name string; only std_security mints
    it (the checker owns the opaque type). */
 PValue pia_tenant_id(PValue name) {

@@ -69,6 +69,10 @@ let synthetic_builtin_type name expected =
     | "__tenant_wrap" ->
         let value = fresh_var () in
         Some (TFun ([ value ], TNamed ("TenantScoped", [ value ])))
+    | "__scoped_wrap" ->
+        let tenant = fresh_var () in
+        let value = fresh_var () in
+        Some (TFun ([ tenant; value ], TNamed ("Scoped", [ tenant; value ])))
     | "__trusted_wrap" ->
         let value = fresh_var () in
         Some (TFun ([ value ], TNamed ("Trusted", [ value ])))

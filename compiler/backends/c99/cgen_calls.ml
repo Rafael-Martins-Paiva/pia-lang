@@ -560,6 +560,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_untrusted_wrap(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__scoped_wrap" ->
+      emitf ctx.emitter "PValue %s = pia_scoped_wrap(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tenant_wrap" ->
       emitf ctx.emitter "PValue %s = pia_tenant_wrap(%s);" result
         (String.concat ", " argument_names);

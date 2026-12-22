@@ -4,12 +4,14 @@
 #[effect(stdio)]
 
 from std_io import print
-from std_security import tenant_id, tenant_same, tenant_scoped_for
+from std_security import tenant_id, tenant_same, tenant_scoped_for, open_for_tenant
 
-def audit(tenant: TenantId, expected: TenantId, note: TenantScoped[str]) -> str:
-    if tenant_same(tenant, expected):
-        return declassify(note, "tenant audit", "audit-log")
-    return "rejected"
+# Compile-time tenant pairing: `note` has type
+# Scoped[TenantId$acme, str] (singleton tenant type from the
+# tenant_id("acme") literal), so audit only accepts the acme
+# tenant value — audit(globex, note) is a type error.
+def audit[Tenant](tenant: Tenant, note: Scoped[Tenant, str]) -> str:
+    return open_for_tenant(note, tenant)
 
 def main() -> unit:
     let acme = tenant_id("acme")
@@ -18,5 +20,4 @@ def main() -> unit:
     print(tenant_same(acme, tenant_id("acme")))
     print(tenant_same(globex, tenant_id("globex")))
     let note = tenant_scoped_for(acme, "launch codes")
-    print(audit(globex, acme, note))
-    print(audit(acme, acme, note))
+    print(audit(acme, note))

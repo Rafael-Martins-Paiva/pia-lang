@@ -214,6 +214,7 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
 PValue pia_secret_wrap(PValue value);
 PValue pia_untrusted_wrap(PValue value);
 PValue pia_tenant_wrap(PValue value);
+PValue pia_scoped_wrap(PValue tenant, PValue value);
 PValue pia_tenant_id(PValue name);
 PValue pia_has_grant(PValue verb, PValue scope);
 void pia_debug_stmt(const char *file, int line, const char *function_name);

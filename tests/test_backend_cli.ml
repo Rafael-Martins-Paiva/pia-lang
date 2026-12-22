@@ -1811,6 +1811,12 @@ let test_gated_primitives () =
   expect_error "internal __tenant_id primitive outside std_security"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __tenant_id(\"acme\")";
+  expect_error "tenant pairing rejects mismatched literal tenant" "E_TYPE_MISMATCH"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f() -> str:\n    let acme = tenant_id(\"acme\")\n    let globex = tenant_id(\"globex\")\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, globex)";
+  expect_error "tenant pairing rejects dynamic tenant for scoped value" "E_TYPE_MISMATCH"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f(name: str) -> str:\n    let acme = tenant_id(\"acme\")\n    let dynamic = tenant_id(name)\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, dynamic)";
+  check_ok "tenant pairing accepts matching literal tenant"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f() -> str:\n    let acme = tenant_id(\"acme\")\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, acme)";
   check_ok "tenant id minted and compared via std_security"
     "from std_security import tenant_id, tenant_same\n\ndef f() -> bool:\n    return tenant_same(tenant_id(\"a\"), tenant_id(\"a\"))";
   expect_error "internal __exec_argv primitive outside std_process"
