@@ -505,7 +505,7 @@ def wrap[T](value: T) -> option[T]:
         (string_contains rendered "\"name\":\"id\""
         && string_contains rendered "\"type_signature\":\"(T) -> T\""
         && string_contains rendered "\"type_params\":[\"T\"]"
-        && string_contains rendered "\"name\":\"value\",\"type\":\"T\""
+        && string_contains rendered "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
         && string_contains rendered "\"type_signature\":\"(T) -> option[T]\"")
   | Error diagnostics ->
       check "generic contract type params rendering" false;
@@ -601,13 +601,13 @@ enum Choice[T]:
         (string_contains rendered "\"name\":\"Box\""
         && string_contains rendered "\"type_signature\":\"Box[T]\""
         && string_contains rendered "\"type_params\":[\"T\"]"
-        && string_contains rendered "\"name\":\"value\",\"type\":\"T\""
+        && string_contains rendered "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
         && string_contains rendered "\"name\":\"Choice\""
         && string_contains rendered "\"type_signature\":\"Choice[T]\""
         && string_contains rendered
-             "\"name\":\"One\",\"params\":[{\"name\":\"arg0\",\"type\":\"T\"}]"
+             "\"name\":\"One\",\"params\":[{\"name\":\"arg0\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}}]"
         && string_contains rendered
-             "\"name\":\"Named\",\"params\":[{\"name\":\"value\",\"type\":\"T\"},{\"name\":\"label\",\"type\":\"str\"}]"
+             "\"name\":\"Named\",\"params\":[{\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}},{\"name\":\"label\",\"type\":{\"kind\":\"str\"}}]"
         );
       match render () with
       | Ok again ->
