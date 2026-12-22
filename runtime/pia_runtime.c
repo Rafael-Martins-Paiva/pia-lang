@@ -3433,7 +3433,17 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
     if (capture) {
         (void)close(pipe_fds[1]);
     }
-    read_count = read(err_pipe[0], &exec_errno, sizeof(exec_errno));
+    {
+        size_t exec_read = 0;
+        while (exec_read < sizeof(exec_errno)) {
+            ssize_t count = read(err_pipe[0], (char *)&exec_errno + exec_read,
+                                 sizeof(exec_errno) - exec_read);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            exec_read += (size_t)count;
+        }
+        read_count = (ssize_t)exec_read;
+    }
     (void)close(err_pipe[0]);
 
     if (capture) {
@@ -3441,12 +3451,19 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
         pia_buf_init(&output_buf);
         char chunk[4096];
         ssize_t n = 0;
+        int too_large = 0;
         while ((n = read(pipe_fds[0], chunk, sizeof(chunk))) > 0) {
+            if (output_buf.len + (size_t)n > PIA_MAX_READ_FILE_BYTES) {
+                too_large = 1;
+                break;
+            }
             pia_buf_add_len(&output_buf, chunk, n);
         }
+        if (too_large) (void)kill(pid, SIGKILL);
         (void)close(pipe_fds[0]);
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
         pia_gc_free(argv);
+        if (too_large) return pia_err_value(pia_str("capture output too large"));
         if (read_count == (ssize_t)sizeof(exec_errno)) {
             return pia_errno_error(exec_errno);
         }
@@ -3545,118 +3562,32 @@ PValue pia_exec_argv_capture(PValue command) {
    first: it reaches EOF the moment exec succeeds, before the
    child can fill the stdout pipe. */
 PValue pia_run_capture(PValue command) {
-    char **argv = NULL;
-    int out_fds[2];
-    int err_fds[2];
-    pid_t pid = 0;
-    int exec_errno = 0;
-    size_t exec_read = 0;
-    int status = 0;
-    size_t index = 0;
+    /* Thin wrapper over pia_exec_argv_common(capture=1): the
+       shared core owns fork/pipe/error-pipe ordering and the
+       output cap; this only reshapes the (status, stdout) tuple
+       into the CaptureResult record. */
+    PValue program;
+    PValue args;
+    PValue result;
     if (command.tag != P_LIST) pia_fail("run_capture requires ShellCommand");
     if (command.item_count == 0) {
         return pia_err_value(pia_str("empty command"));
     }
-    for (index = 0; index < command.item_count; index++) {
-        if (command.items[index].tag != P_STR) {
-            pia_fail("run_capture requires ShellCommand");
-        }
-    }
-    argv = (char **)pia_xmalloc(sizeof(char *) * (command.item_count + 1));
-    for (index = 0; index < command.item_count; index++) {
-        argv[index] = command.items[index].data;
-    }
-    argv[command.item_count] = NULL;
-    if (pipe(out_fds) < 0) {
-        pia_gc_free(argv);
-        return pia_errno_error(errno);
-    }
-    if (pipe(err_fds) < 0) {
-        int error_number = errno;
-        (void)close(out_fds[0]);
-        (void)close(out_fds[1]);
-        pia_gc_free(argv);
-        return pia_errno_error(error_number);
-    }
-    (void)fcntl(err_fds[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(err_fds[1], F_SETFD, FD_CLOEXEC);
-    pid = fork();
-    if (pid < 0) {
-        int error_number = errno;
-        (void)close(out_fds[0]);
-        (void)close(out_fds[1]);
-        (void)close(err_fds[0]);
-        (void)close(err_fds[1]);
-        pia_gc_free(argv);
-        return pia_errno_error(error_number);
-    }
-    if (pid == 0) {
-        int failure = 0;
-        (void)close(out_fds[0]);
-        (void)close(err_fds[0]);
-        if (dup2(out_fds[1], STDOUT_FILENO) < 0) {
-            failure = errno;
-            (void)!write(err_fds[1], &failure, sizeof(failure));
-            _exit(127);
-        }
-        (void)close(out_fds[1]);
-        execvp(argv[0], argv);
-        failure = errno;
-        (void)!write(err_fds[1], &failure, sizeof(failure));
-        _exit(127);
-    }
-    (void)close(out_fds[1]);
-    (void)close(err_fds[1]);
-    while (exec_read < sizeof(exec_errno)) {
-        ssize_t count = read(err_fds[0], (char *)&exec_errno + exec_read,
-                             sizeof(exec_errno) - exec_read);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) break;
-        exec_read += (size_t)count;
-    }
-    (void)close(err_fds[0]);
-    if (exec_read == sizeof(exec_errno)) {
-        (void)close(out_fds[0]);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-        pia_gc_free(argv);
-        return pia_errno_error(exec_errno);
-    }
-    PiaBuf buffer;
-    pia_buf_init(&buffer);
-    char chunk[4096];
-    ssize_t count = 0;
-    int too_large = 0;
-    for (;;) {
-        count = read(out_fds[0], chunk, sizeof(chunk));
-        if (count > 0) {
-            if (buffer.len + (size_t)count > PIA_MAX_READ_FILE_BYTES) {
-                too_large = 1;
-                break;
-            }
-            pia_buf_add_len(&buffer, chunk, (size_t)count);
-        } else if (count < 0 && errno == EINTR) {
-            continue;
-        } else {
-            break;
-        }
-    }
-    (void)close(out_fds[0]);
-    if (too_large) (void)kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
-    pia_gc_free(argv);
-    if (too_large) return pia_err_value(pia_str("capture output too large"));
-    if (count < 0) return pia_errno_error(errno);
-    {
+    program = command.items[0];
+    args = pia_list(command.item_count - 1,
+                    command.item_count > 1 ? &command.items[1] : NULL);
+    result = pia_exec_argv_common(program, args, pia_none_value(),
+                                  pia_none_value(), 1);
+    if (result.tag == P_ENUM && result.name != NULL
+        && strcmp(result.name, "Ok") == 0 && result.item_count == 1
+        && result.items[0].tag == P_TUPLE) {
         const char *field_names[2] = { "status", "stdout" };
-        PValue items[2];
-        if (WIFEXITED(status)) items[0] = pia_int(WEXITSTATUS(status));
-        else if (WIFSIGNALED(status)) items[0] = pia_int(128 + WTERMSIG(status));
-        else return pia_err_value(pia_str("command did not exit"));
-        items[1] = pia_buf_to_str(&buffer);
-        return pia_ok_value(pia_record_new("CaptureResult", 2, field_names, items));
+        PValue items[2] = { result.items[0].items[0],
+                            result.items[0].items[1] };
+        return pia_ok_value(pia_record_new("CaptureResult", 2, field_names,
+                                           items));
     }
+    return result;
 }
 
 static int pia_lower_ascii(char c) {
@@ -3958,10 +3889,10 @@ PValue pia_read_all(void) {
     char chunk[4096];
     size_t count = 0;
     while ((count = fread(chunk, 1, sizeof(chunk), stdin)) > 0) {
-        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) pia_fail("stdin input too large");
+        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) pia_runtime_error("stdin input too large");
         pia_buf_add_len(&buffer, chunk, count);
     }
-    if (ferror(stdin)) pia_fail("error reading stdin");
+    if (ferror(stdin)) pia_runtime_error("error reading stdin");
     return pia_buf_to_str(&buffer);
 }
 
