@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio, spawn)]
+#[effect(fail, spawn, stdio)]
 
 from std_io import print
 

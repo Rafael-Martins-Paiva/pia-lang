@@ -20,6 +20,7 @@ import time
 
 EXE = sys.argv[1]
 PROGRAM = """#[expose(main)]
+#[privileges(stdio.print)]
 
 from std_io import print
 
@@ -31,7 +32,7 @@ def main() -> unit:
         i = i + 1
     print(total)
 """
-BP_LINE = 9  # total = total + i
+BP_LINE = 10  # total = total + i (envelope line added above)
 
 
 def main():

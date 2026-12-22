@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.mac, stdio.print)]
+#[cap(crypto, rng, stdio)]
+#[effect(crypto, fail, stdio)]
 
 from std_io import print
 from std_crypto import sha256_hex, sha256_new, sha256_update, sha256_final, encrypt_with_nonce, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, hkdf, to_hex

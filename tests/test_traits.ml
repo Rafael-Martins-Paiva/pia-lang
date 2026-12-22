@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_user_defined_trait_constraints () =
   check_ok
     "user-defined trait registration propagation inference dispatch \
@@ -191,7 +194,7 @@ impl Render for int:
 def render_it[T](value: T) -> str where T: Render:
     return render(value)
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered -> (
       check "trait contract type_param_constraints"
@@ -221,7 +224,7 @@ impl Render for int:
 def render_it[T](value: T) -> str where T: Render:
     return render(value)
 |pia}
-          ~options:Pia.Driver.default_options ()
+          ~options:snippet_options ()
       with
       | Ok again -> check "trait contract reproducible" (again = rendered)
       | Error diagnostics ->
@@ -266,7 +269,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait C backend builds" false;
@@ -452,7 +455,7 @@ def first_int[X](input: X) -> int where X: Container[int]:
 def first_it[X, T](input: X) -> T where X: Container[T]:
     return first(input)
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered -> (
       check "container contract kind"
@@ -489,7 +492,7 @@ def first_int[X](input: X) -> int where X: Container[int]:
 def first_it[X, T](input: X) -> T where X: Container[T]:
     return first(input)
 |pia}
-          ~options:Pia.Driver.default_options ()
+          ~options:snippet_options ()
       with
       | Ok again -> check "container contract reproducible" (again = rendered)
       | Error diagnostics ->
@@ -534,7 +537,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "container C backend builds" false;
@@ -681,7 +684,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "checked kind runtime dictionary C backend builds" false;
@@ -1006,7 +1009,7 @@ impl Container[int] for list[int]:
 def first_item[X](input: X) -> X::Item where X: Container[int]:
     return first(input)
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered -> (
       check "associated contract Self projection"
@@ -1030,7 +1033,7 @@ impl Container[int] for list[int]:
 def first_item[X](input: X) -> X::Item where X: Container[int]:
     return first(input)
 |pia}
-          ~options:Pia.Driver.default_options ()
+          ~options:snippet_options ()
       with
       | Ok again -> check "associated contract reproducible" (again = rendered)
       | Error diagnostics ->
@@ -1074,7 +1077,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "associated C backend builds" false;
@@ -1136,7 +1139,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "runtime dictionary C backend builds" false;
@@ -1369,7 +1372,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "supertrait dispatch builds" false;
@@ -1436,7 +1439,7 @@ def main() -> unit:
   (match
      Pia.build_source ~source_name:constrained_name
        ~contents:constrained_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Error diagnostics ->
       check "constrained generic trait methods build" false;
@@ -1472,7 +1475,7 @@ impl Converter for int:
 |pia};
       (match
          Pia.contract_source ~source_name ~contents:source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "supertrait contract renders supertraits" false
       | Ok rendered ->
@@ -1550,7 +1553,7 @@ impl Render for int:
     in
     match
       Pia.check_source ~source_name:path ~contents
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Ok () -> check label true
     | Error diagnostics ->
@@ -1566,7 +1569,7 @@ impl Render for int:
     in
     match
       Pia.check_source ~source_name:path ~contents
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Ok () -> check label false
     | Error diagnostics -> check label (has_code code diagnostics)
@@ -1596,7 +1599,7 @@ def main() -> unit:
             ~finally:(fun () -> close_in_noerr channel)
             (fun () ->
               really_input_string channel (in_channel_length channel)))
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Error diagnostics ->
       check "coherence: cross-module impl runs" false;
@@ -1618,7 +1621,7 @@ def main() -> unit:
       Sys.remove artifact);
   (* Duplicate against a contract-loaded impl. *)
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:a_path ~contents:a_source
@@ -1629,7 +1632,7 @@ def main() -> unit:
       write_text (Filename.concat directory "a.piai")
         (match
            Pia.contract_source ~source_name:a_path ~contents:a_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -1699,7 +1702,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait defaults build" false;
@@ -1736,7 +1739,7 @@ impl Greeter for int:
     def name(value: int) -> str:
         return "int"
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "trait default contract renders body" false
       | Ok rendered ->
@@ -1764,7 +1767,7 @@ let test_associated_type_defaults () =
   let run_program label source_name source expected =
     match
       Pia.build_source ~source_name ~contents:source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check label false;
@@ -1834,7 +1837,7 @@ def first_item[X](input: X) -> X::Item where X: Container[int]:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:dep_path ~contents:dep_source
@@ -1847,7 +1850,7 @@ def first_item[X](input: X) -> X::Item where X: Container[int]:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -1917,7 +1920,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic trait methods build" false;
@@ -1953,7 +1956,7 @@ impl Converter for int:
     def convert[U](value: int, src: U) -> U:
         return src
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "generic method contract renders type params" false
       | Ok rendered ->
@@ -1986,7 +1989,7 @@ trait Container[T]:
   let run_program label source_name source expected =
     match
       Pia.build_source ~source_name ~contents:source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check label false;
@@ -2054,7 +2057,7 @@ def get_first[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:dep_path ~contents:dep_source
@@ -2067,7 +2070,7 @@ def get_first[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -2365,7 +2368,7 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
     def render(value: Self) -> str:
         return "lt-box"
 |pia}
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error _ -> check "contract renders impl lifetime bounds" false
    | Ok rendered ->
@@ -2499,7 +2502,7 @@ record Token:
 trait Shorten2:
     def shorten['long: 'short, 'short](value: Self, r: &'long Token) -> &'short Token
 |pia}
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error _ -> check "contract renders trait method lifetime bounds" false
    | Ok rendered ->
@@ -2566,7 +2569,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait specialization builds" false;

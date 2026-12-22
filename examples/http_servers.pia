@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(net.accept, net.close, net.connect, net.listen, net.local_port, net.recv, net.send, net.tls, stdio.print, time.sleep)]
+#[cap(net, spawn, stdio, time)]
+#[effect(fail, net, spawn, stdio, time)]
 
 from std_io import print
 from std_time import sleep_ms

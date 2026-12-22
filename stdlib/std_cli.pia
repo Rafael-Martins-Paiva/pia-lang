@@ -1,4 +1,5 @@
 #[expose(flag_value, has_flag, positionals, help_requested)]
+#[effect(fail)]
 
 from std_string import starts_with, slice
 

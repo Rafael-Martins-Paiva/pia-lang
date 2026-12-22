@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_closures () =
   check_ok "closure capture shadowing inferred returns"
     {pia|from std_io import print
@@ -127,7 +130,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "first class constructors builtins generated C builds" false;
@@ -196,7 +199,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "named fn calls generated C builds" false;
@@ -251,7 +254,7 @@ let test_named_fn_contract () =
 def make():
     return fn(a: int, b: int): a + b
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "named fn checked type + contract rendering"
@@ -321,7 +324,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "optional fn generated C builds" false;
@@ -384,7 +387,7 @@ let test_optional_fn_contract () =
 def make():
     return fn(a: int, b: int = 1, c: str = "x"): a + b
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "optional fn checked type + contract rendering"
@@ -431,7 +434,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "partial application generated C builds" false;
@@ -513,7 +516,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "closure C backend builds" false;
@@ -639,7 +642,7 @@ module Inner:
 |pia};
   let check_source source =
     Pia.check_source ~source_name:main_path ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   in
   (match
      check_source
@@ -794,7 +797,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "nested module C backend builds" false;

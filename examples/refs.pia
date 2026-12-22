@@ -1,3 +1,6 @@
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
 # Checked references. Pia has no raw pointer type: a reference
 # &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle
 # that aliases the referent variable's cell, so field/index writes

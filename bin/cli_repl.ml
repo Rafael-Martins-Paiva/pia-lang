@@ -65,7 +65,7 @@ let run_repl () =
     let source = program_source ~decls ~body_lines in
     match
       Pia.check_source ~source_name ~contents:source
-        ~options:Driver.default_options ()
+        ~options:{ Driver.default_options with Pia__Check_session.strict = false } ()
     with
     | Ok () -> true
     | Error diagnostics ->
@@ -81,7 +81,7 @@ let run_repl () =
     let ran =
       match
         Pia.build_source ~source_name ~contents:source
-          ~options:Driver.default_options
+          ~options:{ Driver.default_options with Pia__Check_session.strict = false }
           ()
       with
       | Error diagnostics ->
@@ -607,7 +607,7 @@ let run_repl () =
     in
     match
       Pia.check_source_checked ~source_name ~contents:source
-        ~options:Driver.default_options ()
+        ~options:{ Driver.default_options with Pia__Check_session.strict = false } ()
     with
     | Ok checked ->
         let probes =

@@ -27,6 +27,7 @@ let known_caps =
     "crypto";
     "process";
     "unsafe";
+    "spawn";
     "root_capability";
   ]
 
@@ -42,6 +43,7 @@ let known_effects =
     "env";
     "stdio";
     "time";
+    "db";
     "fail";
     "async";
     "spawn";

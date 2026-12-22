@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_clone_constraint () =
   check_ok
     "Clone type constraint checked cloning per-call inference concrete types \
@@ -117,7 +120,7 @@ def duplicate[T: Clone](value: T) -> T:
   in
   let render_contract () =
     Pia.contract_source ~source_name:"test.pia" ~contents:contract_contents
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   in
   match render_contract () with
   | Ok rendered -> (
@@ -186,7 +189,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "Clone C backend builds" false;
@@ -359,7 +362,7 @@ def render[T: Show](value: T) -> str:
   in
   let render_contract () =
     Pia.contract_source ~source_name:"test.pia" ~contents:contract_contents
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   in
   match render_contract () with
   | Ok rendered -> (
@@ -417,7 +420,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "Show C backend builds" false;
@@ -534,7 +537,7 @@ def main() -> unit:
 def same[T: Eq](a: T, b: T) -> bool:
     return a == b
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "Eq contract type_param_constraints"
@@ -645,7 +648,7 @@ def main() -> unit:
 def add[T: Num](a: T, b: T) -> T:
     return a + b
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "Num contract type_param_constraints"
@@ -707,7 +710,7 @@ def main() -> unit:
 def min[T: Ordered](a: T, b: T) -> T:
     return a if a < b else b
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "Ordered contract type_param_constraints"
@@ -778,7 +781,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "constraint chaining builds" false;
@@ -928,7 +931,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "type where constraints build" false;
@@ -959,7 +962,7 @@ def main() -> unit:
 record Box[T] where T: Show:
     value: T
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "type where contract renders constraints" false
       | Ok rendered ->

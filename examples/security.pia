@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(stdio.print)]
+#[cap(net, stdio)]
+#[effect(fail, net, stdio)]
 
 from std_io import print, print_html, secure_log
 from std_security import secret, untrusted

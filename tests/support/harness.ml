@@ -32,7 +32,7 @@ let diagnostic name = Diagnostic.error ~code:"E_TEST" ~message:name ()
 let check_ok name source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
   with
   | Ok () -> check name true
   | Error diagnostics ->
@@ -43,7 +43,7 @@ let check_ok name source =
 let expect_error name expected_code source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
   with
   | Ok () ->
       check name false;
@@ -61,7 +61,7 @@ let expect_error name expected_code source =
 let expect_errors name expected_codes source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
   with
   | Ok () ->
       check name false;
@@ -89,7 +89,7 @@ let expect_errors name expected_codes source =
 let expect_warning name expected_code source =
   match
     Pia.check_source_with_warnings ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
   with
   | Ok warnings ->
       let passed =
@@ -110,7 +110,7 @@ let expect_warning name expected_code source =
 let expect_no_warnings name source =
   match
     Pia.check_source_with_warnings ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
   with
   | Ok [] -> check name true
   | Ok warnings ->

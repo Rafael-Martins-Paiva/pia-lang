@@ -1,4 +1,5 @@
 #[expose(join, basename, dirname, extension, is_absolute, normalize, is_within, confine)]
+#[effect(fail)]
 
 from std_string import slice, split, starts_with, ends_with, join as join_parts
 

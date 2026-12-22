@@ -16,7 +16,7 @@ type options = {
 let default_options =
   {
     release = false;
-    strict = false;
+    strict = true;
     unseal = [];
     legacy_visibility = false;
     no_expose_all = false;

@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(crypto.sign, stdio.print)]
+#[cap(crypto, rng, stdio)]
+#[effect(crypto, fail, stdio)]
 
 from std_io import print
 from std_crypto import from_hex, to_hex, ed25519_public, ed25519_sign, ed25519_verify, x25519_public, x25519_shared

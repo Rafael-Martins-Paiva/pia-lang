@@ -1,3 +1,4 @@
+#[privileges(ffi.native, filesystem.read, stdio.print)]
 # Declared envelopes: caps/effects/policies are checked, not decoration.
 # `with` grants a capability inside a block; FFI additionally requires
 # `with unsafe: Unsafe:` inside an isolated #[privileges(ffi.native)]
@@ -12,6 +13,7 @@ from std_io import print
 from std_fs import read_file
 
 #[effect(pure)]
+
 def inc(value: int) -> int:
     return value + 1
 

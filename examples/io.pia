@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(env.read, filesystem.read, process.exec, rng.int, stdio.print, time.read)]
+#[cap(env, fs, process, rng, stdio, time)]
+#[effect(env, fail, fs, process, rng, stdio, time)]
 
 from std_io import print
 from std_fs import read_file

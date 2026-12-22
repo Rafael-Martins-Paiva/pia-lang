@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(filesystem.read, filesystem.write, stdio.print)]
+#[cap(fs, stdio)]
+#[effect(fs, stdio)]
 
 from std_io import print
 from std_fs import exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat, write_file, read_file, read_chunks

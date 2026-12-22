@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_rejections () =
   expect_error "unknown function" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    missing(1)";
@@ -214,7 +217,7 @@ def _raw_read(path: str) -> bytes:
   let check_with options contents =
     Pia.check_source ~source_name:main_path ~contents ~options ()
   in
-  let check_default contents = check_with Pia.Driver.default_options contents in
+  let check_default contents = check_with snippet_options contents in
   (match
      check_default
        "from storage import _raw_read\n\ndef main() -> unit:\n    unit"
@@ -225,7 +228,7 @@ def _raw_read(path: str) -> bytes:
            (fun reported -> reported.Diagnostic.code = "E_IMPORT_UNEXPOSED")
            diagnostics)
   | Ok () -> check "private import rejected" false);
-  let unseal = { Pia.Driver.default_options with unseal = [ "storage" ] } in
+  let unseal = { snippet_options with unseal = [ "storage" ] } in
   (match
      check_with unseal
        "from std_io import print\n\nfrom storage import _raw_read\n\n\
@@ -279,7 +282,7 @@ def make(host: str) -> Config:
 
 version = 1
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "contract generated" false;
@@ -324,7 +327,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "C backend builds" false;
@@ -366,7 +369,7 @@ let test_tls_and_routes () =
     write source_name source;
     match
       Pia.build_source ~source_name ~contents:source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check (name ^ " builds") false;
@@ -604,7 +607,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "runtime errors catchable builds" false;
@@ -686,7 +689,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "extended C backend builds" false;
@@ -1358,7 +1361,7 @@ let test_cli_tools () =
    | None -> Unix.putenv "PIA_PION_TRUSTED_KEY" "");
   (* Dynamic grants: host-configured via PIA_GRANTS, default deny. *)
   let grant_source =
-    "#[expose(main)]\n\nfrom std_io import print\nfrom std_security import has_grant\n\ndef main() -> unit:\n    print(has_grant(\"net.connect\", \"example.com\"))\n    print(has_grant(\"net.connect\", \"evil.com\"))\n    print(has_grant(\"fs.read\", \"/tmp/data/file.txt\"))\n    print(has_grant(\"process.exec\", \"anything\"))\n"
+    "#[expose(main)]\n#[privileges(stdio.print)]\n\nfrom std_io import print\nfrom std_security import has_grant\n\ndef main() -> unit:\n    print(has_grant(\"net.connect\", \"example.com\"))\n    print(has_grant(\"net.connect\", \"evil.com\"))\n    print(has_grant(\"fs.read\", \"/tmp/data/file.txt\"))\n    print(has_grant(\"process.exec\", \"anything\"))\n"
   in
   let grant_source_name = Filename.concat directory "grants.pia" in
   write grant_source_name grant_source;
@@ -1503,7 +1506,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "stdlib libraries build" false;
@@ -1564,7 +1567,7 @@ let test_local_module_precedence () =
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "local modules shadow shipped stdlib" false;
@@ -1673,7 +1676,7 @@ def main() -> unit:
   in
   (match
      Pia.build_source ~source_name ~contents:source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Error diagnostics ->
       check "strict generated C compiles" false;
@@ -1923,7 +1926,7 @@ def main() -> unit:
   in
   (match
      Pia.build_source ~source_name ~contents:source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error diagnostics ->
        check "gated primitives build" false;
@@ -1964,7 +1967,7 @@ def main(argv: list[str]) -> unit:
   in
   (match
      Pia.build_source ~source_name:argv_source_name ~contents:argv_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error diagnostics ->
        check "argv main builds" false;
@@ -1989,7 +1992,7 @@ def main(argv: list[str]) -> unit:
    let exit_status_of source_name source =
      match
        Pia.build_source ~source_name ~contents:source
-         ~options:Pia.Driver.default_options ()
+         ~options:snippet_options ()
      with
      | Error diagnostics ->
          prerr_endline (Diagnostic.render_all diagnostics);
@@ -2011,7 +2014,7 @@ def main(argv: list[str]) -> unit:
       Pia.build_source
         ~source_name:(Filename.concat directory "bad-main.pia")
         ~contents:"def main() -> str:\n    return \"x\"\n"
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check "main returning str rejected"
@@ -2338,7 +2341,7 @@ def main() -> unit:
   in
   (match
      Pia.build_source ~source_name ~contents:source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error diagnostics ->
        check "gc stress builds" false;
@@ -2391,7 +2394,7 @@ def main() -> unit:
    in
    (match
       Pia.build_source ~source_name:caps_source_name ~contents:caps_source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check "task/channel caps build" false;
@@ -2419,7 +2422,7 @@ def main() -> unit:
      let source_name = Filename.concat directory name in
      match
        Pia.build_source ~source_name ~contents:source
-         ~options:Pia.Driver.default_options ()
+         ~options:snippet_options ()
      with
      | Error diagnostics ->
          prerr_endline (Diagnostic.render_all diagnostics);
@@ -2654,7 +2657,7 @@ def read_it(path: str) -> result[str, str]:
   write_text dep_path dep_source;
   (match
      Pia.contract_source ~source_name:dep_path ~contents:dep_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error diagnostics ->
        check "piai consumable: contract generation" false;
@@ -2684,7 +2687,7 @@ def main() -> unit:
   write_text main_path main_source;
   (match
      Pia.check_source ~source_name:main_path ~contents:main_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Ok () -> check "piai consumable: check against contract only" true
    | Error diagnostics ->
@@ -2696,7 +2699,7 @@ def main() -> unit:
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:bad_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Ok () -> check "piai consumable: type error through contract" false
    | Error diagnostics ->
@@ -2715,7 +2718,7 @@ def main() -> unit:
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:pure_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Ok () -> check "piai consumable: contract caps enforced" false
    | Error diagnostics ->
@@ -2726,7 +2729,7 @@ def main() -> unit:
             diagnostics));
   (match
      Pia.build_source ~source_name:main_path ~contents:main_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Ok _ -> check "piai consumable: build rejected check-only" false
    | Error diagnostics ->
@@ -2791,7 +2794,7 @@ def answer() -> int:
   write_text dep_path dep_source;
   let signed_options =
     {
-      Pia.Driver.default_options with
+      snippet_options with
       Pia__Check_session.sign_key_path = Some seed_path;
     }
   in
@@ -2818,7 +2821,7 @@ def answer() -> int:
   write_text main_path main_source;
   let with_trust roots revocations =
     {
-      Pia.Driver.default_options with
+      snippet_options with
       Pia__Check_session.trust_roots = roots;
       Pia__Check_session.trust_revocations = revocations;
     }
@@ -2848,7 +2851,7 @@ def answer() -> int:
   expect_ok "piai signing: signed contract verifies with roots"
     (with_trust [ roots_path ] []);
   expect_ok "piai signing: signed contract loads without roots"
-    Pia.Driver.default_options;
+    snippet_options;
   let tampered_index =
     let needle = "\"signature\":\"" in
     let needle_length = String.length needle in
@@ -2889,7 +2892,7 @@ def answer() -> int:
     "E_TRUST_UNTRUSTED_KEY";
   (match
      Pia.contract_source ~source_name:dep_path ~contents:dep_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Ok unsigned -> write_text contract_path unsigned
   | Error _ -> ());
@@ -2897,10 +2900,10 @@ def answer() -> int:
     (with_trust [ roots_path ] [])
     "E_TRUST_UNSIGNED_CONTRACT";
   expect_ok "piai signing: unsigned contract loads without roots in default mode"
-    Pia.Driver.default_options;
+    snippet_options;
   expect_code
     "piai signing: unsigned contract rejected in strict mode without roots"
-    { Pia.Driver.default_options with strict = true }
+    { snippet_options with strict = true }
     "E_TRUST_UNSIGNED_CONTRACT";
   write_text contract_path signed_contract;
   expect_ok "piai signing: signed contract accepted in strict mode with roots"
@@ -2910,7 +2913,7 @@ def answer() -> int:
     };
   expect_code
     "piai signing: signed contract rejected in strict mode without roots"
-    { Pia.Driver.default_options with strict = true }
+    { snippet_options with strict = true }
     "E_TRUST_UNSIGNED_CONTRACT"
 
 let test_piai_linking () =
@@ -2940,7 +2943,7 @@ def make_config(host: str) -> Config:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   let object_artifact =
     match
@@ -2961,7 +2964,7 @@ def make_config(host: str) -> Config:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
          | Ok rendered -> rendered
          | Error _ -> "");
@@ -2983,7 +2986,7 @@ def main() -> unit:
       write_text main_path main_source;
       (match
          Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
        | Error diagnostics ->
            check "piai linking: separate build links" false;
@@ -3009,7 +3012,7 @@ def main() -> unit:
       Sys.remove artifact;
       (match
          Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
        | Ok _ -> check "piai linking: missing object rejected" false
        | Error diagnostics ->
@@ -3052,7 +3055,7 @@ def defaulted(x: int = 40 + 2) -> int:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:dep_path ~contents:dep_source
@@ -3066,7 +3069,7 @@ def defaulted(x: int = 40 + 2) -> int:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -3090,7 +3093,7 @@ def main() -> unit:
       write_text main_path main_source;
       (match
          Pia.check_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "piai v2 linking: check against contract only" true
       | Error diagnostics ->
@@ -3098,7 +3101,7 @@ def main() -> unit:
           prerr_endline (Diagnostic.render_all diagnostics));
       (match
          Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error diagnostics ->
           check "piai v2 linking: separate build links" false;
@@ -3146,7 +3149,7 @@ def use_int() -> int:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:dep_path ~contents:dep_source
@@ -3159,7 +3162,7 @@ def use_int() -> int:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -3186,7 +3189,7 @@ def main() -> unit:
       write_text main_path main_source;
       (match
          Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error diagnostics ->
           check "piai generic linking: new instantiations link" false;
@@ -3238,7 +3241,7 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
   in
   write_text dep_path dep_source;
   let object_options =
-    { Pia.Driver.default_options with Pia__Check_session.emit_object = true }
+    { snippet_options with Pia__Check_session.emit_object = true }
   in
   (match
      Pia.build_source ~source_name:dep_path ~contents:dep_source
@@ -3251,7 +3254,7 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
       write_text (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok rendered -> rendered
         | Error _ -> "");
@@ -3270,7 +3273,7 @@ def main() -> unit:
       write_text main_path main_source;
       (match
          Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error diagnostics ->
           check "piai lifetime linking: build against contract only" false;
@@ -3310,7 +3313,7 @@ let test_source_map () =
     (fun () -> output_string channel main_source);
   match
     Pia.build_source ~source_name:main_path ~contents:main_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "source map: build" false;
@@ -3443,7 +3446,7 @@ let test_pia_lockfile () =
             && string_contains lock_contents "\"checksum\":\"sha256:"));
       (match
          Pia.check_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "lockfile: check passes with grant" true
       | Error diagnostics ->
@@ -3452,7 +3455,7 @@ let test_pia_lockfile () =
       write_text dep_path (dep_source ^ "\n");
       (match
          Pia.check_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "lockfile: tampered dep rejected" false
       | Error diagnostics ->
@@ -3461,7 +3464,7 @@ let test_pia_lockfile () =
       write_text toml_path toml_without_grant;
       (match
          Pia.check_source ~source_name:main_path ~contents:main_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "lockfile: ungranted cap rejected" false
       | Error diagnostics ->
@@ -3751,7 +3754,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
   write_text dep_path dep_source;
   (match
      Pia.contract_source ~source_name:dep_path ~contents:dep_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Error diagnostics ->
       check "privileges: contract generation" false;
@@ -3773,7 +3776,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
   write_text main_path narrow_source;
   (match
      Pia.check_source ~source_name:main_path ~contents:narrow_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Ok () -> check "privileges: contract bound enforced on importer" false
   | Error diagnostics ->
@@ -3789,7 +3792,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:wide_source
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Ok () -> check "privileges: wider caller accepted through contract" true
   | Error diagnostics ->
@@ -3827,7 +3830,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
       in
       (match
          Pia.check_source ~source_name:grant_main ~contents:grant_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "privileges: library grant file-level covers dep" true
       | Error diagnostics ->
@@ -3836,7 +3839,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
       write_toml "\"filesystem.write(max_bytes=1024)\"";
       (match
          Pia.check_source ~source_name:grant_main ~contents:grant_source
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Ok () -> check "privileges: bounded library grant rejects wider dep" false
       | Error diagnostics ->
@@ -3848,7 +3851,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
 
 let test_strict_and_transitive_lock () =
   let strict_options =
-    { Pia.Driver.default_options with strict = true }
+    { snippet_options with strict = true }
   in
   let has_code code diagnostics =
     List.exists (fun d -> d.Diagnostic.code = code) diagnostics
@@ -3886,7 +3889,7 @@ let test_strict_and_transitive_lock () =
        ~contents:
          "#[expose(main)]\nfrom std_io import print\n\n\
           def main() -> unit:\n    print(\"hi\")\n"
-       ~options:{ Pia.Driver.default_options with release = true } ()
+       ~options:{ snippet_options with release = true } ()
    with
    | Ok () -> check "strict: --release implies strict" false
    | Error diagnostics ->
@@ -4007,7 +4010,7 @@ let test_strict_and_transitive_lock () =
        (match
           Pia.check_source ~source_name:app_main_path
             ~contents:app_main_source
-            ~options:Pia.Driver.default_options ()
+            ~options:snippet_options ()
         with
         | Ok () -> check "transitive lock: app->mid->leaf resolves" true
         | Error diagnostics ->
@@ -4017,7 +4020,7 @@ let test_strict_and_transitive_lock () =
        (match
           Pia.check_source ~source_name:app_main_path
             ~contents:app_main_source
-            ~options:Pia.Driver.default_options ()
+            ~options:snippet_options ()
         with
         | Ok () -> check "strict: project policy strict rejected undeclared" false
         | Error diagnostics ->
@@ -4028,7 +4031,7 @@ let test_strict_and_transitive_lock () =
        (match
           Pia.check_source ~source_name:app_main_path
             ~contents:app_main_source
-            ~options:Pia.Driver.default_options ()
+            ~options:snippet_options ()
         with
         | Ok () -> check "transitive lock: tampered leaf rejected" false
         | Error diagnostics ->
@@ -4055,7 +4058,7 @@ let test_strict_and_transitive_lock () =
   write_text orphan_main_path orphan_main;
   (match
      Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Ok () -> check "orphan: allowed in default mode" true
    | Error diagnostics ->

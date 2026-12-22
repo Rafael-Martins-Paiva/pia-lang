@@ -1,3 +1,7 @@
+#[privileges(net.accept, net.close, net.connect, net.listen, net.local_port, net.recv, net.send, net.tls, net.udp, net.timeout, stdio.print, time.sleep)]
+#[cap(net, spawn, stdio, time)]
+#[effect(fail, net, spawn, stdio, time)]
+
 from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, poll_readable, parse_url, header_value, http_get, http_post, http_serve, tls_connect, HttpRequest, HttpResponse, trust_url_text, trust_url
 from std_string import split
 from std_time import sleep_ms

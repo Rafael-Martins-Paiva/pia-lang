@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_checked_integer_arithmetic () =
   let directory = Filename.temp_file "pia-checked-int" ".pia" in
   Sys.remove directory;
@@ -23,7 +26,7 @@ let test_checked_integer_arithmetic () =
       (fun () -> output_string source_channel source);
     match
       Pia.build_source ~source_name:source_path ~contents:source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check name false;
@@ -95,7 +98,7 @@ let test_int64_and_checked_conversion () =
     write_file case_source source;
     match
       Pia.build_source ~source_name:case_source ~contents:source
-        ~options:Pia.Driver.default_options ()
+        ~options:snippet_options ()
     with
     | Error diagnostics ->
         check name false;
@@ -448,7 +451,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic C backend builds" false;
@@ -495,7 +498,7 @@ def id[T](value: T) -> T:
 def wrap[T](value: T) -> option[T]:
     return Some(value)
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "generic contract type params rendering"
@@ -552,7 +555,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic record enum C backend builds" false;
@@ -590,7 +593,7 @@ enum Choice[T]:
   in
   let render () =
     Pia.contract_source ~source_name:"test.pia" ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   in
   match render () with
   | Ok rendered -> (
@@ -745,7 +748,7 @@ def everything[T](a: T, b: T) -> T where T: Ordered, T: Eq, T: Num, T: Show, T: 
   in
   let render_contract () =
     Pia.contract_source ~source_name:"test.pia" ~contents:contract_contents
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   in
   match render_contract () with
   | Ok rendered -> (
@@ -806,7 +809,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "where C backend builds" false;

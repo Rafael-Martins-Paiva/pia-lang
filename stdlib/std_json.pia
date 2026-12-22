@@ -1,8 +1,10 @@
 #[expose(Json, Null, Bool, Int, Float, Str, List, Object, parse, dumps, dumps_pretty, is_null, as_bool, as_int, as_float, as_str, as_list, as_object, field)]
+#[effect(fail)]
 
 from std_string import slice, repeat, StringBuilder, new_builder, builder_push, builder_build
 
 #[derive(show, eq)]
+
 enum Json:
     Null
     Bool(value: bool)

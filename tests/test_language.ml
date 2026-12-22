@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_core_language () =
   check_ok "records enums match guards fstrings and immutable lets"
     {pia|
@@ -574,7 +577,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name:source_path ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "rest pattern generated C builds" false;
@@ -776,7 +779,7 @@ def main() -> unit:
     (fun () -> output_string source_channel source);
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "errdefer generated C builds" false;
@@ -890,7 +893,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name:source_path ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "finally generated C builds" false;
@@ -972,7 +975,7 @@ def main() -> unit:
           opaque Box[T]\n\
           def make[T](value: T) -> Box[T]:\n\
          \    return Box()"
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Ok rendered ->
       check "generic opaque contract type params"
@@ -1008,7 +1011,7 @@ opaque Token
 def make() -> Token:
     return Token()
 |pia}
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Ok rendered ->
       check "opaque contract"
@@ -1213,7 +1216,7 @@ let test_frontend_robustness () =
       try
         (match
            Pia.check_source ~source_name:"fuzz.pia" ~contents:input
-             ~options:Pia.Driver.default_options ()
+             ~options:snippet_options ()
          with
         | Ok () -> true
         | Error _ -> true)
@@ -1272,7 +1275,7 @@ let test_frontend_robustness () =
           try
             (match
                Pia.check_source ~source_name:name ~contents:input
-                 ~options:Pia.Driver.default_options ()
+                 ~options:snippet_options ()
              with
             | Ok () -> true
             | Error _ -> true)
@@ -1293,7 +1296,7 @@ let test_diagnostic_spans () =
     let rendered =
       match
         Pia.check_source ~source_name:path ~contents:source
-          ~options:Pia.Driver.default_options ()
+          ~options:snippet_options ()
       with
       | Ok () -> ""
       | Error diagnostics -> Diagnostic.render_all diagnostics
@@ -1653,7 +1656,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic closures build" false;
@@ -1730,7 +1733,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "list comprehensions build" false;
@@ -1817,7 +1820,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "derived types build" false;
@@ -1861,7 +1864,7 @@ record Point:
     x: int
     y: int
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "derive contract renders derive payload" false
       | Ok rendered ->
@@ -1965,7 +1968,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "native collections build" false;
@@ -2024,7 +2027,7 @@ def main() -> unit:
 def total(m: map[str, int]) -> int:
     return len(m)
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "native map type renders in contract" false
       | Ok rendered ->
@@ -2102,7 +2105,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "fn mut params build" false;
@@ -2243,7 +2246,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "unsafe ffi builds" false;
@@ -2275,7 +2278,7 @@ def main() -> unit:
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
 |pia}
-           ~options:Pia.Driver.default_options ()
+           ~options:snippet_options ()
        with
       | Error _ -> check "extern renders in contract" false
       | Ok rendered ->
@@ -2870,7 +2873,7 @@ def f(h: Holder) -> int:
 def run['a: 'b, 'b](x: int) -> int:
     return x
 |pia}
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
    | Error _ -> check "contract renders lifetime bounds" false
    | Ok rendered ->
@@ -2946,7 +2949,7 @@ def run['a](token: Token) -> int:
 def run['a](x: int) -> int:
     return x
 |pia}
-       ~options:Pia.Driver.default_options ()
+       ~options:snippet_options ()
    with
   | Error _ -> check "contract renders lifetime params" false
   | Ok rendered ->
@@ -3174,7 +3177,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "linear types build" false;
@@ -3226,7 +3229,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name:deref_source_name
-      ~contents:deref_source ~options:Pia.Driver.default_options ()
+      ~contents:deref_source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "deref read builds" false;
@@ -3428,7 +3431,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "serialization builds" false;
@@ -3659,7 +3662,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "async spawn builds" false;
@@ -3690,7 +3693,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:bad_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "async spawn unknown id builds then fails at runtime" false;
@@ -3741,7 +3744,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:chan_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "channels build" false;
@@ -3792,7 +3795,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:asyncdef_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "async def builds" false;
@@ -3860,7 +3863,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:par_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "parallel spawn builds" false;
@@ -3911,7 +3914,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:cancel_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "cooperative cancel builds" false;
@@ -3951,7 +3954,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:par_cancel_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "parallel cancel builds" false;
@@ -3980,7 +3983,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:spin_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "spin cancel builds" false;
@@ -4023,7 +4026,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:rec_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "recursive spin cancel builds" false;
@@ -4069,7 +4072,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:preempt_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "preemptive spin cancel builds" false;
@@ -4125,7 +4128,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:snapshot_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "signal snapshot builds" false;
@@ -4179,7 +4182,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:sel_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "select builds" false;
@@ -4233,7 +4236,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:press_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "gc pressure builds" false;
@@ -4280,7 +4283,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:blk_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "blocking recv builds" false;
@@ -4317,7 +4320,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:closed_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "send on closed channel builds then fails" false;
@@ -4337,7 +4340,7 @@ def main() -> unit:
   in
   match
     Pia.build_source ~source_name ~contents:dead_source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "cooperative deadlock builds then fails" false;

@@ -604,7 +604,8 @@ let rec check_source_stage ~source_name ~contents ~options =
                     (options.Check_session.strict
                     || options.Check_session.release
                     || (match project_opt with
-                        | Some project -> project.Project.strict
+                        | Some project ->
+                            Option.value ~default:false project.Project.strict
                         | None -> false))
               with
               | Error error ->
@@ -771,11 +772,13 @@ and check_modules_stage_with_project project_opt modules ~options =
     {
       options with
       Check_session.strict =
-        options.Check_session.strict
-        || options.Check_session.release
+        options.Check_session.release
         || (match project_opt with
-            | Some project -> project.Project.strict
-            | None -> false);
+            | Some project -> (
+                match project.Project.strict with
+                | Some explicit -> explicit
+                | None -> options.Check_session.strict)
+            | None -> options.Check_session.strict);
     }
   in
   match check_modules_stage modules ~options with

@@ -4,6 +4,9 @@ module Span = Pia.Span
 
 open Harness
 
+let snippet_options =
+  { Pia.Driver.default_options with Pia__Check_session.strict = false }
+
 let test_span () =
   let contents = "abc\nde" in
   let first = Span.pos_of_offset contents 0 in
@@ -360,7 +363,7 @@ def main() -> unit:
                     (fun () -> output_string clone_channel clone_source);
                   match
                     Pia.build_source ~source_name:clone_source_path
-                      ~contents:clone_source ~options:Pia.Driver.default_options
+                      ~contents:clone_source ~options:snippet_options
                       ()
                   with
                   | Error diagnostics ->
@@ -777,7 +780,7 @@ def main() -> unit:
     (fun () -> output_string channel source);
   match
     Pia.build_source ~source_name:source_path ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "complex monomorphization build" false;
@@ -823,7 +826,7 @@ let test_runtime_extraction () =
     (fun () -> output_string channel source);
   match
     Pia.build_source ~source_name:source_path ~contents:source
-      ~options:Pia.Driver.default_options ()
+      ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "runtime extraction program builds" false;

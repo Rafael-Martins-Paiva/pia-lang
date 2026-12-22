@@ -1,8 +1,12 @@
 #[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
 
 from std_io import print
 
 #[derive(show, eq)]
+
 record Point:
     x: int
     y: int

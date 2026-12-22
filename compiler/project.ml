@@ -27,7 +27,7 @@ type project = {
   package_version : string;
   dependencies : dependency list;
   grants : (string * grant list) list;
-  strict : bool;
+  strict : bool option;
   workspace_members : string list;
 }
 
@@ -861,8 +861,9 @@ let load_project_at root =
               grants;
               strict =
                 (match List.assoc_opt "strict" (section_fields sections "policy") with
-                 | Some (Toml_bool true) -> true
-                 | _ -> false);
+                 | Some (Toml_bool true) -> Some true
+                 | Some (Toml_bool false) -> Some false
+                 | _ -> None);
               workspace_members =
                 (match
                    List.assoc_opt "members"

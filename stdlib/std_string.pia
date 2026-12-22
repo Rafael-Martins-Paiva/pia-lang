@@ -1,4 +1,5 @@
 #[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float, codepoints, char_count, utf8_valid, from_codepoints, lower_unicode, upper_unicode, StringBuilder, new_builder, builder_push, builder_build, builder_len)]
+#[effect(fail)]
 
 def repeat(value: str, count: int) -> str:
     let output = new_builder()

@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(db.execute, filesystem.write, stdio.print)]
+#[cap(db, fs, stdio)]
+#[effect(db, fs, stdio)]
 
 from std_io import print
 from std_sql import prepare, execute, query

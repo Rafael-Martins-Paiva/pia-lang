@@ -1,4 +1,7 @@
 #[expose(main)]
+#[privileges(stdio.print, time.sleep)]
+#[cap(spawn, stdio, time)]
+#[effect(fail, spawn, stdio, time)]
 
 from std_io import print
 from std_time import sleep_ms

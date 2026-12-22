@@ -2,6 +2,12 @@
 # (read + write up to 1 MiB, at most 10 open files); update_config narrows
 # its own write bound to 4096 bytes. Functions may only narrow, never widen.
 #[expose(main)]
+#[privileges(
+    filesystem.read,
+    filesystem.write(max_bytes=1048576),
+    filesystem.max_open_files(10),
+    stdio.print
+)]
 
 from std_io import print
 
