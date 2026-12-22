@@ -13,12 +13,11 @@ concurrency:
 
 jobs:
   test:
-    name: OCaml ${{ matrix.ocaml }} + ${{ matrix.cc }} + ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: OCaml ${{ matrix.ocaml }} + ${{ matrix.cc }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
         ocaml: [4.14.x, 5.2.x]
         cc: [gcc, clang]
     env:
@@ -28,8 +27,8 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: ${{ matrix.ocaml }}
-      - name: Install Clang on Ubuntu
-        if: matrix.os == 'ubuntu-latest' && matrix.cc == 'clang'
+      - name: Install Clang
+        if: matrix.cc == 'clang'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang

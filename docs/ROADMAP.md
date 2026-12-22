@@ -303,6 +303,6 @@ rastreados no emitter).
 Resta: pretty-printer sobre a AST (o `fmt` atual é reindentador
 por tokens); rename/references/codeAction/documentSymbol no LSP já
 implementados,
-REPL com expressões multiline e matriz de portabilidade
-(Windows/MSVC) no CI. Sync incremental do LSP e cache de build
+REPL com expressões multiline. Linux é a única plataforma alvo
+(sem versões Windows/macOS). Sync incremental do LSP e cache de build
 content-addressed já estão implementados (ver `PROFILE.md`).

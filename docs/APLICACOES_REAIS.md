@@ -288,15 +288,18 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   e resolução transitiva das deps `path`; `update` repina
   branches (fetch + fast-forward). Registry com solver de
   versão, assinatura de pacote e workspace seguem pendentes.
-- [~] **Portabilidade/distribuição**: camada POSIX isolada,
-  Windows/MSVC no CI, binário de release publicado, runtime
-  pré-compilado (`libpia_runtime.a`) e objetos por módulo com
-  versão de ABI; debugger (DAP) consumindo source maps.
-  *Estado:* matriz macOS já roda no CI; runtime instalável via
-  `dune install` (unidades C sob `runtime/`). Windows/MSVC,
-  release publicado, archives por módulo com versão de ABI e
-  DAP pendentes (DAP exige instrumentação de debug no C gerado,
-  além dos source maps já emitidos).
+- [~] **Portabilidade/distribuição**: Linux é a única plataforma
+  alvo (decisão do mantenedor: sem versões Windows/macOS — CI
+  só Ubuntu, runtime POSIX/Linux). Restam: binário de release
+  publicado, runtime pré-compilado (`libpia_runtime.a`) e
+  objetos por módulo com versão de ABI; debugger (DAP)
+  consumindo source maps.
+  *Estado:* runtime instalável via `dune install` (unidades C
+  sob `runtime/`), CI apenas em Ubuntu (gcc/clang × OCaml
+  4.14/5.2) mais jobs de sanitizers. Release publicado,
+  archives por módulo com versão de ABI e DAP pendentes (DAP
+  exige instrumentação de debug no C gerado, além dos source
+  maps já emitidos).
 - [~] **Segurança por padrão**: avaliar `--strict` como perfil
   default (ADR 0005), grants de privilégio em runtime para
   valores dinâmicos, IFC multi-rótulo e `TenantId` tipado.
