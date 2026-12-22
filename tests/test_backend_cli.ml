@@ -331,6 +331,62 @@ def main() -> unit:
       check "C backend runs" (status = 0);
       check_string "C backend output" "total=3\n" output
 
+let test_runtime_errors_catchable () =
+  let directory = Filename.temp_file "pia-runtime-errors" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let source_name = Filename.concat directory "errors.pia" in
+  let source =
+    {pia|#[expose(main)]
+
+from std_io import print
+
+def main() -> unit:
+    let xs = [1, 2, 3]
+    try:
+        print(xs[9])
+    case _:
+        print("caught bounds")
+    try:
+        print(10 / 0)
+    case _:
+        print("caught div0")
+    try:
+        print(to_int("abc"))
+    case _:
+        print("caught to_int")
+    try:
+        print(1 << 99)
+    case _:
+        print("caught shift")
+    print("done")
+|pia}
+  in
+  match
+    Pia.build_source ~source_name ~contents:source
+      ~options:Pia.Driver.default_options ()
+  with
+  | Error diagnostics ->
+      check "runtime errors catchable builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          ("timeout 60 " ^ Filename.quote artifact ^ " > "
+         ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "runtime errors catchable run" (status = 0);
+      check_string "runtime errors catchable output"
+        "caught bounds\ncaught div0\ncaught to_int\ncaught shift\ndone\n"
+        output
+
 let test_extended_c_backend () =
   let directory = Filename.temp_file "pia-extended" ".pia" in
   Sys.remove directory;
@@ -3523,6 +3579,7 @@ let () =
     test_cli_tools;
     test_c_backend;
     test_extended_c_backend;
+    test_runtime_errors_catchable;
     test_generic_stdlib;
     test_stdlib_libraries;
     test_local_module_precedence;

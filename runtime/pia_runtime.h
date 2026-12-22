@@ -258,6 +258,7 @@ PValue pia_panic(PValue message);
 PValue pia_assert(PValue condition, PValue message);
 PValue pia_declassify(PValue value, PValue reason, PValue authority);
 PValue pia_raise(PValue value);
+PValue pia_runtime_error(const char *message);
 PValue pia_dictionary_from_dispatch_name(const char *dispatch_name);
 void pia_dictionary_set_key(PValue dictionary, const char *key);
 void pia_dictionary_add_target(PValue dictionary, const char *target);

@@ -451,7 +451,7 @@ PValue pia_to_int(PValue value) {
     if (value.tag == P_FLOAT) {
         double number = value.float_value;
         double lower = (double)LLONG_MIN;
-        if (!isfinite(number) || number < lower || number >= -lower) pia_fail("integer overflow");
+        if (!isfinite(number) || number < lower || number >= -lower) pia_runtime_error("integer overflow");
         return pia_int((long long)number);
     }
     if (value.tag == P_BOOL) return pia_int(value.bool_value ? 1 : 0);
@@ -459,10 +459,10 @@ PValue pia_to_int(PValue value) {
         char *end = NULL;
         errno = 0;
         long long parsed = strtoll(value.data, &end, 10);
-        if (errno == ERANGE) pia_fail("integer overflow");
-        if (value.len == 0) pia_fail("invalid int");
-        if (value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f') pia_fail("invalid int");
-        if (end == value.data || end == NULL || (size_t)(end - value.data) != value.len) pia_fail("invalid int");
+        if (errno == ERANGE) pia_runtime_error("integer overflow");
+        if (value.len == 0) pia_runtime_error("invalid int");
+        if (value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f') pia_runtime_error("invalid int");
+        if (end == value.data || end == NULL || (size_t)(end - value.data) != value.len) pia_runtime_error("invalid int");
         return pia_int(parsed);
     }
     pia_fail("to_int type mismatch"); return pia_unit();

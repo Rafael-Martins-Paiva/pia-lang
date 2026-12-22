@@ -104,6 +104,18 @@ void pia_raise_cancel(void) {
     pia_raise(ex);
     pia_raising_cancel = 0;
 }
+
+/* Capturable runtime failures (bounds, div0, overflow, shift,
+   missing map key, invalid int): raised as a marker exception
+   carrying the message, so user `try` handlers can catch them;
+   uncaught at top level they render and fail the process like
+   any uncaught raise. */
+PValue pia_runtime_error(const char *message) {
+    PValue items[1];
+    items[0] = pia_str(message);
+    pia_raise(pia_exception_new("__pia_runtime_error", 1, items));
+    return pia_unit();
+}
 static __thread size_t pia_scope_marks[PIA_MAX_SCOPES];
 static __thread int pia_scope_depth = 0;
 
@@ -197,9 +209,10 @@ void pia_task_check_cancel(void) {
 /* Call a task thunk with a catch-all exception frame installed:
    a Pia `raise` that escapes the thunk fails the task (recorded in
    the task slot) instead of reaching pia_raise's no-handler path,
-   which aborts the whole process. Runtime failures (pia_fail:
-   bounds, overflow, panics) are not Pia raises and keep their
-   existing process-fatal behaviour. */
+   which aborts the whole process. Capturable runtime failures
+   (pia_runtime_error: bounds, div0, overflow, ...) also land
+   here when uncaught; hard pia_fail paths (OOM, internal
+   invariant violations, panics) keep process-fatal behaviour. */
 static int pia_call_catching(PValue thunk, PValue *result, PValue *failure) {
     PiaExnFrame frame;
     frame.prev = pia_exn_top;
@@ -221,8 +234,13 @@ static int pia_call_catching(PValue thunk, PValue *result, PValue *failure) {
 }
 
 static const char *pia_task_failure_detail(PiaTask *task) {
-    if (task->failure.tag == P_EXCEPTION && task->failure.name != NULL)
+    if (task->failure.tag == P_EXCEPTION && task->failure.name != NULL) {
+        if (strcmp(task->failure.name, "__pia_runtime_error") == 0
+            && task->failure.item_count >= 1
+            && task->failure.items[0].tag == P_STR)
+            return task->failure.items[0].data;
         return task->failure.name;
+    }
     return "exception";
 }
 
@@ -1059,7 +1077,7 @@ PValue pia_list(size_t count, PValue *items) {
 
 PValue pia_list_rest(PValue value, size_t start) {
     if (value.tag != P_LIST) pia_fail("list rest requires list");
-    if (start > value.item_count) pia_fail("list rest start out of bounds");
+    if (start > value.item_count) pia_runtime_error("list rest start out of bounds");
     size_t remaining = value.item_count - start;
     return pia_list(remaining, value.items + start);
 }
@@ -1296,7 +1314,7 @@ int pia_map_contains(PValue collection, PValue key) {
 PValue pia_map_get(PValue collection, PValue key) {
     if (!pia_named_is(collection, "map")) pia_fail("map indexing requires map");
     int found = pia_map_find_indexed(collection, key);
-    if (found < 0) pia_fail("map key not found");
+    if (found < 0) pia_runtime_error("map key not found");
     return collection.items[found].items[1];
 }
 
@@ -1462,12 +1480,12 @@ int pia_truth(PValue value) {
 }
 
 static long long pia_checked_add(long long left, long long right) {
-    if ((right > 0 && left > LLONG_MAX - right) || (right < 0 && left < LLONG_MIN - right)) pia_fail("integer overflow");
+    if ((right > 0 && left > LLONG_MAX - right) || (right < 0 && left < LLONG_MIN - right)) pia_runtime_error("integer overflow");
     return left + right;
 }
 
 static long long pia_checked_sub(long long left, long long right) {
-    if ((right > 0 && left < LLONG_MIN + right) || (right < 0 && left > LLONG_MAX + right)) pia_fail("integer overflow");
+    if ((right > 0 && left < LLONG_MIN + right) || (right < 0 && left > LLONG_MAX + right)) pia_runtime_error("integer overflow");
     return left - right;
 }
 
@@ -1476,25 +1494,25 @@ static long long pia_checked_mul(long long left, long long right) {
     unsigned long long b = right < 0 ? (unsigned long long)(-(right + 1)) + 1ULL : (unsigned long long)right;
     int negative = (left < 0) != (right < 0);
     unsigned long long limit = negative ? (unsigned long long)LLONG_MAX + 1ULL : (unsigned long long)LLONG_MAX;
-    if (a != 0 && b > limit / a) pia_fail("integer overflow");
+    if (a != 0 && b > limit / a) pia_runtime_error("integer overflow");
     return left * right;
 }
 
 static long long pia_checked_div(long long left, long long right) {
-    if (right == 0) pia_fail("division by zero");
-    if (left == LLONG_MIN && right == -1) pia_fail("integer overflow");
+    if (right == 0) pia_runtime_error("division by zero");
+    if (left == LLONG_MIN && right == -1) pia_runtime_error("integer overflow");
     return left / right;
 }
 
 static long long pia_checked_mod(long long left, long long right) {
-    if (right == 0) pia_fail("division by zero");
-    if (left == LLONG_MIN && right == -1) pia_fail("integer overflow");
+    if (right == 0) pia_runtime_error("division by zero");
+    if (left == LLONG_MIN && right == -1) pia_runtime_error("integer overflow");
     return left % right;
 }
 
 PValue pia_neg(PValue value) {
     if (value.tag == P_INT) {
-        if (value.int_value == LLONG_MIN) pia_fail("integer overflow");
+        if (value.int_value == LLONG_MIN) pia_runtime_error("integer overflow");
         return pia_int(-value.int_value);
     }
     if (value.tag == P_FLOAT) return pia_float(-value.float_value);
@@ -1603,7 +1621,7 @@ PValue pia_arith(PValue left, PValue right, int operation) {
     if (operation == 2) return pia_float(a - b);
     if (operation == 3) return pia_float(a * b);
     if (operation == 5) {
-        if (b == 0.0) pia_fail("division by zero");
+        if (b == 0.0) pia_runtime_error("division by zero");
         return pia_float(a / b);
     }
     pia_fail("invalid arithmetic operation");
@@ -1622,10 +1640,10 @@ PValue pia_bitwise(PValue left, PValue right, int operation) {
         case 1: return pia_int(a | b);
         case 2: return pia_int(a ^ b);
         case 3:
-            if (b < 0 || b > 63) pia_fail("shift count out of range");
+            if (b < 0 || b > 63) pia_runtime_error("shift count out of range");
             return pia_int((long long)((unsigned long long)a << (unsigned)b));
         case 4:
-            if (b < 0 || b > 63) pia_fail("shift count out of range");
+            if (b < 0 || b > 63) pia_runtime_error("shift count out of range");
             return pia_int(a >> (unsigned)b);
         default: pia_fail("invalid bitwise operation"); return pia_unit();
     }
@@ -1822,16 +1840,16 @@ void pia_field_set(PValue value, const char *field_name, PValue replacement) {
 void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
     if (pia_named_is(collection, "map")) {
         int found = pia_map_find_indexed(collection, index_value);
-        if (found < 0) pia_fail("map key not found");
+        if (found < 0) pia_runtime_error("map key not found");
         collection.items[found].items[1] = replacement;
         pia_gc_write_barrier(&collection.items[found].items[1], sizeof(PValue));
         return;
     }
     if (pia_named_is(collection, "set")) pia_fail("set does not support index assignment");
     if (index_value.tag != P_INT) pia_fail("index must be int");
-    if (index_value.int_value < 0) pia_fail("index out of bounds");
+    if (index_value.int_value < 0) pia_runtime_error("index out of bounds");
     if (collection.tag != P_LIST) pia_fail("element assignment requires list");
-    if ((unsigned long long)index_value.int_value >= (unsigned long long)collection.item_count) pia_fail("index out of bounds");
+    if ((unsigned long long)index_value.int_value >= (unsigned long long)collection.item_count) pia_runtime_error("index out of bounds");
     size_t index = (size_t)index_value.int_value;
     collection.items[index] = replacement;
     pia_gc_write_barrier(&collection.items[index], sizeof(PValue));
@@ -1840,20 +1858,20 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
 PValue pia_index(PValue collection, PValue index_value) {
     if (pia_named_is(collection, "map")) return pia_map_get(collection, index_value);
     if (index_value.tag != P_INT) pia_fail("index must be int");
-    if (index_value.int_value < 0) pia_fail("index out of bounds");
+    if (index_value.int_value < 0) pia_runtime_error("index out of bounds");
     unsigned long long checked_index = (unsigned long long)index_value.int_value;
     if (collection.tag == P_LIST || collection.tag == P_TUPLE) {
-        if (checked_index >= (unsigned long long)collection.item_count) pia_fail("index out of bounds");
+        if (checked_index >= (unsigned long long)collection.item_count) pia_runtime_error("index out of bounds");
         size_t index = (size_t)checked_index;
         return collection.items[index];
     }
     if (collection.tag == P_STR) {
-        if (checked_index >= (unsigned long long)collection.len) pia_fail("index out of bounds");
+        if (checked_index >= (unsigned long long)collection.len) pia_runtime_error("index out of bounds");
         size_t index = (size_t)checked_index;
         return pia_str_len(collection.data + index, 1);
     }
     if (collection.tag == P_BYTES) {
-        if (checked_index >= (unsigned long long)collection.len) pia_fail("index out of bounds");
+        if (checked_index >= (unsigned long long)collection.len) pia_runtime_error("index out of bounds");
         size_t index = (size_t)checked_index;
         return pia_int((unsigned char)collection.data[index]);
     }
