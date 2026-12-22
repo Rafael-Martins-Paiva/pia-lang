@@ -724,6 +724,14 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_aead_dec_final(%s);" result
         (String.concat ", " argument_names);
       result
+  | "to_array" ->
+      emitf ctx.emitter "PValue %s = pia_list_to_array(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "array_to_list" ->
+      emitf ctx.emitter "PValue %s = pia_array_to_list(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "array_push" ->
       emitf ctx.emitter "PValue %s = pia_array_push(%s);" result
         (String.concat ", " argument_names);

@@ -391,7 +391,8 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "len" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "array_push" || name = "array_reserve" then
+          else if name = "array_push" || name = "array_reserve"
+               || name = "to_array" || name = "array_to_list" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "to_char" then
@@ -1816,6 +1817,30 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (TNamed ("char", [])) base;
       ( Check_types.wrap_label label (TNamed ("char", [])),
         Ast.Call (Ast.Variable name, [ List.hd checked_arguments ]) )
+  | "to_array" ->
+      check_arity "to_array" 1 arguments;
+      let element_type =
+        match prune (List.nth checked_types 0) with
+        | TList element -> element
+        | _ ->
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:"to_array requires list[T]"
+              ()
+      in
+      ( TNamed ("array", [ element_type ]),
+        Ast.Call (Ast.Variable "to_array", checked_arguments) )
+  | "array_to_list" ->
+      check_arity "array_to_list" 1 arguments;
+      let element_type =
+        match prune (List.nth checked_types 0) with
+        | TNamed ("array", [ element ]) -> element
+        | _ ->
+            fail ~code:"E_TYPE_MISMATCH"
+              ~message:"array_to_list requires array[T]"
+              ()
+      in
+      ( TList element_type,
+        Ast.Call (Ast.Variable "array_to_list", checked_arguments) )
   | "array_push" ->
       check_arity "array_push" 2 arguments;
       let element_type =

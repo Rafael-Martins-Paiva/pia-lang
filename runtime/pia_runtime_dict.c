@@ -1,5 +1,7 @@
+#define _POSIX_C_SOURCE 200809L
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <pthread.h>
 
 static PiaDict *pia_dictionary_new(void) {
     PiaDict *dictionary = (PiaDict *)pia_xmalloc(sizeof(PiaDict));
@@ -9,15 +11,66 @@ static PiaDict *pia_dictionary_new(void) {
     return dictionary;
 }
 
-PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
+/* Dictionary cache: the base dictionary for a dispatch name is
+   built once and kept as an immutable template; each call gets a
+   shallow copy (own PiaDict struct, shared immutable strings and
+   arrays — augmentation always allocates replacement arrays, so
+   copies never disturb the template or each other). */
+#define PIA_DICT_CACHE_MAX 512
+
+static char *pia_dict_cache_names[PIA_DICT_CACHE_MAX];
+static PValue pia_dict_cache_values[PIA_DICT_CACHE_MAX];
+static int pia_dict_cache_count = 0;
+static pthread_mutex_t pia_dict_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static int pia_dict_cache_rooted = 0;
+
+static PValue pia_dictionary_shallow_copy(PValue templ) {
     PValue value = pia_make(P_DICTIONARY);
-    PiaDict *dictionary = pia_dictionary_new();
-    dictionary->key = pia_copy(dispatch_name);
-    dictionary->concrete_dispatch_targets = (char **)pia_xmalloc(sizeof(char *));
-    dictionary->concrete_dispatch_targets[0] = pia_copy(dispatch_name);
-    pia_gc_write_barrier(dictionary->concrete_dispatch_targets, sizeof(char *));
-    dictionary->concrete_dispatch_count = 1;
-    value.dictionary_value = dictionary;
+    PiaDict *copy_p = (PiaDict *)pia_xmalloc(sizeof(PiaDict));
+    *copy_p = *templ.dictionary_value;
+    value.dictionary_value = copy_p;
+    return value;
+}
+
+PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
+    PValue value;
+    pthread_mutex_lock(&pia_dict_cache_lock);
+    if (!pia_dict_cache_rooted) {
+        pia_gc_register_root(pia_dict_cache_names,
+                             sizeof(pia_dict_cache_names));
+        pia_gc_register_root(pia_dict_cache_values,
+                             sizeof(pia_dict_cache_values));
+        pia_dict_cache_rooted = 1;
+    }
+    for (int index = 0; index < pia_dict_cache_count; index++) {
+        if (strcmp(pia_dict_cache_names[index], dispatch_name) == 0) {
+            PValue copy_p = pia_dictionary_shallow_copy(
+                pia_dict_cache_values[index]);
+            pthread_mutex_unlock(&pia_dict_cache_lock);
+            return copy_p;
+        }
+    }
+    value = pia_make(P_DICTIONARY);
+    {
+        PiaDict *dictionary = pia_dictionary_new();
+        dictionary->key = pia_copy(dispatch_name);
+        dictionary->concrete_dispatch_targets =
+            (char **)pia_xmalloc(sizeof(char *));
+        dictionary->concrete_dispatch_targets[0] =
+            pia_copy(dispatch_name);
+        pia_gc_write_barrier(dictionary->concrete_dispatch_targets,
+                             sizeof(char *));
+        dictionary->concrete_dispatch_count = 1;
+        value.dictionary_value = dictionary;
+    }
+    if (pia_dict_cache_count < PIA_DICT_CACHE_MAX) {
+        pia_dict_cache_names[pia_dict_cache_count] =
+            pia_copy(dispatch_name);
+        pia_dict_cache_values[pia_dict_cache_count] = value;
+        pia_dict_cache_count++;
+        value = pia_dictionary_shallow_copy(value);
+    }
+    pthread_mutex_unlock(&pia_dict_cache_lock);
     return value;
 }
 

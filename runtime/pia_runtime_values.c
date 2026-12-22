@@ -1201,6 +1201,17 @@ PValue pia_array_push(PValue value, PValue item) {
     return value;
 }
 
+PValue pia_list_to_array(PValue value) {
+    if (value.tag != P_LIST || value.name != NULL)
+        pia_fail("to_array requires list");
+    return pia_array_new(value.item_count, value.items);
+}
+
+PValue pia_array_to_list(PValue value) {
+    if (!pia_named_is(value, "array")) pia_fail("array_to_list requires array");
+    return pia_list(value.item_count, value.items);
+}
+
 PValue pia_array_reserve(PValue value, PValue capacity_value) {
     if (!pia_named_is(value, "array")) pia_fail("array_reserve requires array");
     if (capacity_value.tag != P_INT || capacity_value.int_value < 0)

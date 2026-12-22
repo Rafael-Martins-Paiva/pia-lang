@@ -185,6 +185,12 @@ let synthetic_builtin_type name expected =
     | "spawn" -> Some (TFun ([ TFun ([], TUnit) ], TInt))
     | "block_on" -> Some (TFun ([ TInt ], TUnit))
     | "cancel" -> Some (TFun ([ TInt ], TUnit))
+    | "to_array" ->
+        let element = fresh_var () in
+        Some (TFun ([ TList element ], TNamed ("array", [ element ])))
+    | "array_to_list" ->
+        let element = fresh_var () in
+        Some (TFun ([ TNamed ("array", [ element ]) ], TList element))
     | "array_push" ->
         let element = fresh_var () in
         Some

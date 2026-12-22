@@ -1,28 +1,34 @@
 #[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_by, sort_descending, is_sorted)]
 
+# All traversals are iterative loops over an array buffer
+# (array_push is amortized linear, to_array/array_to_list copy
+# once), so neither C-stack depth nor list concatenation grows
+# quadratically with input size. The mergesorts recurse only
+# over halving splits (depth log n); merges are two-pointer
+# loops. `find`/`drop` are direct tail calls.
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            return [transform(first)] + map(transform, rest)
+    let source = to_array(items)
+    let mut output: array[U] = array[]
+    for item in source:
+        output = array_push(output, transform(item))
+    return array_to_list(output)
 
 def filter[T](predicate: T -> bool, items: list[T]) -> list[T]:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            let rest_filtered = filter(predicate, rest)
-            if predicate(first):
-                return [first] + rest_filtered
-            return rest_filtered
+    let source = to_array(items)
+    let mut output: array[T] = array[]
+    for item in source:
+        if predicate(item):
+            output = array_push(output, item)
+    return array_to_list(output)
 
 def reverse[T](items: list[T]) -> list[T]:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            return reverse(rest) + [first]
+    let source = to_array(items)
+    let mut output: array[T] = array_reserve(array[], len(source))
+    let mut index = len(source) - 1
+    while index >= 0:
+        output = array_push(output, source[index])
+        index = index - 1
+    return array_to_list(output)
 
 def append[T](items: list[T], extra: list[T]) -> list[T]:
     let mut output = items
@@ -30,19 +36,21 @@ def append[T](items: list[T], extra: list[T]) -> list[T]:
     return output
 
 def flatten[T](items: list[list[T]]) -> list[T]:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            return first + flatten(rest)
+    let mut output: array[T] = array[]
+    for part in items:
+        for item in part:
+            output = array_push(output, item)
+    return array_to_list(output)
 
 def range(start: int, stop: int) -> list[int]:
-    let mut output: list[int] = []
+    let mut output: array[int] = array[]
+    if stop > start:
+        output = array_reserve(output, stop - start)
     let mut value = start
     while value < stop:
-        output = output + [value]
+        output = array_push(output, value)
         value = value + 1
-    return output
+    return array_to_list(output)
 
 def sum(items: list[int]) -> int:
     let mut total = 0
@@ -71,13 +79,12 @@ def every[T](predicate: T -> bool, items: list[T]) -> bool:
     return ok
 
 def find[T](predicate: T -> bool, items: list[T]) -> option[T]:
-    match items:
-        case []:
-            return None
-        case [first, ...rest]:
-            if predicate(first):
-                return Some(first)
-            return find(predicate, rest)
+    let mut index = 0
+    while index < len(items):
+        if predicate(items[index]):
+            return Some(items[index])
+        index = index + 1
+    return None
 
 def max_value(items: list[int]) -> option[int]:
     let mut result: option[int] = None
@@ -104,137 +111,168 @@ def min_value(items: list[int]) -> option[int]:
     return result
 
 def take[T](items: list[T], count: int) -> list[T]:
-    if count <= 0:
-        return []
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            return [first] + take(rest, count - 1)
+    let source = to_array(items)
+    let mut output: array[T] = array[]
+    let mut index = 0
+    while index < count and index < len(source):
+        output = array_push(output, source[index])
+        index = index + 1
+    return array_to_list(output)
 
 def drop[T](items: list[T], count: int) -> list[T]:
     if count <= 0:
         return items
-    match items:
-        case []:
-            return []
-        case [_first, ...rest]:
-            return drop(rest, count - 1)
+    let source = to_array(items)
+    let mut output: array[T] = array[]
+    let mut index = count
+    while index < len(source):
+        output = array_push(output, source[index])
+        index = index + 1
+    return array_to_list(output)
 
 def zip[T, U](left: list[T], right: list[U]) -> list[(T, U)]:
-    let mut output: list[(T, U)] = []
+    let mut output: array[(T, U)] = array[]
     let mut index = 0
     for item in left:
         if index < len(right):
-            output = output + [(item, right[index])]
+            output = array_push(output, (item, right[index]))
             index = index + 1
-    return output
+    return array_to_list(output)
 
 def contains[T](items: list[T], value: T) -> bool:
     return value in items
 
 def unique[T](items: list[T]) -> list[T]:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            if first in rest:
-                return unique(rest)
-            return [first] + unique(rest)
+    # Keeps the last occurrence of each value (scan backwards,
+    # then reverse the survivors back into order).
+    let source = to_array(items)
+    let mut seen: array[T] = array[]
+    let mut reversed: array[T] = array[]
+    let mut index = len(source) - 1
+    while index >= 0:
+        let item = source[index]
+        if not (item in seen):
+            seen = array_push(seen, item)
+            reversed = array_push(reversed, item)
+        index = index - 1
+    let mut output: array[T] = array_reserve(array[], len(reversed))
+    let mut back = len(reversed) - 1
+    while back >= 0:
+        output = array_push(output, reversed[back])
+        back = back - 1
+    return array_to_list(output)
 
 def insert_sorted[T](value: T, items: list[T]) -> list[T] where T: Ordered:
-    match items:
-        case []:
-            return [value]
-        case [first, ...rest] if value <= first:
-            return [value, first] + rest
-        case [first, ...rest]:
-            return [first] + insert_sorted(value, rest)
+    let source = to_array(items)
+    let mut output: array[T] = array_reserve(array[], len(source) + 1)
+    let mut inserted = false
+    let mut index = 0
+    while index < len(source):
+        if not inserted and value <= source[index]:
+            output = array_push(output, value)
+            inserted = true
+        output = array_push(output, source[index])
+        index = index + 1
+    if not inserted:
+        output = array_push(output, value)
+    return array_to_list(output)
 
-def _merge_sorted[T](left: list[T], right: list[T]) -> list[T] where T: Ordered:
-    match left:
-        case []:
-            return right
-        case [first_left, ...rest_left]:
-            match right:
-                case []:
-                    return left
-                case [first_right, ...rest_right]:
-                    if first_left <= first_right:
-                        return [first_left] + _merge_sorted(rest_left, right)
-                    return [first_right] + _merge_sorted(left, rest_right)
-
-def _mergesort[T](items: list[T]) -> list[T] where T: Ordered:
-    match items:
-        case []:
-            return []
-        case [_only]:
-            return items
-        case _:
-            let half = len(items) / 2
-            return _merge_sorted(_mergesort(take(items, half)), _mergesort(drop(items, half)))
+def _sort_bottom_up[T](source: array[T], descending: bool) -> array[T] where T: Ordered:
+    let mut current = source
+    let mut width = 1
+    while width < len(source):
+        let mut output: array[T] = array_reserve(array[], len(source))
+        let mut start = 0
+        while start < len(source):
+            let mut mid = start + width
+            if mid > len(source):
+                mid = len(source)
+            let mut end = start + width * 2
+            if end > len(source):
+                end = len(source)
+            let mut i = start
+            let mut j = mid
+            while i < mid and j < end:
+                let take_left = current[i] >= current[j] if descending else current[i] <= current[j]
+                if take_left:
+                    output = array_push(output, current[i])
+                    i = i + 1
+                else:
+                    output = array_push(output, current[j])
+                    j = j + 1
+            while i < mid:
+                output = array_push(output, current[i])
+                i = i + 1
+            while j < end:
+                output = array_push(output, current[j])
+                j = j + 1
+            start = start + width * 2
+        current = output
+        width = width * 2
+    return current
 
 def sort[T](items: list[T]) -> list[T] where T: Ordered:
-    return _mergesort(items)
-
-def insert_sorted_descending[T](value: T, items: list[T]) -> list[T] where T: Ordered:
-    match items:
-        case []:
-            return [value]
-        case [first, ...rest] if value >= first:
-            return [value, first] + rest
-        case [first, ...rest]:
-            return [first] + insert_sorted_descending(value, rest)
+    let source = to_array(items)
+    return array_to_list(_sort_bottom_up(source, false))
 
 def _insert_sorted_by[T, U](value: T, items: list[T], key: T -> U) -> list[T] where U: Ordered:
-    match items:
-        case []:
-            return [value]
-        case [first, ...rest] if key(value) <= key(first):
-            return [value, first] + rest
-        case [first, ...rest]:
-            return [first] + _insert_sorted_by(value, rest, key)
-
-def _merge_sorted_by[T, U](left: list[T], right: list[T], key: T -> U) -> list[T] where U: Ordered:
-    match left:
-        case []:
-            return right
-        case [first_left, ...rest_left]:
-            match right:
-                case []:
-                    return left
-                case [first_right, ...rest_right]:
-                    if key(first_left) <= key(first_right):
-                        return [first_left] + _merge_sorted_by(rest_left, right, key)
-                    return [first_right] + _merge_sorted_by(left, rest_right, key)
-
-def _mergesort_by[T, U](items: list[T], key: T -> U) -> list[T] where U: Ordered:
-    match items:
-        case []:
-            return []
-        case [_only]:
-            return items
-        case _:
-            let half = len(items) / 2
-            return _merge_sorted_by(_mergesort_by(take(items, half), key), _mergesort_by(drop(items, half), key), key)
+    let source = to_array(items)
+    let mut output: array[T] = array_reserve(array[], len(source) + 1)
+    let mut inserted = false
+    let mut index = 0
+    while index < len(source):
+        if not inserted and key(value) <= key(source[index]):
+            output = array_push(output, value)
+            inserted = true
+        output = array_push(output, source[index])
+        index = index + 1
+    if not inserted:
+        output = array_push(output, value)
+    return array_to_list(output)
 
 def sort_by[T, U](items: list[T], key: T -> U) -> list[T] where U: Ordered:
-    return _mergesort_by(items, key)
+    let source = to_array(items)
+    let mut current = source
+    let mut width = 1
+    while width < len(source):
+        let mut output: array[T] = array_reserve(array[], len(source))
+        let mut start = 0
+        while start < len(source):
+            let mut mid = start + width
+            if mid > len(source):
+                mid = len(source)
+            let mut end = start + width * 2
+            if end > len(source):
+                end = len(source)
+            let mut i = start
+            let mut j = mid
+            while i < mid and j < end:
+                if key(current[i]) <= key(current[j]):
+                    output = array_push(output, current[i])
+                    i = i + 1
+                else:
+                    output = array_push(output, current[j])
+                    j = j + 1
+            while i < mid:
+                output = array_push(output, current[i])
+                i = i + 1
+            while j < end:
+                output = array_push(output, current[j])
+                j = j + 1
+            start = start + width * 2
+        current = output
+        width = width * 2
+    return array_to_list(current)
 
 def sort_descending[T](items: list[T]) -> list[T] where T: Ordered:
-    match items:
-        case []:
-            return []
-        case [first, ...rest]:
-            return insert_sorted_descending(first, sort_descending(rest))
+    let source = to_array(items)
+    return array_to_list(_sort_bottom_up(source, true))
 
 def is_sorted[T](items: list[T]) -> bool where T: Ordered:
-    match items:
-        case []:
-            return true
-        case [_only]:
-            return true
-        case [first, second, ...rest]:
-            if first <= second:
-                return is_sorted([second] + rest)
+    let source = to_array(items)
+    let mut index = 0
+    while index + 1 < len(source):
+        if source[index] > source[index + 1]:
             return false
+        index = index + 1
+    return true
