@@ -24,8 +24,40 @@ let parse_git_spec spec =
         Some (String.sub rest (at_index + 1) (length - at_index - 1)) )
   | _ -> (rest, None)
 
+let parse_registry_spec spec =
+  (* Form: registry:<req>[@<registry-dir>]; a version requirement
+     never contains `@` or `/`, so the first `@` separates the
+     registry directory (which may itself contain slashes). *)
+  let rest = String.sub spec 9 (String.length spec - 9) in
+  match String.index_opt rest '@' with
+  | Some at_index when at_index + 1 < String.length rest ->
+      ( String.sub rest 0 at_index,
+        String.sub rest (at_index + 1) (String.length rest - at_index - 1) )
+  | _ -> (rest, "default")
+
+let run_pion_sign key_path directory =
+  let directory = if directory = "" then "." else directory in
+  match Pia.Project.load_project_at directory with
+  | Error diagnostics -> Error diagnostics
+  | Ok project -> (
+      match Pia.Project.sign_lock project key_path with
+      | Ok () ->
+          print_endline (Pia.Project.lock_signature_path project);
+          Ok ()
+      | Error diagnostics -> Error diagnostics)
+
 let run_pion_add name spec directory =
-  if String.starts_with ~prefix:"git:" spec then
+  if String.starts_with ~prefix:"registry:" spec then
+    let req, registry_text = parse_registry_spec spec in
+    match
+      Pia.Project.add_registry_dependency directory name req registry_text
+    with
+    | Ok () ->
+        print_endline
+          ("added " ^ name ^ " -> registry:" ^ req ^ "@" ^ registry_text);
+        Ok ()
+    | Error diagnostics -> Error diagnostics
+  else if String.starts_with ~prefix:"git:" spec then
     let url, rev_opt = parse_git_spec spec in
     match Pia.Project.add_git_dependency directory name url rev_opt with
     | Ok () ->

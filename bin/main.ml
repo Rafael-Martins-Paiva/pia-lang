@@ -130,6 +130,12 @@ let main argv =
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
+  | Ok (Pion_sign (key_path, directory)) -> (
+      match run_pion_sign key_path directory with
+      | Ok () -> 0
+      | Error diagnostics ->
+          print_diagnostics diagnostics;
+          1)
   | Ok (Pion_remove (name, directory)) -> (
       match run_pion_remove name directory with
       | Ok () -> 0

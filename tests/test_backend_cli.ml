@@ -1119,6 +1119,122 @@ let test_cli_tools () =
   in
   check "pia pion verify accepts git lock"
     (pion_git_verify_status = 0);
+  (* Registry dependencies: local registry dir with three versions;
+     the solver must pick 1.2.0 for ^1.0.0. *)
+  let registry_dir = Filename.concat directory "registry" in
+  Sys.mkdir registry_dir 0o700;
+  let json_registry_dir = Filename.concat registry_dir "json" in
+  Sys.mkdir json_registry_dir 0o700;
+  List.iter
+    (fun (version, value) ->
+      let dir = Filename.concat json_registry_dir version in
+      Sys.mkdir dir 0o700;
+      write (Filename.concat dir "json.pia")
+        ("#[expose(answer)]\n\ndef answer() -> int:\n    return "
+        ^ string_of_int value ^ "\n");
+      write (Filename.concat dir "pia.toml")
+        ("[package]\nname = \"json\"\nversion = \"" ^ version ^ "\"\n"))
+    [ ("1.0.0", 100); ("1.2.0", 120); ("2.0.0", 200) ];
+  let registry_project = Filename.concat directory "regproj" in
+  Sys.mkdir registry_project 0o700;
+  write (Filename.concat registry_project "pia.toml")
+    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+  write (Filename.concat registry_project "main.pia")
+    "from json import answer\nfrom std_io import print\n\ndef main() -> unit:\n    print(answer())\n";
+  let pion_reg_status, _ =
+    command
+      ("pion add json "
+      ^ Filename.quote ("registry:^1.0.0@" ^ registry_dir) ^ " "
+      ^ Filename.quote registry_project)
+      ""
+  in
+  let pion_reg_lock =
+    match read_file (Filename.concat registry_project "pia.lock") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion add registry resolves highest satisfying version"
+    (pion_reg_status = 0
+     && string_contains pion_reg_lock "\"kind\":\"registry\""
+     && string_contains pion_reg_lock "\"version\":\"1.2.0\"");
+  let pion_reg_run_status, pion_reg_run_output =
+    command
+      ("run " ^ Filename.quote (Filename.concat registry_project "main.pia"))
+      ""
+  in
+  check "pia pion registry dependency resolves at run"
+    (pion_reg_run_status = 0 && string_contains pion_reg_run_output "120");
+  (* Workspace: root lock aggregates member dependencies. *)
+  let workspace_dir = Filename.concat directory "workspace" in
+  Sys.mkdir workspace_dir 0o700;
+  let member_dir = Filename.concat workspace_dir "member1" in
+  Sys.mkdir member_dir 0o700;
+  write (Filename.concat workspace_dir "pia.toml")
+    "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[workspace]\nmembers = [\"member1\"]\n";
+  write (Filename.concat member_dir "pia.toml")
+    ("[package]\nname = \"m1\"\nversion = \"0.1.0\"\n\n[dependencies]\njson = { version = \"^1.0.0\", registry = \""
+    ^ registry_dir ^ "\" }\n");
+  let workspace_lock_status, _ =
+    command ("pion lock " ^ Filename.quote workspace_dir) ""
+  in
+  let workspace_lock =
+    match read_file (Filename.concat workspace_dir "pia.lock") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion workspace lock includes member dependencies"
+    (workspace_lock_status = 0
+     && string_contains workspace_lock "json"
+     && string_contains workspace_lock "1.2.0");
+  (* Lock signing: sign, verify with the derived trusted key, and
+     reject after tampering. *)
+  let seed_hex = String.concat "" (List.init 32 (fun _ -> "01")) in
+  let seed_file = Filename.concat directory "signkey.txt" in
+  write seed_file (seed_hex ^ "\n");
+  let seed_bytes =
+    let result = Bytes.create 32 in
+    Bytes.iteri (fun index _ -> Bytes.set result index '\x01') result;
+    Bytes.to_string result
+  in
+  let public_key = Pia.Ed25519.public_key_of_seed seed_bytes in
+  let trusted_hex =
+    let buffer = Buffer.create 64 in
+    String.iter
+      (fun byte ->
+        Buffer.add_string buffer (Printf.sprintf "%02x" (Char.code byte)))
+      public_key;
+    Buffer.contents buffer
+  in
+  let pion_sign_status, _ =
+    command
+      ("pion sign " ^ Filename.quote seed_file ^ " "
+      ^ Filename.quote registry_project)
+      ""
+  in
+  check "pia pion sign writes pia.lock.sig"
+    (pion_sign_status = 0
+     && Sys.file_exists (Filename.concat registry_project "pia.lock.sig"));
+  let previous_trusted = Sys.getenv_opt "PIA_PION_TRUSTED_KEY" in
+  Unix.putenv "PIA_PION_TRUSTED_KEY" trusted_hex;
+  let pion_signed_verify_status, _ =
+    command ("pion verify " ^ Filename.quote registry_project) ""
+  in
+  check "pia pion verify accepts signed lock with trusted key"
+    (pion_signed_verify_status = 0);
+  let signed_lock_path = Filename.concat registry_project "pia.lock" in
+  let signed_lock_contents =
+    match read_file signed_lock_path with Ok c -> c | Error _ -> ""
+  in
+  write signed_lock_path (signed_lock_contents ^ " ");
+  let pion_tampered_status, _ =
+    command ("pion verify " ^ Filename.quote registry_project) ""
+  in
+  check "pia pion verify rejects tampered signed lock"
+    (pion_tampered_status <> 0);
+  write signed_lock_path signed_lock_contents;
+  (match previous_trusted with
+   | Some value -> Unix.putenv "PIA_PION_TRUSTED_KEY" value
+   | None -> Unix.putenv "PIA_PION_TRUSTED_KEY" "");
   let pion_init_dir = Filename.concat directory "pioninit" in
   let pion_init_status, _ =
     command ("pion init " ^ Filename.quote pion_init_dir) ""

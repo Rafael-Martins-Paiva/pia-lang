@@ -3,6 +3,12 @@ module Diagnostic = Diagnostic
 module Json = Json
 module Driver = Driver
 module Project = Project
+
+module Ed25519 : sig
+  val public_key_of_seed : string -> string
+  val sign : string -> string -> string
+  val verify : string -> string -> string -> bool
+end
 module Pia_format = Pia_format
 module Source_file = Source_file
 module Span = Span

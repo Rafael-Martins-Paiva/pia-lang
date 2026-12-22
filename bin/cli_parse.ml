@@ -35,6 +35,7 @@ type command =
   | Pion_add of string * string * string (* name, path, directory *)
   | Pion_remove of string * string (* name, directory *)
   | Pion_update of string option * string (* name opt, directory *)
+  | Pion_sign of string * string (* keyfile, directory *)
   | Keygen of string
   | Version
   | Help
@@ -223,6 +224,16 @@ let parse_argv argv =
                     [
                       usage_diagnostic
                         "`pia pion remove` expects <name> [directory]";
+                    ])
+          | "sign" -> (
+              match rest with
+              | [ key ] -> Ok (Pion_sign (key, "."))
+              | [ key; directory ] -> Ok (Pion_sign (key, directory))
+              | _ ->
+                  Error
+                    [
+                      usage_diagnostic
+                        "`pia pion sign` expects <keyfile> [directory]";
                     ])
           | "update" -> (
               match rest with

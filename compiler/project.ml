@@ -12,6 +12,7 @@ type dependency = {
   dep_path_text : string option;
   dep_git_url : string option;
   dep_git_rev : string option;
+  dep_registry : string option;
   dep_version_req : string option;
   dep_root : string;
 }
@@ -27,6 +28,7 @@ type project = {
   dependencies : dependency list;
   grants : (string * grant list) list;
   strict : bool;
+  workspace_members : string list;
 }
 
 type lock_entry = {
@@ -36,6 +38,7 @@ type lock_entry = {
   entry_source_kind : string;
   entry_git_url : string;
   entry_git_rev : string;
+  entry_registry : string;
   entry_checksum : string;
   entry_contract_checksum : string;
 }
@@ -307,11 +310,6 @@ let string_field fields key =
 let resolve_relative root path =
   if Filename.is_relative path then Filename.concat root path else path
 
-(* Git dependencies are cloned into a content-addressed-by-rev
-   cache (PIA_PION_CACHE, else XDG_CACHE_HOME/pion, else
-   ~/.cache/pion). The checkout directory is keyed by the
-   declared rev text (sanitised); the lock pins the resolved
-   commit sha, so a moved branch changes the lock on update. *)
 let pion_cache_dir () =
   match Sys.getenv_opt "PIA_PION_CACHE" with
   | Some value when value <> "" -> value
@@ -323,6 +321,234 @@ let pion_cache_dir () =
           | Some home -> Filename.concat (Filename.concat home ".cache") "pion"
           | None -> Filename.concat ".pion" "cache"))
 
+(* ---- version requirements (registry solver, minimal) ------------- *)
+
+let parse_version text =
+  let text =
+    if String.length text > 0 && text.[0] = 'v' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  let parts = String.split_on_char '.' text in
+  let rec collect = function
+    | [] -> Some []
+    | part :: rest -> (
+        let rec digits index =
+          index >= String.length part
+          || (part.[index] >= '0' && part.[index] <= '9'
+              && digits (index + 1))
+        in
+        if part = "" || not (digits 0) then None
+        else
+          match int_of_string_opt part with
+          | Some value -> (
+              match collect rest with
+              | Some tail -> Some (value :: tail)
+              | None -> None)
+          | None -> None)
+  in
+  collect parts
+
+let pad_version parts =
+  let rec pad_to count values =
+    if List.length values >= count then values
+    else pad_to count (values @ [ 0 ])
+  in
+  pad_to 3 parts
+
+let compare_version_parts left right =
+  let rec loop left right =
+    match (left, right) with
+    | [], [] -> 0
+    | [], 0 :: rest -> loop [] rest
+    | 0 :: rest, [] -> loop rest []
+    | [], _ :: _ -> -1
+    | _ :: _, [] -> 1
+    | a :: rest_a, b :: rest_b ->
+        if a <> b then compare a b else loop rest_a rest_b
+  in
+  loop (pad_version left) (pad_version right)
+
+let version_satisfies req version =
+  let req = String.trim req in
+  let version_parts =
+    match parse_version (String.trim version) with
+    | Some parts -> parts
+    | None -> []
+  in
+  let satisfies_op op base =
+    let comparison = compare_version_parts version_parts (pad_version base) in
+    match op with
+    | ">=" -> comparison >= 0
+    | "<=" -> comparison <= 0
+    | ">" -> comparison > 0
+    | "<" -> comparison < 0
+    | "=" -> comparison = 0
+    | _ -> false
+  in
+  let parse_req value =
+    match parse_version value with Some parts -> Some parts | None -> None
+  in
+  if String.starts_with ~prefix:"^" req then
+    match parse_req (String.sub req 1 (String.length req - 1)) with
+    | None -> false
+    | Some base ->
+        let base3 = pad_version base in
+        let upper =
+          match base3 with
+          | major :: minor :: patch :: _ ->
+              if major > 0 then [ major + 1; 0; 0 ]
+              else if minor > 0 then [ 0; minor + 1; 0 ]
+              else [ 0; 0; patch + 1 ]
+          | _ -> [ 999999 ]
+        in
+        compare_version_parts version_parts base3 >= 0
+        && compare_version_parts version_parts upper < 0
+  else if String.starts_with ~prefix:"~" req then
+    match parse_req (String.sub req 1 (String.length req - 1)) with
+    | None -> false
+    | Some base ->
+        let base3 = pad_version base in
+        let upper =
+          match base3 with
+          | major :: minor :: _ -> [ major; minor + 1; 0 ]
+          | _ -> [ 999999 ]
+        in
+        compare_version_parts version_parts base3 >= 0
+        && compare_version_parts version_parts upper < 0
+  else if
+    String.starts_with ~prefix:">=" req || String.starts_with ~prefix:"<=" req
+  then
+    (match parse_req (String.sub req 2 (String.length req - 2)) with
+     | Some base -> satisfies_op (String.sub req 0 2) base
+     | None -> false)
+  else if
+    String.starts_with ~prefix:">" req || String.starts_with ~prefix:"<" req
+    || String.starts_with ~prefix:"=" req
+  then
+    (match parse_req (String.sub req 1 (String.length req - 1)) with
+     | Some base -> satisfies_op (String.sub req 0 1) base
+     | None -> false)
+  else if req = "*" || req = "" || req = "x" || req = "X" then true
+  else if String.contains req 'x' || String.contains req 'X' || String.contains req '*' then begin
+    let req_parts = String.split_on_char '.' req in
+    let version3 = pad_version version_parts in
+    let rec matches req_parts version_parts =
+      match req_parts with
+      | [] -> true
+      | part :: rest -> (
+          match version_parts with
+          | [] -> part = "x" || part = "X" || part = "*"
+          | component :: rest_components ->
+              if part = "x" || part = "X" || part = "*" then
+                matches rest rest_components
+              else
+                match int_of_string_opt part with
+                | Some wanted ->
+                    wanted = component && matches rest rest_components
+                | None -> false)
+    in
+    matches req_parts version3
+  end
+  else
+    match parse_req req with
+    | Some base -> compare_version_parts version_parts (pad_version base) = 0
+    | None -> false
+
+let valid_version_req req =
+  let req = String.trim req in
+  req <> ""
+  && (version_satisfies req "0.0.0" || version_satisfies req "1.2.3"
+      || req = "*" || req = "x" || req = "X"
+      || (match parse_version (String.trim req) with
+          | Some _ -> true
+          | None ->
+              let stripped =
+                let rec drop_prefixes text =
+                  if
+                    String.starts_with ~prefix:"^" text
+                    || String.starts_with ~prefix:"~" text
+                  then
+                    drop_prefixes
+                      (String.sub text 1 (String.length text - 1))
+                  else if
+                    String.starts_with ~prefix:">=" text
+                    || String.starts_with ~prefix:"<=" text
+                  then
+                    drop_prefixes
+                      (String.sub text 2 (String.length text - 2))
+                  else if
+                    String.starts_with ~prefix:">" text
+                    || String.starts_with ~prefix:"<" text
+                    || String.starts_with ~prefix:"=" text
+                  then
+                    drop_prefixes
+                      (String.sub text 1 (String.length text - 1))
+                  else text
+                in
+                drop_prefixes req
+              in
+              (match parse_version stripped with
+               | Some _ -> true
+               | None ->
+                   (* wildcard forms like 1.2.x *)
+                   let parts = String.split_on_char '.' stripped in
+                   List.for_all
+                     (fun part ->
+                       part = "x" || part = "X" || part = "*"
+                       || (match parse_version part with
+                           | Some _ -> true
+                           | None -> false))
+                     parts
+                   && parts <> [])))
+
+(* Registry layout: <registry_dir>/<name>/<version>/... where a
+   version directory is a package tree (its own pia.toml + sources).
+   The default registry lives under the pion cache; an explicit
+   registry value is a directory path (relative to the declaring
+   project). Resolution picks the highest version satisfying the
+   requirement. *)
+let registry_root_dir root registry_text =
+  match registry_text with
+  | "default" | "" ->
+      Filename.concat (pion_cache_dir ()) "registry"
+  | path -> resolve_relative root path
+
+let resolve_registry_dep root name registry_text req =
+  let base = Filename.concat (registry_root_dir root registry_text) name in
+  let entries =
+    try Array.to_list (Sys.readdir base) with Sys_error _ -> []
+  in
+  let candidates =
+    List.filter_map
+      (fun entry ->
+        let dir = Filename.concat base entry in
+        if Sys.is_directory dir && parse_version entry <> None then
+          Some entry
+        else None)
+      entries
+  in
+  let satisfying =
+    List.filter (version_satisfies (Option.value ~default:"*" req)) candidates
+  in
+  match satisfying with
+  | [] -> None
+  | first :: rest ->
+      let best =
+        List.fold_left
+          (fun best candidate ->
+            if compare_version_parts (pad_version (Option.get (parse_version candidate)))
+                (pad_version (Option.get (parse_version best))) > 0 then candidate
+            else best)
+          first rest
+      in
+      Some (best, Filename.concat base best)
+
+(* Git dependencies are cloned into a content-addressed-by-rev
+   cache (PIA_PION_CACHE, else XDG_CACHE_HOME/pion, else
+   ~/.cache/pion). The checkout directory is keyed by the
+   declared rev text (sanitised); the lock pins the resolved
+   commit sha, so a moved branch changes the lock on update. *)
 let sanitize_rev rev =
   let buffer = Buffer.create (String.length rev) in
   String.iter
@@ -378,6 +604,7 @@ let load_project_at root =
                             dep_path_text = Some path_text;
                             dep_git_url = None;
                             dep_git_rev = None;
+                            dep_registry = None;
                             dep_version_req =
                               string_field fields "version";
                             dep_root =
@@ -393,31 +620,56 @@ let load_project_at root =
                                 dep_path_text = None;
                                 dep_git_url = Some git_url;
                                 dep_git_rev = git_rev;
+                                dep_registry = None;
                                 dep_version_req =
                                   string_field fields "version";
                                 dep_root =
                                   git_cache_root key git_rev;
                               }
                         | None ->
+                            let registry_text =
+                              Option.value ~default:"default"
+                                (string_field fields "registry")
+                            in
+                            let version_req =
+                              string_field fields "version"
+                            in
+                            let dep_root =
+                              match
+                                resolve_registry_dep root key
+                                  registry_text version_req
+                              with
+                              | Some (_version, dir) -> dir
+                              | None -> ""
+                            in
                             Some
                               {
                                 dep_name = key;
                                 dep_path_text = None;
                                 dep_git_url = None;
                                 dep_git_rev = None;
-                                dep_version_req =
-                                  string_field fields "version";
-                                dep_root = "";
+                                dep_registry = Some registry_text;
+                                dep_version_req = version_req;
+                                dep_root;
                               }))
                 | Toml_string version_req ->
+                    let dep_root =
+                      match
+                        resolve_registry_dep root key "default"
+                          (Some version_req)
+                      with
+                      | Some (_version, dir) -> dir
+                      | None -> ""
+                    in
                     Some
                       {
                         dep_name = key;
                         dep_path_text = None;
                         dep_git_url = None;
                         dep_git_rev = None;
+                        dep_registry = Some "default";
                         dep_version_req = Some version_req;
-                        dep_root = "";
+                        dep_root;
                       }
                 | Toml_raw _ | Toml_bool _ | Toml_array _ -> None)
               (section_fields sections "dependencies")
@@ -452,6 +704,13 @@ let load_project_at root =
                 (match List.assoc_opt "strict" (section_fields sections "policy") with
                  | Some (Toml_bool true) -> true
                  | _ -> false);
+              workspace_members =
+                (match
+                   List.assoc_opt "members"
+                     (section_fields sections "workspace")
+                 with
+                 | Some (Toml_array members) -> members
+                 | _ -> []);
             })
 
 let discover_project start_dir =
@@ -476,7 +735,15 @@ let discover_project start_dir =
 
 let lock_entry_json entry =
   let source =
-    if entry.entry_source_kind = "git" then
+    if entry.entry_source_kind = "registry" then
+      Json.Obj
+        [
+          ("kind", Json.Str "registry");
+          ("registry", Json.Str entry.entry_registry);
+          ("version", Json.Str entry.entry_git_rev);
+          ("path", Json.Str entry.entry_path_text);
+        ]
+    else if entry.entry_source_kind = "git" then
       Json.Obj
         [
           ("kind", Json.Str "git");
@@ -549,7 +816,13 @@ let read_lock path =
                     Option.value ~default:"" (source_field "url")
                   in
                   let git_rev =
-                    Option.value ~default:"" (source_field "rev")
+                    Option.value ~default:""
+                      (match source_field "rev" with
+                       | Some _ as value -> value
+                       | None -> source_field "version")
+                  in
+                  let registry_name =
+                    Option.value ~default:"" (source_field "registry")
                   in
                   match
                     ( field "name",
@@ -566,6 +839,7 @@ let read_lock path =
                           entry_source_kind = source_kind;
                           entry_git_url = git_url;
                           entry_git_rev = git_rev;
+                          entry_registry = registry_name;
                           entry_checksum;
                           entry_contract_checksum =
                             (match field "contract_sha256" with
@@ -837,15 +1111,43 @@ let collect_resolved project =
       List.iter
         (fun dep ->
           let entry_opt =
-            match (dep.dep_path_text, dep.dep_git_url) with
-            | None, None ->
+            match (dep.dep_path_text, dep.dep_git_url, dep.dep_registry) with
+            | None, None, Some registry_text ->
+                if dep.dep_root = "" then begin
+                  errors :=
+                    lock_error declaring_toml
+                      ("no version of `" ^ dep.dep_name ^ "` satisfies `"
+                     ^ Option.value ~default:"*"
+                         dep.dep_version_req
+                     ^ "` in registry `" ^ registry_text ^ "`")
+                    :: !errors;
+                  None
+                end else begin
+                  let root_key = normalize_absolute dep.dep_root in
+                  Some
+                    {
+                      entry_name = dep.dep_name;
+                      entry_version = dependency_version dep;
+                      entry_path_text =
+                        relative_from ~from_abs:top_abs ~to_abs:root_key;
+                      entry_source_kind = "registry";
+                      entry_git_url = "";
+                      entry_git_rev =
+                        Filename.basename dep.dep_root;
+                      entry_registry = registry_text;
+                      entry_checksum = tree_checksum dep.dep_root;
+                      entry_contract_checksum =
+                        contract_tree_checksum dep.dep_root;
+                    }
+                end
+            | None, None, None ->
                 errors :=
                   lock_error declaring_toml
-                    ("registry dependency `" ^ dep.dep_name
-                   ^ "` is not supported yet (path and git dependencies only)")
+                    ("dependency `" ^ dep.dep_name
+                   ^ "` has no source (path, git or registry)")
                   :: !errors;
                 None
-            | _, Some git_url ->
+            | _, Some git_url, _ ->
                 (match ensure_git_checkout declaring_toml dep with
                  | Error diagnostics ->
                      errors := diagnostics @ !errors;
@@ -861,11 +1163,12 @@ let collect_resolved project =
                          entry_source_kind = "git";
                          entry_git_url = git_url;
                          entry_git_rev = git_resolved_rev dep;
+                         entry_registry = "";
                          entry_checksum = tree_checksum dep.dep_root;
                          entry_contract_checksum =
                            contract_tree_checksum dep.dep_root;
                        })
-            | Some _, None ->
+            | Some _, None, _ ->
                 let root_key = normalize_absolute dep.dep_root in
                 Some
                   {
@@ -876,6 +1179,7 @@ let collect_resolved project =
                     entry_source_kind = "path";
                     entry_git_url = "";
                     entry_git_rev = "";
+                    entry_registry = "";
                     entry_checksum = tree_checksum dep.dep_root;
                     entry_contract_checksum =
                       contract_tree_checksum dep.dep_root;
@@ -907,6 +1211,15 @@ let collect_resolved project =
         dependencies
   in
   visit ~declaring_toml:project.toml_path ~dependencies:project.dependencies 0;
+  List.iter
+    (fun member ->
+      let member_root = resolve_relative project.project_root member in
+      match load_project_at member_root with
+      | Ok member_project ->
+          visit ~declaring_toml:member_project.toml_path
+            ~dependencies:member_project.dependencies 1
+      | Error diagnostics -> errors := diagnostics @ !errors)
+    project.workspace_members;
   match !errors with
   | [] ->
       let resolved =
@@ -942,6 +1255,192 @@ let write_lock project =
              Diagnostic.error ~code:"E_IO" ~message
                ~span:(Span.empty ~file:project.lock_path) ();
            ])
+
+(* ---- lockfile signing (Ed25519 over pia.lock bytes) --------------------- *)
+
+let hex_encode_bytes bytes =
+  let output = Buffer.create (String.length bytes * 2) in
+  String.iter
+    (fun byte ->
+      Buffer.add_string output (Printf.sprintf "%02x" (Char.code byte)))
+    bytes;
+  Buffer.contents output
+
+let decode_hex_bytes text =
+  let length = String.length text in
+  if length mod 2 <> 0 then None
+  else
+    let digit c =
+      match c with
+      | '0' .. '9' -> Some (Char.code c - 48)
+      | 'a' .. 'f' -> Some (Char.code c - 87)
+      | 'A' .. 'F' -> Some (Char.code c - 55)
+      | _ -> None
+    in
+    let rec loop index acc =
+      if index >= length then Some (List.rev acc)
+      else
+        match (digit text.[index], digit text.[index + 1]) with
+        | Some hi, Some lo ->
+            loop (index + 2) (Char.chr (hi * 16 + lo) :: acc)
+        | _ -> None
+    in
+    match loop 0 [] with
+    | Some bytes ->
+        let result = Bytes.create (List.length bytes) in
+        List.iteri (fun index byte -> Bytes.set result index byte) bytes;
+        Some (Bytes.to_string result)
+    | None -> None
+
+let read_seed_bytes path =
+  match read_file path with
+  | Error message ->
+      Error
+        [
+          Diagnostic.error ~code:"E_LOCK" ~message
+            ~span:(Span.empty ~file:path) ();
+        ]
+  | Ok contents ->
+      let tokens =
+        List.filter (fun token -> token <> "")
+          (String.split_on_char ' '
+             (String.map
+                (fun c -> if c = '\n' || c = '\t' || c = '\r' then ' ' else c)
+                contents))
+      in
+      let hex =
+        match tokens with
+        | [ _label; hex ] -> Some hex
+        | [ hex ] -> Some hex
+        | _ -> None
+      in
+      (match hex with
+       | Some hex -> (
+           match decode_hex_bytes hex with
+           | Some seed when String.length seed = 32 -> Ok seed
+           | _ ->
+               Error
+                 [
+                   lock_error path
+                     "signing key file must contain a 32-byte hex seed";
+                 ])
+       | None ->
+           Error
+             [
+               lock_error path
+                 "signing key file must contain a 32-byte hex seed";
+             ])
+
+let lock_signature_path project = project.lock_path ^ ".sig"
+
+let sign_lock project seed_path =
+  match read_seed_bytes seed_path with
+  | Error _ as failure -> failure
+  | Ok seed -> (
+      match read_file project.lock_path with
+      | Error message ->
+          Error
+            [
+              Diagnostic.error ~code:"E_IO" ~message
+                ~span:(Span.empty ~file:project.lock_path) ();
+            ]
+      | Ok lock_bytes ->
+          let public = Ed25519.public_key_of_seed seed in
+          let key_id = String.sub (Sha256.sha256_hex public) 0 16 in
+          let signature =
+            hex_encode_bytes (Ed25519.sign seed lock_bytes)
+          in
+          let rendered =
+            Json.render
+              (Json.Obj
+                 [
+                   ("algorithm", Json.Str "ed25519");
+                   ("key_id", Json.Str key_id);
+                   ("signature", Json.Str signature);
+                 ])
+            ^ "\n"
+          in
+          (try
+             let channel = open_out_bin (lock_signature_path project) in
+             Fun.protect
+               ~finally:(fun () -> close_out_noerr channel)
+               (fun () -> output_string channel rendered);
+             Ok ()
+           with Sys_error message ->
+             Error
+               [
+                 Diagnostic.error ~code:"E_IO" ~message
+                   ~span:(Span.empty ~file:(lock_signature_path project)) ();
+               ])
+    )
+
+let lock_signature_diagnostic project =
+  let sig_path = lock_signature_path project in
+  let trusted =
+    match Sys.getenv_opt "PIA_PION_TRUSTED_KEY" with
+    | Some value when String.trim value <> "" -> Some value
+    | _ -> None
+  in
+  let has_sig = Sys.file_exists sig_path in
+  match (has_sig, trusted) with
+  | false, None -> None
+  | false, Some _ ->
+      Some
+        (lock_error sig_path
+           "trusted key configured (PIA_PION_TRUSTED_KEY) but pia.lock.sig             is missing; run `pia pion sign`");
+  | true, None ->
+      Some
+        (lock_error sig_path
+           "pia.lock.sig present but no trusted key configured             (PIA_PION_TRUSTED_KEY)");
+  | true, Some trusted_hex -> (
+      let trusted_hex = String.trim trusted_hex in
+      match decode_hex_bytes trusted_hex with
+      | Some public when String.length public = 32 -> (
+          match (read_file sig_path, read_file project.lock_path) with
+          | Ok sig_contents, Ok lock_bytes -> (
+              try
+                let parsed = Json.parse sig_contents in
+                let field key =
+                  match Json.get key parsed with
+                  | Some (Json.Str value) -> Some value
+                  | _ -> None
+                in
+                let expected_key_id =
+                  String.sub (Sha256.sha256_hex public) 0 16
+                in
+                match (field "algorithm", field "key_id", field "signature") with
+                | Some "ed25519", Some key_id, Some signature_hex
+                  when key_id = expected_key_id -> (
+                    match decode_hex_bytes signature_hex with
+                    | Some signature ->
+                        if Ed25519.verify public lock_bytes signature then
+                          None
+                        else
+                          Some
+                            (lock_error sig_path
+                               "invalid Ed25519 signature on pia.lock")
+                    | None ->
+                        Some
+                          (lock_error sig_path
+                             "invalid signature encoding in pia.lock.sig"))
+                | _ ->
+                    Some
+                      (lock_error sig_path
+                         "pia.lock.sig key_id does not match trusted key")
+              with Json.Parse_error message ->
+                Some
+                  (lock_error sig_path
+                     ("invalid pia.lock.sig: " ^ message)))
+          | _ ->
+              Some
+                (lock_error sig_path
+                   "cannot read pia.lock or pia.lock.sig"))
+      | _ ->
+          Some
+            (lock_error sig_path
+               "PIA_PION_TRUSTED_KEY must be a 32-byte hex public key"))
+
+
 
 let verify_project project =
   if not (Sys.file_exists project.lock_path) then
@@ -997,9 +1496,14 @@ let verify_project project =
                   if entry.entry_git_rev <> expected_entry.entry_git_rev then
                     add
                       ("pia.lock entry for `" ^ expected_entry.entry_name
-                     ^ "` has git rev `" ^ entry.entry_git_rev
+                     ^ "` has source rev `" ^ entry.entry_git_rev
                      ^ "`, expected `" ^ expected_entry.entry_git_rev
                      ^ "`; run `pia pion update`");
+                  if entry.entry_registry <> expected_entry.entry_registry then
+                    add
+                      ("pia.lock entry for `" ^ expected_entry.entry_name
+                     ^ "` has registry `" ^ entry.entry_registry
+                     ^ "`, expected `" ^ expected_entry.entry_registry ^ "`");
                   if entry.entry_checksum <> expected_entry.entry_checksum then
                     add
                       ("checksum mismatch for dependency `"
@@ -1032,7 +1536,12 @@ let verify_project project =
                    ^ "` is not in the resolved dependency graph; run \
                       `pia pion lock`"))
               lock.lock_dependencies;
-            (match !errors with [] -> Ok () | _ -> Error (List.rev !errors)))
+            (match !errors with
+             | [] -> (
+                 match lock_signature_diagnostic project with
+                 | None -> Ok ()
+                 | Some diagnostic -> Error [ diagnostic ])
+             | _ -> Error (List.rev !errors)))
 
 let copy_file source dest =
   match read_file source with
@@ -1396,6 +1905,7 @@ let add_git_dependency root name url rev_opt =
                    dep_path_text = None;
                    dep_git_url = Some url;
                    dep_git_rev = rev_opt;
+                   dep_registry = None;
                    dep_version_req = None;
                    dep_root = git_cache_root name rev_opt;
                  }
@@ -1462,6 +1972,93 @@ let add_git_dependency root name url rev_opt =
                                 | Error diagnostics -> Error diagnostics
                                 | Ok project -> write_lock project))))))
 
+let add_registry_dependency root name req registry_text =
+  if not (valid_dependency_name name) then
+    Error
+      [
+        lock_error (Filename.concat root "pia.toml")
+          ("invalid dependency name `" ^ name ^ "`");
+      ]
+  else if not (valid_version_req req) then
+    Error
+      [
+        lock_error (Filename.concat root "pia.toml")
+          ("invalid version requirement `" ^ req ^ "`");
+      ]
+  else
+    match load_project_at root with
+    | Error diagnostics -> Error diagnostics
+    | Ok project ->
+        if List.exists (fun dep -> dep.dep_name = name) project.dependencies
+        then
+          Error
+            [
+              lock_error project.toml_path
+                ("dependency `" ^ name ^ "` already exists in pia.toml");
+            ]
+        else
+          (match
+             resolve_registry_dep root name registry_text (Some req)
+           with
+           | None ->
+               Error
+                 [
+                   lock_error project.toml_path
+                     ("no version of `" ^ name ^ "` satisfies `" ^ req
+                    ^ "` in registry `" ^ registry_text ^ "`");
+                 ]
+           | Some (_version, dir) ->
+               if
+                 not
+                   (Sys.file_exists (Filename.concat dir (name ^ ".pia"))
+                    || Sys.file_exists (Filename.concat dir name))
+               then
+                 Error
+                   [
+                     lock_error project.toml_path
+                       ("registry dependency `" ^ name ^ "` at `" ^ dir
+                      ^ "` does not contain module `" ^ name ^ "`");
+                   ]
+               else
+                 (match read_file project.toml_path with
+                  | Error message ->
+                      Error
+                        [
+                          Diagnostic.error ~code:"E_IO" ~message
+                            ~span:(Span.empty ~file:project.toml_path) ();
+                        ]
+                  | Ok contents ->
+                      let lines = String.split_on_char '\n' contents in
+                      let lines =
+                        match List.rev lines with
+                        | "" :: rest -> List.rev rest
+                        | _ -> lines
+                      in
+                      let entry =
+                        name ^ " = { version = \"" ^ toml_escape req
+                        ^ "\", registry = \"" ^ toml_escape registry_text
+                        ^ "\" }"
+                      in
+                      let new_lines =
+                        match find_section lines "dependencies" with
+                        | None -> lines @ [ ""; "[dependencies]"; entry ]
+                        | Some (header_index, _) ->
+                            let before, after =
+                              ( take_lines lines (header_index + 1),
+                                drop_lines lines (header_index + 1) )
+                            in
+                            before @ [ entry ] @ after
+                      in
+                      (match
+                         write_text_file project.toml_path
+                           (join_lines new_lines)
+                       with
+                       | Error _ as failure -> failure
+                       | Ok () -> (
+                           match load_project_at root with
+                           | Error diagnostics -> Error diagnostics
+                           | Ok project -> write_lock project))))
+
 let remove_dependency root name =
   match load_project_at root with
   | Error diagnostics -> Error diagnostics
@@ -1511,6 +2108,7 @@ let remove_dependency root name =
                   match load_project_at root with
                   | Error diagnostics -> Error diagnostics
                   | Ok project -> write_lock project)))
+
 
 let update_dependencies root name_opt =
   match load_project_at root with
