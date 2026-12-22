@@ -66,6 +66,7 @@ let call_instantiation_key callee arguments =
             "__tenant_wrap";
             "__tenant_id";
             "__tenant_id_text";
+            "__has_grant";
             "__trusted_wrap";
             "__html_escape";
             "__sql_template";

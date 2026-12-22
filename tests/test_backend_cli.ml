@@ -1265,6 +1265,30 @@ let test_cli_tools () =
   (match previous_trusted with
    | Some value -> Unix.putenv "PIA_PION_TRUSTED_KEY" value
    | None -> Unix.putenv "PIA_PION_TRUSTED_KEY" "");
+  (* Dynamic grants: host-configured via PIA_GRANTS, default deny. *)
+  let grant_source =
+    "#[expose(main)]\n\nfrom std_io import print\nfrom std_security import has_grant\n\ndef main() -> unit:\n    print(has_grant(\"net.connect\", \"example.com\"))\n    print(has_grant(\"net.connect\", \"evil.com\"))\n    print(has_grant(\"fs.read\", \"/tmp/data/file.txt\"))\n    print(has_grant(\"process.exec\", \"anything\"))\n"
+  in
+  let grant_source_name = Filename.concat directory "grants.pia" in
+  write grant_source_name grant_source;
+  let previous_grants = Sys.getenv_opt "PIA_GRANTS" in
+  Unix.putenv "PIA_GRANTS" "net.connect:example.com,fs.read:/tmp/*";
+  let grant_status, grant_output =
+    command ("run " ^ Filename.quote grant_source_name) ""
+  in
+  Unix.putenv "PIA_GRANTS" "";
+  let grant_deny_status, grant_deny_output =
+    command ("run " ^ Filename.quote grant_source_name) ""
+  in
+  (match previous_grants with
+   | Some value -> Unix.putenv "PIA_GRANTS" value
+   | None -> Unix.putenv "PIA_GRANTS" "");
+  check "dynamic grants honor PIA_GRANTS entries"
+    (grant_status = 0
+     && string_contains grant_output "true\nfalse\ntrue\nfalse\n");
+  check "dynamic grants default-deny without configuration"
+    (grant_deny_status = 0
+     && string_contains grant_deny_output "false\nfalse\nfalse\nfalse\n");
   let pion_init_dir = Filename.concat directory "pioninit" in
   let pion_init_status, _ =
     command ("pion init " ^ Filename.quote pion_init_dir) ""
@@ -1687,6 +1711,9 @@ let test_gated_primitives () =
   expect_error "internal __html_escape primitive outside std_html"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __html_escape(\"x\")";
+  expect_error "internal __has_grant primitive outside std_security"
+    "E_TYPE_UNKNOWN"
+    "def main() -> unit:\n    __has_grant(\"net.connect\", \"example.com\")";
   expect_error "internal __tenant_id primitive outside std_security"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __tenant_id(\"acme\")";

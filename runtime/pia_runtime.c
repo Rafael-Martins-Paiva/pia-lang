@@ -3100,6 +3100,89 @@ PValue pia_tenant_id(PValue name) {
     return name;
 }
 
+/* Dynamic privilege grants: the host process configures grants
+   via the PIA_GRANTS environment variable (comma-separated
+   verb:scope entries; scope "*" matches any scope, a trailing
+   "*" makes the entry a prefix match). std_security.has_grant
+   is the Pia-facing check for values that only exist at runtime
+   (decoded config, network input), where the compile-time
+   privilege system cannot see the scope. Default deny. */
+typedef struct PiaGrant {
+    char *verb;
+    char *scope;
+} PiaGrant;
+
+#define PIA_GRANT_MAX 256
+static PiaGrant pia_grants[PIA_GRANT_MAX];
+static int pia_grant_count = -1;
+
+static void pia_load_grants_once(void) {
+    const char *env = getenv("PIA_GRANTS");
+    pia_grant_count = 0;
+    if (env == NULL) return;
+    const char *cursor = env;
+    while (*cursor != '\0' && pia_grant_count < PIA_GRANT_MAX) {
+        const char *comma = strchr(cursor, ',');
+        size_t entry_len = comma != NULL ? (size_t)(comma - cursor)
+                                         : strlen(cursor);
+        const char *colon = NULL;
+        for (size_t index = 0; index < entry_len; index++) {
+            if (cursor[index] == ':') {
+                colon = cursor + index;
+                break;
+            }
+        }
+        if (colon != NULL && colon > cursor) {
+            PiaGrant *grant = &pia_grants[pia_grant_count];
+            size_t verb_len = (size_t)(colon - cursor);
+            size_t scope_len = entry_len - verb_len - 1;
+            grant->verb = (char *)malloc(verb_len + 1);
+            grant->scope = (char *)malloc(scope_len + 1);
+            if (grant->verb != NULL && grant->scope != NULL) {
+                memcpy(grant->verb, cursor, verb_len);
+                grant->verb[verb_len] = '\0';
+                memcpy(grant->scope, colon + 1, scope_len);
+                grant->scope[scope_len] = '\0';
+                pia_grant_count++;
+            }
+        }
+        if (comma == NULL) break;
+        cursor = comma + 1;
+    }
+}
+
+PValue pia_has_grant(PValue verb_value, PValue scope_value) {
+    static pthread_once_t pia_grants_once = PTHREAD_ONCE_INIT;
+    const char *verb = NULL;
+    const char *scope = NULL;
+    size_t scope_len = 0;
+    if (verb_value.tag != P_STR || scope_value.tag != P_STR)
+        pia_fail("has_grant requires str verb and scope");
+    pthread_once(&pia_grants_once, pia_load_grants_once);
+    verb = verb_value.data;
+    scope = scope_value.data;
+    scope_len = scope_value.len;
+    for (int index = 0; index < pia_grant_count; index++) {
+        PiaGrant *grant = &pia_grants[index];
+        size_t grant_scope_len = strlen(grant->scope);
+        if (strcmp(grant->verb, verb) != 0) continue;
+        if (strcmp(grant->scope, "*") == 0) return pia_bool(1);
+        if (grant_scope_len > 0
+            && grant->scope[grant_scope_len - 1] == '*') {
+            size_t prefix_len = grant_scope_len - 1;
+            if (scope_len >= prefix_len
+                && (prefix_len == 0
+                    || memcmp(scope, grant->scope, prefix_len) == 0))
+                return pia_bool(1);
+            continue;
+        }
+        if (strlen(grant->scope) == scope_len
+            && memcmp(scope, grant->scope, scope_len) == 0)
+            return pia_bool(1);
+    }
+    return pia_bool(0);
+}
+
 PValue pia_tenant_id_text(PValue tenant) {
     if (tenant.tag != P_STR) pia_fail("tenant id value required");
     return tenant;
