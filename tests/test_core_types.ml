@@ -141,7 +141,7 @@ def main() -> unit:
                emit_object = false;
                trust_roots = [];
                trust_revocations = [];
-               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
+               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
              } with Ok checked -> Some checked | Error _ -> None)
   in
   match checked with
@@ -295,7 +295,7 @@ def main() -> unit:
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
+          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
                      } with Ok checked -> Some checked | Error _ -> None)
           in
           match generic_checked with
@@ -621,7 +621,7 @@ def main() -> unit:
                emit_object = false;
                trust_roots = [];
                trust_revocations = [];
-               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
+               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
              } with Ok checked -> Some checked | Error _ -> None)
   in
   match checked with
@@ -658,7 +658,7 @@ let test_typed_hir_interleaved_isolation () =
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
+          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
     }
   in
   let check contents =
