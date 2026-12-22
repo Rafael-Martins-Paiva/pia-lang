@@ -2620,6 +2620,149 @@ def main() -> unit:
       && string_contains bt_output "::main")
 
 
+let test_contract_roundtrip () =
+  (* generate -> load (as importer) -> regenerate must be stable:
+     catches drift between checked_type_name rendering and the
+     loader's parse_rendered_type reconstruction. *)
+  let directory = Filename.temp_file "pia-roundtrip" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let dep_path = Filename.concat directory "roundtrip.pia" in
+  let dep_source =
+    {pia|
+#[expose(Config, Shape, One, Pair, identity, describe, apply_twice, read_it, shout_config)]
+
+from std_fs import read_file
+
+record Config:
+    host: str
+    port: int = 443
+    tags: list[str] = []
+
+enum Shape:
+    Empty
+    One(value: int)
+    Named(name: str, score: float)
+
+record Pair[A, B]:
+    first: A
+    second: B
+
+exception Oops(code: int, message: str)
+
+trait Shout:
+    def shout(value: Self) -> str
+
+impl Shout for Config:
+    def shout(value: Config) -> str:
+        return value.host
+
+def identity[T](value: T) -> T:
+    return value
+
+def describe(shape: Shape) -> str:
+    match shape:
+        case Empty:
+            return "empty"
+        case One(value):
+            return to_str(value)
+        case Named(name, _score):
+            return name
+
+def apply_twice(f: int -> int, value: int) -> int:
+    return f(f(value))
+
+def shout_config(value: Config) -> str:
+    return shout(value)
+
+#[cap(fs)]
+#[effect(fs)]
+def read_it(path: str) -> result[str, str]:
+    return read_file(path)
+|pia}
+  in
+  write_text dep_path dep_source;
+  let rendered1 =
+    match
+      Pia.contract_source ~source_name:dep_path ~contents:dep_source
+        ~options:snippet_options ()
+    with
+    | Error diagnostics ->
+        check "contract roundtrip: generation" false;
+        prerr_endline (Diagnostic.render_all diagnostics);
+        ""
+    | Ok rendered -> rendered
+  in
+  check "contract roundtrip: generation" (rendered1 <> "");
+  write_text (Filename.concat directory "roundtrip.piai") rendered1;
+  Sys.remove dep_path;
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    {pia|
+from std_io import print
+from roundtrip import Config, Shape, One, describe, shout_config
+
+def main() -> unit:
+    let cfg = Config(host="h")
+    let s = One(value=1)
+    print(describe(s) + shout_config(cfg))
+|pia}
+  in
+  write_text main_path main_source;
+  let strip_hashes json =
+    let rec go = function
+      | Pia.Json.Obj fields ->
+          Pia.Json.Obj
+            (List.filter_map
+               (fun (key, value) ->
+                 if key = "hash" || key = "origin" then None
+                 else Some (key, go value))
+               fields)
+      | Pia.Json.Arr items -> Pia.Json.Arr (List.map go items)
+      | other -> other
+    in
+    go json
+  in
+  (match
+     Pia.check_source_checked ~source_name:main_path ~contents:main_source
+       ~options:snippet_options ()
+   with
+   | Error diagnostics ->
+       check "contract roundtrip: importer checks against contract" false;
+       prerr_endline (Diagnostic.render_all diagnostics)
+   | Ok checked -> (
+       check "contract roundtrip: importer checks against contract" true;
+       match
+         List.find_opt
+           (fun (m : Pia__Checker.checked_module) ->
+             m.Pia__Checker.checked_module_name = "roundtrip")
+           checked.Pia__Checker.modules
+       with
+       | None ->
+           check "contract roundtrip: module present after load" false
+       | Some contract_module ->
+           let rendered2 =
+             Pia__Contract.generate ~registry:checked.Pia__Checker.registry
+               ~checked_modules:checked.Pia__Checker.modules contract_module
+           in
+           let normalize text =
+             Pia.Json.render (strip_hashes (Pia.Json.parse text))
+           in
+           let equal = normalize rendered1 = normalize rendered2 in
+           check "contract roundtrip: generate-load-regenerate identical" equal;
+           if not equal then begin
+             prerr_endline "--- original ---";
+             prerr_endline (normalize rendered1);
+             prerr_endline "--- regenerated ---";
+             prerr_endline (normalize rendered2)
+           end))
+
 let test_piai_consumable () =
   let directory = Filename.temp_file "pia-piai" ".pia" in
   Sys.remove directory;
@@ -4102,6 +4245,7 @@ let () =
     test_build_cache;
     test_gc_stress;
     test_piai_consumable;
+    test_contract_roundtrip;
     test_piai_signing;
     test_piai_linking;
     test_piai_v2_linking;
