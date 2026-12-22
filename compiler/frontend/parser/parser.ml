@@ -172,7 +172,13 @@ module Types = Parser_types.Make (struct
   let fresh_elided_lifetime = fresh_elided_lifetime
 end)
 
-let rec parse_expression state = parse_conditional state
+let rec parse_expression state =
+  let span = current_span state in
+  let expression = parse_expression_inner state in
+  Ast.register_expression_span expression span;
+  expression
+
+and parse_expression_inner state = parse_conditional state
 
 and parse_conditional state =
   let then_value = parse_or state in

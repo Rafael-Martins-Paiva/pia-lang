@@ -113,6 +113,12 @@ let require_eq_able (ctx : Check_context.t) what type_ =
 
 let rec check_expression (ctx : Check_context.t) vars
     expression =
+  (* Anchor diagnostics at this subexpression when the parser
+     recorded a span for it (outermost-node spans registered by
+     statements are the fallback when lookup misses). *)
+  (match Ast.span_of_expression expression with
+   | Some span -> Check_session.current_span := Some span
+   | None -> ());
   let type_, checked_expression =
     check_expression_raw ctx vars
       expression

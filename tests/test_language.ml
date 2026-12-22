@@ -1330,7 +1330,14 @@ let test_diagnostic_spans () =
      && string_contains let_rendered ":2:"
      && string_contains let_rendered "let x");
   check "let value error anchors at the value expression"
-    (string_contains let_rendered ":2:18")
+    (string_contains let_rendered ":2:18");
+  let index_rendered =
+    render_of
+      "def main() -> unit:\n    let xs = [1, 2, 3]\n    xs[\"nope\"]"
+  in
+  check "index argument error anchors at the subexpression"
+    (string_contains index_rendered "E_TYPE_MISMATCH"
+     && string_contains index_rendered ":3:")
 
 let test_multi_error_recovery () =
   expect_errors "independent function errors reported together"

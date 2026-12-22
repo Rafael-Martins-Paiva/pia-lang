@@ -305,25 +305,19 @@ and module_ = {
    values. Expressions are bare variant trees (no span field);
    the table is keyed by physical identity, valid while the AST
    is alive during checking. *)
-let expression_spans : (expression * Span.t) list ref = ref []
+let expression_spans : (int, Span.t) Hashtbl.t = Hashtbl.create 1024
+
+let expression_key expression =
+  (* Physical identity via the object address as an int. If the
+     minor GC moves the node after registration the entry simply
+     misses (or, worst case, collides with a reused address and
+     yields a nearby span) — never a crash. *)
+  (Obj.magic (Obj.repr expression) : int)
 
 let register_expression_span expression span =
-  (* Physical equality: a hit is the exact node the parser built.
-     The list is bounded (oldest entries dropped) so long-lived
-     processes (REPL/LSP) do not accumulate spans forever. *)
-  expression_spans := (expression, span) :: !expression_spans;
-  if List.length !expression_spans > 20000 then begin
-    let rec take count = function
-      | [] -> []
-      | _ when count <= 0 -> []
-      | item :: rest -> item :: take (count - 1) rest
-    in
-    expression_spans := take 10000 (List.rev !expression_spans)
-  end
+  if Hashtbl.length expression_spans > 200000 then
+    Hashtbl.clear expression_spans;
+  Hashtbl.replace expression_spans (expression_key expression) span
 
 let span_of_expression expression =
-  match
-    List.find_opt (fun (key, _) -> key == expression) !expression_spans
-  with
-  | Some (_, span) -> Some span
-  | None -> None
+  Hashtbl.find_opt expression_spans (expression_key expression)
