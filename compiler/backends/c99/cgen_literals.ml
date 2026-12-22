@@ -11,7 +11,7 @@ module Make (P : S) = struct
 
   let literal_string emitter value =
     let result = temp emitter "string" in
-    emitf emitter "PValue %s = pia_str_len(%s, %d);" result
+    emitf emitter "PValue %s = pia_str_lit(%s, %d);" result
       (Cgen_names.c_string value)
       (String.length value);
     result
@@ -35,7 +35,7 @@ module Make (P : S) = struct
         emitf emitter "PValue %s = pia_int(%d);" result codepoint;
         result
     | Ast.StringLiteral value ->
-        emitf emitter "PValue %s = pia_str_len(%s, %d);" result
+        emitf emitter "PValue %s = pia_str_lit(%s, %d);" result
           (Cgen_names.c_string value)
           (String.length value);
         result

@@ -537,7 +537,7 @@ pia_gc_write_barrier(pia_var__mir_ssa_3__mir_eval_2, sizeof(PValue));
 PValue pia_t69_var = (*pia_var__mir_ssa_3__mir_eval_2);
 PValue pia_t70_call = pia_fn_std_io__print__mono_int(pia_t69_var);
 (void)pia_t70_call;
-PValue pia_t71_literal = pia_str_len("pia", 3);
+PValue pia_t71_literal = pia_str_lit("pia", 3);
 PValue pia_t72_call = pia_fn_nested_modules__Math__id__mono_str(pia_t71_literal);
 PValue *pia_var__mir_ssa_4__mir_eval_3 = pia_alloc();
 *pia_var__mir_ssa_4__mir_eval_3 = pia_t72_call;

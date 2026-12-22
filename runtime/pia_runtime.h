@@ -108,6 +108,7 @@ PValue pia_int(long long value);
 PValue pia_float(double value);
 PValue pia_str_len(const char *data, size_t len);
 PValue pia_str(const char *data);
+PValue pia_str_lit(const char *data, size_t len);
 PValue pia_bytes_len(const char *data, size_t len);
 PValue pia_list(size_t count, PValue *items);
 PValue pia_list_rest(PValue value, size_t start);

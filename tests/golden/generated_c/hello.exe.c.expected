@@ -467,7 +467,7 @@ PIA_WEAK PValue pia_fn_hello__main(void) {
 pia_gc_safepoint();
 PValue pia_t58_result = pia_unit();
 {
-PValue pia_t59_literal = pia_str_len("hello, pia", 10);
+PValue pia_t59_literal = pia_str_lit("hello, pia", 10);
 PValue pia_t60_call = pia_fn_std_io__print__mono_str(pia_t59_literal);
 pia_t58_result = pia_t60_call;
 }

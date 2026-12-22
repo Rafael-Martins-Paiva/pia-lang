@@ -1069,6 +1069,59 @@ PValue pia_str_len(const char *data, size_t len) {
 
 PValue pia_str(const char *data) { return pia_str_len(data, strlen(data)); }
 
+/* Literal interning: generated code evaluates pia_str_lit for
+   every string literal occurrence; short literals are interned
+   (one shared GC allocation per distinct content, kept alive
+   forever through a registered root table) instead of copying
+   on every evaluation. Bounded table; misses beyond the bound
+   fall back to a plain allocation. */
+#define PIA_INTERN_SIZE 8192
+#define PIA_INTERN_MASK (PIA_INTERN_SIZE - 1)
+#define PIA_INTERN_MAX_LEN 128
+#define PIA_INTERN_PROBES 16
+
+static unsigned long long pia_intern_hashes[PIA_INTERN_SIZE];
+static PValue pia_intern_values[PIA_INTERN_SIZE];
+static pthread_mutex_t pia_intern_lock = PTHREAD_MUTEX_INITIALIZER;
+static int pia_intern_rooted = 0;
+
+PValue pia_str_lit(const char *data, size_t len) {
+    unsigned long long hash = 1469598103934665603ULL;
+    size_t slot = 0;
+    if (len > PIA_INTERN_MAX_LEN) return pia_str_len(data, len);
+    for (size_t index = 0; index < len; index++) {
+        hash ^= (unsigned char)data[index];
+        hash *= 1099511628211ULL;
+    }
+    if (hash == 0) hash = 1;
+    pthread_mutex_lock(&pia_intern_lock);
+    if (!pia_intern_rooted) {
+        pia_gc_register_root(pia_intern_values, sizeof(pia_intern_values));
+        pia_intern_rooted = 1;
+    }
+    slot = (size_t)hash & PIA_INTERN_MASK;
+    for (int probe = 0; probe < PIA_INTERN_PROBES; probe++) {
+        size_t at = (slot + probe) & PIA_INTERN_MASK;
+        if (pia_intern_hashes[at] == 0) {
+            PValue value = pia_str_len(data, len);
+            pia_intern_hashes[at] = hash;
+            pia_intern_values[at] = value;
+            pthread_mutex_unlock(&pia_intern_lock);
+            return value;
+        }
+        if (pia_intern_hashes[at] == hash
+            && pia_intern_values[at].len == len
+            && (len == 0
+                || memcmp(pia_intern_values[at].data, data, len) == 0)) {
+            PValue value = pia_intern_values[at];
+            pthread_mutex_unlock(&pia_intern_lock);
+            return value;
+        }
+    }
+    pthread_mutex_unlock(&pia_intern_lock);
+    return pia_str_len(data, len);
+}
+
 PValue pia_bytes_len(const char *data, size_t len) {
     PValue result = pia_make(P_BYTES);
     result.data = pia_copy_len(data, len);

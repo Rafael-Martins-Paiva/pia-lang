@@ -1,6 +1,6 @@
 #[expose(Json, Null, Bool, Int, Float, Str, List, Object, parse, dumps, dumps_pretty, is_null, as_bool, as_int, as_float, as_str, as_list, as_object, field)]
 
-from std_string import slice
+from std_string import slice, repeat, StringBuilder, new_builder, builder_push, builder_build
 
 #[derive(show, eq)]
 enum Json:
@@ -188,7 +188,8 @@ def _parse_string(parser: Parser) -> result[str, str]:
     let mut local = parser
     let text = local.text
     local.pos = local.pos + 1
-    let mut output = ""
+    let builder = new_builder()
+    let mut segment = local.pos
     let mut done = false
     while not done:
         if local.pos >= len(text):
@@ -196,9 +197,11 @@ def _parse_string(parser: Parser) -> result[str, str]:
         let character = text[local.pos]
         match character:
             case "\"":
+                builder_push(builder, slice(text, segment, local.pos))
                 local.pos = local.pos + 1
-                return Ok(output)
+                return Ok(builder_build(builder))
             case "\\":
+                builder_push(builder, slice(text, segment, local.pos))
                 local.pos = local.pos + 1
                 if local.pos >= len(text):
                     return Err("unterminated escape in string")
@@ -206,33 +209,33 @@ def _parse_string(parser: Parser) -> result[str, str]:
                 local.pos = local.pos + 1
                 match escaped:
                     case "\"":
-                        output = output + "\""
+                        builder_push(builder, "\"")
                     case "\\":
-                        output = output + "\\"
+                        builder_push(builder, "\\")
                     case "/":
-                        output = output + "/"
+                        builder_push(builder, "/")
                     case "b":
-                        output = output + _byte_at(8)
+                        builder_push(builder, _byte_at(8))
                     case "f":
-                        output = output + _byte_at(12)
+                        builder_push(builder, _byte_at(12))
                     case "n":
-                        output = output + "\n"
+                        builder_push(builder, "\n")
                     case "r":
-                        output = output + "\r"
+                        builder_push(builder, "\r")
                     case "t":
-                        output = output + "\t"
+                        builder_push(builder, "\t")
                     case "u":
                         match _parse_unicode_escape(local):
                             case Ok(decoded):
-                                output = output + decoded
+                                builder_push(builder, decoded)
                             case Err(error):
                                 return Err(error)
                     case _:
                         return Err("invalid escape in string")
+                segment = local.pos
             case _:
                 if character < " ":
                     return Err("control character in string")
-                output = output + character
                 local.pos = local.pos + 1
     return Err("unterminated string")
 
@@ -407,123 +410,162 @@ def parse(text: str) -> result[Json, str]:
             return Ok(value)
 
 def _quote(value: str) -> str:
-    let mut output = "\""
+    let builder = new_builder()
+    builder_push(builder, "\"")
+    let mut segment = 0
     let mut index = 0
     while index < len(value):
         let character = value[index]
         match character:
             case "\"":
-                output = output + "\\\""
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\\"")
+                index = index + 1
+                segment = index
             case "\\":
-                output = output + "\\\\"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\\\")
+                index = index + 1
+                segment = index
             case "\n":
-                output = output + "\\n"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\n")
+                index = index + 1
+                segment = index
             case "\r":
-                output = output + "\\r"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\r")
+                index = index + 1
+                segment = index
             case "\t":
-                output = output + "\\t"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\t")
+                index = index + 1
+                segment = index
             case "\x08":
-                output = output + "\\b"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\b")
+                index = index + 1
+                segment = index
             case "\x0c":
-                output = output + "\\f"
+                builder_push(builder, slice(value, segment, index))
+                builder_push(builder, "\\f")
+                index = index + 1
+                segment = index
             case _:
                 if character < " ":
+                    builder_push(builder, slice(value, segment, index))
                     let code = _byte_value(character)
-                    output = output + "\\u00" + _hex_digit(code / 16) + _hex_digit(code % 16)
+                    builder_push(builder, "\\u00" + _hex_digit(code / 16) + _hex_digit(code % 16))
+                    index = index + 1
+                    segment = index
                 else:
-                    output = output + character
-        index = index + 1
-    return output + "\""
+                    index = index + 1
+    builder_push(builder, slice(value, segment, len(value)))
+    builder_push(builder, "\"")
+    return builder_build(builder)
 
-def _dump(value: Json, depth: int) -> str:
+def _dump_into(builder: StringBuilder, value: Json, depth: int) -> unit:
     if depth > 512:
         panic("json nesting too deep to encode")
     match value:
         case Null:
-            return "null"
+            builder_push(builder, "null")
         case Bool(flag):
             if flag:
-                return "true"
-            return "false"
+                builder_push(builder, "true")
+            else:
+                builder_push(builder, "false")
         case Int(number):
-            return to_str(number)
+            builder_push(builder, to_str(number))
         case Float(number):
             let rendered = to_str(number)
             if rendered == "inf" or rendered == "-inf" or rendered == "nan":
                 panic("cannot encode non-finite float in json")
-            return rendered
+            builder_push(builder, rendered)
         case Str(text):
-            return _quote(text)
+            builder_push(builder, _quote(text))
         case List(items):
-            let mut output = "["
+            builder_push(builder, "[")
             let mut index = 0
             while index < len(items):
                 if index > 0:
-                    output = output + ","
-                output = output + _dump(items[index], depth + 1)
+                    builder_push(builder, ",")
+                _dump_into(builder, items[index], depth + 1)
                 index = index + 1
-            return output + "]"
+            builder_push(builder, "]")
         case Object(fields):
-            let mut output = "{"
+            builder_push(builder, "{")
             let mut index = 0
             while index < len(fields):
                 if index > 0:
-                    output = output + ","
+                    builder_push(builder, ",")
                 match fields[index]:
                     case (name, entry_value):
-                        output = output + _quote(name) + ":" + _dump(entry_value, depth + 1)
+                        builder_push(builder, _quote(name))
+                        builder_push(builder, ":")
+                        _dump_into(builder, entry_value, depth + 1)
                 index = index + 1
-            return output + "}"
+            builder_push(builder, "}")
+
+def _dump(value: Json, depth: int) -> str:
+    let builder = new_builder()
+    _dump_into(builder, value, depth)
+    return builder_build(builder)
 
 def dumps(value: Json) -> str:
     return _dump(value, 0)
 
 def _indent(depth: int) -> str:
-    let mut output = ""
-    let mut count = 0
-    while count < depth:
-        output = output + "  "
-        count = count + 1
-    return output
+    return repeat("  ", depth)
 
-def _dump_pretty(value: Json, depth: int) -> str:
+def _dump_pretty_into(builder: StringBuilder, value: Json, depth: int) -> unit:
     if depth > 512:
         panic("json nesting too deep to encode")
     match value:
         case List(items):
             if len(items) == 0:
-                return "[]"
-            let mut output = "[\n"
-            let mut index = 0
-            while index < len(items):
-                if index > 0:
-                    output = output + ",\n"
-                output = output + _indent(depth + 1) + _dump_pretty(items[index], depth + 1)
-                index = index + 1
-            return output + "\n" + _indent(depth) + "]"
+                builder_push(builder, "[]")
+            else:
+                builder_push(builder, "[\n")
+                let mut index = 0
+                while index < len(items):
+                    if index > 0:
+                        builder_push(builder, ",\n")
+                    builder_push(builder, _indent(depth + 1))
+                    _dump_pretty_into(builder, items[index], depth + 1)
+                    index = index + 1
+                builder_push(builder, "\n" + _indent(depth) + "]")
         case Object(fields):
             if len(fields) == 0:
-                return "{}"
-            let mut output = "{\n"
-            let mut index = 0
-            while index < len(fields):
-                if index > 0:
-                    output = output + ",\n"
-                match fields[index]:
-                    case (name, entry_value):
-                        output = output + _indent(depth + 1) + _quote(name) + ": " + _dump_pretty(entry_value, depth + 1)
-                index = index + 1
-            return output + "\n" + _indent(depth) + "}"
+                builder_push(builder, "{}")
+            else:
+                builder_push(builder, "{\n")
+                let mut index = 0
+                while index < len(fields):
+                    if index > 0:
+                        builder_push(builder, ",\n")
+                    match fields[index]:
+                        case (name, entry_value):
+                            builder_push(builder, _indent(depth + 1) + _quote(name) + ": ")
+                            _dump_pretty_into(builder, entry_value, depth + 1)
+                    index = index + 1
+                builder_push(builder, "\n" + _indent(depth) + "}")
         case Null:
-            return _dump(value, depth)
+            _dump_into(builder, value, depth)
         case Bool(_flag):
-            return _dump(value, depth)
+            _dump_into(builder, value, depth)
         case Int(_number):
-            return _dump(value, depth)
+            _dump_into(builder, value, depth)
         case Float(_number):
-            return _dump(value, depth)
+            _dump_into(builder, value, depth)
         case Str(_text):
-            return _dump(value, depth)
+            _dump_into(builder, value, depth)
+
+def _dump_pretty(value: Json, depth: int) -> str:
+    let builder = new_builder()
+    _dump_pretty_into(builder, value, depth)
+    return builder_build(builder)
 
 def dumps_pretty(value: Json) -> str:
     return _dump_pretty(value, 0)

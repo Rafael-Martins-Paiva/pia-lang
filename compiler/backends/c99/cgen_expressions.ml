@@ -247,8 +247,11 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
       emit ctx.emitter "}";
       result
   | Mir_types.FString parts ->
+      (* Linear assembly through the runtime string builder
+         instead of repeated pia_add (quadratic copying). *)
       let result = temp ctx.emitter "fstring" in
-      emitf ctx.emitter "PValue %s = pia_str(\"\");" result;
+      let builder = temp ctx.emitter "fstring_builder" in
+      emitf ctx.emitter "PValue %s = pia_builder_new();" builder;
       List.iter
         (fun part ->
           let piece =
@@ -262,10 +265,9 @@ let rec gen_mir_expression (ctx : Cgen_context.t) expression =
                 emitf ctx.emitter "PValue %s = pia_to_str(%s);" rendered value;
                 rendered
           in
-          let appended = temp ctx.emitter "append" in
-          emitf ctx.emitter "PValue %s = pia_add(%s, %s);" appended result piece;
-          emitf ctx.emitter "%s = %s;" result appended)
+          emitf ctx.emitter "pia_builder_push(%s, %s);" builder piece)
         parts;
+      emitf ctx.emitter "PValue %s = pia_builder_build(%s);" result builder;
       result
   | Mir_types.TryFinally (try_body, try_cases, try_finalizer) ->
       S.gen_try_finally_mir ctx try_body try_cases
