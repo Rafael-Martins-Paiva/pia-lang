@@ -9,21 +9,44 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-dune build
-# The test step compiles and runs many generated C programs and is the
-# step that can hang silently (an unbounded loop in a test once made
-# this gate spin forever at 100% CPU with no output). Bound it when
-# GNU timeout is available so a hang fails fast instead of blocking
-# the baseline indefinitely; override with PIA_VERIFY_TEST_TIMEOUT
-# (seconds, 0 disables the bound).
-if [ "${PIA_VERIFY_TEST_TIMEOUT:-900}" != "0" ] && command -v timeout >/dev/null 2>&1; then
-  timeout "${PIA_VERIFY_TEST_TIMEOUT:-900}" dune test --force
-else
-  dune test --force
-fi
-
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+dune build
+
+# Run each test suite under its own timeout, in its own session/
+# process group. A hang in one suite (this gate has spun forever
+# twice that way: an infinite loop in a test helper, then a
+# generated program whose cancellation never landed) must fail
+# fast, name the suite, and leave no orphan processes holding
+# the dune lock. Override the per-suite bound with
+# PIA_VERIFY_TEST_TIMEOUT (seconds, 0 disables it).
+TEST_TIMEOUT="${PIA_VERIFY_TEST_TIMEOUT:-600}"
+for suite in test_core_types test_language test_generics test_traits \
+             test_constraints test_functions test_backend_cli \
+             test_golden test_hir test_mir test_crypto_sig test_stdlib; do
+  echo "verify: suite $suite"
+  if [ "$TEST_TIMEOUT" != "0" ] && command -v timeout >/dev/null 2>&1 && command -v setsid >/dev/null 2>&1; then
+    setsid timeout -k 10s "$TEST_TIMEOUT" dune exec "tests/$suite.exe" >"$tmp/$suite.log" 2>&1 &
+    suite_pid=$!
+    suite_rc=0
+    wait "$suite_pid" || suite_rc=$?
+    if [ "$suite_rc" -eq 124 ] || [ "$suite_rc" -eq 137 ]; then
+      kill -9 -"$suite_pid" 2>/dev/null || true
+      echo "verify: FAIL suite $suite timed out after ${TEST_TIMEOUT}s; log tail:" >&2
+      tail -n 50 "$tmp/$suite.log" >&2 || true
+      exit 1
+    fi
+    if [ "$suite_rc" -ne 0 ]; then
+      echo "verify: FAIL suite $suite exited with $suite_rc; log:" >&2
+      cat "$tmp/$suite.log" >&2 || true
+      exit 1
+    fi
+    cat "$tmp/$suite.log"
+  else
+    dune exec "tests/$suite.exe"
+  fi
+done
 
 for f in examples/hello.pia examples/nested_modules.pia examples/generic.pia; do
   dune exec bin/main.exe -- contract "$f" > "$tmp/a.piai"
