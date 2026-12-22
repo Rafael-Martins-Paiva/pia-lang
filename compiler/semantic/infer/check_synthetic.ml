@@ -151,6 +151,12 @@ let synthetic_builtin_type name expected =
           (TFun
              ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
               TResult (TInt, TStr)))
+    | "__sql_exec_typed" ->
+        Some
+          (TFun
+             ([ TStr; TNamed ("TrustedSqlString", []);
+                TList (TNamed ("std_sql::SqlParam", [])) ],
+              TResult (TInt, TStr)))
     | "__sha256_new" -> Some (TFun ([], TResult (TInt, TStr)))
     | "__sha256_update" ->
         Some (TFun ([ TInt; TStr ], TResult (TUnit, TStr)))
@@ -168,6 +174,12 @@ let synthetic_builtin_type name expected =
         Some
           (TFun
              ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
+              TResult (TList (TList TStr), TStr)))
+    | "__sql_query_typed" ->
+        Some
+          (TFun
+             ([ TStr; TNamed ("TrustedSqlString", []);
+                TList (TNamed ("std_sql::SqlParam", [])) ],
               TResult (TList (TList TStr), TStr)))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_char" -> Some (TFun ([ TInt ], TOption (TNamed ("char", []))))

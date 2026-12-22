@@ -1,4 +1,4 @@
-from std_sql import prepare, execute, query
+from std_sql import prepare, execute, query, prepare_typed, execute_typed, query_typed, SqlInt, SqlReal, SqlText, SqlNull
 from std_fs import remove
 
 def main() -> unit:
@@ -81,4 +81,22 @@ def main() -> unit:
                     assert false
                 case Err(_error):
                     assert true
+    match prepare_typed("CREATE TABLE typed(a, b, c, d)", []):
+        case Err(error):
+            panic("typed create prepare failed: " + error)
+            assert false
+        case Ok(ddl):
+            assert execute_typed(db_path, ddl) == Ok(0)
+    match prepare_typed("INSERT INTO typed VALUES (?, ?, ?, ?)", [SqlInt(42), SqlReal(2.5), SqlText("hi"), SqlNull]):
+        case Err(error):
+            panic("typed insert prepare failed: " + error)
+            assert false
+        case Ok(insert_q):
+            assert execute_typed(db_path, insert_q) == Ok(1)
+    match prepare_typed("SELECT typeof(a), a, typeof(b), b, typeof(c), c, typeof(d), d FROM typed", []):
+        case Err(error):
+            panic("typed select prepare failed: " + error)
+            assert false
+        case Ok(select_q):
+            assert query_typed(db_path, select_q) == Ok([["integer", "42", "real", "2.5", "text", "hi", "null", ""]])
     assert remove(db_path) == Ok(unit)

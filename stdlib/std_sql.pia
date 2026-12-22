@@ -1,9 +1,19 @@
-#[expose(SqlQuery, prepare, execute, query)]
+#[expose(SqlQuery, prepare, execute, query, SqlParam, SqlText, SqlInt, SqlReal, SqlNull, TypedSqlQuery, prepare_typed, execute_typed, query_typed)]
 #[privileges(db.execute)]
 
 record SqlQuery:
     sql: TrustedSqlString
     params: list[str]
+
+enum SqlParam:
+    SqlText(value: str)
+    SqlInt(value: int)
+    SqlReal(value: float)
+    SqlNull
+
+record TypedSqlQuery:
+    sql: TrustedSqlString
+    params: list[SqlParam]
 
 def _count_placeholders(template: str) -> int:
     let mut count = 0
@@ -23,6 +33,15 @@ def prepare(template: str, params: list[str]) -> result[SqlQuery, str]:
                 return Err("placeholder count does not match parameter count")
             return Ok(SqlQuery(sql=sql, params=params))
 
+def prepare_typed(template: str, params: list[SqlParam]) -> result[TypedSqlQuery, str]:
+    match __sql_template(template):
+        case Err(error):
+            return Err(error)
+        case Ok(sql):
+            if _count_placeholders(template) != len(params):
+                return Err("placeholder count does not match parameter count")
+            return Ok(TypedSqlQuery(sql=sql, params=params))
+
 # Execute a prepared statement against the SQLite database at
 # `db_path` (created when missing). Returns the number of rows
 # changed by INSERT/UPDATE/DELETE (0 for DDL/SELECT). Parameters
@@ -30,7 +49,15 @@ def prepare(template: str, params: list[str]) -> result[SqlQuery, str]:
 def execute(db_path: str, query: SqlQuery) -> result[int, str]:
     __sql_exec(db_path, query.sql, query.params)
 
+# Typed variant: parameters bind with their SQLite storage types
+# (INTEGER/REAL/TEXT/NULL) instead of TEXT.
+def execute_typed(db_path: str, query: TypedSqlQuery) -> result[int, str]:
+    __sql_exec_typed(db_path, query.sql, query.params)
+
 # Run a prepared statement and collect every row as TEXT cells
 # (numbers render via sqlite3_column_text; SQL NULL becomes "").
 def query(db_path: str, query: SqlQuery) -> result[list[list[str]], str]:
     __sql_query(db_path, query.sql, query.params)
+
+def query_typed(db_path: str, query: TypedSqlQuery) -> result[list[list[str]], str]:
+    __sql_query_typed(db_path, query.sql, query.params)

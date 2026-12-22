@@ -239,7 +239,7 @@ and scan_call requirements callee =
           add_effect requirements "process" |> fun requirements ->
           add_cap requirements "process" |> fun requirements ->
           add_privilege requirements "process.exec"
-      | "__sql_exec" | "__sql_query" ->
+      | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" ->
           add_effect requirements "db" |> fun requirements ->
           add_cap requirements "db" |> fun requirements ->
           add_privilege requirements "db.execute"
@@ -1559,7 +1559,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
     | "__x25519_public" | "__x25519_shared" -> [ make "crypto.sign" ]
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> [ make "process.exec" ]
-    | "__sql_exec" | "__sql_query" -> [ make "db.execute" ]
+    | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" -> [ make "db.execute" ]
     | _ -> []
   in
   let builtin_requirements name =
@@ -1592,7 +1592,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
         { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
     | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
     | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
-    | "__sql_exec" | "__sql_query" -> { caps = [ "db" ]; effects = [ "db" ]; privs }
+    | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" -> { caps = [ "db" ]; effects = [ "db" ]; privs }
     | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
     | "thread_pool" | "pool_submit" | "pool_shutdown"
     | "channel_with_capacity" | "send" | "recv" | "recv_blocking" | "close"
@@ -2131,7 +2131,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                 "__exec_argv_ex";
                 "__exec_argv_capture";
                 "__sql_exec";
+                "__sql_exec_typed";
                 "__sql_query";
+                "__sql_query_typed";
                 "panic";
                 "assert";
                 "spawn";

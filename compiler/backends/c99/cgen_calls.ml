@@ -688,8 +688,16 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_sql_exec(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__sql_exec_typed" ->
+      emitf ctx.emitter "PValue %s = pia_sql_exec_typed(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__sql_query" ->
       emitf ctx.emitter "PValue %s = pia_sql_query(%s);" result
+        (String.concat ", " argument_names);
+      result
+  | "__sql_query_typed" ->
+      emitf ctx.emitter "PValue %s = pia_sql_query_typed(%s);" result
         (String.concat ", " argument_names);
       result
   | "__sha256_new" ->

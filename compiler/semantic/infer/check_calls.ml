@@ -358,10 +358,10 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__argon2id" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__sql_exec" then
+          else if name = "__sql_exec" || name = "__sql_exec_typed" then
             check_builtin_call ctx
               vars callee name arguments
-          else if name = "__sql_query" then
+          else if name = "__sql_query" || name = "__sql_query_typed" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__sha256_new" then
@@ -2717,6 +2717,14 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 2) (TList TStr);
       ( TResult (TInt, TStr),
         Ast.Call (Ast.Variable "__sql_exec", checked_arguments) )
+  | "__sql_exec_typed" ->
+      assert_primitive_module ~allowed:"std_sql" name "execute_typed";
+      check_arity "__sql_exec_typed" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TNamed ("TrustedSqlString", []));
+      unify (List.nth checked_types 2) (TList (TNamed ("std_sql::SqlParam", [])));
+      ( TResult (TInt, TStr),
+        Ast.Call (Ast.Variable "__sql_exec_typed", checked_arguments) )
   | "__sql_query" ->
       assert_primitive_module ~allowed:"std_sql" name "query";
       check_arity "__sql_query" 3 arguments;
@@ -2725,6 +2733,14 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 2) (TList TStr);
       ( TResult (TList (TList TStr), TStr),
         Ast.Call (Ast.Variable "__sql_query", checked_arguments) )
+  | "__sql_query_typed" ->
+      assert_primitive_module ~allowed:"std_sql" name "query_typed";
+      check_arity "__sql_query_typed" 3 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) (TNamed ("TrustedSqlString", []));
+      unify (List.nth checked_types 2) (TList (TNamed ("std_sql::SqlParam", [])));
+      ( TResult (TList (TList TStr), TStr),
+        Ast.Call (Ast.Variable "__sql_query_typed", checked_arguments) )
   | "__sha256_new" ->
       assert_primitive_module ~allowed:"std_crypto" name "sha256_new";
       check_arity "__sha256_new" 0 arguments;

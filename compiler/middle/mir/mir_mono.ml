@@ -87,7 +87,9 @@ let call_instantiation_key callee arguments =
             "__x25519_shared";
             "__argon2id";
             "__sql_exec";
+            "__sql_exec_typed";
             "__sql_query";
+            "__sql_query_typed";
             "__sha256_new";
             "__sha256_update";
             "__sha256_final";
