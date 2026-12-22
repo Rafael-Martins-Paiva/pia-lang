@@ -1116,7 +1116,7 @@ let init_project directory =
     in
     let contents =
       "[package]\nname = \"" ^ name
-      ^ "\"\nversion = \"0.1.0\"\n\n[dependencies]\n\n[policy]\nrequire_trusted_imports = false\n"
+      ^ "\"\nversion = \"0.1.0\"\n\n[dependencies]\n\n[policy]\nstrict = true\nrequire_trusted_imports = false\n"
     in
     try
       let channel = open_out_bin toml_path in

@@ -869,6 +869,17 @@ let test_cli_tools () =
   in
   check "pia pion verify accepts git lock"
     (pion_git_verify_status = 0);
+  let pion_init_dir = Filename.concat directory "pioninit" in
+  let pion_init_status, _ =
+    command ("pion init " ^ Filename.quote pion_init_dir) ""
+  in
+  let pion_init_toml =
+    match read_file (Filename.concat pion_init_dir "pia.toml") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  check "pia pion init template enables strict"
+    (pion_init_status = 0 && string_contains pion_init_toml "strict = true");
   (match previous_pion_cache with
    | Some value -> Unix.putenv "PIA_PION_CACHE" value
    | None -> Unix.putenv "PIA_PION_CACHE" "");

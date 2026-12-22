@@ -11,6 +11,5 @@ atual; `std_list.sort`/`sort_by` já são mergesort estável.)
 
 | Arquivo | Feature pendente |
 | --- | --- |
-| `strict_default.pia` | `--strict` como perfil default |
 | `editor_debugger.pia` | `codeAction` no LSP e DAP (debugger) |
 | `mergesort.pia` | (executável) mergesort escrito em Pia hoje |
