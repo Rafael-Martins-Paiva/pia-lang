@@ -29,11 +29,6 @@ let usage =
       "  pia repl";
       "  pia lsp";
       "  pia watch [file.pia] [check|build|run|test] [--once]";
-      "  pia pion <lock|install|verify|init> [directory]";
-      "  pia pion add <name> <path|git:url[@rev]|registry:req[@dir]> [directory]";
-       "  pia pion sign <keyfile> [directory]";
-      "  pia pion remove <name> [directory]";
-      "  pia pion update [name] [directory]";
       "  pia version";
       "  pia help";
     ]

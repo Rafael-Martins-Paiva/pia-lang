@@ -41,7 +41,7 @@ Privileges        #[privileges(domain.operation(param=bound), ...)] at
                   bounded parameters (max_bytes, max_open_files, hosts,
                   names, commands, ranges), narrowing-only declarations,
                   transitive inference, caller + literal checks, `with`
-                  domain grants, `.piai` schema 0.4, pia.toml grants;
+                  domain grants, `.piai` schema 0.1, pia.toml grants;
                   verification applies when declared — always in strict mode
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
@@ -162,7 +162,6 @@ pia explain <diagnostic-code>
 pia repl
 pia watch [file.pia] [check|build|run|test] [--once]
 pia lsp
-pia pion <lock|install|verify|init> [directory]
 pia keygen <keyfile>
 pia version
 pia help

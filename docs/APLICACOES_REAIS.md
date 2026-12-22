@@ -13,6 +13,11 @@
 > tipo `char`, thread pools, cancelamento via `finally`,
 > `TenantId` opaco + IFC multi-rótulo, deps git/registry
 > (diretório e HTTP) no `pion` com solver/workspace/
+> **Atualização 0.0.1:** os subcomandos `pia pion *` foram removidos
+> do binário — pacote vira ferramenta externa/futura, não parte da
+> linguagem; a camada de manifesto (`Pia.Project`) segue no loader
+> e `docs/PACKAGES.md` virou a especificação histórica dessa frente.
+> O schema `.piai` foi renumerado para `0.1` (nunca houve lançamento).
 > assinatura, `strict` no template de novos projetos,
 > `codeAction` no LSP, DAP (`pia debug`), cache de field-index
 > e de dicionários de trait, `scripts/bench.sh`,
@@ -41,7 +46,7 @@ e segurança opt-in por declaração.
 Lexer/parser completos (records/enums/exceptions genéricos,
 match exaustivo, closures, traits com supertraits/GATs/defaults/
 specialization), checker com caps/effects/privilégios/trust/IFC,
-`.piai` 0.4 consumível com `--object`, GC conservador
+`.piai` 0.1 consumível com `--object`, GC conservador
 incremental/concorrente com write barriers, threads reais +
 canais + `select`, crypto base (SHA-256/HMAC/PBKDF2/ChaCha20),
 TCP + cliente HTTP/1.1, CLI completa (incl. LSP com

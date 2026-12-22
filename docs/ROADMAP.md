@@ -224,7 +224,7 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    os cinco arquivos.
 5. **Compilação separada** — `.piai` consumível implementado:
    loader reconstrói AST sintética do contrato quando só há
-   `.piai` (schema 0.4, único aceito); itens incluem exceções,
+   `.piai` (schema 0.1, único aceito); itens incluem exceções,
    traits com impls/agrupados e defaults como árvore JSON sobre o
    subconjunto reconstruível; `pia build --object` compila um
    módulo para `.o` e o build do importador linka os objetos dos
@@ -235,7 +235,7 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    via thunks fracos no importador delegando à original com type
    erasure do `.o`. Lockfile fase 1 implementado: `pia.toml`/`pia.lock`
    com deps `path`, checksums verificados no check/build, grants por
-   verbo validados e `pia pion init|lock|install|verify`; resta
+   verbo validados e subcomandos de pacote removidos do binário em 0.0.1 (ferramenta externa futura; ver docs/PACKAGES.md); resta
    registry/git, escopos em runtime, vendor e assinatura.
 
 ## Completude da linguagem (ordem de dependência)

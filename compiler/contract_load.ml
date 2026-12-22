@@ -208,7 +208,7 @@ let parse_return_type ~module_name signature =
       fail
         ("unsupported function signature in contract: `" ^ signature ^ "`")
 
-(* Structured type encoding (schema 0.4): types cross the contract
+(* Structured type encoding (schema 0.1): types cross the contract
    boundary as JSON objects, never as rendered prose. *)
 let rec type_of_json ~module_name json =
   match json with
@@ -282,7 +282,7 @@ let rec type_of_json ~module_name json =
                  (list_field "params"),
                item (field "return") )
        | other -> fail ("unknown contract type kind `" ^ other ^ "`"))
-  | _ -> fail "contract type must be a JSON object (schema 0.4)"
+  | _ -> fail "contract type must be a JSON object (schema 0.1)"
 
 and field_of json name =
   match json with
@@ -290,7 +290,7 @@ and field_of json name =
       match List.assoc_opt name fields with
       | Some value -> value
       | None -> fail ("contract type missing field `" ^ name ^ "`"))
-  | _ -> fail "contract type must be a JSON object (schema 0.4)"
+  | _ -> fail "contract type must be a JSON object (schema 0.1)"
 
 (* Render an Ast.type_expr back to the textual grammar the trait
    substitution pipeline consumes (trait_type_args, associated
@@ -1581,10 +1581,10 @@ let load ~contents =
       fail ("invalid .piai contract: " ^ message)
   in
   (match get_string_opt contract "schema_version" with
-  | Some "0.4" -> ()
+  | Some "0.1" -> ()
   | Some other ->
       fail
-        ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.4)")
+        ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.1)")
    | None -> fail "missing schema_version in .piai contract");
   let module_object =
     match Json.get "module" contract with

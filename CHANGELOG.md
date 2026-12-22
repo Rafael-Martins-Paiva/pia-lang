@@ -8,6 +8,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- `pia pion *` subcommands removed from the `pia` binary: package
+  management is an external tool (npm/pip-style), not part of the
+  language/toolchain. `bin/cli_pion.ml` is deleted; the
+  `Pia.Project` manifest/lock layer remains in the library for the
+  loader (`pia.toml` policy and dependency roots), and
+  `docs/PACKAGES.md` now records the design as the specification
+  for the future standalone tool.
+- Contract schema renumbered to `0.1` (was developed as `0.3`/`0.4`
+  pre-release; nothing was ever shipped under those numbers). Only
+  `0.1` is accepted by the loader. Tool version baseline is now
+  `0.0.1` (`pia version`, scaffold template, contract module
+  version).
+
 - `print`/`secure_log` moved from compiler core builtins to the new
   `std_io` standard library, modelled on C's `stdio.h`: they now require
   an explicit `from std_io import print` (without it, `print` is an

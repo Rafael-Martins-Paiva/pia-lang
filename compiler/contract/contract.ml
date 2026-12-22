@@ -70,7 +70,7 @@ let rec checked_type_name type_ =
   | Check_types.TVar var -> if var.name = "_" then "unknown" else var.name
   | Check_types.TError -> "error"
 
-(* Structured type encoding (schema 0.4): types cross the
+(* Structured type encoding (schema 0.1): types cross the
    contract boundary as JSON objects, not rendered strings, so
    the loader never re-parses prose. checked_type_name above is
    retained only for the human-readable type_signature fields. *)
@@ -1312,12 +1312,12 @@ let generate ?sign_seed ~registry ~checked_modules
   in
   json_object
     [
-      ("schema_version", json_string "0.4");
+      ("schema_version", json_string "0.1");
       ( "module",
         json_object
           [
             ("name", json_string module_name);
-            ("version", json_string "0.1.0");
+            ("version", json_string "0.0.1");
             ("origin", json_string checked_module.checked_module_path);
             ("package", "null");
             ("hash", json_string source_hash);
@@ -1446,7 +1446,7 @@ let generate ?sign_seed ~registry ~checked_modules
   match sign_seed with
   | None -> render "null"
   | Some seed ->
-      (* Sign the canonical rendering (schema 0.4): parse the
+      (* Sign the canonical rendering (schema 0.1): parse the
          rendered contract, drop provenance_signature, canonicalize
          (sorted keys, JCS escapes), sign those bytes, and splice
          the signature object back in place. Verification mirrors

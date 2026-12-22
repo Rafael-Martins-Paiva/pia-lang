@@ -32,11 +32,6 @@ type command =
   | Debug_adapter
   | Watch of check_request * string * bool
   | Cache of string * string option
-  | Pion of string * string
-  | Pion_add of string * string * string (* name, path, directory *)
-  | Pion_remove of string * string (* name, directory *)
-  | Pion_update of string option * string (* name opt, directory *)
-  | Pion_sign of string * string (* keyfile, directory *)
   | Keygen of string
   | Version
   | Help
@@ -223,58 +218,6 @@ let parse_argv argv =
               [ usage_diagnostic "`pia cache` expects `info` or `clear`" ]
           else
             Result.map (fun dir -> Cache (action, dir)) (parse_dir rest))
-      | "pion" :: action :: rest -> (
-          match action with
-          | "add" -> (
-              match rest with
-              | [ name; path ] -> Ok (Pion_add (name, path, "."))
-              | [ name; path; directory ] ->
-                  Ok (Pion_add (name, path, directory))
-              | _ ->
-                  Error
-                    [
-                      usage_diagnostic
-                        "`pia pion add` expects <name> <path|git:url[@rev]> [directory]";
-                    ])
-          | "remove" -> (
-              match rest with
-              | [ name ] -> Ok (Pion_remove (name, "."))
-              | [ name; directory ] -> Ok (Pion_remove (name, directory))
-              | _ ->
-                  Error
-                    [
-                      usage_diagnostic
-                        "`pia pion remove` expects <name> [directory]";
-                    ])
-          | "sign" -> (
-              match rest with
-              | [ key ] -> Ok (Pion_sign (key, "."))
-              | [ key; directory ] -> Ok (Pion_sign (key, directory))
-              | _ ->
-                  Error
-                    [
-                      usage_diagnostic
-                        "`pia pion sign` expects <keyfile> [directory]";
-                    ])
-          | "update" -> (
-              match rest with
-              | [] -> Ok (Pion_update (None, "."))
-              | [ name ] -> Ok (Pion_update (Some name, "."))
-              | [ name; directory ] ->
-                  Ok (Pion_update (Some name, directory))
-              | _ ->
-                  Error
-                    [
-                      usage_diagnostic
-                        "`pia pion update` expects [name] [directory]";
-                    ])
-          | _ -> (
-              match rest with
-              | [] -> Ok (Pion (action, "."))
-              | [ directory ] -> Ok (Pion (action, directory))
-              | _ :: _ ->
-                  Error
-                    [ usage_diagnostic "pia pion takes at most a directory" ]))
       | "contract" :: rest ->
           Result.map (fun request -> Contract request) (parse_check rest)
       | "build" :: rest ->

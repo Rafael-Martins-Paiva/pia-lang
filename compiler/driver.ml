@@ -2,7 +2,7 @@ type options = Check_session.options
 
 let default_options = Check_session.default_options
 
-let version = "0.1.0"
+let version = "0.0.1"
 
 (* Typed pipeline: each stage (check, contract, compile) is a function
    returning a stage_result; stages compose with bind/map and no

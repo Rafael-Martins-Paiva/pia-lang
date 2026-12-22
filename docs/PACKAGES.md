@@ -1,6 +1,14 @@
 # Pia — Pacotes e `pion` (especificação)
 
-> **Status: fase 1 (local) implementada, incluindo fechamento
+> **Status (0.0.1): CLI removida do `pia`.** Os subcomandos
+> `pia pion *` foram removidos do binário: pacote é ferramenta
+> externa (tipo npm/pip), não parte da linguagem. Este documento
+> fica como especificação histórica da implementação embutida
+> (a camada `Pia.Project` de manifesto/lock permanece na
+> biblioteca para o loader; a extração da ferramenta é trabalho
+> futuro fora do `pia`).
+>
+> **Status anterior: fase 1 (local) implementada, incluindo fechamento
 > transitivo.** `pia.toml`/`pia.lock` com dependências `path`
 > resolvidas transitivamente (o `pia.toml` de cada dependência é
 > seguido; imports transitivos resolvem pelas raízes resolvidas),
