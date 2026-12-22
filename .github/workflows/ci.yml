@@ -50,8 +50,8 @@ jobs:
             "$CC" -std=c99 -Wall -Wextra -Werror -pedantic -I runtime -fsyntax-only "${example%.pia}.exe.c"
             rm -f "${example%.pia}.exe" "${example%.pia}.exe.c"
           done
-      - name: Benchmark smoke
-        run: dune exec bench/compile_time.exe
+      - name: Benchmark smoke (budgeted)
+        run: ./scripts/bench.sh
       - name: Diff hygiene
         run: git diff --check
 
