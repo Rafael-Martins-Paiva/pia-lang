@@ -214,11 +214,15 @@ let find_dependency project_opt current_path module_name =
         match components with
         | [] -> None
         | first :: _nested_components -> (
+            (* Solved (collect_resolved) roots win over per-manifest
+               roots: the solver may re-resolve a registry dep to a
+               combined-constraint version different from the direct
+               manifest's single-requirement pick. *)
             let roots =
-              List.map
-                (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
-                project.Project.dependencies
-              @ transitive_deps project
+              transitive_deps project
+              @ List.map
+                  (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
+                  project.Project.dependencies
             in
             match List.find_opt (fun (name, _) -> name = first) roots with
             | None -> None

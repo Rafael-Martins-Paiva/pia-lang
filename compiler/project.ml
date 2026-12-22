@@ -519,41 +519,188 @@ let registry_root_dir root registry_text =
       Filename.concat (pion_cache_dir ()) "registry"
   | path -> resolve_relative root path
 
-let resolve_registry_dep root name registry_text req =
-  let base = Filename.concat (registry_root_dir root registry_text) name in
-  let entries =
-    try Array.to_list (Sys.readdir base) with Sys_error _ -> []
-  in
-  let candidates =
-    List.filter_map
-      (fun entry ->
-        let dir = Filename.concat base entry in
-        if Sys.is_directory dir && parse_version entry <> None then
-          Some entry
-        else None)
-      entries
-  in
-  let satisfying =
-    List.filter (version_satisfies (Option.value ~default:"*" req)) candidates
-  in
-  match satisfying with
-  | [] -> None
-  | first :: rest ->
-      let best =
-        List.fold_left
-          (fun best candidate ->
-            if compare_version_parts (pad_version (Option.get (parse_version candidate)))
-                (pad_version (Option.get (parse_version best))) > 0 then candidate
-            else best)
-          first rest
-      in
-      Some (best, Filename.concat base best)
+let is_http_registry registry_text =
+  String.starts_with ~prefix:"http://" registry_text
+  || String.starts_with ~prefix:"https://" registry_text
 
-(* Git dependencies are cloned into a content-addressed-by-rev
-   cache (PIA_PION_CACHE, else XDG_CACHE_HOME/pion, else
-   ~/.cache/pion). The checkout directory is keyed by the
-   declared rev text (sanitised); the lock pins the resolved
-   commit sha, so a moved branch changes the lock on update. *)
+let fetch_url_to_file url dest =
+  (* mkdir_p is defined later in the file; inline a local version *)
+  let rec mkdir_p_local dir =
+    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
+    else (
+      (match Filename.dirname dir with
+       | parent when parent <> dir -> mkdir_p_local parent
+       | _ -> ());
+      try Sys.mkdir dir 0o755 with Sys_error _ -> ())
+  in
+  mkdir_p_local (Filename.dirname dest);
+  Sys.command
+    ("curl -fsSL --max-time 30 " ^ Filename.quote url ^ " -o "
+   ^ Filename.quote dest)
+  = 0
+
+let http_registry_mirror_dir registry_text name =
+  let digest = Sha256.sha256_hex registry_text in
+  Filename.concat
+    (Filename.concat
+       (Filename.concat (pion_cache_dir ()) "registry-http")
+       digest)
+    name
+
+let ensure_http_registry_package registry_text name reqs =
+  let base =
+    let text = registry_text in
+    let len = String.length text in
+    if len > 1 && text.[len - 1] = '/' then
+      String.sub text 0 (len - 1)
+    else text
+  in
+  let mirror = http_registry_mirror_dir registry_text name in
+  let index_dest = Filename.concat mirror "index.txt" in
+  let index_fresh =
+    match (try Some (Unix.stat index_dest) with Unix.Unix_error _ -> None) with
+    | Some st ->
+        let ttl =
+          match Sys.getenv_opt "PIA_REGISTRY_TTL_SECS" with
+          | Some value -> (
+              match int_of_string_opt value with
+              | Some seconds when seconds >= 0 -> float_of_int seconds
+              | _ -> 300.0)
+          | None -> 300.0
+        in
+        Unix.gettimeofday () -. st.Unix.st_mtime < ttl
+    | None -> false
+  in
+  let fetched_index =
+    index_fresh
+    || fetch_url_to_file (base ^ "/" ^ name ^ "/index.txt") index_dest
+  in
+  if not fetched_index then None
+  else
+    match read_file index_dest with
+    | Error _ -> None
+    | Ok contents ->
+        let versions =
+          List.filter_map
+            (fun line ->
+              let line = String.trim line in
+              if line <> "" && parse_version line <> None then Some line
+              else None)
+            (String.split_on_char '\n' contents)
+        in
+        let satisfying =
+          List.filter
+            (fun version ->
+              List.for_all (fun req -> version_satisfies req version) reqs)
+            versions
+        in
+        (match satisfying with
+         | [] -> None
+         | first :: rest ->
+             let best =
+               List.fold_left
+                 (fun best candidate ->
+                   if
+                     compare_version_parts
+                       (pad_version (Option.get (parse_version candidate)))
+                       (pad_version (Option.get (parse_version best)))
+                     > 0
+                   then candidate
+                   else best)
+                 first rest
+             in
+             let version_dir = Filename.concat mirror best in
+             let marker = Filename.concat version_dir ".pia-fetched" in
+             if Sys.file_exists marker then Some (best, version_dir)
+             else begin
+               let files_dest = Filename.concat mirror (best ^ ".files") in
+               if
+                 not
+                   (fetch_url_to_file
+                      (base ^ "/" ^ name ^ "/" ^ best ^ ".files")
+                      files_dest)
+               then None
+               else
+                 match read_file files_dest with
+                 | Error _ -> None
+                 | Ok files_contents ->
+                     let paths =
+                       List.filter_map
+                         (fun line ->
+                           let line = String.trim line in
+                           let has_dotdot =
+                             List.mem ".." (String.split_on_char '/' line)
+                           in
+                           if
+                             line = "" || String.contains line '\\'
+                             || String.starts_with ~prefix:"/" line
+                             || has_dotdot
+                           then None
+                           else Some line)
+                         (String.split_on_char '\n' files_contents)
+                     in
+                     if not (List.mem "pia.toml" paths) then None
+                     else begin
+                       let ok =
+                         List.for_all
+                           (fun path ->
+                             fetch_url_to_file
+                               (base ^ "/" ^ name ^ "/" ^ best ^ "/" ^ path)
+                               (Filename.concat version_dir path))
+                           paths
+                       in
+                       if not ok then None
+                       else begin
+                         (try
+                            let channel = open_out_bin marker in
+                            close_out channel
+                          with Sys_error _ -> ());
+                         Some (best, version_dir)
+                       end
+                     end
+             end)
+
+let resolve_registry_dep_multi root name registry_text reqs =
+  if is_http_registry registry_text then
+    ensure_http_registry_package registry_text name reqs
+  else begin
+    let base = Filename.concat (registry_root_dir root registry_text) name in
+    let entries =
+      try Array.to_list (Sys.readdir base) with Sys_error _ -> []
+    in
+    let candidates =
+      List.filter_map
+        (fun entry ->
+          let dir = Filename.concat base entry in
+          if Sys.is_directory dir && parse_version entry <> None then
+            Some entry
+          else None)
+        entries
+    in
+    let satisfying =
+      List.filter
+        (fun version ->
+          List.for_all (fun req -> version_satisfies req version) reqs)
+        candidates
+    in
+    match satisfying with
+    | [] -> None
+    | first :: rest ->
+        let best =
+          List.fold_left
+            (fun best candidate ->
+              if compare_version_parts (pad_version (Option.get (parse_version candidate)))
+                  (pad_version (Option.get (parse_version best))) > 0 then candidate
+              else best)
+            first rest
+        in
+        Some (best, Filename.concat base best)
+  end
+
+let resolve_registry_dep root name registry_text req =
+  resolve_registry_dep_multi root name registry_text
+    [ Option.value ~default:"*" req ]
+
 let sanitize_rev rev =
   let buffer = Buffer.create (String.length rev) in
   String.iter
@@ -1111,6 +1258,10 @@ let git_resolved_rev dep =
 let collect_resolved project =
   let errors = ref [] in
   let by_name : (string, string * lock_entry) Hashtbl.t = Hashtbl.create 16 in
+  let registry_reqs :
+      (string, string * string list) Hashtbl.t =
+    Hashtbl.create 16
+  in
   let visited_roots : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   let top_abs = normalize_absolute project.project_root in
   let rec visit ~declaring_toml ~dependencies depth =
@@ -1125,35 +1276,76 @@ let collect_resolved project =
           let entry_opt =
             match (dep.dep_path_text, dep.dep_git_url, dep.dep_registry) with
             | None, None, Some registry_text ->
-                if dep.dep_root = "" then begin
-                  errors :=
-                    lock_error declaring_toml
-                      ("no version of `" ^ dep.dep_name ^ "` satisfies `"
-                     ^ Option.value ~default:"*"
-                         dep.dep_version_req
-                     ^ "` in registry `" ^ registry_text ^ "`")
-                    :: !errors;
-                  None
-                end else begin
-                  let root_key = normalize_absolute dep.dep_root in
-                  Some
-                    {
-                      entry_name = dep.dep_name;
-                      entry_version = dependency_version dep;
-                      entry_path_text =
-                        relative_from ~from_abs:top_abs ~to_abs:root_key;
-                      entry_source_kind = "registry";
-                      entry_git_url = "";
-                      entry_git_rev =
-                        (let base = Filename.basename dep.dep_root in
-                         if parse_version base <> None then base
-                         else dependency_version dep);
-                      entry_registry = registry_text;
-                      entry_checksum = tree_checksum dep.dep_root;
-                      entry_contract_checksum =
-                        contract_tree_checksum dep.dep_root;
-                    }
-                end
+                let req = Option.value ~default:"*" dep.dep_version_req in
+                let reqs =
+                  let previous =
+                    Hashtbl.find_opt registry_reqs dep.dep_name
+                  in
+                  let all =
+                    req
+                    :: (match previous with
+                        | Some (_, existing) -> existing
+                        | None -> [])
+                  in
+                  Hashtbl.replace registry_reqs dep.dep_name
+                    (registry_text, all);
+                  all
+                in
+                let declaring_root = Filename.dirname declaring_toml in
+                let combined =
+                  resolve_registry_dep_multi declaring_root dep.dep_name
+                    registry_text reqs
+                in
+                (match combined with
+                 | Some (version, dir) ->
+                     let dep' = { dep with dep_root = dir } in
+                     let root_key = normalize_absolute dir in
+                     Some
+                       ( {
+                           entry_name = dep.dep_name;
+                           entry_version = dependency_version dep';
+                           entry_path_text =
+                             relative_from ~from_abs:top_abs ~to_abs:root_key;
+                           entry_source_kind = "registry";
+                           entry_git_url = "";
+                           entry_git_rev = version;
+                           entry_registry = registry_text;
+                           entry_checksum = tree_checksum dir;
+                           entry_contract_checksum =
+                             contract_tree_checksum dir;
+                         },
+                         dir )
+                 | None ->
+                     if dep.dep_root = "" then begin
+                       errors :=
+                         lock_error declaring_toml
+                           ("no version of `" ^ dep.dep_name
+                          ^ "` satisfies all of ["
+                          ^ String.concat "; " reqs
+                          ^ "] in registry `" ^ registry_text ^ "`")
+                         :: !errors;
+                       None
+                     end else begin
+                       let root_key = normalize_absolute dep.dep_root in
+                       Some
+                         ( {
+                             entry_name = dep.dep_name;
+                             entry_version = dependency_version dep;
+                             entry_path_text =
+                               relative_from ~from_abs:top_abs ~to_abs:root_key;
+                             entry_source_kind = "registry";
+                             entry_git_url = "";
+                             entry_git_rev =
+                               (let base = Filename.basename dep.dep_root in
+                                if parse_version base <> None then base
+                                else dependency_version dep);
+                             entry_registry = registry_text;
+                             entry_checksum = tree_checksum dep.dep_root;
+                             entry_contract_checksum =
+                               contract_tree_checksum dep.dep_root;
+                           },
+                           dep.dep_root )
+                     end)
             | None, None, None ->
                 errors :=
                   lock_error declaring_toml
@@ -1168,7 +1360,7 @@ let collect_resolved project =
                      None
                  | Ok () ->
                      let root_key = normalize_absolute dep.dep_root in
-                     Some
+                     Some (
                        {
                          entry_name = dep.dep_name;
                          entry_version = dependency_version dep;
@@ -1181,10 +1373,10 @@ let collect_resolved project =
                          entry_checksum = tree_checksum dep.dep_root;
                          entry_contract_checksum =
                            contract_tree_checksum dep.dep_root;
-                       })
+                       }, dep.dep_root))
             | Some _, None, _ ->
                 let root_key = normalize_absolute dep.dep_root in
-                Some
+                Some (
                   {
                     entry_name = dep.dep_name;
                     entry_version = dependency_version dep;
@@ -1197,12 +1389,12 @@ let collect_resolved project =
                     entry_checksum = tree_checksum dep.dep_root;
                     entry_contract_checksum =
                       contract_tree_checksum dep.dep_root;
-                  }
+                  }, dep.dep_root)
           in
           match entry_opt with
           | None -> ()
-          | Some entry ->
-              let root = dep.dep_root in
+          | Some (entry, source_root) ->
+              let root = source_root in
               let root_key = normalize_absolute root in
               (* Vendor-preferred resolution: when the vendored tree
                  under .pion/vendor/<name> hashes exactly to the
@@ -1225,6 +1417,21 @@ let collect_resolved project =
                 else root_key
               in
               (match Hashtbl.find_opt by_name dep.dep_name with
+               | Some (existing_key, existing_entry)
+                 when existing_key <> effective_key
+                      && existing_entry.entry_source_kind = "registry"
+                      && entry.entry_source_kind = "registry"
+                      && existing_entry.entry_registry
+                         = entry.entry_registry ->
+                   (* Bounded solver retry: the later requirement
+                      re-resolved the combined constraint set, so
+                      the combined entry (satisfying every
+                      requirement seen for this name) replaces the
+                      earlier single-requirement one. Transitive
+                      entries from the superseded version's manifest
+                      may linger in the table (documented v1 bound). *)
+                   Hashtbl.replace by_name dep.dep_name
+                     (effective_key, entry)
                | Some (existing_key, _) when existing_key <> effective_key ->
                    errors :=
                      lock_error declaring_toml

@@ -1232,6 +1232,55 @@ let test_cli_tools () =
     (workspace_lock_status = 0
      && string_contains workspace_lock "json"
      && string_contains workspace_lock "1.2.0");
+  (* Solver intersection: app wants json ^1.0.0, its path dep wrap
+     wants ~1.2.0; combined resolution must land on 1.2.0 even
+     though ^1.0.0 alone would pick the highest 1.x available. *)
+  let solve_registry_dir = Filename.concat directory "registry2" in
+  Sys.mkdir solve_registry_dir 0o700;
+  let solve_json_dir = Filename.concat solve_registry_dir "json" in
+  Sys.mkdir solve_json_dir 0o700;
+  List.iter
+    (fun (version, value) ->
+      let dir = Filename.concat solve_json_dir version in
+      Sys.mkdir dir 0o700;
+      write (Filename.concat dir "json.pia")
+        ("#[expose(answer)]\n\ndef answer() -> int:\n    return "
+        ^ string_of_int value ^ "\n");
+      write (Filename.concat dir "pia.toml")
+        ("[package]\nname = \"json\"\nversion = \"" ^ version ^ "\"\n"))
+    [ ("1.0.0", 100); ("1.2.0", 120); ("1.9.0", 190); ("2.0.0", 200) ];
+  let wrap_dir = Filename.concat directory "wrapdep" in
+  Sys.mkdir wrap_dir 0o700;
+  write (Filename.concat wrap_dir "wrap.pia")
+    "#[expose(value)]\n\nfrom json import answer\n\ndef value() -> int:\n    return answer()\n";
+  write (Filename.concat wrap_dir "pia.toml")
+    ("[package]\nname = \"wrap\"\nversion = \"0.1.0\"\n\n[dependencies]\njson = { version = \"~1.2.0\", registry = \""
+    ^ solve_registry_dir ^ "\" }\n");
+  let solve_project = Filename.concat directory "solveproj" in
+  Sys.mkdir solve_project 0o700;
+  write (Filename.concat solve_project "pia.toml")
+    ("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\njson = { version = \"^1.0.0\", registry = \""
+    ^ solve_registry_dir ^ "\" }\nwrap = { path = \"" ^ wrap_dir ^ "\" }\n");
+  write (Filename.concat solve_project "main.pia")
+    "from wrap import value\nfrom std_io import print\n\ndef main() -> unit:\n    print(value())\n";
+  let solve_lock_status, _ =
+    command ("pion lock " ^ Filename.quote solve_project) ""
+  in
+  let solve_lock =
+    match read_file (Filename.concat solve_project "pia.lock") with
+    | Ok contents -> contents
+    | Error _ -> ""
+  in
+  let solve_run_status, solve_run_output =
+    command
+      ("run " ^ Filename.quote (Filename.concat solve_project "main.pia"))
+      ""
+  in
+  check "registry solver intersects combined requirements"
+    (solve_lock_status = 0
+     && string_contains solve_lock "\"version\":\"1.2.0\""
+     && solve_run_status = 0
+     && string_contains solve_run_output "120");
   (* Lock signing: sign, verify with the derived trusted key, and
      reject after tampering. *)
   let seed_hex = String.concat "" (List.init 32 (fun _ -> "01")) in
