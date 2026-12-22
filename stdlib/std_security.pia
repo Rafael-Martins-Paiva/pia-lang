@@ -18,23 +18,23 @@ def tenant_id(name: str) -> TenantId:
 def tenant_same(left: TenantId, right: TenantId) -> bool:
     return __tenant_id_text(left) == __tenant_id_text(right)
 
-# Scoped[Tenant, T] carries the tenant's type in the label:
+-- Scoped[Tenant, T] carries the tenant's type in the label:
 def tenant_scoped_for[Tenant, T](tenant: Tenant, value: T) -> Scoped[Tenant, T]:
     return __scoped_wrap(tenant, value)
 
-# Compile-time tenant pairing sink: the tenant argument must
-# unify with the Scoped type's tenant parameter, so a value
-# labeled for one literal tenant cannot be opened with another.
-# Plain (non-literal) TenantId values do not unify with literal
-# singleton types and are rejected here; use tenant_same for
-# runtime comparison of dynamic tenant ids.
+-- Compile-time tenant pairing sink: the tenant argument must
+-- unify with the Scoped type's tenant parameter, so a value
+-- labeled for one literal tenant cannot be opened with another.
+-- Plain (non-literal) TenantId values do not unify with literal
+-- singleton types and are rejected here; use tenant_same for
+-- runtime comparison of dynamic tenant ids.
 def open_for_tenant[Tenant](value: Scoped[Tenant, str], tenant: Tenant) -> str:
     return declassify(value, "tenant access", "tenant")
 
-# Dynamic grant check for runtime-only values (decoded config,
-# network input): the host process configures grants through
-# the PIA_GRANTS environment variable (comma-separated
-# verb:scope entries, "*" scope or trailing-"*" prefix match).
-# Default deny when unset.
+-- Dynamic grant check for runtime-only values (decoded config,
+-- network input): the host process configures grants through
+-- the PIA_GRANTS environment variable (comma-separated
+-- verb:scope entries, "*" scope or trailing-"*" prefix match).
+-- Default deny when unset.
 def has_grant(verb: str, scope: str) -> bool:
     return __has_grant(verb, scope)

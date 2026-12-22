@@ -222,9 +222,9 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    primitivas gated, print, raise); `pia_runtime_internal.h`
    declara os helpers compartilhados. Build/verify/CI compilam
    os cinco arquivos.
-5. **Compilação separada** — `.piai` 0.2 consumível implementado:
+5. **Compilação separada** — `.piai` consumível implementado:
    loader reconstrói AST sintética do contrato quando só há
-   `.piai` (schema 0.3); itens incluem exceções,
+   `.piai` (schema 0.4, único aceito); itens incluem exceções,
    traits com impls/agrupados e defaults como árvore JSON sobre o
    subconjunto reconstruível; `pia build --object` compila um
    módulo para `.o` e o build do importador linka os objetos dos
@@ -294,7 +294,7 @@ Feito: `pia fmt` reindentador canônico via tokens do lexer
 recuperação multi-erro em granularidade de função/módulo/
 dependência, `pia lsp` mínimo (diagnósticos via checker,
 sincronização full, hover textual por declaração/comentário),
-`pia doc` com seções por item a partir de comentários `#`,
+`pia doc` com seções por item a partir de comentários `--`,
 REPL persistente por acumulação de declarações, smoke de
 robustez tipo-fuzz do frontend no harness. Source maps MIR→C:
 sidecar `<name>.exe.c.map.json` por build, com linhas geradas exatas

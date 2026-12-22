@@ -1,6 +1,6 @@
-# Mergesort em Pia: a stdlib (std_list.sort) usa merge
-# bottom-up sobre arrays; aqui está a versão recursiva
-# didática sobre listas, com take/drop do topo.
+-- Mergesort em Pia: a stdlib (std_list.sort) usa merge
+-- bottom-up sobre arrays; aqui está a versão recursiva
+-- didática sobre listas, com take/drop do topo.
 
 #[expose(main)]
 #[privileges(stdio.print)]

@@ -35,7 +35,8 @@ string       = '"' { string_char | escape } '"' ;
 fstring      = "f" '"' { fstring_char | "{" expression "}" } '"' ;
 bytes_lit    = "b" '"' { byte_char | escape } '"' ;
 
-comment      = "#" { any - NEWLINE } NEWLINE ;
+comment      = "--" { any - NEWLINE } NEWLINE
+             | "*-" { any - "*-" } "*-" ;
 attribute    = "#[" attribute_body "]" ;
 keyword      = "def" | "record" | "enum" | "match" | "case"
              | "if" | "else" | "elif" | "while" | "for" | "return"
@@ -44,7 +45,7 @@ keyword      = "def" | "record" | "enum" | "match" | "case"
              | "let" | "mut" | "type" | ... ;
 ```
 
-Comentário `#` conflita com atributo `#[`; lexer precisa priorizar `#[`. F-strings precisam regras de escaping e quais expressões são permitidas. `...` é type hole/documentação, não necessariamente runtime.
+Comentário `--` vai até o fim da linha; `*- ... *-` é multilinha (o mesmo delimitador abre e fecha; não fechado é `E_LEX_UNTERMINATED_COMMENT`). Atributos continuam `#[...]`. F-strings precisam regras de escaping e quais expressões são permitidas. `...` é type hole/documentação, não necessariamente runtime.
 
 ---
 

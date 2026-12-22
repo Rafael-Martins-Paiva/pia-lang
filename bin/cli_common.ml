@@ -10,10 +10,12 @@ let usage =
       "  pia contract [--release] [--strict] [--unseal=module|*] \
        [--sign-key <keyfile>] <file.pia>";
       "  pia build [--release] [--strict] [--unseal=module|*] [--object] \
-       [--no-cache] [--cache-dir <dir>] [--trust-root <file>] \
+       [--no-cache] [--cache-dir <dir>] [--c-file <file.c>]... \
+       [--trust-root <file>] \
        [--trust-revoke <file>] <file.pia>";
       "  pia run [--release] [--strict] [--unseal=module|*] [--no-cache] \
-       [--cache-dir <dir>] [--trust-root <file>] [--trust-revoke <file>] \
+       [--cache-dir <dir>] [--c-file <file.c>]... [--trust-root <file>] \
+       [--trust-revoke <file>] \
        <file.pia> [-- <program-args>...]";
       "  pia cache info|clear [--cache-dir <dir>]";
       "  pia keygen <keyfile>";
@@ -64,9 +66,18 @@ let print_diagnostics_json diagnostics =
 let doc_comment_of_line line =
   let trimmed = String.trim line in
   if String.starts_with ~prefix:"#[" trimmed then None
-  else if String.starts_with ~prefix:"#" trimmed then
-    Some (String.trim (String.sub trimmed 1 (String.length trimmed - 1)))
+  else if String.starts_with ~prefix:"--" trimmed then
+    Some (String.trim (String.sub trimmed 2 (String.length trimmed - 2)))
   else None
+
+let find_block_comment_close text =
+  let length = String.length text in
+  let rec scan index =
+    if index + 1 >= length then None
+    else if text.[index] = '*' && text.[index + 1] = '-' then Some index
+    else scan (index + 1)
+  in
+  scan 0
 
 let doc_item_name_of_line line =
   let trimmed = String.trim line in
@@ -113,20 +124,39 @@ let doc_comments source =
   let lines = String.split_on_char '\n' source in
   let result = ref [] in
   let pending = ref [] in
+  let in_block_comment = ref false in
   List.iter
     (fun line ->
-      match doc_comment_of_line line with
-      | Some text -> pending := text :: !pending
-      | None ->
-          let trimmed = String.trim line in
-          if String.starts_with ~prefix:"#[" trimmed then ()
-          else if trimmed = "" then pending := []
-          else (
-            (match doc_item_name_of_line line with
-            | Some name when !pending <> [] ->
-                result := (name, List.rev !pending) :: !result
-            | _ -> ());
-            pending := []))
+      let trimmed = String.trim line in
+      if !in_block_comment then (
+        match find_block_comment_close trimmed with
+        | Some close ->
+            let text = String.trim (String.sub trimmed 0 close) in
+            if text <> "" then pending := text :: !pending;
+            in_block_comment := false
+        | None -> if trimmed <> "" then pending := trimmed :: !pending)
+      else if String.starts_with ~prefix:"*-" trimmed then (
+        let rest = String.sub trimmed 2 (String.length trimmed - 2) in
+        match find_block_comment_close rest with
+        | Some close ->
+            let text = String.trim (String.sub rest 0 close) in
+            if text <> "" then pending := text :: !pending
+        | None ->
+            let text = String.trim rest in
+            if text <> "" then pending := text :: !pending;
+            in_block_comment := true)
+      else
+        match doc_comment_of_line line with
+        | Some text -> pending := text :: !pending
+        | None ->
+            if String.starts_with ~prefix:"#[" trimmed then ()
+            else if trimmed = "" then pending := []
+            else (
+              (match doc_item_name_of_line line with
+              | Some name when !pending <> [] ->
+                  result := (name, List.rev !pending) :: !result
+              | _ -> ());
+              pending := []))
     lines;
   List.rev !result
 

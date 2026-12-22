@@ -1,7 +1,7 @@
 #[expose(Set, empty, from_list, to_list, contains, insert, remove, union, intersect, difference, is_subset, size, is_empty)]
 
-# Backed by the native hash-indexed set type (runtime open-addressing
-# index); iteration order is insertion order.
+-- Backed by the native hash-indexed set type (runtime open-addressing
+-- index); iteration order is insertion order.
 type Set[T] = set[T]
 
 def empty[T]() -> Set[T]:

@@ -1,13 +1,15 @@
 #[privileges(stdio.print)]
 #[cap(stdio)]
 #[effect(stdio)]
-# Checked references. Pia has no raw pointer type: a reference
-# &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle
-# that aliases the referent variable's cell, so field/index writes
-# and whole-value assignment (*r = v) through it reach the original
-# value, and rebinding the original variable is visible through
-# the reference. References to variables captured by closures
-# still snapshot the captured value at closure creation.
+-- Checked references. Pia has no raw pointer type: a reference
+-- &'a T (name `&'a` keyed by the lifetime) is a GC-managed handle
+-- that aliases the referent variable's cell, so field/index writes
+-- and whole-value assignment (*r = v) through it reach the original
+-- value, and rebinding the original variable is visible through
+-- the reference. Variables captured by closures share the same
+-- cell: reads, writes and references inside and outside the
+-- closure are mutually visible, including mutations made after
+-- the closure was created (see the end of main).
 #[expose(main)]
 
 from std_io import print
@@ -66,3 +68,13 @@ def main() -> unit:
 
     print(unwrap_box(Box(content=5)))
     print(clone(inner).value)
+
+    let mut shared = 1
+    let bump_shared = fn() -> unit:
+        let shared_ref = &'a mut shared
+        *shared_ref = *shared_ref + 10
+    bump_shared()
+    print(shared)
+    shared = 100
+    let read_shared = fn() -> int: shared
+    print(read_shared())

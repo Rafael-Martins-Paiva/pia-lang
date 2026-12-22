@@ -101,10 +101,10 @@ def udp_close(socket: Socket) -> result[unit, str]:
 def set_timeout(socket: Socket, milliseconds: int) -> result[unit, str]:
     return __set_sock_timeout(socket.fd, milliseconds)
 
-# Wait until any of `sockets` is readable (or timeout_ms elapses;
-# 0 = immediate check), returning the ready subset. This is the
-# readiness primitive for hand-written nonblocking loops; the
-# generated `select` statement itself covers channels/futures.
+-- Wait until any of `sockets` is readable (or timeout_ms elapses;
+-- 0 = immediate check), returning the ready subset. This is the
+-- readiness primitive for hand-written nonblocking loops; the
+-- generated `select` statement itself covers channels/futures.
 def poll_readable(sockets: list[Socket], timeout_ms: int) -> result[list[Socket], str]:
     let mut fds: list[int] = []
     let mut index = 0
@@ -128,9 +128,9 @@ def tls_connect(host: str, port: int) -> result[TlsSocket, str]:
         case Ok(handle):
             return Ok(TlsSocket(handle=handle))
 
-# tls_connect_verified verifies the peer against the system
-# default CA store (chain + hostname); prefer it over
-# tls_connect whenever the peer identity matters.
+-- tls_connect_verified verifies the peer against the system
+-- default CA store (chain + hostname); prefer it over
+-- tls_connect whenever the peer identity matters.
 def tls_connect_verified(host: str, port: int) -> result[TlsSocket, str]:
     match __tls_connect_verified(host, port):
         case Err(error):
@@ -776,12 +776,12 @@ def _send_response(fd: int, use_tls: bool, response: HttpResponse) -> result[uni
         case Ok(_sent):
             return Ok(unit)
 
-# Blocking HTTP/1.1 server loop: accept one request at a time,
-# dispatch to `handler`, respond with `Connection: close`, and
-# close the client socket. Malformed requests get a 500 response
-# and serving continues; an accept failure stops the loop and is
-# returned as Err. Request bodies are framed by Content-Length
-# or chunked Transfer-Encoding (64 MiB cap, matching the client).
+-- Blocking HTTP/1.1 server loop: accept one request at a time,
+-- dispatch to `handler`, respond with `Connection: close`, and
+-- close the client socket. Malformed requests get a 500 response
+-- and serving continues; an accept failure stops the loop and is
+-- returned as Err. Request bodies are framed by Content-Length
+-- or chunked Transfer-Encoding (64 MiB cap, matching the client).
 def http_serve(host: str, port: int, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
     match tcp_listen(host, port):
         case Err(error):
@@ -841,11 +841,11 @@ def http_dispatch(routes: HttpRoutes, request: HttpRequest) -> HttpResponse:
 def http_serve_routes(host: str, port: int, routes: HttpRoutes) -> result[unit, str]:
     return http_serve(host, port, fn(request: HttpRequest) -> HttpResponse: http_dispatch(routes, request))
 
-# https_request authenticates the peer (system CA store +
-# hostname verification via tls_connect_verified): a server
-# with a self-signed or mismatched certificate is rejected.
-# For deliberately unauthenticated channels use tls_connect
-# directly and build the request by hand.
+-- https_request authenticates the peer (system CA store +
+-- hostname verification via tls_connect_verified): a server
+-- with a self-signed or mismatched certificate is rejected.
+-- For deliberately unauthenticated channels use tls_connect
+-- directly and build the request by hand.
 def https_request(request: HttpRequest) -> result[HttpResponse, str]:
     match _build_request(request):
         case Err(error):
@@ -874,9 +874,9 @@ def https_get(host: str, port: int, path: str) -> result[HttpResponse, str]:
 def https_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
     return https_request(HttpRequest(method="POST", host=host, port=port, path=path, body=body, headers=[("Content-Type", content_type)]))
 
-# HTTPS counterpart of http_serve: same request/response handling
-# over TLS connections (certificate and key are filesystem paths
-# in PEM form, loaded by the runtime's TLS context).
+-- HTTPS counterpart of http_serve: same request/response handling
+-- over TLS connections (certificate and key are filesystem paths
+-- in PEM form, loaded by the runtime's TLS context).
 def https_serve(port: int, cert_path: str, key_path: str, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
     match tls_listen(port, cert_path, key_path):
         case Err(error):

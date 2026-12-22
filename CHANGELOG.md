@@ -17,6 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the `secret → std_io.print` rejection (now at the call site).
   See `docs/CORE.md` §5b. All shipped examples, stdlib tests, the
   `pia new` scaffold, and the REPL were migrated.
+- Pia source comments changed from `#` to `--` (to end of line), with
+  new multiline comments `*- ... *-` (same delimiter opens and closes;
+  unterminated blocks raise `E_LEX_UNTERMINATED_COMMENT`). `#[...]`
+  attributes are unchanged, and a bare `#` is now an invalid character.
+  All shipped `.pia` sources, `pia doc` comment extraction, the REPL
+  continuation scan, and LSP comment skipping were migrated.
 
 ### Fixed
 

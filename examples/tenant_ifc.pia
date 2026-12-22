@@ -6,10 +6,10 @@
 from std_io import print
 from std_security import tenant_id, tenant_same, tenant_scoped_for, open_for_tenant
 
-# Compile-time tenant pairing: `note` has type
-# Scoped[TenantId$acme, str] (singleton tenant type from the
-# tenant_id("acme") literal), so audit only accepts the acme
-# tenant value — audit(globex, note) is a type error.
+-- Compile-time tenant pairing: `note` has type
+-- Scoped[TenantId$acme, str] (singleton tenant type from the
+-- tenant_id("acme") literal), so audit only accepts the acme
+-- tenant value — audit(globex, note) is a type error.
 def audit[Tenant](tenant: Tenant, note: Scoped[Tenant, str]) -> str:
     return open_for_tenant(note, tenant)
 

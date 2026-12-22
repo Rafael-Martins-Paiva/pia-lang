@@ -1,11 +1,11 @@
 #[expose(map, filter, reverse, append, flatten, range, sum, product, any, every, find, max_value, min_value, take, drop, zip, contains, unique, sort, sort_by, sort_descending, is_sorted)]
 
-# All traversals are iterative loops over an array buffer
-# (array_push is amortized linear, to_array/array_to_list copy
-# once), so neither C-stack depth nor list concatenation grows
-# quadratically with input size. The mergesorts recurse only
-# over halving splits (depth log n); merges are two-pointer
-# loops. `find`/`drop` are direct tail calls.
+-- All traversals are iterative loops over an array buffer
+-- (array_push is amortized linear, to_array/array_to_list copy
+-- once), so neither C-stack depth nor list concatenation grows
+-- quadratically with input size. The mergesorts recurse only
+-- over halving splits (depth log n); merges are two-pointer
+-- loops. `find`/`drop` are direct tail calls.
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
     let source = to_array(items)
     let mut output: array[U] = array[]
@@ -143,8 +143,8 @@ def contains[T](items: list[T], value: T) -> bool:
     return value in items
 
 def unique[T](items: list[T]) -> list[T]:
-    # Keeps the last occurrence of each value (scan backwards,
-    # then reverse the survivors back into order).
+    -- Keeps the last occurrence of each value (scan backwards,
+    -- then reverse the survivors back into order).
     let source = to_array(items)
     let mut seen: array[T] = array[]
     let mut reversed: array[T] = array[]

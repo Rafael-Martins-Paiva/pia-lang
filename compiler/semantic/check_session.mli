@@ -10,6 +10,7 @@ type options = {
   sign_key_path : string option;
   cache_enabled : bool;
   cache_dir : string option;
+  extra_c_files : string list;
 }
 
 val default_options : options

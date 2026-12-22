@@ -160,6 +160,26 @@ let parse_check args =
         loop
           { options with Check_session.sign_key_path = Some value }
           source_name rest
+    | "--c-file" :: value :: rest ->
+        loop
+          {
+            options with
+            Check_session.extra_c_files =
+              options.Check_session.extra_c_files @ [ value ];
+          }
+          source_name rest
+    | arg :: rest when String.starts_with ~prefix:"--c-file=" arg ->
+        let value =
+          String.sub arg (String.length "--c-file=")
+            (String.length arg - String.length "--c-file=")
+        in
+        loop
+          {
+            options with
+            Check_session.extra_c_files =
+              options.Check_session.extra_c_files @ [ value ];
+          }
+          source_name rest
     | arg :: _ when String.starts_with ~prefix:"--" arg ->
         Error [ usage_diagnostic ("unknown option `" ^ arg ^ "`") ]
     | value :: rest -> (

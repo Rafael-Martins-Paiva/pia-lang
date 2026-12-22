@@ -10,6 +10,7 @@ type options = {
   sign_key_path : string option;
   cache_enabled : bool;
   cache_dir : string option;
+  extra_c_files : string list;
 }
 
 let default_options =
@@ -25,6 +26,7 @@ let default_options =
     sign_key_path = None;
     cache_enabled = true;
     cache_dir = None;
+    extra_c_files = [];
   }
 
 (* Single owner of the mutable state that used to be scattered as

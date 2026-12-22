@@ -3,17 +3,17 @@
 
 from std_string import starts_with, slice
 
-# Argument parsing over the `argv: list[str]` a Pia `main` receives
-# (program name already excluded by the runtime). Both `--name` and
-# `-name` spellings are recognized. Scanning stops at a bare `--`:
-# everything after it is positional data, never a flag.
-#
-# `flag_value` accepts `--name=value` and `--name value` (the next
-# token is the value, taken verbatim). `positionals` returns the
-# tokens that are not flags: tokens after `--`, a lone `-`, and
-# plain tokens. Note that the value of a space-separated flag is
-# itself a plain token and therefore also appears in
-# `positionals`; use `flag_value` to extract it explicitly.
+-- Argument parsing over the `argv: list[str]` a Pia `main` receives
+-- (program name already excluded by the runtime). Both `--name` and
+-- `-name` spellings are recognized. Scanning stops at a bare `--`:
+-- everything after it is positional data, never a flag.
+--
+-- `flag_value` accepts `--name=value` and `--name value` (the next
+-- token is the value, taken verbatim). `positionals` returns the
+-- tokens that are not flags: tokens after `--`, a lone `-`, and
+-- plain tokens. Note that the value of a space-separated flag is
+-- itself a plain token and therefore also appears in
+-- `positionals`; use `flag_value` to extract it explicitly.
 
 def _is_flag_token(token: str) -> bool:
     return len(token) > 1 and starts_with(token, "-")

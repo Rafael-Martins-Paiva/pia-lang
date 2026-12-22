@@ -1229,11 +1229,32 @@ let enclosing_submodule lines cursor_line =
   let relevant =
     List.filteri (fun index _ -> index < cursor_line) lines
   in
-  let stack =
+  let find_block_close text =
+    let length = String.length text in
+    let rec scan index =
+      if index + 1 >= length then None
+      else if text.[index] = '*' && text.[index + 1] = '-' then Some index
+      else scan (index + 1)
+    in
+    scan 0
+  in
+  let stack, _in_block_comment =
     List.fold_left
-      (fun stack line ->
+      (fun (stack, in_block_comment) line ->
         let trimmed = String.trim line in
-        if trimmed = "" || String.starts_with ~prefix:"#" trimmed then stack
+        if in_block_comment then
+          ( stack,
+            Option.is_none (find_block_close trimmed) )
+        else if String.starts_with ~prefix:"*-" trimmed then
+          let rest =
+            String.sub trimmed 2 (String.length trimmed - 2)
+          in
+          (stack, Option.is_none (find_block_close rest))
+        else if
+          trimmed = ""
+          || String.starts_with ~prefix:"#[" trimmed
+          || String.starts_with ~prefix:"--" trimmed
+        then (stack, in_block_comment)
         else
           let indent = leading_indent line in
           let rec pop_to = function
@@ -1243,10 +1264,11 @@ let enclosing_submodule lines cursor_line =
             | remaining -> remaining
           in
           let base = pop_to stack in
-          match parse_module_header line with
-          | Some name -> (indent, name) :: base
-          | None -> base)
-      [] relevant
+          ( (match parse_module_header line with
+             | Some name -> (indent, name) :: base
+             | None -> base),
+            in_block_comment ))
+      ([], false) relevant
   in
   List.rev_map snd stack
 
@@ -1875,11 +1897,12 @@ let utf16_of_byte_offset line byte_count =
   loop 0 0 byte_count
 
 (* Whole-word occurrences of [name] in [text] as (line, start_utf16,
-   end_utf16), skipping strings and `#` line comments (attribute
-   brackets are not comments). F-string interpolations are treated
-   as string content and not scanned. *)
+   end_utf16), skipping strings, `--` line comments and `*- ... *-`
+   block comments (attribute brackets are not comments). F-string
+   interpolations are treated as string content and not scanned. *)
 let word_occurrences text name =
   let occurrences = ref [] in
+  let in_block_comment = ref false in
   List.iteri
     (fun line_no line ->
       let length = String.length line in
@@ -1893,11 +1916,24 @@ let word_occurrences text name =
           else if c = '\\' then escaped := true
           else if c = '"' then in_string := false;
           incr index)
+        else if !in_block_comment then (
+          if
+            c = '*' && !index + 1 < length && line.[!index + 1] = '-'
+          then (
+            in_block_comment := false;
+            index := !index + 2)
+          else incr index)
         else if c = '"' then (
           in_string := true;
           incr index)
-        else if c = '#' && (!index + 1 >= length || line.[!index + 1] <> '[') then
-          index := length
+        else if
+          c = '-' && !index + 1 < length && line.[!index + 1] = '-'
+        then index := length
+        else if
+          c = '*' && !index + 1 < length && line.[!index + 1] = '-'
+        then (
+          in_block_comment := true;
+          index := !index + 2)
         else if is_ident_char c then (
           let start = !index in
           while !index < length && is_ident_char line.[!index] do
@@ -2278,19 +2314,39 @@ let run_lsp () =
               let index_pos = ref 0 in
               let in_string = ref false in
               let escaped = ref false in
+              let in_block_comment = ref false in
               while !index_pos < min cursor_offset length do
                 let c = text.[!index_pos] in
                 if !in_string then (
                   if !escaped then escaped := false
                   else if c = '\\' then escaped := true
                   else if c = '"' then in_string := false)
-                else if c = '#' then (
+                else if !in_block_comment then (
+                  if
+                    c = '*'
+                    && !index_pos + 1 < length
+                    && text.[!index_pos + 1] = '-'
+                  then (
+                    in_block_comment := false;
+                    incr index_pos))
+                else if
+                  c = '-'
+                  && !index_pos + 1 < length
+                  && text.[!index_pos + 1] = '-'
+                then (
                   while !index_pos < min cursor_offset length
                         && text.[!index_pos] <> '\n'
                   do
                     incr index_pos
                   done;
                   decr index_pos)
+                else if
+                  c = '*'
+                  && !index_pos + 1 < length
+                  && text.[!index_pos + 1] = '-'
+                then (
+                  in_block_comment := true;
+                  incr index_pos)
                 else if c = '"' then in_string := true
                 else if c = '(' || c = '[' || c = '{' then
                   stack := (c, !index_pos, 0) :: !stack
@@ -2840,7 +2896,16 @@ let run_lsp () =
                       | "from" :: module_name :: "import" :: rest ->
                           let rest_text = String.concat " " rest in
                           let rest_text =
-                            match String.index_opt rest_text '#' with
+                            let rec find_comment index =
+                              if index + 1 >= String.length rest_text then
+                                None
+                              else if
+                                rest_text.[index] = '-'
+                                && rest_text.[index + 1] = '-'
+                              then Some index
+                              else find_comment (index + 1)
+                            in
+                            match find_comment 0 with
                             | Some cut -> String.sub rest_text 0 cut
                             | None -> rest_text
                           in

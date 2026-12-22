@@ -168,7 +168,7 @@ def _parse_unicode_escape(parser: Parser) -> result[str, str]:
         case Err(error):
             return Err(error)
         case Ok(first):
-            # 0xD800..0xDBFF: a high surrogate must be followed by a low one.
+            -- 0xD800..0xDBFF: a high surrogate must be followed by a low one.
             if first >= 55296 and first <= 56319:
                 let mut local = parser
                 if local.pos + 1 >= len(local.text) or local.text[local.pos] != "\\" or local.text[local.pos + 1] != "u":
@@ -178,7 +178,7 @@ def _parse_unicode_escape(parser: Parser) -> result[str, str]:
                     case Err(error):
                         return Err(error)
                     case Ok(second):
-                        # 0xDC00..0xDFFF
+                        -- 0xDC00..0xDFFF
                         if second < 56320 or second > 57343:
                             return Err("unpaired surrogate in unicode escape")
                         return Ok(_encode_utf8(65536 + (first - 55296) * 1024 + (second - 56320)))
@@ -280,8 +280,8 @@ def _parse_number(parser: Parser) -> result[Json, str]:
         index = start + 1
     while index < local.pos:
         let digit = _digit_value(text[index])
-        # Checked int arithmetic aborts on overflow, so fall back to
-        # float before the accumulator can leave the int64 range.
+        -- Checked int arithmetic aborts on overflow, so fall back to
+        -- float before the accumulator can leave the int64 range.
         if value > (9223372036854775807 - digit) / 10:
             return Ok(Float(to_float(token)))
         value = value * 10 + digit

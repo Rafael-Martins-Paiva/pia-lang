@@ -13,7 +13,7 @@ Dentro de um módulo, tudo o que ele define pode ser usado. Fora, somente nomes 
 ## Núcleo implementado
 
 ```text
-Lexer             comentários `#`, atributos `#[...]`, indentação, strings, bytes,
+Lexer             comentários `--` e `*- ... *-`, atributos `#[...]`, indentação, strings, bytes,
                   f-strings, escapes, inteiros, floats, keywords, spans
 Parser            módulos, attrs, funções, defaults, named args, records + defaults,
                   enums + named payloads, value decls, exceptions, imports + aliases,
@@ -41,7 +41,7 @@ Privileges        #[privileges(domain.operation(param=bound), ...)] at
                   bounded parameters (max_bytes, max_open_files, hosts,
                   names, commands, ranges), narrowing-only declarations,
                   transitive inference, caller + literal checks, `with`
-                  domain grants, `.piai` schema 0.3, pia.toml grants;
+                  domain grants, `.piai` schema 0.4, pia.toml grants;
                   verification applies when declared — always in strict mode
 Trust             signed, hash, require signed [by key], reject if unsigned,
                   root, allow, require_trusted_imports; checks *declared* clauses,
@@ -255,7 +255,7 @@ For implementation, see `compiler/frontend/lexer/lexer.ml`, `compiler/frontend/p
 
 ## Code comment policy
 
-Comments explain **why**, never **what**. Code should be readable without narration. Pia source comments begin with `#`. See `docs/PROFILE.md` for precisely what this checked profile verifies versus what remains reserved in `docs/`.
+Comments explain **why**, never **what**. Code should be readable without narration. Pia source comments are `--` (to end of line) and `*- ... *-` (multiline). See `docs/PROFILE.md` for precisely what this checked profile verifies versus what remains reserved in `docs/`.
 
 ## License
 

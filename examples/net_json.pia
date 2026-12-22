@@ -1,9 +1,9 @@
 #[privileges(net.accept, net.close, net.connect, net.listen, net.local_port, net.recv, net.send, stdio.print)]
 #[cap(net, spawn, stdio)]
 #[effect(fail, net, spawn, stdio)]
-# A tiny self-contained HTTP round-trip: std_net serves one JSON document
-# on an ephemeral localhost port and fetches it back with std_net, then
-# std_json parses and reshapes it. No external server or network needed.
+-- A tiny self-contained HTTP round-trip: std_net serves one JSON document
+-- on an ephemeral localhost port and fetches it back with std_net, then
+-- std_json parses and reshapes it. No external server or network needed.
 #[expose(main)]
 
 from std_io import print

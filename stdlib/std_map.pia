@@ -1,7 +1,7 @@
 #[expose(Map, empty, get, put, remove, contains_key, keys, values, from_pairs, size, is_empty)]
 
-# Backed by the native hash-indexed map type (runtime open-addressing
-# index); iteration order is insertion order.
+-- Backed by the native hash-indexed map type (runtime open-addressing
+-- index); iteration order is insertion order.
 type Map[K, V] = map[K, V]
 
 def empty[K, V]() -> Map[K, V]:

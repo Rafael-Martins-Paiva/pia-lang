@@ -58,3 +58,8 @@ def main() -> unit:
     let inner = make_inner(100)
     print(inner(1))
     print(inner(2))
+
+    let mut observed = 1
+    let read_observed = fn() -> int: observed
+    observed = 2
+    print(read_observed())

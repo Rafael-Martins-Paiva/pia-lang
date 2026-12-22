@@ -284,8 +284,8 @@ pure + anything invalid
 - `#[confirm(legacy)]`.
 - `#[confirm(migration)]`.
 - `#[derive(...)]`.
-- Comments `#`.
-- `#[` vs `#` no lexer.
+- Comments `--` (inline) and `*- ... *-` (multiline).
+- `#[...]` attributes are unaffected by the comment syntax.
 - Attributes verificados, não decoração inerte.
 
 ## Função

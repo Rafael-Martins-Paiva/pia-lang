@@ -1,9 +1,9 @@
 #[privileges(ffi.native, filesystem.read, stdio.print)]
-# Declared envelopes: caps/effects/policies are checked, not decoration.
-# `with` grants a capability inside a block; FFI additionally requires
-# `with unsafe: Unsafe:` inside an isolated #[privileges(ffi.native)]
-# layer — no raw pointers in the language, external memory only behind
-# opaque handles owned by that module.
+-- Declared envelopes: caps/effects/policies are checked, not decoration.
+-- `with` grants a capability inside a block; FFI additionally requires
+-- `with unsafe: Unsafe:` inside an isolated #[privileges(ffi.native)]
+-- layer — no raw pointers in the language, external memory only behind
+-- opaque handles owned by that module.
 #[expose(main)]
 #[cap(stdio, fs, unsafe)]
 #[effect(stdio, fs, unsafe)]

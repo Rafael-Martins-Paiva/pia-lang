@@ -1,7 +1,7 @@
-# Deterministic property tests (fixed-seed LCG, no external
-# randomness): sort invariants, JSON dumps/parse round-trips,
-# serialize/deserialize round-trips, and map operations checked
-# against a naive association-list model.
+-- Deterministic property tests (fixed-seed LCG, no external
+-- randomness): sort invariants, JSON dumps/parse round-trips,
+-- serialize/deserialize round-trips, and map operations checked
+-- against a naive association-list model.
 
 from std_io import print
 from std_json import Json, Null, Bool, Int, Str, List, Object, parse, dumps

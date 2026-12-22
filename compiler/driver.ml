@@ -267,6 +267,12 @@ let compile_stage source (checked : Checker.result) warnings ~options :
   in
   let contract_modules = contract_modules_of checked in
   if options.Check_session.emit_object then
+    if options.Check_session.extra_c_files <> [] then
+      fail1 "E_BUILD"
+        ("cannot combine --object with --c-file: user C files only link \
+          into a full executable build")
+        source
+    else
     match contract_modules with
     | first :: _ ->
         fail1 "E_BUILD"
@@ -278,11 +284,24 @@ let compile_stage source (checked : Checker.result) warnings ~options :
         compile ~object_mode:true ~extra_objects:[]
           ~output_path:(object_path_for source.Source_file.name)
   else
+    match
+      List.find_opt
+        (fun path -> not (Sys.file_exists path))
+        options.Check_session.extra_c_files
+    with
+    | Some missing ->
+        fail1 "E_BUILD"
+          ("user C file `" ^ missing
+           ^ "` not found (--c-file); compiled/linked into the executable \
+              alongside the generated C")
+          source
+    | None -> (
     let objects =
-      List.map
-        (fun checked_module ->
-          contract_object_path checked_module.Checker.checked_module_path)
-        contract_modules
+      options.Check_session.extra_c_files
+      @ List.map
+          (fun checked_module ->
+            contract_object_path checked_module.Checker.checked_module_path)
+          contract_modules
     in
     match List.find_opt (fun path -> not (Sys.file_exists path)) objects with
     | Some missing ->
@@ -293,7 +312,7 @@ let compile_stage source (checked : Checker.result) warnings ~options :
           source
     | None ->
         compile ~object_mode:false ~extra_objects:objects
-          ~output_path:(artifact_path source.Source_file.name)
+          ~output_path:(artifact_path source.Source_file.name))
 
 let build_with_warnings source ~options =
   bind_stage (checked_with_warnings_stage source ~options)

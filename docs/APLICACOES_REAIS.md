@@ -41,7 +41,7 @@ e segurança opt-in por declaração.
 Lexer/parser completos (records/enums/exceptions genéricos,
 match exaustivo, closures, traits com supertraits/GATs/defaults/
 specialization), checker com caps/effects/privilégios/trust/IFC,
-`.piai` 0.3 consumível com `--object`, GC conservador
+`.piai` 0.4 consumível com `--object`, GC conservador
 incremental/concorrente com write barriers, threads reais +
 canais + `select`, crypto base (SHA-256/HMAC/PBKDF2/ChaCha20),
 TCP + cliente HTTP/1.1, CLI completa (incl. LSP com

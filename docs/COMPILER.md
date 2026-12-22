@@ -196,7 +196,7 @@ Atributos `#[expose]`, `#[cap]`, `#[effect]`, `#[trust]`, `#[data]`, `#[policy]`
 ### `lexer.ml`
 
 - UTF-8;
-- comentários `#`;
+- comentários `--` (linha) e `*- ... *-` (multilinha);
 - strings, f-strings, bytes;
 - números;
 - identificadores `_nome`;

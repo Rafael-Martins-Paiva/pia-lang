@@ -473,8 +473,17 @@ let find_attribute_close ~line ~start_index =
   in
   scan start_index false false 0
 
+let find_block_comment_close ~line ~start_index =
+  let length = String.length line in
+  let rec scan index =
+    if index + 1 >= length then None
+    else if line.[index] = '*' && line.[index + 1] = '-' then Some index
+    else scan (index + 1)
+  in
+  scan start_index
+
 let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
-    ~attribute_pending =
+    ~attribute_pending ~comment_pending =
   let length = String.length contents in
   let tokens = ref [] in
   let bracket_depth = ref bracket_depth in
@@ -521,6 +530,19 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
             :: !tokens;
           index := close + 1;
           column := column_offset + 1 + close + 1));
+  (* A multiline comment (`*- ... *-`) opened on an earlier line resumes
+     here: consume up to its closing delimiter, then lex the rest of the
+     closing line normally. *)
+  (match !comment_pending with
+   | None -> ()
+   | Some _ when !index >= length -> ()
+   | Some _ -> (
+       match find_block_comment_close ~line:contents ~start_index:0 with
+       | None -> index := length
+       | Some close ->
+           comment_pending := None;
+           index := close + 2;
+           column := column_offset + 1 + close + 2));
   while !index < length do
     let current = contents.[!index] in
     let start_column = !column in
@@ -560,7 +582,20 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
             push (Token.Op "'") start_column 1;
             incr index;
             incr column)
-    | '#' -> index := length
+    | '-' when !index + 1 < length && contents.[!index + 1] = '-' ->
+        index := length
+    | '*' when !index + 1 < length && contents.[!index + 1] = '-' -> (
+        let start_offset =
+          abs_offset + max 0 (start_column - column_offset - 1)
+        in
+        match find_block_comment_close ~line:contents ~start_index:(!index + 2) with
+        | Some close ->
+            let consumed = close + 2 - !index in
+            index := !index + consumed;
+            column := !column + consumed
+        | None ->
+            comment_pending := Some (line_no, start_column, start_offset);
+            index := length)
     | '"' ->
         let token, consumed =
           scan_string ~file ~line:line_no ~column:start_column
@@ -653,7 +688,14 @@ let line_indentation ~line_no ~file line =
             (span ~file ~line:line_no ~column:(column + 1) ~offset:0 ~width:1)
       | '#' when column + 1 < String.length line && line.[column + 1] = '[' ->
           Some column
-      | '#' -> None
+      | '-' when column + 1 < String.length line && line.[column + 1] = '-' ->
+          None
+      | '*' when column + 1 < String.length line && line.[column + 1] = '-' ->
+          (match
+             find_block_comment_close ~line ~start_index:(column + 2)
+           with
+           | Some _ -> Some column
+           | None -> None)
       | _ -> Some column
   in
   match scan 0 with
@@ -669,6 +711,7 @@ let lex ~file contents =
   let bracket_depth = ref 0 in
   let abs_offset = ref 0 in
   let attribute_pending = ref None in
+  let comment_pending = ref None in
   let push kind line column offset width =
     tokens :=
       { Token.kind; span = span ~file ~line ~column ~offset ~width } :: !tokens
@@ -688,17 +731,43 @@ let lex ~file contents =
           else raw_line
         in
         let line_start_offset = !abs_offset in
-        (if !bracket_depth > 0 || Option.is_some !attribute_pending then (
+        (if
+           !bracket_depth > 0
+           || Option.is_some !attribute_pending
+           || Option.is_some !comment_pending
+         then (
+           let was_in_comment = Option.is_some !comment_pending in
            let line_tokens, new_depth =
              lex_line ~file ~line_no ~abs_offset:line_start_offset
                ~contents:line ~bracket_depth:!bracket_depth ~column_offset:0
-               ~attribute_pending
+               ~attribute_pending ~comment_pending
            in
            append_line_tokens line_tokens;
-           bracket_depth := new_depth)
+           bracket_depth := new_depth;
+           if
+             was_in_comment
+             && Option.is_none !comment_pending
+             && new_depth = 0
+             && line_tokens <> []
+           then
+             push Token.Newline line_no
+               (String.length line + 1)
+               (line_start_offset + String.length line)
+               0)
          else
            match line_indentation ~line_no ~file line with
-           | None -> ()
+           | None ->
+               (* A leading `*-` that does not close on this line opens a
+                  multiline comment: lex the line (discarding tokens) so
+                  the pending state is recorded for the following lines. *)
+               let trimmed = String.trim line in
+               if String.starts_with ~prefix:"*-" trimmed then
+                 let _tokens, _depth =
+                   lex_line ~file ~line_no ~abs_offset:line_start_offset
+                     ~contents:line ~bracket_depth:!bracket_depth
+                     ~column_offset:0 ~attribute_pending ~comment_pending
+                 in
+                 ()
            | Some (indent, rest_of_line) ->
                let current_indent =
                  match !indents with level :: _ -> level | [] -> 0
@@ -727,7 +796,7 @@ let lex ~file contents =
                  lex_line ~file ~line_no
                    ~abs_offset:(line_start_offset + indent)
                    ~contents:rest_of_line ~bracket_depth:0 ~column_offset:indent
-                   ~attribute_pending
+                   ~attribute_pending ~comment_pending
                in
                append_line_tokens line_tokens;
                bracket_depth := new_depth;
@@ -740,6 +809,13 @@ let lex ~file contents =
         process_lines (line_no + 1) rest
   in
   process_lines 1 lines;
+  (match !comment_pending with
+   | Some (start_line, start_column, start_offset) ->
+       fail ~code:"E_LEX_UNTERMINATED_COMMENT"
+         ~message:"unterminated `*-` comment"
+         (span ~file ~line:start_line ~column:start_column
+            ~offset:start_offset ~width:2)
+   | None -> ());
   (match !attribute_pending with
   | Some (_, start_line, start_column, start_offset) ->
       fail ~code:"E_PARSE_BAD_ATTRIBUTE"

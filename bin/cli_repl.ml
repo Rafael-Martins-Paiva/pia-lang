@@ -491,7 +491,17 @@ let run_repl () =
           else if c = '"' then scan (index + 1) false false
           else scan (index + 1) true false
         else if c = '"' then scan (index + 1) true false
-        else if c = '#' then index
+        else if
+          c = '-' && index + 1 < length && line.[index + 1] = '-'
+        then index
+        else if c = '*' && index + 1 < length && line.[index + 1] = '-' then
+          let rec find_close cursor =
+            if cursor + 1 >= length then length
+            else if line.[cursor] = '*' && line.[cursor + 1] = '-' then
+              cursor + 2
+            else find_close (cursor + 1)
+          in
+          scan (find_close (index + 2)) false false
         else scan (index + 1) false false
     in
     rtrim (String.sub line 0 (scan 0 false false))
@@ -499,28 +509,38 @@ let run_repl () =
   let scan_state lines =
     let text = String.concat "\n" lines in
     let length = String.length text in
-    let rec scan index depth in_string escaped =
-      if index >= length then (depth, in_string)
+    let at index char =
+      index + 1 < length && text.[index] = '*' && text.[index + 1] = char
+    in
+    let rec scan index depth in_string escaped in_comment =
+      if index >= length then (depth, in_string, in_comment)
       else
         let c = text.[index] in
         if in_string then
-          if escaped then scan (index + 1) depth true false
-          else if c = '\\' then scan (index + 1) depth true true
-          else if c = '"' then scan (index + 1) depth false false
-          else scan (index + 1) depth true false
+          if escaped then scan (index + 1) depth true false in_comment
+          else if c = '\\' then scan (index + 1) depth true true in_comment
+          else if c = '"' then scan (index + 1) depth false false in_comment
+          else scan (index + 1) depth true false in_comment
+        else if in_comment then
+          if at index '-' then
+            scan (index + 2) depth false false false
+          else scan (index + 1) depth false false true
         else
           match c with
-          | '#' ->
+          | '-' when index + 1 < length && text.[index + 1] = '-' ->
               let rec to_eol i =
                 if i >= length || text.[i] = '\n' then i else to_eol (i + 1)
               in
-              scan (to_eol index) depth false false
-          | '"' -> scan (index + 1) depth true false
-          | '(' | '[' | '{' -> scan (index + 1) (depth + 1) false false
-          | ')' | ']' | '}' -> scan (index + 1) (max 0 (depth - 1)) false false
-          | _ -> scan (index + 1) depth false false
+              scan (to_eol index) depth false false false
+          | '*' when at index '-' ->
+              scan (index + 2) depth false false true
+          | '"' -> scan (index + 1) depth true false false
+          | '(' | '[' | '{' -> scan (index + 1) (depth + 1) false false false
+          | ')' | ']' | '}' ->
+              scan (index + 1) (max 0 (depth - 1)) false false false
+          | _ -> scan (index + 1) depth false false false
     in
-    scan 0 0 false false
+    scan 0 0 false false false
   in
   let ends_with_word word line =
     let wlen = String.length word in
@@ -555,8 +575,8 @@ let run_repl () =
             || ends_with_word "or" code)
   in
   let bracket_or_string lines =
-    let depth, in_string = scan_state lines in
-    depth > 0 || in_string
+    let depth, in_string, in_comment = scan_state lines in
+    depth > 0 || in_string || in_comment
   in
   let in_block lines =
     let rec segment acc = function

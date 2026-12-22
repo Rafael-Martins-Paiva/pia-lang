@@ -9,7 +9,7 @@ from std_string import try_parse_int
 record Box:
     n: int
 
-# Parses an integer from text and adds a default offset (10) for demonstration of option propagation
+-- Parses an integer from text and adds a default offset (10) for demonstration of option propagation
 def parse_pair(text: str) -> option[int]:
     let a = try_parse_int(text)?
     let b = try_parse_int("10")?
@@ -18,7 +18,7 @@ def parse_pair(text: str) -> option[int]:
 def parse_or_err(text: str) -> result[int, str]:
     match try_parse_int(text):
         case Some(v) if v > 100:
-            return Ok(v) # Large numbers accepted with guard condition
+            return Ok(v) -- Large numbers accepted with guard condition
         case Some(v):
             return Ok(v)
         case None:
@@ -31,12 +31,12 @@ def double(text: str) -> result[int, str]:
     return Ok(v * 2)
 
 def main() -> unit:
-    # --- Numeric Literals ---
+    -- --- Numeric Literals ---
     print(1_000 + 0xFF + 0b1010)
     print(1e3)
     print(1.5e2)
 
-    # --- Arithmetic, Division & Promotion ---
+    -- --- Arithmetic, Division & Promotion ---
     print(17 / 5)
     print(17 % 5)
     print(1 + 2.5)
@@ -45,7 +45,7 @@ def main() -> unit:
     print(1 == 1.0)
     print(2 >= 1.5)
 
-    # --- Bitwise & Shifts (ints only; shift counts 0..63) ---
+    -- --- Bitwise & Shifts (ints only; shift counts 0..63) ---
     print(0b1100 & 0b1010)
     print(0b1100 | 0b1010)
     print(0b1100 ^ 0b1010)
@@ -54,13 +54,13 @@ def main() -> unit:
     print(~0)
     print(1 << 2 + 1)
 
-    # --- Comparisons, Membership & Conditional Expression ---
+    -- --- Comparisons, Membership & Conditional Expression ---
     print(3 < 4 and 4 != 5)
     print(2 in [1, 2, 3])
     print("ell" in "hello")
     print(7 if 1 < 2 else 9)
 
-    # --- Uniform Compound Assignment ---
+    -- --- Uniform Compound Assignment ---
     let mut total = 10
     total += 5
     total -= 3
@@ -84,17 +84,17 @@ def main() -> unit:
     xs[0] <<= 3
     print(xs)
 
-    # Whole-value writes through a mutable reference with borrow region lifetime
+    -- Whole-value writes through a mutable reference with borrow region lifetime
     let mut counter = 10
     let counter_ref = &'a mut counter
     *counter_ref += 5
     print(counter)
 
-    # --- ? Propagation for Option & Result ---
+    -- --- ? Propagation for Option & Result ---
     print(parse_pair("32"))
     print(parse_pair("nope"))
     print(double("21"))
     print(double("x"))
 
-    # Type safety check demo (uncommenting below causes a compile-time E_TYPE error):
-    # let invalid_type: int = "not an int"
+    -- Type safety check demo (uncommenting below causes a compile-time E_TYPE error):
+    -- let invalid_type: int = "not an int"

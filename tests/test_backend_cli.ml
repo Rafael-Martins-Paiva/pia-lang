@@ -113,8 +113,19 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def main() -> unit:\n    print(\"x\")";
   expect_error "internal __print primitive outside std_io" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __print(\"x\")";
-  expect_error "lexer attribute comment disambiguation"
+  expect_error "lexer attribute disambiguation"
     "E_LEX_UNTERMINATED_STRING" "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")";
+  check_ok "line comment"
+    "def main() -> unit:\n    -- note\n    unit";
+  check_ok "multiline comment"
+    "def main() -> unit:\n    *- note\n    more *-\n    unit";
+  check_ok "multiline comment inline"
+    "def main() -> unit:\n    *- note *- unit";
+  expect_error "unterminated multiline comment"
+    "E_LEX_UNTERMINATED_COMMENT"
+    "def main() -> unit:\n    *- note\n    unit";
+  expect_error "hash is not a comment" "E_LEX_INVALID_CHAR"
+    "# note\ndef main() -> unit:\n    unit";
   expect_error "malformed float exponent" "E_LEX_BAD_NUMBER"
     "def main() -> unit:\n    let x = 1e\n    unit";
   expect_error "malformed hex literal" "E_LEX_BAD_NUMBER"
@@ -867,9 +878,9 @@ let test_formatter () =
   check_string "formatter reindent idempotent" canonical
     (Pia.Pia_format.format_source canonical);
   check_string "formatter preserves comments at canonical depth"
-    "def main() -> unit:\n    # note\n    print(\"x\")\n"
+    "def main() -> unit:\n    -- note\n    print(\"x\")\n"
     (Pia.Pia_format.format_source
-       "def main() -> unit:\n        # note\n  print(\"x\")\n");
+       "def main() -> unit:\n        -- note\n  print(\"x\")\n");
   check_string "formatter bracket continuation and closing"
     "def main() -> unit:\n    let xs = [\n        1,\n        2,\n    ]\n"
     (Pia.Pia_format.format_source
@@ -994,7 +1005,7 @@ let test_cli_tools () =
     && string_contains doc_output "```json"
     && string_contains doc_output "\"schema_version\":\"0.4\"");
   write run_source
-    "#[expose(inc, main)]\n\n# Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
+    "#[expose(inc, main)]\n\n-- Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
   let doc_comment_status, doc_comment_output =
     command ("doc " ^ Filename.quote run_source) ""
   in
@@ -3788,6 +3799,117 @@ let test_build_cache () =
   (try Sys.rmdir cache_dir with Sys_error _ -> ());
   (try Sys.rmdir directory with Sys_error _ -> ())
 
+let test_user_c_link () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
+  let directory = Filename.temp_file "pia-cfile" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let read_text path =
+    if not (Sys.file_exists path) then ""
+    else
+      let channel = open_in_bin path in
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr channel)
+        (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let main_path = Filename.concat directory "main.pia" in
+  let c_path = Filename.concat directory "extra.c" in
+  let log_path = Filename.concat directory "build.log" in
+  write_text main_path
+    {pia|#[privileges(ffi.native, stdio.print)]
+#[expose(main)]
+#[cap(stdio, unsafe)]
+#[effect(stdio, unsafe)]
+
+from std_io import print
+
+module UnsafeFFI:
+    #[expose(triple_len)]
+    #[privileges(ffi.native)]
+    #[extern(pia_triple)]
+    extern def c_triple(values: list[int]) -> int
+
+    def triple_len(values: list[int]) -> int:
+        with unsafe: Unsafe:
+            let count = c_triple(values)
+            return count
+
+def main() -> unit:
+    print(UnsafeFFI.triple_len([1, 2, 3]))
+|pia};
+  write_text c_path
+    "#include \"pia_runtime.h\"\n\nPValue pia_triple(PValue values) {\n    \
+     PValue n = pia_len_value(values);\n    return pia_int(3 * n.int_value);\n}\n";
+  let status =
+    Sys.command
+      (Printf.sprintf "timeout 120 %s build --no-cache --c-file %s %s > %s 2>&1"
+         (Filename.quote executable)
+         (Filename.quote c_path)
+         (Filename.quote main_path)
+         (Filename.quote log_path))
+  in
+  check "pia build --c-file links user C" (status = 0);
+  if status <> 0 then prerr_endline (read_text log_path);
+  let artifact = Filename.concat directory "main.exe" in
+  let run_log = Filename.concat directory "run.log" in
+  let run_status =
+    if status = 0 then
+      Sys.command
+        (Printf.sprintf "timeout 60 %s > %s 2>&1"
+           (Filename.quote artifact)
+           (Filename.quote run_log))
+    else -1
+  in
+  check_string "pia build --c-file program output" "9\n" (read_text run_log);
+  check "pia build --c-file program runs" (run_status = 0);
+  let missing_status =
+    Sys.command
+      (Printf.sprintf "timeout 120 %s build --no-cache --c-file %s %s > %s 2>&1"
+         (Filename.quote executable)
+         (Filename.quote (Filename.concat directory "missing.c"))
+         (Filename.quote main_path)
+         (Filename.quote log_path))
+  in
+  check "pia build --c-file missing file rejected"
+    (missing_status <> 0
+     && string_contains (read_text log_path) "not found (--c-file)");
+  let object_status =
+    Sys.command
+      (Printf.sprintf "timeout 120 %s build --object --c-file %s %s > %s 2>&1"
+         (Filename.quote executable)
+         (Filename.quote c_path)
+         (Filename.quote main_path)
+         (Filename.quote log_path))
+  in
+  check "pia build --object --c-file rejected"
+    (object_status <> 0
+     && string_contains (read_text log_path) "cannot combine --object with --c-file");
+  List.iter
+    (fun path ->
+      try Sys.remove path with Sys_error _ -> ())
+    [
+      main_path;
+      c_path;
+      log_path;
+      run_log;
+      artifact;
+      artifact ^ ".c";
+      artifact ^ ".c.map.json";
+      artifact ^ ".build.log";
+    ];
+  (try Sys.rmdir directory with Sys_error _ -> ())
+
 let test_privileges () =
   check_ok "privileges: nested module ceiling with narrowed function"
     {pia|#[expose(main)]
@@ -4281,6 +4403,7 @@ let () =
     test_lsp_protocol;
     test_dap_protocol;
     test_build_cache;
+    test_user_c_link;
     test_gc_stress;
     test_piai_consumable;
     test_contract_roundtrip;
