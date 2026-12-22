@@ -473,7 +473,7 @@ def first_it[X, T](input: X) -> T where X: Container[T]:
         (string_contains rendered
            "\"implementations\":[{\"target\":\"list[int]\""
         && string_contains rendered
-             "\"trait_type_args\":[\"int\"]");
+             "\"trait_type_args\":[{\"kind\":\"int\"}]");
       match
         Pia.contract_source ~source_name:"test.pia"
           ~contents:
@@ -1483,7 +1483,7 @@ impl Converter for int:
             (string_contains rendered
                "\"supertraits\":[{\"name\":\"supertraits::Sized\""
              && string_contains rendered
-                  "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[\"T\"]}]"))
+                  "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[{\"kind\":\"var\",\"name\":\"T\"}]}]"))
 
 let test_trait_coherence () =
   let directory = Filename.temp_file "pia-coherence" ".pia" in
