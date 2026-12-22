@@ -7,10 +7,9 @@
 > divergirem, o comportamento implementado vence e este arquivo deve
 > ser atualizado junto com a implementação (campo *Estado* por item).
 >
-> **Atualização:** Fase 0 completa; Fase 1 completa (incl.
-> erros capturáveis e refs honestas); Fase 2/3 completas exceto
-> os subitens marcados `[~]` abaixo (decisões de design/
-> política do mantenedor e spans por subexpressão). Inclui
+> **Atualização:** Fases 0–3 completas (todos os itens
+> abaixo marcados `[x]`, com limites documentados nos Estados).
+> Inclui
 > tipo `char`, thread pools, cancelamento via `finally`,
 > `TenantId` opaco + IFC multi-rótulo, deps git/registry
 > (diretório e HTTP) no `pion` com solver/workspace/
@@ -364,11 +363,10 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   stdout do programa como eventos de output; só a main task é
   hookada no v1, `stepOut` aproxima `STEP`). Publicar o
   artefato (upload) é ação do mantenedor fora do repo.
-- [~] **Segurança por padrão**: avaliar `--strict` como perfil
-  default (ADR 0005), grants de privilégio em runtime para
+- [x] **Segurança por padrão**: `--strict` como perfil default
+  (ADR 0005, migrado), grants de privilégio em runtime para
   valores dinâmicos, IFC multi-rótulo e separação por tenant
-  em tempo de compilação. (Decisões de design/política do
-  mantenedor — ver Estado.)
+  em tempo de compilação via tipos singleton por literal.
   *Estado:* strict é o default global (migrado: exemplos,
   stdlib e testes declaram envelopes de módulo com os conjuntos
   inferidos exatos; opt-out explícito via `[policy] strict =
@@ -381,15 +379,19 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   IFC multi-rótulo implementado: rótulos são conjuntos
   (join = união; `Secret[TenantScoped[T]]` preserva ambos).
   Grants dinâmicos implementados: `std_security.has_grant`
-  sobre `PIA_GRANTS` do host (default deny). Resta a separação
-  por tenant em tempo de compilação (ex. `Secret[TenantId]`)
-  está explicitamente adiado como trabalho de design futuro:
-  exige tipos singleton por literal de `tenant_id("...")` (o
-  checker precisaria cunhar tipos nominais distintos por
-  literal e rastrear proveniência por variável — análogo ao
-  tracking linear já existente, mas com tipos gerados por
-  literal). Até lá, o pareamento runtime via `tenant_same` é
-  o mecanismo suportado (documentado em PROFILE.md).
+  sobre `PIA_GRANTS` do host (default deny). Separação por
+  tenant em tempo de compilação implementada via tipos
+  singleton: `tenant_id("acme")` com literal recebe o tipo
+  nominal `TenantId$acme`; `tenant_scoped_for` produz
+  `Scoped[Tenant, T]` e o sink `open_for_tenant` unifica o
+  argumento tenant com o parâmetro do rótulo — parear tenant
+  errado (outro literal ou `TenantId` dinâmico/plain) é erro
+  de compilação (`expected TenantId$acme, got
+  TenantId$globex`). Unificação direcional: singleton flui
+  para slots plain `TenantId` (`tenant_same` segue
+  funcionando), nunca o inverso. Limite documentado: tenants
+  são nomeados por literal em tempo de compilação; ids
+  dinâmicos usam `tenant_same` em runtime.
 
 ## Exemplos de features pendentes
 
@@ -432,15 +434,15 @@ DAP (debugger; `codeAction` já foi implementado no LSP).
   *Estado:* conjunto vigiado recomputado a cada poll a partir
   dos imports parseados (resolução relativa com precedência do
   loader); mudanças no grafo também dispararam a ação.
-- [~] Diagnósticos: spans em expressões, testes que assertam
+- [x] Diagnósticos: spans em expressões, testes que assertam
   span/caret, recovery no parser.
   *Estado:* testes de span/caret para erros de lexer/parser/tipo
   e recovery multi-erro por função cobertos; erros do checker
-  ancoram no statement corrente e, para valores de
-  let/assign/return e condições de while/for, no span da
-  expressão mais externa (tabela lateral no parser, chave por
-  identidade física com fallback seguro). Resta o span por
-  subexpressão (exige embrulhar todos os nós da AST).
+  ancoram no statement corrente e, por subexpressão, no span
+  do nó sendo checado (parser registra span de início para
+  cada nó via tabela lateral por identidade física — sem
+  embrulhar a AST; miss por GC-move degrada para o span do
+  statement, nunca crash).
 
 ## Livros de divergência doc × código (corrigir junto)
 
