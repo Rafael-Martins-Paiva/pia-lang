@@ -224,7 +224,7 @@ implementado continua sendo `docs/PROFILE.md` + testes.
    os cinco arquivos.
 5. **Compilação separada** — `.piai` 0.2 consumível implementado:
    loader reconstrói AST sintética do contrato quando só há
-   `.piai` (schema 0.1 também aceito); itens incluem exceções,
+   `.piai` (schema 0.3); itens incluem exceções,
    traits com impls/agrupados e defaults como árvore JSON sobre o
    subconjunto reconstruível; `pia build --object` compila um
    módulo para `.o` e o build do importador linka os objetos dos
