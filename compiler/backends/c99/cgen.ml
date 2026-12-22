@@ -659,6 +659,9 @@ let find_runtime_dir () =
           Filename.concat
             (Filename.dirname canonical_executable_dir)
             "share/pia";
+          Filename.concat
+            (Filename.dirname canonical_executable_dir)
+            "include";
           "/usr/local/share/pia/runtime";
           "/usr/share/pia/runtime";
         ]
