@@ -9,7 +9,11 @@
 >
 > **Atualização:** Fase 0 completa; Fase 1 completa exceto os
 > subitens marcados `[~]`; Fase 2/3 avançaram nos itens marcados
-> `[x]`/`[~]` abaixo. O baseline estava quebrado: `scripts/verify.sh`
+> `[x]`/`[~]` abaixo, incluindo tipo `char`, thread pools,
+> cancelamento via `finally`, `TenantId` opaco, deps git no
+> `pion`, `strict` no template de novos projetos, `codeAction`
+> no LSP, cache de field-index, `scripts/bench.sh` e
+> `scripts/coverage.sh`. O baseline estava quebrado: `scripts/verify.sh`
 > travava para sempre num loop infinito em
 > `tests/test_backend_cli.ml` (busca de `"signature":"` comparando
 > substring de 14 caracteres com uma needle de 13 e sem limite) —
@@ -38,8 +42,10 @@ specialization), checker com caps/effects/privilégios/trust/IFC,
 incremental/concorrente com write barriers, threads reais +
 canais + `select`, crypto base (SHA-256/HMAC/PBKDF2/ChaCha20),
 TCP + cliente HTTP/1.1, CLI completa (incl. LSP com
-hover/completion/definition, REPL persistente, cache de build),
-lockfile local fase 1, suíte de testes extensa.
+hover/completion/definition/formatting/references/rename/
+codeAction/documentSymbol, REPL persistente, cache de build),
+thread pools + cancelamento estruturado, lockfile local com
+deps `path` e `git` pinadas, suíte de testes extensa.
 
 ## Fase 0 — parar de sangrar
 
@@ -184,25 +190,33 @@ lockfile local fase 1, suíte de testes extensa.
   `map/filter/sort/...`), mergesort/`sort_by`.
   *Estado:* tail calls de recursão direta garantidas
   (reassign+goto após finalizadores; 2M de profundidade
-  verificadas); `sort_by` adicionado (inserção, como `sort`).
-  Locais em stack NÃO implementados (células são a representação
-  de refs/borrow — pilha quebraria o aliasing de células);
-  field-index por nome e cache de dicionários de trait seguem
-  pendentes; mergesort não trocou o insertion sort (listas
-  imutáveis tornam o ganho marginal e a ordem de iguais mudaria).
+  verificadas); `sort`/`sort_by` são mergesort estável.
+  Cache de field-index no runtime (`pia_field`/`pia_field_set`:
+  hash de nome do record + campo + aridade → índice, validado
+  contra o slot atual; atômico entre workers). Locais em stack
+  NÃO implementados (células são a representação de
+  refs/borrow — pilha quebraria o aliasing de células); cache de
+  dicionários de trait segue pendente.
 - [~] **Concorrência**: thread pool limitado, canais com
   backpressure opcional, `select` por condvar (não polling de
   1ms), remover sequestro de sinais ou salvar/restaurar handlers;
   cancelamento passando por `finally`/`errdefer`.
   *Estado:* backpressure (`channel_with_capacity`, bloqueio em
   send quando cheio em ambos os modos); `select` por condvar com
-  contador de geração (sem polling). Tasks detachadas (sem leak
-  de threads não aguardadas; espera pelo flag done via condvar).
-  Restam: pool limitado de threads (thread-por-task mantido;
-  pool quebraria o alvo de preempção do cancelamento),
-  cancelamento por trampolim (não atravessa
-  `finally`/`errdefer`), handlers de sinal globais
-  (SIGURG/SIGUSR2) mantidos.
+  contador de geração (sem polling). Pools limitados de threads:
+  `spawn`/`spawn_value` rodam sobre o pool default (workers
+  longevos drenando fila de tasks; tamanho via `PIA_POOL_SIZE`
+  ou CPUs com teto 8) e a API `thread_pool(n)`/`pool_submit`/
+  `pool_shutdown` expõe pools nomeados; workers aguardando em
+  `await` ajudam a drenar a própria fila (work helping), então
+  cadeias recursivas spawn+await não famintam o pool.
+  Cancelamento é estruturado: levanta exceção marcadora
+  (`__pia_cancelled`) que os handlers `try` pulam (catch-all não
+  a engole) mas que atravessa `finally`/`errdefer` na ordem; o
+  handler SIGURG só interrompe syscalls bloqueantes (cheque de
+  cancelamento seguro acontece fora do handler, ex. no loop de
+  `nanosleep`). Resta apenas o handler de sinal global mantido
+  (SIGURG) como mecanismo de interrupção.
 - [~] **Assurance**: TSan no CI, fuzzing com corpus
   (lexer/parser/checker → C válido), property tests
   (JSON/sort/maps/serialize round-trips), benchmarks de runtime
@@ -213,8 +227,13 @@ lockfile local fase 1, suíte de testes extensa.
   por mutação sobre fontes reais + token-soup no teste de
   linguagem; property tests determinísticos em
   `stdlib/tests/property_test.pia` (sort, JSON, serialize, map
-  vs modelo). Benchmarks de runtime com orçamento e cobertura
-  pendentes (smoke de tempo de compilação já no CI).
+  vs modelo). Benchmarks com orçamento (`scripts/bench.sh`:
+  fases do `compile_time` + runs end-to-end com teto generoso
+  por fase, `PIA_BENCH_BUDGET_MS`; ligado ao CI) e cobertura
+  (`scripts/coverage.sh`: gcov sobre os 5 arquivos do runtime C
+  exercitados por 7 exemplos via `$CC --coverage` com cache
+  isolado; relatório percentual por arquivo, ~23% no
+  subconjunto atual).
 
 ## Fase 3 — rede, ecossistema, plataforma
 
@@ -244,22 +263,31 @@ lockfile local fase 1, suíte de testes extensa.
   (byte-idênticos ao one-shot), HKDF RFC 5869, Argon2id via
   libsodium `crypto_pwhash`, Ed25519 sign/verify/keypair e
   X25519 via EVP/dlopen, `wipe_text`/`wipe_bytes`.
-- [~] **Texto Unicode**: iteração por codepoint em `std_string`,
-  validação UTF-8, case mapping além de ASCII, tipo `char` se o
-  core for estendido por RFC.
+- [x] **Texto Unicode**: iteração por codepoint em `std_string`,
+  validação UTF-8, case mapping além de ASCII, tipo `char`.
   *Estado:* `codepoints`/`char_count`/`utf8_valid`/
   `from_codepoints` (validação completa: overlong, surrogates,
   >U+10FFFF) e `lower_unicode`/`upper_unicode` (ASCII, Latin-1,
   Latin Extended-A alternante, Grego, Cirílico; sem mappings
-  contextuais como sigma final). Tipo `char` não adicionado
-  (exige RFC/decisão de core).
+  contextuais como sigma final). Tipo `char` adicionado:
+  literal `'a'`/`'\n'`/`'\x41'`/`'\u{1F600}'` (distinguido de
+  lifetime quotes no lexer), padrões de match e builtins
+  `to_char` (option)/`char_code`/`char_at` (UTF-8 estrito)/
+  `chars` (lossy U+FFFD)/`char_lower`/`char_upper`; apagado
+  para codepoint `int` no runtime, distinto no checker.
 - [~] **`pion` fases 2+**: fontes git/registry pinadas, solver de
   versão, `add/remove/update`, assinatura de pacote, vendor como
   fonte preferencial; workspace multi-target no `pia.toml`.
   *Estado:* `add`/`remove`/`update` para dependências `path`
-  (edição textual do manifesto + relock, com validação de
-  nome/caminho/módulo). Fontes git/registry, solver, assinatura
-  e workspace seguem pendentes (decisões de formato/rede).
+  e `git` (edição textual do manifesto + relock, com validação
+  de nome/caminho/módulo). Fontes git: `{ git = url, rev =
+  sha|branch|tag }` ou `pia pion add nome git:url[@rev]`;
+  clone/checkout via CLI `git` num cache por rev
+  (`PIA_PION_CACHE` ou `~/.cache/pion/<nome>/<rev>`), lock com
+  `source.kind="git"` + url + sha resolvido, mesmos checksums
+  e resolução transitiva das deps `path`; `update` repina
+  branches (fetch + fast-forward). Registry com solver de
+  versão, assinatura de pacote e workspace seguem pendentes.
 - [~] **Portabilidade/distribuição**: camada POSIX isolada,
   Windows/MSVC no CI, binário de release publicado, runtime
   pré-compilado (`libpia_runtime.a`) e objetos por módulo com
@@ -269,33 +297,49 @@ lockfile local fase 1, suíte de testes extensa.
   release publicado, archives por módulo com versão de ABI e
   DAP pendentes (DAP exige instrumentação de debug no C gerado,
   além dos source maps já emitidos).
-- [ ] **Segurança por padrão**: avaliar `--strict` como perfil
+- [~] **Segurança por padrão**: avaliar `--strict` como perfil
   default (ADR 0005), grants de privilégio em runtime para
   valores dinâmicos, IFC multi-rótulo e `TenantId` tipado.
-  *Estado:* não alterado — virar `--strict` default é decisão de
-  política (quebra código existente fora do perfil estrito) e
-  fica pendente de decisão explícita; grants dinâmicos, IFC
-  multi-rótulo e `TenantId` são mudanças de design do sistema
-  de tipos.
+  *Estado:* projetos novos nascem estritos — o template de
+  `pia pion init` inclui `strict = true` em `[policy]` (opt-out
+  com `strict = false`); o default global NÃO virou (decisão de
+  política quebrante, pendente de decisão explícita do
+  mantenedor). `TenantId` opaco implementado em escopo
+  limitado: cunhagem só via `std_security`
+  (`tenant_id`/`tenant_same`/`tenant_scoped_for`, primitivas
+  gated apagadas para `str`), com pareamento explícito
+  tenant↔valor. Separação por tenant em tempo de compilação
+  (tipos indexados, ex. `Secret[TenantId]`), IFC multi-rótulo e
+  grants dinâmicos seguem futuros — exigem redesenho dos
+  rótulos como conjuntos no checker.
 
 ## Exemplos de features pendentes
 
 Sketches comentados do comportamento desejado para features
-ainda não implementadas estão em `examples/pending/` (tipo
-`char`, thread pool, cancelamento via `finally`, `TenantId`/IFC
-multi-rótulo, fontes git no `pion`, `--strict` default,
-codeAction/DAP) — cada arquivo diz o que falta e o substituto
-atual. `mergesort.pia` nessa pasta é executável hoje.
+ainda não implementadas estão em `examples/pending/`. Já
+promovidos a exemplos reais: tipo `char` (`char_tour.pia`),
+thread pool (`thread_pool.pia`), cancelamento via `finally`
+(`cancel_finally.pia`), `TenantId` (`tenant_ifc.pia`), fontes
+git no `pion` (sem exemplo `.pia` — é CLI/manifesto) e
+`strict` no template do `pion init`. Restam como sketches: o
+DAP (debugger; `codeAction` já foi implementado no LSP) e
+notas de escopo dentro dos arquivos promovidos (IFC
+multi-rótulo/registry são futuros documentados). `mergesort.pia`
+nessa pasta é executável hoje.
 
 ## Tooling (contínuo)
 
-- [~] LSP: `rename`, `references`, `formatting`, `codeAction`,
+- [x] LSP: `rename`, `references`, `formatting`, `codeAction`,
   `documentSymbol`.
   *Estado:* `rename` (edições no documento atual; fallback por
   palavra em call sites), `references` (ocorrências no documento,
   `includeDeclaration` respeitado), `formatting` (reindentador
-  de tokens, edição de documento inteiro) e `documentSymbol`
-  implementados. `codeAction` pendente.
+  de tokens, edição de documento inteiro), `documentSymbol` e
+  `codeAction` implementados. O `codeAction` oferece a ação de
+  fonte `Format document` e o quickfix `Remove unused import`
+  (binding de ocorrência única, aliases respeitados, interseção
+  com range/diagnósticos e filtro `context.only`); fixes ligadas
+  a diagnósticos estruturados do checker são futuras.
 - [~] REPL: history/completion, execução incremental via cache,
   `:type`/`:help`.
   *Estado:* `:type <expr>` (sonda tipada no contexto da sessão) e

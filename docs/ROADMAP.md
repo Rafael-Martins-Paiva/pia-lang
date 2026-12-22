@@ -301,7 +301,8 @@ sidecar `<name>.exe.c.map.json` por build, com linhas geradas exatas
 por statement (buffers principal/auxiliar/segmentos de closure
 rastreados no emitter).
 Resta: pretty-printer sobre a AST (o `fmt` atual é reindentador
-por tokens), rename/references/codeAction/documentSymbol no LSP,
+por tokens); rename/references/codeAction/documentSymbol no LSP já
+implementados,
 REPL com expressões multiline e matriz de portabilidade
 (Windows/MSVC) no CI. Sync incremental do LSP e cache de build
 content-addressed já estão implementados (ver `PROFILE.md`).

@@ -78,6 +78,7 @@ strict_flags="-std=c99 -Wall -Wextra -Werror -pedantic"
 "$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_values.c -o "$tmp/pia_runtime_values.o"
 "$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_strings.c -o "$tmp/pia_runtime_strings.o"
 for f in examples/*.pia; do
+  echo "verify: strict C99 $f"
   generated_c="${f%.pia}.exe.c"
   dune exec bin/main.exe -- build "$f" > "$tmp/build.log" 2>&1
   # shellcheck disable=SC2086
