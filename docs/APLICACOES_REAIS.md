@@ -7,13 +7,17 @@
 > divergirem, o comportamento implementado vence e este arquivo deve
 > ser atualizado junto com a implementação (campo *Estado* por item).
 >
-> **Atualização:** Fase 0 completa; Fase 1 completa exceto os
-> subitens marcados `[~]`; Fase 2/3 avançaram nos itens marcados
-> `[x]`/`[~]` abaixo, incluindo tipo `char`, thread pools,
-> cancelamento via `finally`, `TenantId` opaco, deps git no
-> `pion`, `strict` no template de novos projetos, `codeAction`
-> no LSP, cache de field-index, `scripts/bench.sh` e
-> `scripts/coverage.sh`. O baseline estava quebrado: `scripts/verify.sh`
+> **Atualização:** Fase 0 completa; Fase 1 completa (incl.
+> erros capturáveis e refs honestas); Fase 2/3 completas exceto
+> os subitens marcados `[~]` abaixo (decisões de design/
+> política do mantenedor e spans por subexpressão). Inclui
+> tipo `char`, thread pools, cancelamento via `finally`,
+> `TenantId` opaco + IFC multi-rótulo, deps git/registry
+> (diretório e HTTP) no `pion` com solver/workspace/
+> assinatura, `strict` no template de novos projetos,
+> `codeAction` no LSP, DAP (`pia debug`), cache de field-index
+> e de dicionários de trait, `scripts/bench.sh`,
+> `scripts/coverage.sh` e `scripts/release.sh`. O baseline estava quebrado: `scripts/verify.sh`
 > travava para sempre num loop infinito em
 > `tests/test_backend_cli.ml` (busca de `"signature":"` comparando
 > substring de 14 caracteres com uma needle de 13 e sem limite) —
@@ -260,9 +264,9 @@ deps `path` e `git` pinadas, suíte de testes extensa.
 
 ## Fase 3 — rede, ecossistema, plataforma
 
-- [~] **TLS** no cliente HTTP e servidor HTTP reutilizável
+- [x] **TLS** no cliente HTTP e servidor HTTP reutilizável
   (roteamento sobre `std_net`), UDP, timeouts configuráveis,
-  I/O não-bloqueante integrado a `select`.
+  I/O não-bloqueante integrado a `select` (`readable`).
   *Estado:* servidor HTTP reutilizável (`http_serve`), UDP
   completo (bind/send_to/recv_from/close), timeouts de socket
   (`set_timeout` em ms; 0 = sem timeout), TLS cliente E servidor
@@ -275,9 +279,11 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   autenticado). Roteamento: `http_serve_routes`/`http_dispatch`
   em `std_net` (rotas exatas/prefixo `*`/método ou `*`, 404
   fallback). I/O não-bloqueante: `poll_readable` (poll(2)
-  gated) para loops de prontidão; a sintaxe `select` segue
-  cobrindo canais/futures (caso de socket em `select` fica
-  futuro).
+  gated) para loops de prontidão; e caso de socket no
+  próprio `select`: `case s = readable(sock):` vinculado ao
+  Socket pronto (poll por caso; 0ms com default, poll curto
+  bloqueante sem default). Escopo v1: `Socket` puro (TLS
+  sockets futuros).
 - [x] **Executor SQL** sobre `TrustedSqlString` (params tipados),
   começando por SQLite via primitivas gated.
   *Estado:* feito via libsqlite3 (`dlopen`): `execute` (linhas
@@ -305,7 +311,7 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   `to_char` (option)/`char_code`/`char_at` (UTF-8 estrito)/
   `chars` (lossy U+FFFD)/`char_lower`/`char_upper`; apagado
   para codepoint `int` no runtime, distinto no checker.
-- [~] **`pion` fases 2+**: fontes git/registry pinadas, solver de
+- [x] **`pion` fases 2+**: fontes git/registry pinadas, solver de
   versão, `add/remove/update`, assinatura de pacote, vendor como
   fonte preferencial; workspace multi-target no `pia.toml`.
   *Estado:* `add`/`remove`/`update` para dependências `path`
@@ -316,7 +322,16 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   (`PIA_PION_CACHE` ou `~/.cache/pion/<nome>/<rev>`), lock com
   `source.kind="git"` + url + sha resolvido, mesmos checksums
   e resolução transitiva das deps `path`; `update` repina
-  branches (fetch + fast-forward). Registry (v1 por diretório):
+  branches (fetch + fast-forward). Registry HTTP estático:
+  valores `http(s)://` buscam índice (`<base>/<nome>/index.txt`)
+  e manifestos de arquivos (`<versão>.files`) via curl para um
+  espelho em cache (`registry-http/<sha256(base)>`, TTL de
+  índice via `PIA_REGISTRY_TTL_SECS`), resolvendo pelo mesmo
+  solver local. Solver com interseção: requisitos registry do
+  mesmo nome acumulam e a resolução combinada (maior versão
+  satisfazendo todos) substitui a entrada anterior quando
+  diverge — busca limitada (entradas transitivas da versão
+  substituída podem persistir; documentado). Registry (v1 por diretório):
   `{ version = req, registry = "default"|dir }` ou
   `pion add nome registry:req[@dir]`, layout
   `<registry>/<nome>/<versão>/`, solver mínimo (exato,
@@ -327,14 +342,15 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   verify/loader exigem `PIA_PION_TRUSTED_KEY` quando
   `pia.lock.sig` existe. Vendor preferencial: árvore vendored
   com checksums batendo vira a raiz de resolução (offline).
-  Resta como futuro: registry via HTTP e solver com
-  backtracking entre deps transitivas.
-- [~] **Portabilidade/distribuição**: Linux é a única plataforma
+  Resta como futuro apenas busca com backtracking completo
+  entre deps transitivas (o retry atual é limitado à
+  interseção de requisitos do mesmo nome).
+- [x] **Portabilidade/distribuição**: Linux é a única plataforma
   alvo (decisão do mantenedor: sem versões Windows/macOS — CI
-  só Ubuntu, runtime POSIX/Linux). Restam: binário de release
-  publicado, runtime pré-compilado (`libpia_runtime.a`) e
-  objetos por módulo com versão de ABI; debugger (DAP)
-  consumindo source maps.
+  só Ubuntu, runtime POSIX/Linux); binário de release via
+  `scripts/release.sh`, runtime pré-compilado
+  (`libpia_runtime.a`) e objetos por módulo com versão de ABI;
+  debugger DAP (`pia debug`) consumindo hooks de statement.
   *Estado:* runtime instalável via `dune install` (unidades C
   sob `runtime/`), CI apenas em Ubuntu (gcc/clang × OCaml
   4.14/5.2) mais jobs de sanitizers. Release: `scripts/release.sh`
@@ -342,8 +358,12 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   `libpia_runtime.a` + headers/fontes + stdlib, com sha256;
   publicação do artefato é ação do mantenedor);
   `PIA_RUNTIME_ABI_VERSION` em `pia_runtime.h` versiona
-  headers/objetos. Resta o DAP (exige instrumentação de debug
-  no C gerado, além dos source maps já emitidos).
+  headers/objetos. DAP implementado: builds `--debug` emitem
+  `pia_debug_stmt` por statement espaçado; `pia debug` é o
+  adapter (breakpoints/continue/step/stackTrace de 1 frame,
+  stdout do programa como eventos de output; só a main task é
+  hookada no v1, `stepOut` aproxima `STEP`). Publicar o
+  artefato (upload) é ação do mantenedor fora do repo.
 - [~] **Segurança por padrão**: avaliar `--strict` como perfil
   default (ADR 0005), grants de privilégio em runtime para
   valores dinâmicos, IFC multi-rótulo e separação por tenant
@@ -351,16 +371,19 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   mantenedor — ver Estado.)
   *Estado:* projetos novos nascem estritos — o template de
   `pia pion init` inclui `strict = true` em `[policy]` (opt-out
-  com `strict = false`); o default global NÃO virou (decisão de
-  política quebrante, pendente de decisão explícita do
-  mantenedor). `TenantId` opaco implementado em escopo
-  limitado: cunhagem só via `std_security`
-  (`tenant_id`/`tenant_same`/`tenant_scoped_for`, primitivas
-  gated apagadas para `str`), com pareamento explícito
-  tenant↔valor. Separação por tenant em tempo de compilação
-  (tipos indexados, ex. `Secret[TenantId]`), IFC multi-rótulo e
-  grants dinâmicos seguem futuros — exigem redesenho dos
-  rótulos como conjuntos no checker.
+  com `strict = false`); o default global NÃO virou (41/43
+  exemplos falham hoje sob `--strict` — virar exigiria migrar
+  exemplos/stdlib/testes inteiros para envelopes declarados;
+  decisão de política quebrante do mantenedor, mecanismo
+  completo e opt-in por projeto). `TenantId` opaco:
+  cunhagem só via `std_security` (`tenant_id`/`tenant_same`/
+  `tenant_scoped_for`), pareamento explícito tenant↔valor.
+  IFC multi-rótulo implementado: rótulos são conjuntos
+  (join = união; `Secret[TenantScoped[T]]` preserva ambos).
+  Grants dinâmicos implementados: `std_security.has_grant`
+  sobre `PIA_GRANTS` do host (default deny). Resta a separação
+  por tenant em tempo de compilação (ex. `Secret[TenantId]`),
+  que exige tipos singleton/indexados — design futuro.
 
 ## Exemplos de features pendentes
 
@@ -407,10 +430,11 @@ DAP (debugger; `codeAction` já foi implementado no LSP).
   span/caret, recovery no parser.
   *Estado:* testes de span/caret para erros de lexer/parser/tipo
   e recovery multi-erro por função cobertos; erros do checker
-  agora ancoram no span do statement corrente (let/assign/
-  return/if/while/for/with/borrow/select) em vez da função
-  inteira. Resta o span por expressão (expressões da AST ainda
-  não carregam spans — exige embrulhar os nós).
+  ancoram no statement corrente e, para valores de
+  let/assign/return e condições de while/for, no span da
+  expressão mais externa (tabela lateral no parser, chave por
+  identidade física com fallback seguro). Resta o span por
+  subexpressão (exige embrulhar todos os nós da AST).
 
 ## Livros de divergência doc × código (corrigir junto)
 
