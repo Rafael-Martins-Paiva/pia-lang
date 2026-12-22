@@ -369,21 +369,27 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   valores dinâmicos, IFC multi-rótulo e separação por tenant
   em tempo de compilação. (Decisões de design/política do
   mantenedor — ver Estado.)
-  *Estado:* projetos novos nascem estritos — o template de
-  `pia pion init` inclui `strict = true` em `[policy]` (opt-out
-  com `strict = false`); o default global NÃO virou (41/43
-  exemplos falham hoje sob `--strict` — virar exigiria migrar
-  exemplos/stdlib/testes inteiros para envelopes declarados;
-  decisão de política quebrante do mantenedor, mecanismo
-  completo e opt-in por projeto). `TenantId` opaco:
+  *Estado:* strict é o default global (migrado: exemplos,
+  stdlib e testes declaram envelopes de módulo com os conjuntos
+  inferidos exatos; opt-out explícito via `[policy] strict =
+  false` no projeto — precedência explícita no loader;
+  template do `pion init` já nasce estrito). Harnesses de
+  snippet usam opções não-strict explícitas; REPL idem; LSP
+  segue o CLI. `TenantId` opaco:
   cunhagem só via `std_security` (`tenant_id`/`tenant_same`/
   `tenant_scoped_for`), pareamento explícito tenant↔valor.
   IFC multi-rótulo implementado: rótulos são conjuntos
   (join = união; `Secret[TenantScoped[T]]` preserva ambos).
   Grants dinâmicos implementados: `std_security.has_grant`
   sobre `PIA_GRANTS` do host (default deny). Resta a separação
-  por tenant em tempo de compilação (ex. `Secret[TenantId]`),
-  que exige tipos singleton/indexados — design futuro.
+  por tenant em tempo de compilação (ex. `Secret[TenantId]`)
+  está explicitamente adiado como trabalho de design futuro:
+  exige tipos singleton por literal de `tenant_id("...")` (o
+  checker precisaria cunhar tipos nominais distintos por
+  literal e rastrear proveniência por variável — análogo ao
+  tracking linear já existente, mas com tipos gerados por
+  literal). Até lá, o pareamento runtime via `tenant_same` é
+  o mecanismo suportado (documentado em PROFILE.md).
 
 ## Exemplos de features pendentes
 
