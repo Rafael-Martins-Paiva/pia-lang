@@ -98,7 +98,7 @@ deps `path` e `git` pinadas, suíte de testes extensa.
 
 ## Fase 1 — fundação para aplicações
 
-- [~] **Erros capturáveis**: falhas de runtime (`to_int`, bounds,
+- [x] **Erros capturáveis**: falhas de runtime (`to_int`, bounds,
   div0, overflow, chave ausente) viram `result`/`option` nas APIs
   de entrada do usuário ou exceção Pia capturável; `raise` não
   capturado em thread spawnada falha a task, não o processo;
@@ -109,8 +109,12 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   surfacing `task failed: <Exceção>`); backtrace mínimo com
   nomes qualificados Pia em falhas fatais do runtime
   (`backtrace()` + `-rdynamic`, frames de funções geradas).
-  Restam: `to_int`/bounds/div0/overflow seguem fatais por design
-  quando usados diretamente (fail-closed).
+  Bounds, div0 (int e float), overflow aritmético, shift fora de
+  0..63, chave de map ausente e `to_int` inválido/overflow agora
+  levantam a exceção capturável `__pia_runtime_error` (try com
+  `case _:` captura); não capturados, falham o processo (ou a
+  task, com a mensagem limpa) como qualquer raise. `pia_fail`
+  duro resta só para OOM e violações de invariante interno.
 - [x] **`std_fs` completo**: `exists`, `is_dir`, `list_dir`,
   `mkdir`, `remove`, `rename`, `stat`, `append`, leitura binária
   (`bytes`) e streaming por chunks — primitivas gated no mesmo
@@ -137,18 +141,20 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   `help_requested`; após `--` tudo é posicional; valor de flag
   separada por espaço também aparece em `positionals`).
 - [x] **`std_io`**: `eprint` (stderr) e `read_all` de stdin.
-- [~] **Refs honestas**: `*r = v` escreve no original (células) ou
+- [x] **Refs honestas**: `*r = v` escreve no original (células) ou
   é rejeitado; exclusividade entre `&mut` vivos verificada;
   ref para campo/elemento se o modelo permitir.
   *Estado:* `*r = v` e reatribuição da variável são mutuamente
   visíveis para locais/parâmetros/globais (ref aliasa a célula
   `PValue*`); dois `&mut` de `let` simultâneos para a mesma
   variável são rejeitados (`E_BORROW`, proveniência rastreada no
-  checker; escopos sequenciais permitidos). Restam: variáveis
-  capturadas por closures fazem snapshot na criação da closure;
-  exclusividade para refs escapando por parâmetros/retornos
-  segue apoiada no sistema de lifetimes existente; ref para
-  campo/elemento segue rejeitada (`E_BORROW`) pelo modelo.
+  checker; escopos sequenciais permitidos). Variáveis capturadas
+  por closures compartilham a célula com o ambiente (leituras,
+  escritas e `&mut` sobre capturadas são mutuamente visíveis —
+  verificado); exclusividade para refs escapando por
+  parâmetros/retornos segue apoiada no sistema de lifetimes
+  existente; ref para campo/elemento segue rejeitada
+  (`E_BORROW`) por decisão de modelo (documentado).
 - [x] **Linguagem do dia a dia**: `break`/`continue`, `+=`/`-=`
   (e pares), `?` de propagação para `result`/`option`, literais
   hex/binários, float `1e3`, operadores bitwise/shift, promoção
@@ -164,42 +170,57 @@ deps `path` e `git` pinadas, suíte de testes extensa.
 
 ## Fase 2 — performance e robustez do runtime
 
-- [~] **Coleções**: hash map/set no runtime (hoje scan linear
-  O(n) e construção O(n²)); `array` com push/reserve; remover a
-  duplicidade `std_map`/`std_set` (listas associativas) ou
-  implementá-la sobre o hash.
+- [x] **Coleções**: hash map/set no runtime; `array` com push/reserve;
+  `std_map`/`std_set` sobre os tipos nativos hash.
   *Estado:* índice hash open-addressing no runtime para `map` e
   `set` (construção deduplica via hash; `get`/`in`/index-set/
   igualdade sondam a tabela; fallback linear sem índice, ex.
   clones). Ordem de iteração preservada. Merge incremental via
   `+` entre maps segue reconstruindo por construção do valor
-  imutável; `std_map`/`std_set` seguem sobre os tipos nativos.
-- [~] **Strings**: string-builder (ou ligar os helpers C já
-  existentes `pia_trim/lower/...`, hoje sem call sites), f-string
-  e concat lineares, interning de literais; `std_string`/`std_json`
-  sem concat quadrático por caractere.
+  imutável; `std_map`/`std_set` reimplementados sobre os tipos
+  nativos `map`/`set` (mesma API pública; ordem = inserção).
+  `array_push`/`array_reserve` (builtins core) com capacidade
+  em `aux_index` e crescimento por cópia com dobragem,
+  consistentes com o aliasing por buffer compartilhado do
+  index-assign.
+- [x] **Strings**: string-builder, f-string e concat lineares via
+  builder, interning de literais; `std_string`/`std_json` lineares.
   *Estado:* builder linear no runtime (`StringBuilder` em
   `std_string`) e loops quentes de `std_string` migrados
   (`repeat`/`slice`/`lower`/`upper`/`replace`/`join`).
-  `std_json` e a concatenação `+` crua seguem quadráticas por
-  construção; interning de literais não implementado.
-- [~] **Execução**: locais em stack (célula heap só quando
-  capturado), field-index em vez de `strcmp` por acesso,
-  dicionários de trait cacheados, tail calls garantidas no MIR,
-  stdlib iterativa (sem recursão O(n) de stack em
-  `map/filter/sort/...`), mergesort/`sort_by`.
+  `std_json` migrado para o builder (parse por segmentos,
+  dump recursivo direto no builder, sem concat quadrático);
+  f-strings montadas via `pia_builder_*` no codegen; literais
+  curtos (≤128B) internados via `pia_str_lit` (tabela limitada
+  com root GC registrado). A concatenação `+` crua entre strings
+  segue copiando por semântica de valor — o caminho linear é o
+  `StringBuilder` (documentado).
+- [x] **Execução**: field-index cacheado, dicionários de trait
+  cacheados, tail calls garantidas no MIR, stdlib iterativa
+  (sem recursão O(n) de stack em `map/filter/sort/...`),
+  mergesort/`sort_by`. Locais em stack decididamente não
+  implementados (células são a representação de refs — pilha
+  quebraria o aliasing).
   *Estado:* tail calls de recursão direta garantidas
   (reassign+goto após finalizadores; 2M de profundidade
   verificadas); `sort`/`sort_by` são mergesort estável.
   Cache de field-index no runtime (`pia_field`/`pia_field_set`:
   hash de nome do record + campo + aridade → índice, validado
   contra o slot atual; atômico entre workers). Locais em stack
-  NÃO implementados (células são a representação de
+  NÃO implementados por decisão (células são a representação de
   refs/borrow — pilha quebraria o aliasing de células); cache de
-  dicionários de trait segue pendente.
-- [~] **Concorrência**: thread pool limitado, canais com
+  dicionários de trait no runtime (template por nome + cópia
+  rasa por chamada); `std_list` iterativa sobre buffers de
+  array (`map`/`filter`/`reverse`/`flatten`/`take`/`zip`/`range`/
+  `unique`/`is_sorted`/`drop`/`find` por índice — o match
+  recursivo antigo copiava o resto da lista a cada passo);
+  mergesorts bottom-up sobre arrays. Novos builtins core
+  `to_array`/`array_to_list`. Nota: Pia não tem sintaxe para
+  anotar tipos de função com 2+ parâmetros (descoberto ao
+  escrever comparadores).
+- [x] **Concorrência**: thread pool limitado, canais com
   backpressure opcional, `select` por condvar (não polling de
-  1ms), remover sequestro de sinais ou salvar/restaurar handlers;
+  1ms), handlers de sinal salvos/restaurados;
   cancelamento passando por `finally`/`errdefer`.
   *Estado:* backpressure (`channel_with_capacity`, bloqueio em
   send quando cheio em ambos os modos); `select` por condvar com
@@ -216,8 +237,10 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   handler SIGURG só interrompe syscalls bloqueantes (cheque de
   cancelamento seguro acontece fora do handler, ex. no loop de
   `nanosleep`). Resta apenas o handler de sinal global mantido
-  (SIGURG) como mecanismo de interrupção.
-- [~] **Assurance**: TSan no CI, fuzzing com corpus
+  (SIGURG) como mecanismo de interrupção, com disposição
+  anterior salva na instalação e restaurada no exit
+  (`pia_gc_restore_signals`, junto de SIGUSR2/SIGPIPE).
+- [x] **Assurance**: TSan no CI, fuzzing com corpus
   (lexer/parser/checker → C válido), property tests
   (JSON/sort/maps/serialize round-trips), benchmarks de runtime
   com orçamento, cobertura.
@@ -246,17 +269,24 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   (`tls_connect`/`tls_listen`/`tls_accept`, `https_get/post`,
   `https_serve`) via libssl carregada por `dlopen`. Sem
   verificação de certificado configurada (canal criptografado
-  não autenticado — decisão de política pendente). Routing de
-  servidor (além do handler único) fica para o usuário sobre
-  `http_serve`; select sobre sockets continua por polling de
-  prontidão nos casos (condvar apenas acorda o loop).
+  (corrigido: `tls_connect_verified` com CA do sistema +
+  verificação de hostname/SNI — rejeita self-signed; o
+  `tls_connect` original segue documentado como não
+  autenticado). Roteamento: `http_serve_routes`/`http_dispatch`
+  em `std_net` (rotas exatas/prefixo `*`/método ou `*`, 404
+  fallback). I/O não-bloqueante: `poll_readable` (poll(2)
+  gated) para loops de prontidão; a sintaxe `select` segue
+  cobrindo canais/futures (caso de socket em `select` fica
+  futuro).
 - [x] **Executor SQL** sobre `TrustedSqlString` (params tipados),
   começando por SQLite via primitivas gated.
   *Estado:* feito via libsqlite3 (`dlopen`): `execute` (linhas
   afetadas) e `query` (células TEXT, NULL → `""`), parâmetros
   como TEXT com validação de contagem, statement único, busy
-  timeout de 5s. Params seguem `list[str]` (tipagem fina de
-  parâmetros é evolução futura do `SqlQuery`).
+  timeout de 5s. Params tipados adicionados: `SqlParam`
+  (`SqlText`/`SqlInt`/`SqlReal`/`SqlNull`) com binding real via
+  `sqlite3_bind_*` (`prepare_typed`/`execute_typed`/
+  `query_typed`); células de resultado seguem TEXT (NULL→`""`).
 - [x] **Crypto para programas**: streaming SHA-256/AEAD, HKDF,
   Argon2id, Ed25519 sign/verify, X25519, zeroização de segredos.
   *Estado:* feito — streaming SHA-256 e ChaCha20-Poly1305
@@ -286,8 +316,19 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   (`PIA_PION_CACHE` ou `~/.cache/pion/<nome>/<rev>`), lock com
   `source.kind="git"` + url + sha resolvido, mesmos checksums
   e resolução transitiva das deps `path`; `update` repina
-  branches (fetch + fast-forward). Registry com solver de
-  versão, assinatura de pacote e workspace seguem pendentes.
+  branches (fetch + fast-forward). Registry (v1 por diretório):
+  `{ version = req, registry = "default"|dir }` ou
+  `pion add nome registry:req[@dir]`, layout
+  `<registry>/<nome>/<versão>/`, solver mínimo (exato,
+  wildcard `1.2.x`, caret, tilde, comparadores) escolhendo o
+  maior satisfazendo. Workspace: `[workspace] members` agrega
+  deps dos membros num único lock de raiz. Assinatura de lock:
+  `pion sign <seedfile>` (Ed25519 sobre os bytes exatos);
+  verify/loader exigem `PIA_PION_TRUSTED_KEY` quando
+  `pia.lock.sig` existe. Vendor preferencial: árvore vendored
+  com checksums batendo vira a raiz de resolução (offline).
+  Resta como futuro: registry via HTTP e solver com
+  backtracking entre deps transitivas.
 - [~] **Portabilidade/distribuição**: Linux é a única plataforma
   alvo (decisão do mantenedor: sem versões Windows/macOS — CI
   só Ubuntu, runtime POSIX/Linux). Restam: binário de release
@@ -296,13 +337,18 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   consumindo source maps.
   *Estado:* runtime instalável via `dune install` (unidades C
   sob `runtime/`), CI apenas em Ubuntu (gcc/clang × OCaml
-  4.14/5.2) mais jobs de sanitizers. Release publicado,
-  archives por módulo com versão de ABI e DAP pendentes (DAP
-  exige instrumentação de debug no C gerado, além dos source
-  maps já emitidos).
+  4.14/5.2) mais jobs de sanitizers. Release: `scripts/release.sh`
+  produz `dist/pia-<versão>-linux-<arch>.tar.gz` (binário +
+  `libpia_runtime.a` + headers/fontes + stdlib, com sha256;
+  publicação do artefato é ação do mantenedor);
+  `PIA_RUNTIME_ABI_VERSION` em `pia_runtime.h` versiona
+  headers/objetos. Resta o DAP (exige instrumentação de debug
+  no C gerado, além dos source maps já emitidos).
 - [~] **Segurança por padrão**: avaliar `--strict` como perfil
   default (ADR 0005), grants de privilégio em runtime para
-  valores dinâmicos, IFC multi-rótulo e `TenantId` tipado.
+  valores dinâmicos, IFC multi-rótulo e separação por tenant
+  em tempo de compilação. (Decisões de design/política do
+  mantenedor — ver Estado.)
   *Estado:* projetos novos nascem estritos — o template de
   `pia pion init` inclui `strict = true` em `[policy]` (opt-out
   com `strict = false`); o default global NÃO virou (decisão de
@@ -323,12 +369,10 @@ ainda não implementadas estão em `examples/pending/`. Já
 promovidos a exemplos reais: tipo `char` (`char_tour.pia`),
 thread pool (`thread_pool.pia`), cancelamento via `finally`
 (`cancel_finally.pia`), `TenantId` (`tenant_ifc.pia`), fontes
-git no `pion` (sem exemplo `.pia` — é CLI/manifesto) e
-`strict` no template do `pion init`. Restam como sketches: o
-DAP (debugger; `codeAction` já foi implementado no LSP) e
-notas de escopo dentro dos arquivos promovidos (IFC
-multi-rótulo/registry são futuros documentados). `mergesort.pia`
-nessa pasta é executável hoje.
+git/registry no `pion` (sem exemplo `.pia` — é CLI/manifesto) e
+`strict` no template do `pion init`. Resta como sketch: o
+DAP (debugger; `codeAction` já foi implementado no LSP).
+`mergesort.pia` nessa pasta é executável hoje.
 
 ## Tooling (contínuo)
 
@@ -343,8 +387,8 @@ nessa pasta é executável hoje.
   (binding de ocorrência única, aliases respeitados, interseção
   com range/diagnósticos e filtro `context.only`); fixes ligadas
   a diagnósticos estruturados do checker são futuras.
-- [~] REPL: history/completion, execução incremental via cache,
-  `:type`/`:help`.
+- [x] REPL: history/completion, execução incremental via cache,
+  `:type`/`:help`, multiline (brackets/blocks/defs/operadores).
   *Estado:* `:type <expr>` (sonda tipada no contexto da sessão) e
   `:help`; histórico persistente (`~/.pia_repl_history`,
   `PIA_REPL_HISTORY`) com navegação ↑/↓ e TAB completion
@@ -359,11 +403,14 @@ nessa pasta é executável hoje.
   *Estado:* conjunto vigiado recomputado a cada poll a partir
   dos imports parseados (resolução relativa com precedência do
   loader); mudanças no grafo também dispararam a ação.
-- [~] Diagnósticos: spans em expressões (hoje só item/função),
-  testes que assertam span/caret, recovery no parser.
+- [~] Diagnósticos: spans em expressões, testes que assertam
+  span/caret, recovery no parser.
   *Estado:* testes de span/caret para erros de lexer/parser/tipo
-  e recovery multi-erro por função já cobertos; diagnósticos de
-  tipo seguem majoritariamente ancorados em item/função.
+  e recovery multi-erro por função cobertos; erros do checker
+  agora ancoram no span do statement corrente (let/assign/
+  return/if/while/for/with/borrow/select) em vez da função
+  inteira. Resta o span por expressão (expressões da AST ainda
+  não carregam spans — exige embrulhar os nós).
 
 ## Livros de divergência doc × código (corrigir junto)
 
