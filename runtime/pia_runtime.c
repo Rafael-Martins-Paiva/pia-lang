@@ -850,6 +850,69 @@ PValue pia_set_sock_timeout(PValue fd_value, PValue ms_value) {
     return pia_ok_value(pia_unit());
 }
 
+/* Readiness poll over registered socket fds: returns the subset
+   readable (or at EOF/error) within timeout_ms (0 = immediate,
+   negative waits forever per poll(2) convention — we require
+   >= 0 to keep Pia-level loops explicit). EINTR wakes into a
+   cancellation check, like pia_sleep_ms. */
+PValue pia_poll_readable(PValue fds_value, PValue timeout_value) {
+    struct pollfd *pollfds = NULL;
+    int count = 0;
+    int ready = 0;
+    PValue *ready_items = NULL;
+    size_t ready_count = 0;
+    if (fds_value.tag != P_LIST) pia_fail("poll_readable requires list[int] fds");
+    if (timeout_value.tag != P_INT) pia_fail("poll_readable requires int timeout");
+    if (timeout_value.int_value < 0) {
+        return pia_err_value(pia_str("invalid timeout"));
+    }
+    count = (int)fds_value.item_count;
+    if (count == 0) return pia_ok_value(pia_list(0, NULL));
+    pollfds = (struct pollfd *)pia_xmalloc(
+        pia_checked_size_mul(sizeof(struct pollfd), (size_t)count));
+    for (int index = 0; index < count; index++) {
+        PValue fd_value = fds_value.items[index];
+        int fd = pia_net_fd_of(fd_value, "poll_readable");
+        if (!pia_net_contains(fd)) {
+            pia_gc_free(pollfds);
+            return pia_invalid_socket();
+        }
+        pollfds[index].fd = fd;
+        pollfds[index].events = POLLIN;
+        pollfds[index].revents = 0;
+    }
+    for (;;) {
+        ready = poll(pollfds, (nfds_t)count, (int)timeout_value.int_value);
+        if (ready < 0 && errno == EINTR) {
+            pia_task_check_cancel();
+            continue;
+        }
+        break;
+    }
+    if (ready < 0) {
+        PValue error = pia_errno_error(errno);
+        pia_gc_free(pollfds);
+        return error;
+    }
+    if (ready > 0) {
+        ready_items = (PValue *)pia_xmalloc(
+            pia_checked_size_mul(sizeof(PValue), (size_t)count));
+        for (int index = 0; index < count; index++) {
+            if (pollfds[index].revents != 0) {
+                ready_items[ready_count++] =
+                    pia_int((long long)pollfds[index].fd);
+            }
+        }
+        pia_gc_write_barrier(
+            ready_items,
+            pia_checked_size_mul(sizeof(PValue), ready_count));
+    }
+    pia_gc_free(pollfds);
+    if (ready_items == NULL)
+        ready_items = (PValue *)pia_xmalloc(sizeof(PValue));
+    return pia_ok_value(pia_list(ready_count, ready_items));
+}
+
 PValue pia_tcp_local_port(PValue fd_value) {
     int fd = pia_net_fd_of(fd_value, "tcp_local_port");
     struct sockaddr_storage address;

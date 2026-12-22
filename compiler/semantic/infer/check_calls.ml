@@ -238,6 +238,9 @@ and check_call_regular (ctx : Check_context.t) vars
           else if name = "__set_sock_timeout" then
             check_builtin_call ctx
               vars callee name arguments
+          else if name = "__poll_readable" then
+            check_builtin_call ctx
+              vars callee name arguments
           else if name = "__tls_connect" || name = "__tls_connect_verified" then
             check_builtin_call ctx
               vars callee name arguments
@@ -2402,6 +2405,13 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ TInt;
       ( TResult (TUnit, TStr),
         Ast.Call (Ast.Variable "__udp_close", checked_arguments) )
+  | "__poll_readable" ->
+      assert_primitive_module ~allowed:"std_net" name "poll_readable";
+      check_arity "__poll_readable" 2 arguments;
+      unify (List.nth checked_types 0) (TList TInt);
+      unify (List.nth checked_types 1) TInt;
+      ( TResult (TList TInt, TStr),
+        Ast.Call (Ast.Variable "__poll_readable", checked_arguments) )
   | "__set_sock_timeout" ->
       assert_primitive_module ~allowed:"std_net" name "set_timeout";
       check_arity "__set_sock_timeout" 2 arguments;

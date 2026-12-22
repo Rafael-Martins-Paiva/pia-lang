@@ -47,6 +47,7 @@ let call_instantiation_key callee arguments =
             "__udp_recv_from";
             "__udp_close";
             "__set_sock_timeout";
+            "__poll_readable";
             "__tls_connect";
             "__tls_connect_verified";
             "__tls_send";

@@ -307,6 +307,11 @@ let string_field fields key =
   | Some (Toml_raw value) -> Some value
   | _ -> None
 
+let is_existing_directory path =
+  try Sys.is_directory path with Sys_error _ -> false
+
+let vendor_dep_root root name = Filename.concat (Filename.concat root ".pion/vendor") name
+
 let resolve_relative root path =
   if Filename.is_relative path then Filename.concat root path else path
 
@@ -640,7 +645,11 @@ let load_project_at root =
                                   registry_text version_req
                               with
                               | Some (_version, dir) -> dir
-                              | None -> ""
+                              | None ->
+                                  let vendor = vendor_dep_root root key in
+                                  if is_existing_directory vendor then
+                                    vendor
+                                  else ""
                             in
                             Some
                               {
@@ -659,7 +668,10 @@ let load_project_at root =
                           (Some version_req)
                       with
                       | Some (_version, dir) -> dir
-                      | None -> ""
+                      | None ->
+                          let vendor = vendor_dep_root root key in
+                          if is_existing_directory vendor then vendor
+                          else ""
                     in
                     Some
                       {
@@ -1133,7 +1145,9 @@ let collect_resolved project =
                       entry_source_kind = "registry";
                       entry_git_url = "";
                       entry_git_rev =
-                        Filename.basename dep.dep_root;
+                        (let base = Filename.basename dep.dep_root in
+                         if parse_version base <> None then base
+                         else dependency_version dep);
                       entry_registry = registry_text;
                       entry_checksum = tree_checksum dep.dep_root;
                       entry_contract_checksum =
@@ -1190,17 +1204,39 @@ let collect_resolved project =
           | Some entry ->
               let root = dep.dep_root in
               let root_key = normalize_absolute root in
+              (* Vendor-preferred resolution: when the vendored tree
+                 under .pion/vendor/<name> hashes exactly to the
+                 locked checksums, modules load from the vendor copy
+                 (offline, auditable); the manifest graph still
+                 walks the original dependency root, and lock
+                 entries keep the original path (lock stability). *)
+              let effective_key =
+                let vendor =
+                  Filename.concat
+                    (Filename.concat top_abs ".pion/vendor")
+                    dep.dep_name
+                in
+                if
+                  (try Sys.is_directory vendor with Sys_error _ -> false)
+                  && tree_checksum vendor = entry.entry_checksum
+                  && contract_tree_checksum vendor
+                     = entry.entry_contract_checksum
+                then normalize_absolute vendor
+                else root_key
+              in
               (match Hashtbl.find_opt by_name dep.dep_name with
-               | Some (existing_key, _) when existing_key <> root_key ->
+               | Some (existing_key, _) when existing_key <> effective_key ->
                    errors :=
                      lock_error declaring_toml
                        ("dependency `" ^ dep.dep_name
                       ^ "` resolves to two different roots (`"
-                      ^ existing_key ^ "` and `" ^ root_key
+                      ^ existing_key ^ "` and `" ^ effective_key
                       ^ "`); pin one of them in pia.toml")
                      :: !errors
                | Some _ -> ()
-               | None -> Hashtbl.replace by_name dep.dep_name (root_key, entry));
+               | None ->
+                   Hashtbl.replace by_name dep.dep_name
+                     (effective_key, entry));
               if not (Hashtbl.mem visited_roots root_key) then (
                 Hashtbl.replace visited_roots root_key ();
                 match load_project_at root with
@@ -1478,7 +1514,14 @@ let verify_project project =
                       ("pia.lock entry for `" ^ expected_entry.entry_name
                      ^ "` has version `" ^ entry.entry_version
                      ^ "`, expected `" ^ expected_entry.entry_version ^ "`");
-                  if entry.entry_path_text <> expected_entry.entry_path_text then
+                  if
+                    entry.entry_path_text <> expected_entry.entry_path_text
+                    && not
+                         (entry.entry_checksum
+                          = expected_entry.entry_checksum
+                          && entry.entry_contract_checksum
+                             = expected_entry.entry_contract_checksum)
+                  then
                     add
                       ("pia.lock entry for `" ^ expected_entry.entry_name
                      ^ "` has path `" ^ entry.entry_path_text
@@ -1580,8 +1623,17 @@ let install_project project =
               let dest_root = Filename.concat vendor_root entry.entry_name in
               mkdir_p dest_root;
               let files =
-                List.rev (collect_tree_files root root "" [])
-                |> List.sort (fun (left, _) (right, _) -> compare left right)
+                let sources =
+                  List.rev (collect_tree_files root root "" [])
+                  |> List.sort (fun (left, _) (right, _) -> compare left right)
+                in
+                let manifest =
+                  let candidate = Filename.concat root "pia.toml" in
+                  if Sys.file_exists candidate then
+                    [ ("pia.toml", candidate) ]
+                  else []
+                in
+                sources @ manifest
               in
               List.iter
                 (fun (relative, source) ->

@@ -39,6 +39,8 @@ let synthetic_builtin_type name expected =
              ([ TInt; TInt ],
               TResult (TTuple [ TStr; TStr; TInt ], TStr)))
     | "__udp_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
+    | "__poll_readable" ->
+        Some (TFun ([ TList TInt; TInt ], TResult (TList TInt, TStr)))
     | "__set_sock_timeout" ->
         Some (TFun ([ TInt; TInt ], TResult (TUnit, TStr)))
     | "__tls_connect" ->

@@ -488,6 +488,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_tcp_close(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__poll_readable" ->
+      emitf ctx.emitter "PValue %s = pia_poll_readable(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__set_sock_timeout" ->
       emitf ctx.emitter "PValue %s = pia_set_sock_timeout(%s);" result
         (String.concat ", " argument_names);

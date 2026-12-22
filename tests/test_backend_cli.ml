@@ -1236,6 +1236,32 @@ let test_cli_tools () =
   check "pia pion verify rejects tampered signed lock"
     (pion_tampered_status <> 0);
   write signed_lock_path signed_lock_contents;
+  (* Vendor-preferred resolution: install, hide the registry, and
+     the project must still run and verify from .pion/vendor. *)
+  let pion_install_status, _ =
+    command ("pion install " ^ Filename.quote registry_project) ""
+  in
+  check "pia pion install vendors registry dependency with manifest"
+    (pion_install_status = 0
+     && Sys.file_exists
+          (Filename.concat
+             (Filename.concat registry_project ".pion/vendor/json")
+             "pia.toml"));
+  let registry_hidden = registry_dir ^ "-hidden" in
+  Sys.rename registry_dir registry_hidden;
+  let vendored_run_status, vendored_run_output =
+    command
+      ("run " ^ Filename.quote (Filename.concat registry_project "main.pia"))
+      ""
+  in
+  let vendored_verify_status, _ =
+    command ("pion verify " ^ Filename.quote registry_project) ""
+  in
+  Sys.rename registry_hidden registry_dir;
+  check "vendored dependency runs and verifies without registry"
+    (vendored_run_status = 0
+     && string_contains vendored_run_output "120"
+     && vendored_verify_status = 0);
   (match previous_trusted with
    | Some value -> Unix.putenv "PIA_PION_TRUSTED_KEY" value
    | None -> Unix.putenv "PIA_PION_TRUSTED_KEY" "");
