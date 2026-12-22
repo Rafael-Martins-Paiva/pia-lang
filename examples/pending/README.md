@@ -7,11 +7,10 @@ porque não compila hoje. O cabeçalho de cada arquivo diz o que
 falta, onde está rastreado em `docs/APLICACOES_REAIS.md` e qual é
 o substituto atual mais próximo. (`mergesort.pia` é a exceção:
 código executável hoje, mostrando que o algoritmo cabe em Pia
-atual; o `sort` da stdlib permanece insertion sort.)
+atual; `std_list.sort`/`sort_by` já são mergesort estável.)
 
 | Arquivo | Feature pendente |
 | --- | --- |
-| `thread_pool.pia` | Pool de threads limitado |
 | `pion_git.pia` | Fontes git/registry no `pion` |
 | `strict_default.pia` | `--strict` como perfil default |
 | `editor_debugger.pia` | `codeAction` no LSP e DAP (debugger) |

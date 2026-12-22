@@ -1,0 +1,24 @@
+#[expose(main)]
+
+from std_io import print
+
+def square(x: int) -> int:
+    return x * x
+
+def submit_square(pool: thread_pool, x: int) -> future[int]:
+    return pool_submit(pool, fn() -> int: square(x))
+
+def main() -> unit:
+    let pool = thread_pool(2)
+    let mut futures: list[future[int]] = []
+    let mut index = 0
+    while index < 8:
+        futures = futures + [submit_square(pool, index)]
+        index = index + 1
+    pool_shutdown(pool)
+    let mut total = 0
+    for future in futures:
+        total = total + await(future)
+    print(total)
+    let direct = spawn_value(fn() -> int: 5)
+    print(await(direct))

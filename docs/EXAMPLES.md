@@ -428,6 +428,7 @@ Nenhuma dessas linhas chega a rodar. Elas são barradas antes do binário existi
 - `examples/char_tour.pia`: tipo `char` (literais, padrões, `to_char`/`char_code`/`char_at`/`chars` e case mapping por caractere).
 - `examples/cancel_finally.pia`: cancelamento estruturado passando por blocos `finally` e garantindo que catch-alls (`case _:`) não engolem cancelamentos.
 - `examples/tenant_ifc.pia`: `TenantId` opaco cunhado só por `std_security` (`tenant_id`/`tenant_same`/`tenant_scoped_for`) com pareamento explícito tenant↔valor rotulado.
+- `examples/thread_pool.pia`: `thread_pool(n)` + `pool_submit`/`pool_shutdown` (o `spawn` comum roda sobre o pool default).
 - `examples/operators.pia`: tour de operadores — literais hex/binário/expoente, aritmética e promoção int→float, bitwise/shift/`~`, atribuição composta (variável/campo/índice/ref), `in`, condicional e propagação `?` para `option`/`result`.
 - `examples/declared.pia`: envelopes declarados `#[cap]`/`#[effect]` (incl. `pure`)/`#[data]`/`#[policy]`, bloco `with fs: Fs:`, FFI isolado: `extern def` + `#[extern(...)]` só dentro do módulo `UnsafeFFI` com `#[privileges(ffi.native)]`, chamadas diretas dentro de `with unsafe: Unsafe:` na camada, wrapper seguro exposto.
 - `examples/traits_advanced.pia`: tipos associados (`trait Container[T]`, `Self::Item`, `X::Item`, `type Item = int` no impl), supertraits `extends` com propagação, método de trait com corpo default, constraints `Num`/`Clone`.
