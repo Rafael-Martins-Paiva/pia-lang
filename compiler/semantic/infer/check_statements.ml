@@ -305,13 +305,33 @@ and check_statement (ctx : Check_context.t) vars
      function: statements carry spans, expressions do not yet. *)
   (match
      (match statement with
-      | Ast.Assign (_, _, span) | Ast.FieldAssign (_, _, _, span)
-      | Ast.NestedFieldAssign (_, _, _, span)
-      | Ast.IndexAssign (_, _, _, span) | Ast.Return (_, span) ->
-          span
-      | Ast.Let let_decl -> let_decl.let_span
+      | Ast.Assign (_, value, span) | Ast.FieldAssign (_, _, value, span)
+      | Ast.NestedFieldAssign (_, _, value, span) ->
+          (match Ast.span_of_expression value with
+           | Some _ as found -> found
+           | None -> span)
+      | Ast.IndexAssign (_, _, value, span) ->
+          (match Ast.span_of_expression value with
+           | Some _ as found -> found
+           | None -> span)
+      | Ast.Return (Some value, span) ->
+          (match Ast.span_of_expression value with
+           | Some _ as found -> found
+           | None -> span)
+      | Ast.Return (None, span) -> span
+      | Ast.Let let_decl -> (
+          match Ast.span_of_expression let_decl.let_value with
+          | Some _ as found -> found
+          | None -> let_decl.let_span)
       | Ast.If if_stmt -> if_stmt.if_span
-      | Ast.While (_, _, span) | Ast.For (_, _, _, span)
+      | Ast.While (condition, _, span) ->
+          (match Ast.span_of_expression condition with
+           | Some _ as found -> found
+           | None -> span)
+      | Ast.For (_, iterable, _, span) ->
+          (match Ast.span_of_expression iterable with
+           | Some _ as found -> found
+           | None -> span)
       | Ast.With (_, _, span) | Ast.Borrow (_, _, _, _, span)
       | Ast.SpawnScope (_, span) | Ast.Select (_, span) ->
           span

@@ -298,3 +298,6 @@ and module_ = {
   items : item list;
   span : Span.t option;
 }
+
+val register_expression_span : expression -> Span.t -> unit
+val span_of_expression : expression -> Span.t option

@@ -25,6 +25,7 @@ let current state =
 
 let current_span state = (current state).span
 
+
 let peek state offset =
   let index = min (state.position + offset) (Array.length state.tokens - 1) in
   state.tokens.(index)
@@ -771,7 +772,11 @@ and parse_statement state =
     let value =
       match (current state).kind with
       | Token.Newline | Token.Dedent | Token.Eof -> None
-      | _ -> Some (parse_expression state)
+      | _ ->
+          let value_span = current_span state in
+          let expr = parse_expression state in
+          Ast.register_expression_span expr value_span;
+          Some expr
     in
     Ast.Return (value, Some span)
   else if match_keyword state "let" then (
@@ -791,7 +796,11 @@ and parse_statement state =
              && (not recursive) && type_expr = None ->
           ignore (advance state);
           Ast.ConstructorValue constructor_name
-      | _ -> parse_expression state
+      | _ ->
+          let value_span = current_span state in
+          let expr = parse_expression state in
+          Ast.register_expression_span expr value_span;
+          expr
     in
     Ast.Let
       {
@@ -808,7 +817,9 @@ and parse_statement state =
       if match_op state ":" then Some (Types.parse_type state) else None
     in
     expect_op state "=";
+    let value_span = current_span state in
     let value = parse_expression state in
+    Ast.register_expression_span value value_span;
     Ast.Let
       {
         let_name = name;
@@ -820,14 +831,18 @@ and parse_statement state =
       })
   else if check_keyword state "if" then parse_if state span
   else if match_keyword state "while" then (
+    let condition_span = current_span state in
     let condition = parse_expression state in
+    Ast.register_expression_span condition condition_span;
     expect_op state ":";
     let body = parse_block state in
     Ast.While (condition, body, Some span))
   else if match_keyword state "for" then (
     let name = expect_ident state "loop variable" in
     expect_keyword state "in";
+    let iterable_span = current_span state in
     let iterable = parse_expression state in
+    Ast.register_expression_span iterable iterable_span;
     expect_op state ":";
     let body = parse_block state in
     Ast.For (name, iterable, body, Some span))
@@ -1011,10 +1026,15 @@ and parse_statement state =
     let is_assignment = compound_op <> None || match_op state "=" in
     if is_assignment then begin
       let value () =
-        match compound_op with
-        | None -> parse_expression state
-        | Some operator ->
-            Ast.Binary (operator, expression, parse_expression state)
+        let value_span = current_span state in
+        let result =
+          match compound_op with
+          | None -> parse_expression state
+          | Some operator ->
+              Ast.Binary (operator, expression, parse_expression state)
+        in
+        Ast.register_expression_span result value_span;
+        result
       in
       match expression with
       | Ast.Variable name -> Ast.Assign (name, value (), Some span)

@@ -1325,7 +1325,9 @@ let test_diagnostic_spans () =
   check "let annotation error anchors at the let statement"
     (string_contains let_rendered "E_TYPE_MISMATCH"
      && string_contains let_rendered ":2:"
-     && string_contains let_rendered "let x")
+     && string_contains let_rendered "let x");
+  check "let value error anchors at the value expression"
+    (string_contains let_rendered ":2:18")
 
 let test_multi_error_recovery () =
   expect_errors "independent function errors reported together"

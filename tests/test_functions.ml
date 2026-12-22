@@ -688,7 +688,7 @@ module Inner:
           emit_object = false;
           trust_roots = [];
           trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None;
+          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false;
         }
   in
   match
