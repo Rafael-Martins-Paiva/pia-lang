@@ -143,6 +143,7 @@ let options_fingerprint (options : Check_session.options) =
       Printf.sprintf "legacy_visibility=%b\n"
         options.Check_session.legacy_visibility;
       Printf.sprintf "no_expose_all=%b\n" options.Check_session.no_expose_all;
+      Printf.sprintf "debug_hooks=%b\n" options.Check_session.debug_hooks;
       "unseal=" ^ String.concat "," (sorted options.Check_session.unseal) ^ "\n";
       paths_fingerprint "trust_root" options.Check_session.trust_roots;
       paths_fingerprint "trust_revoke"

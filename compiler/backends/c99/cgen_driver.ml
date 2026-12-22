@@ -374,7 +374,7 @@ let emit_contract_clone_thunks emitter registry ~contract_prefixes =
           (clone_suffixes_for emitter func.Check_registry.func_qualified_name))
     functions
 
-let generate_with_map checked ~object_mode =
+let generate_with_map checked ~object_mode ~debug_hooks =
   let registry = checked.Checker.registry in
   let checked_modules = checked.modules in
   let contract_prefixes =
@@ -386,6 +386,7 @@ let generate_with_map checked ~object_mode =
       checked_modules
   in
   let emitter = create_emitter () in
+  emitter.debug_hooks <- debug_hooks;
   collect_monomorphization_clones emitter registry checked_modules;
   collect_inline_functions emitter checked_modules;
   emit emitter "#include \"pia_runtime.h\"";
@@ -438,6 +439,6 @@ let generate_with_map checked ~object_mode =
   ( Buffer.contents emitter.output,
     Cgen_emitter.finalize_source_map emitter ~flush_base )
 
-let generate checked ~object_mode =
-  fst (generate_with_map checked ~object_mode)
+let generate checked ~object_mode ~debug_hooks =
+  fst (generate_with_map checked ~object_mode ~debug_hooks)
 end

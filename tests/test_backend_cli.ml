@@ -2021,6 +2021,45 @@ def main(argv: list[str]) -> unit:
     | Ok _ -> check "main returning str rejected" false)
 
 
+let test_dap_protocol () =
+  let project_root =
+    match Sys.getenv_opt "DUNE_SOURCEROOT" with
+    | Some root -> root
+    | None -> Sys.getcwd ()
+  in
+  let executable =
+    Filename.concat project_root "_build/default/bin/main.exe"
+  in
+  let python_ok = Sys.command "command -v python3 >/dev/null 2>&1" = 0 in
+  if not python_ok then
+    check "pia debug dap (python3 unavailable, skipped)" true
+  else begin
+    let log_path = Filename.temp_file "pia-dap-test" ".log" in
+    let status =
+      Sys.command
+        ("timeout 300 python3 "
+        ^ Filename.quote (Filename.concat project_root "tests/dap_test.py")
+        ^ " " ^ Filename.quote executable ^ " > "
+        ^ Filename.quote log_path ^ " 2>&1")
+    in
+    let output =
+      try
+        let channel = open_in_bin log_path in
+        let contents =
+          Fun.protect
+            ~finally:(fun () -> close_in_noerr channel)
+            (fun () ->
+              really_input_string channel (in_channel_length channel))
+        in
+        contents
+      with Sys_error _ -> ""
+    in
+    (try Sys.remove log_path with Sys_error _ -> ());
+    check "pia debug dap breakpoint stack output termination"
+      (status = 0 && string_contains output "DAP_TEST_OK");
+    if status <> 0 then prerr_endline output
+  end
+
 let test_lsp_protocol () =
   let project_root =
     match Sys.getenv_opt "DUNE_SOURCEROOT" with
@@ -4050,6 +4089,7 @@ let () =
     test_bare_none;
     test_gated_primitives;
     test_lsp_protocol;
+    test_dap_protocol;
     test_build_cache;
     test_gc_stress;
     test_piai_consumable;

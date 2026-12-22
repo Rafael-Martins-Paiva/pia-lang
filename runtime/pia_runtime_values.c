@@ -5,6 +5,10 @@
 #include <time.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <poll.h>
+#include <string.h>
 
 PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
 
@@ -2060,3 +2064,198 @@ size_t pia_len(PValue value) {
     return 0;
 }
 
+
+/* ---- DAP debug support (pia debug adapter) --------------------------
+   Enabled only when the debuggee was launched with debug hooks
+   (generated C calls pia_debug_stmt per statement) and the
+   PIA_DEBUG_SOCK environment variable names the adapter's Unix
+   socket. Only the main task hooks (spawned tasks run free).
+   Protocol (line-based over the socket):
+     debuggee -> adapter: "STOP <file> <line> <function>"
+     adapter -> debuggee: "BP <line> <0|1> <path...>",
+       "GO" | "CONT" | "STEP" | "QUIT"
+   The first statement always stops (step-once armed at connect),
+   which is the adapter's synchronization point. */
+static int pia_debug_enabled = 0;
+static int pia_debug_fd = -1;
+static pthread_mutex_t pia_debug_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pia_debug_resume_cond = PTHREAD_COND_INITIALIZER;
+static int pia_debug_resume = 0;
+static int pia_debug_step_once = 0;
+static pthread_once_t pia_debug_once = PTHREAD_ONCE_INIT;
+
+#define PIA_DEBUG_BP_MAX 256
+typedef struct PiaDebugBp {
+    char *file;
+    int line;
+    int on;
+} PiaDebugBp;
+static PiaDebugBp pia_debug_bps[PIA_DEBUG_BP_MAX];
+static int pia_debug_bp_count = 0;
+
+static void pia_debug_send_line(const char *line) {
+    size_t length = strlen(line);
+    size_t sent = 0;
+    while (sent < length) {
+        ssize_t written = send(pia_debug_fd, line + sent, length - sent, 0);
+        if (written <= 0) {
+            pia_debug_enabled = 0;
+            return;
+        }
+        sent += (size_t)written;
+    }
+    (void)send(pia_debug_fd, "\n", 1, 0);
+}
+
+static void pia_debug_handle_line(char *buffer) {
+    size_t length = strlen(buffer);
+    while (length > 0
+           && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r'))
+        buffer[--length] = '\0';
+    pthread_mutex_lock(&pia_debug_lock);
+    if (strncmp(buffer, "BP ", 3) == 0) {
+        int line = 0;
+        int on = 0;
+        char *cursor = buffer + 3;
+        char *path = NULL;
+        /* Format: BP <line> <0|1> <path...> (path may contain spaces) */
+        line = (int)strtol(cursor, &cursor, 10);
+        on = (int)strtol(cursor, &cursor, 10);
+        while (*cursor == ' ') cursor++;
+        path = cursor;
+        int found = -1;
+        for (int index = 0; index < pia_debug_bp_count; index++) {
+            if (pia_debug_bps[index].line == line
+                && strcmp(pia_debug_bps[index].file, path) == 0) {
+                found = index;
+                break;
+            }
+        }
+        if (found >= 0) {
+            pia_debug_bps[found].on = on;
+        } else if (pia_debug_bp_count < PIA_DEBUG_BP_MAX) {
+            pia_debug_bps[pia_debug_bp_count].file = strdup(path);
+            pia_debug_bps[pia_debug_bp_count].line = line;
+            pia_debug_bps[pia_debug_bp_count].on = on;
+            pia_debug_bp_count++;
+        }
+    } else if (strcmp(buffer, "GO") == 0 || strcmp(buffer, "CONT") == 0) {
+        pia_debug_step_once = 0;
+        pia_debug_resume = 1;
+        pthread_cond_broadcast(&pia_debug_resume_cond);
+    } else if (strcmp(buffer, "STEP") == 0) {
+        pia_debug_step_once = 1;
+        pia_debug_resume = 1;
+        pthread_cond_broadcast(&pia_debug_resume_cond);
+    } else if (strcmp(buffer, "QUIT") == 0) {
+        pia_debug_enabled = 0;
+        pia_debug_resume = 1;
+        pthread_cond_broadcast(&pia_debug_resume_cond);
+    }
+    pthread_mutex_unlock(&pia_debug_lock);
+}
+
+static void *pia_debug_reader(void *argument) {
+    (void)argument;
+    /* Raw read() only: a stdio stream here would deadlock libc
+       exit flushing (the runtime's exit path flushes all streams
+       and would block on this thread's fgets lock forever). */
+    char buffer[8192];
+    size_t have = 0;
+    for (;;) {
+        ssize_t count = read(pia_debug_fd, buffer + have,
+                             sizeof(buffer) - 1 - have);
+        char *newline = NULL;
+        if (count <= 0) break;
+        have += (size_t)count;
+        buffer[have] = '\0';
+        while ((newline = strchr(buffer, '\n')) != NULL) {
+            size_t line_length = (size_t)(newline - buffer);
+            char saved = buffer[line_length];
+            buffer[line_length] = '\0';
+            pia_debug_handle_line(buffer);
+            buffer[line_length] = saved;
+            size_t consumed = line_length + 1;
+            memmove(buffer, buffer + consumed, have - consumed);
+            have -= consumed;
+            buffer[have] = '\0';
+        }
+        if (have >= sizeof(buffer) - 1) have = 0;
+    }
+    /* Adapter went away: run free. */
+    pthread_mutex_lock(&pia_debug_lock);
+    pia_debug_enabled = 0;
+    pia_debug_resume = 1;
+    pthread_cond_broadcast(&pia_debug_resume_cond);
+    pthread_mutex_unlock(&pia_debug_lock);
+    return NULL;
+}
+
+static void pia_debug_init_once(void) {
+    const char *path = getenv("PIA_DEBUG_SOCK");
+    struct sockaddr_un address;
+    pthread_t reader;
+    if (path == NULL || path[0] == '\0') return;
+    pia_debug_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (pia_debug_fd < 0) return;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof(address.sun_path)) {
+        close(pia_debug_fd);
+        pia_debug_fd = -1;
+        return;
+    }
+    strcpy(address.sun_path, path);
+    if (connect(pia_debug_fd, (struct sockaddr *)&address,
+                sizeof(address))
+        != 0) {
+        close(pia_debug_fd);
+        pia_debug_fd = -1;
+        return;
+    }
+    pia_debug_enabled = 1;
+    pia_debug_step_once = 1;
+    if (pthread_create(&reader, NULL, pia_debug_reader, NULL) == 0)
+        (void)pthread_detach(reader);
+    else {
+        pia_debug_enabled = 0;
+        close(pia_debug_fd);
+        pia_debug_fd = -1;
+    }
+}
+
+void pia_debug_stmt(const char *file, int line, const char *function_name) {
+    char message[4096];
+    int hit = 0;
+    pthread_once(&pia_debug_once, pia_debug_init_once);
+    if (!pia_debug_enabled) return;
+    if (pia_current_task != (size_t)-1) return;
+    pthread_mutex_lock(&pia_debug_lock);
+    if (!pia_debug_enabled) {
+        pthread_mutex_unlock(&pia_debug_lock);
+        return;
+    }
+    if (pia_debug_step_once) hit = 1;
+    if (!hit) {
+        for (int index = 0; index < pia_debug_bp_count; index++) {
+            if (pia_debug_bps[index].on
+                && pia_debug_bps[index].line == line
+                && strcmp(pia_debug_bps[index].file, file) == 0) {
+                hit = 1;
+                break;
+            }
+        }
+    }
+    if (!hit) {
+        pthread_mutex_unlock(&pia_debug_lock);
+        return;
+    }
+    pia_debug_step_once = 0;
+    pia_debug_resume = 0;
+    snprintf(message, sizeof(message), "STOP %s %d %s", file, line,
+             function_name != NULL ? function_name : "");
+    pia_debug_send_line(message);
+    while (!pia_debug_resume && pia_debug_enabled)
+        pthread_cond_wait(&pia_debug_resume_cond, &pia_debug_lock);
+    pthread_mutex_unlock(&pia_debug_lock);
+}

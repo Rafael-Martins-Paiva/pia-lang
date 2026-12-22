@@ -12,6 +12,7 @@ open Cli_cache
 open Cli_test
 open Cli_watch
 open Cli_pion
+open Cli_debug
 
 let json_requested argv =
   match Array.to_list argv with
@@ -118,6 +119,7 @@ let main argv =
       run_repl ();
       0
   | Ok Lsp -> run_lsp ()
+  | Ok Debug_adapter -> run_debug_adapter ()
   | Ok (Cache (action, dir)) -> (
       match run_cache action dir with
       | Ok () -> 0

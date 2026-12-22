@@ -237,8 +237,9 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
   (* MIR statement emission; Phi (SSA join) reads the phi target cell.
      Record the statement origin span before emitting so the sidecar
      source map can attribute generated lines to source statements. *)
-  (match statement with
-  | Mir_types.Let let_decl -> let_decl.Mir_types.let_span
+  let stmt_span =
+    match statement with
+    | Mir_types.Let let_decl -> let_decl.Mir_types.let_span
   | Mir_types.Assign (_, _, span)
   | Mir_types.FieldAssign (_, _, _, span)
   | Mir_types.NestedFieldAssign (_, _, _, span)
@@ -252,8 +253,21 @@ and emit_mir_statement (ctx : Cgen_context.t) statement =
   | Mir_types.SpawnScope (_, span) | Mir_types.Select (_, span) ->
       span
   | Mir_types.Expr _ | Mir_types.Phi _ | Mir_types.Errdefer _
-  | Mir_types.Break | Mir_types.Continue -> None)
-  |> Option.iter (Cgen_emitter.record_span ctx.emitter);
+  | Mir_types.Break | Mir_types.Continue -> None
+  in
+  Option.iter (Cgen_emitter.record_span ctx.emitter) stmt_span;
+  (* Debug hook (--debug builds): report this statement to the
+     DAP adapter before executing it. Statements without spans
+     (Expr/Phi/Errdefer/break/continue) are not hooked. *)
+  (match stmt_span with
+   | Some span when ctx.emitter.debug_hooks ->
+       emitf ctx.emitter "pia_debug_stmt(%s, %d, %s);"
+         (Cgen_names.c_string span.Span.file)
+         span.Span.start_pos.line
+         (Cgen_names.c_string
+            (Option.value ~default:""
+               ctx.emitter.current_function_name))
+   | _ -> ());
   match statement with
   | Mir_types.Phi phi ->
       let value =

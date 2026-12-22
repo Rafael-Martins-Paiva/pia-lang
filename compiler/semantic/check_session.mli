@@ -5,6 +5,7 @@ type options = {
   legacy_visibility : bool;
   no_expose_all : bool;
   emit_object : bool;
+  debug_hooks : bool;
   trust_roots : string list;
   trust_revocations : string list;
   sign_key_path : string option;

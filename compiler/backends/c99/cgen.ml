@@ -818,10 +818,12 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
           in
           None
 
-let build checked ~output_path ~object_mode ~extra_objects =
+let build checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
   let generated_c = output_path ^ ".c" in
   let log_path = output_path ^ ".build.log" in
-  let c_source, source_map = Driver.generate_with_map checked ~object_mode in
+  let c_source, source_map =
+    Driver.generate_with_map checked ~object_mode ~debug_hooks
+  in
   (try
      write_file generated_c c_source;
      write_file (generated_c ^ ".map.json") (source_map_json source_map)

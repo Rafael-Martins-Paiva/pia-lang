@@ -29,6 +29,7 @@ type emitter = {
   mutable aux_segments : (int * int) list;
   mutable aux_segment_counter : int;
   mutable recording_segment : int option;
+  mutable debug_hooks : bool;
 }
 
 let create_emitter () =
@@ -51,6 +52,7 @@ let create_emitter () =
     aux_segments = [];
     aux_segment_counter = 0;
     recording_segment = None;
+    debug_hooks = false;
   }
 
 let count_newlines text =

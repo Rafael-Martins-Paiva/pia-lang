@@ -1,4 +1,4 @@
 (executable
  (name main)
  (public_name pia)
- (libraries pia unix))
+ (libraries pia unix threads))

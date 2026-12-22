@@ -155,8 +155,9 @@ let artifact_path source_name =
   | Some base -> base ^ ".exe"
   | None -> source_name ^ ".exe"
 
-let compile_c checked ~output_path ~object_mode ~extra_objects =
-  Cgen.build checked ~output_path ~object_mode ~extra_objects
+let compile_c checked ~output_path ~object_mode ~extra_objects
+    ~debug_hooks =
+  Cgen.build checked ~output_path ~object_mode ~extra_objects ~debug_hooks
 
 let object_path_for source_name =
   match Filename.chop_suffix_opt ~suffix:".pia" source_name with
@@ -249,7 +250,8 @@ let compile_stage source (checked : Checker.result) warnings ~options :
     else
       let result =
         stage source (fun () ->
-            ( compile_c checked ~output_path ~object_mode ~extra_objects,
+            ( compile_c checked ~output_path ~object_mode ~extra_objects
+                ~debug_hooks:options.Check_session.debug_hooks,
               warnings ))
       in
       (match (result, fingerprint) with

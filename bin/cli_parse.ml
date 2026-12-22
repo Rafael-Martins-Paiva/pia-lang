@@ -29,6 +29,7 @@ type command =
   | Explain of string
   | Repl
   | Lsp
+  | Debug_adapter
   | Watch of check_request * string * bool
   | Cache of string * string option
   | Pion of string * string
@@ -97,6 +98,8 @@ let parse_check args =
           source_name rest
     | "--strict" :: rest ->
         loop { options with Check_session.strict = true } source_name rest
+    | "--debug" :: rest ->
+        loop { options with Check_session.debug_hooks = true } source_name rest
     | "--object" :: rest ->
         loop { options with Check_session.emit_object = true } source_name rest
     | "--no-cache" :: rest ->
@@ -367,6 +370,7 @@ let parse_argv argv =
       | "keygen" :: _ ->
           Error [ usage_diagnostic "`pia keygen` expects one key file path" ]
       | [ "lsp" ] -> Ok Lsp
+      | [ "debug" ] -> Ok Debug_adapter
       | "lsp" :: _ ->
           Error [ usage_diagnostic "`pia lsp` expects no arguments" ]
       | [ "repl" ] -> Ok Repl
