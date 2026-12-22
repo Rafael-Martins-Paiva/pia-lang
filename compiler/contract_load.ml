@@ -1,13 +1,12 @@
 (* Reconstruct a synthetic Ast.module_ from a generated .piai contract so
    the checker can typecheck importers against the contract alone
-   (separate compilation, check-only). Schema 0.2 additionally renders
-   exposed exceptions, traits with their implementations (associated
-   types and trait type arguments), and default expressions over a
-   reconstructible subset, so all of those cross the contract boundary.
-   Schema 0.1 contracts are still accepted, with traits reconstructed
-   without implementations and defaults synthesized for primitive types.
-   Function bodies are absent, so the driver rejects builds that would
-   need contract-only modules unless objects are linked. *)
+   (separate compilation, check-only). Only schema 0.3 is accepted;
+   it renders exposed exceptions, traits with their implementations
+   (associated types and trait type arguments), and default
+   expressions over a reconstructible subset, so all of those cross
+   the contract boundary. Function bodies are absent, so the driver
+   rejects builds that would need contract-only modules unless
+   objects are linked. *)
 
 exception Load_error of string
 
@@ -387,7 +386,7 @@ let rec expression_of_json value =
   | _ -> None
 
 (* A rendered default expression wins over the primitive synthesis;
-   unencodable or absent defaults (schema 0.1) fall back to it. *)
+   unencodable or absent defaults fall back to it. *)
 let default_of_json obj type_expr =
   match Json.get "default" obj with
   | Some ((Json.Obj _) as encoded) -> (
@@ -597,7 +596,7 @@ let privilege_of_json entry =
 
 (* Present-but-empty is meaningful (`#[privileges()]` forbids every
    privilege), so presence in the JSON yields an attribute even when
-   the list is empty; an absent field (schema 0.1/0.2) yields none. *)
+   the list is empty; an absent field yields none. *)
 let privileges_attribute_of_json obj key =
   match Json.get key obj with
   | Some (Json.Arr entries) ->
@@ -1252,12 +1251,6 @@ let trait_items_of_json ~module_name obj =
         | Some implementations ->
             List.filter_map
               (fun impl ->
-                match Json.as_string impl with
-                | Some _ ->
-                    (* Schema 0.1: bare target keys carry no trait type
-                       arguments or associated types to rebuild from. *)
-                    None
-                | None -> (
                     match get_string_opt impl "target" with
                     | None -> None
                     | Some target_text ->
@@ -1433,7 +1426,7 @@ let trait_items_of_json ~module_name obj =
                                    associated;
                                methods;
                                span = None;
-                             })))
+                             }))
               implementations
       in
       trait_decl :: impl_items
@@ -1452,11 +1445,10 @@ let load ~contents =
       fail ("invalid .piai contract: " ^ message)
   in
   (match get_string_opt contract "schema_version" with
-  | Some "0.1" | Some "0.2" | Some "0.3" -> ()
+  | Some "0.3" -> ()
   | Some other ->
       fail
-        ("unsupported .piai schema_version `" ^ other
-        ^ "` (expected 0.1, 0.2 or 0.3)")
+        ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.3)")
    | None -> fail "missing schema_version in .piai contract");
   let module_object =
     match Json.get "module" contract with
@@ -1474,24 +1466,6 @@ let load ~contents =
     | None -> fail "missing exposed_items in .piai contract"
   in
   let expose_payload = string_list contract "expose_list" in
-  (* Schema 0.1/0.2 contracts have no module-privilege field; an exposed
-     extern declaration in one implies the FFI layer declaration the
-     current checker requires. *)
-  let legacy_ffi_attribute =
-    if Json.get "module_privileges" contract <> None then []
-    else
-      let has_extern =
-        match get_list_opt contract "exposed_items" with
-        | Some entries ->
-            List.exists
-              (fun entry -> Option.is_some (get_string_opt entry "extern"))
-              entries
-        | None -> false
-      in
-      if has_extern then
-        [ attribute ~name:"privileges" ~payload:[ "ffi.native" ] ]
-      else []
-  in
   let module_ =
     {
       Ast.name = Some module_name;
@@ -1501,8 +1475,7 @@ let load ~contents =
         | _ -> [ attribute ~name:"expose" ~payload:expose_payload ])
         @ list_attribute "cap" (string_list contract "module_cap_ceiling")
         @ list_attribute "effect" (string_list contract "module_effects")
-        @ privileges_attribute_of_json contract "module_privileges"
-        @ legacy_ffi_attribute;
+        @ privileges_attribute_of_json contract "module_privileges";
       items;
       span = None;
     }
