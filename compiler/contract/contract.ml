@@ -70,6 +70,145 @@ let rec checked_type_name type_ =
   | Check_types.TVar var -> if var.name = "_" then "unknown" else var.name
   | Check_types.TError -> "error"
 
+(* Structured type encoding (schema 0.4): types cross the
+   contract boundary as JSON objects, not rendered strings, so
+   the loader never re-parses prose. checked_type_name above is
+   retained only for the human-readable type_signature fields. *)
+let rec ty_json type_ =
+  match Check_types.prune type_ with
+  | Check_types.TUnit -> json_object [ ("kind", json_string "unit") ]
+  | Check_types.TBool -> json_object [ ("kind", json_string "bool") ]
+  | Check_types.TInt -> json_object [ ("kind", json_string "int") ]
+  | Check_types.TFloat -> json_object [ ("kind", json_string "float") ]
+  | Check_types.TStr -> json_object [ ("kind", json_string "str") ]
+  | Check_types.TBytes -> json_object [ ("kind", json_string "bytes") ]
+  | Check_types.TError -> json_object [ ("kind", json_string "error") ]
+  | Check_types.TVar var ->
+      json_object
+        [
+          ("kind", json_string "var");
+          ("name", json_string (if var.name = "_" then "unknown" else var.name));
+        ]
+  | Check_types.TList element ->
+      json_object
+        [
+          ("kind", json_string "list");
+          ("element", ty_json element);
+        ]
+  | Check_types.TOption element ->
+      json_object
+        [
+          ("kind", json_string "option");
+          ("element", ty_json element);
+        ]
+  | Check_types.TResult (ok, error) ->
+      json_object
+        [
+          ("kind", json_string "result");
+          ("ok", ty_json ok);
+          ("error", ty_json error);
+        ]
+  | Check_types.TTuple items ->
+      json_object
+        [
+          ("kind", json_string "tuple");
+          ("items", json_list ty_json items);
+        ]
+  | Check_types.TNamed (name, args) ->
+      json_object
+        [
+          ("kind", json_string "named");
+          ("name", json_string name);
+          ("args", json_list ty_json args);
+        ]
+  | Check_types.TFun (params, return_) ->
+      json_object
+        [
+          ("kind", json_string "fun");
+          ("params", json_list ty_json params);
+          ("return", ty_json return_);
+        ]
+  | Check_types.TFunNamed (params, return_) ->
+      json_object
+        [
+          ("kind", json_string "fun_named");
+          ( "params",
+            json_list
+              (fun (name, type_, _) ->
+                json_object
+                  [
+                    ("name", json_string name);
+                    ("type", ty_json type_);
+                  ])
+              params );
+          ("return", ty_json return_);
+        ]
+  | Check_types.TFunGeneric generic ->
+      ty_json
+        (Check_types.TFunNamed
+           (generic.generic_named_params, generic.generic_return))
+
+let rec ast_ty_json = function
+  | Ast.Unit -> json_object [ ("kind", json_string "unit") ]
+  | Ast.Bool -> json_object [ ("kind", json_string "bool") ]
+  | Ast.Int -> json_object [ ("kind", json_string "int") ]
+  | Ast.Float -> json_object [ ("kind", json_string "float") ]
+  | Ast.Str -> json_object [ ("kind", json_string "str") ]
+  | Ast.Bytes -> json_object [ ("kind", json_string "bytes") ]
+  | Ast.Named name ->
+      json_object
+        [
+          ("kind", json_string "named");
+          ("name", json_string name);
+          ("args", json_list (fun value -> value) []);
+        ]
+  | Ast.Apply (name, args) ->
+      json_object
+        [
+          ("kind", json_string "named");
+          ("name", json_string name);
+          ("args", json_list ast_ty_json args);
+        ]
+  | Ast.ListOf element ->
+      json_object
+        [
+          ("kind", json_string "list");
+          ("element", ast_ty_json element);
+        ]
+  | Ast.OptionOf element ->
+      json_object
+        [
+          ("kind", json_string "option");
+          ("element", ast_ty_json element);
+        ]
+  | Ast.ResultOf (ok, error) ->
+      json_object
+        [
+          ("kind", json_string "result");
+          ("ok", ast_ty_json ok);
+          ("error", ast_ty_json error);
+        ]
+  | Ast.TupleOf items ->
+      json_object
+        [
+          ("kind", json_string "tuple");
+          ("items", json_list ast_ty_json items);
+        ]
+  | Ast.FunctionOf (params, return_) ->
+      json_object
+        [
+          ("kind", json_string "fun");
+          ("params", json_list ast_ty_json params);
+          ("return", ast_ty_json return_);
+        ]
+  | Ast.TypeProjection (base, associated, args) ->
+      json_object
+        [
+          ("kind", json_string "named");
+          ("name", json_string (base ^ "::" ^ associated));
+          ("args", json_list ast_ty_json args);
+        ]
+
 let trust_clause_json clause =
   match clause with
   | Check_attributes.TSigned key ->
@@ -355,7 +494,7 @@ let param_json param =
   json_object
     [
       ("name", json_string param.Check_registry.param_name);
-      ("type", json_string (checked_type_name param.param_type));
+      ("type", ty_json param.param_type);
       ( "has_default",
         if Option.is_some param.param_default then "true" else "false" );
       ("default", default_json param.param_default);
@@ -436,6 +575,7 @@ let function_json_of_info (checked_module : Checker.checked_module)
         | Some symbol -> json_string symbol
         | None -> "null" );
       ("type_signature", json_string type_signature);
+      ("return_type", ty_json info.func_return);
       ("type_params", json_string_list info.func_type_params);
       ( "lifetime_params",
         json_string_list info.Check_registry.func_lifetime_params );
@@ -511,7 +651,7 @@ let type_json (checked_module : Checker.checked_module) type_info =
               json_object
                 [
                   ("name", json_string field.Check_patterns.field_name);
-                  ("type", json_string (checked_type_name field.field_type));
+                  ("type", ty_json field.field_type);
                   ("exposed", "true");
                   ( "has_default",
                     if Option.is_some field.field_default then "true"
@@ -526,7 +666,7 @@ let type_json (checked_module : Checker.checked_module) type_info =
               json_object
                 [
                   ("name", json_string field.Check_patterns.field_name);
-                  ("type", json_string (checked_type_name field.field_type));
+                  ("type", ty_json field.field_type);
                   ( "has_default",
                     if Option.is_some field.field_default then "true"
                     else "false" );
@@ -560,7 +700,7 @@ let type_json (checked_module : Checker.checked_module) type_info =
                     json_object
                       [
                         ("name", json_string name);
-                        ("type", json_string (checked_type_name type_));
+                        ("type", ty_json type_);
                       ])
                   payload_names case.enum_payload
               in
@@ -644,8 +784,7 @@ let rec statement_json_opt statement =
               ("name", json_string let_decl.let_name);
               ( "type",
                 match let_decl.let_type with
-                | Some type_expr ->
-                    json_string (Check_types.render_type type_expr)
+                | Some type_expr -> ast_ty_json type_expr
                 | None -> "null" );
               value_field;
               ("mutable", if let_decl.let_mutable then "true" else "false");
@@ -826,8 +965,7 @@ let trait_method_json checked_module (trait_method : Check_registry.trait_method
           trait_method.trait_method_type_constraints );
       ("type_signature", json_string (checked_type_name type_signature));
       ("params", json_list param_json params);
-      ( "return_type",
-        json_string (checked_type_name trait_method.trait_method_return) );
+      ("return_type", ty_json trait_method.trait_method_return);
       ( "has_default_body",
         if Option.is_some trait_method.trait_method_default then "true"
         else "false" );
@@ -920,8 +1058,7 @@ let impl_groups_json registry trait_key =
                    []
                    first.Check_registry.impl_constraints) );
             ( "trait_type_args",
-              json_string_list
-                (List.map checked_type_name first.Check_registry.impl_trait_type_args) );
+              json_list ty_json first.Check_registry.impl_trait_type_args );
             ( "associated_types",
               json_list
                 (fun (name, assoc_params, type_) ->
@@ -929,7 +1066,7 @@ let impl_groups_json registry trait_key =
                     [
                       ("name", json_string name);
                       ("params", json_string_list assoc_params);
-                      ("type", json_string (checked_type_name type_));
+                      ("type", ty_json type_);
                     ])
                 first.Check_registry.impl_associated_types );
             ( "methods",
@@ -974,7 +1111,7 @@ let exception_json (checked_module : Checker.checked_module) registry
         json_object
           [
             ("name", json_string name);
-            ("type", json_string (checked_type_name type_));
+            ("type", ty_json type_);
           ])
       payload_names payload
   in
@@ -1019,7 +1156,7 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
               [
                 ("name", json_string super_key);
                 ( "type_args",
-                  json_string_list (List.map checked_type_name super_args) );
+                  json_list ty_json super_args );
               ])
           trait.trait_supertraits );
       ( "associated_types",
@@ -1041,8 +1178,7 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
                     List.assoc_opt name
                       trait.Check_registry.trait_associated_defaults
                   with
-                  | Some default_type ->
-                      json_string (checked_type_name default_type)
+                  | Some default_type -> ty_json default_type
                   | None -> "null" );
               ])
           trait.trait_associated_types );
@@ -1064,6 +1200,7 @@ let value_json (checked_module : Checker.checked_module) value =
       ("kind", json_string "value");
       ("name", json_string info.value_short_name);
       ("type_signature", json_string (checked_type_name info.value_type));
+      ("type", ty_json info.value_type);
       ( "data",
         json_string_list
           (if info.value_secret then [ "secret" ] else [ "public" ]) );
@@ -1175,7 +1312,7 @@ let generate ?sign_seed ~registry ~checked_modules
   in
   json_object
     [
-      ("schema_version", json_string "0.3");
+      ("schema_version", json_string "0.4");
       ( "module",
         json_object
           [
@@ -1309,15 +1446,25 @@ let generate ?sign_seed ~registry ~checked_modules
   match sign_seed with
   | None -> render "null"
   | Some seed ->
-      let unsigned = render "null" in
+      (* Sign the canonical rendering (schema 0.4): parse the
+         rendered contract, drop provenance_signature, canonicalize
+         (sorted keys, JCS escapes), sign those bytes, and splice
+         the signature object back in place. Verification mirrors
+         this exactly, so formatting choices of the generator are
+         no longer part of the trust assumption. *)
+      let unsigned_obj =
+        Contract_trust.without_provenance (Pia__Json.parse (render "null"))
+      in
+      let canonical = Pia__Json.canonical_render unsigned_obj in
       let public = Ed25519.public_key_of_seed seed in
       let key_id = String.sub (Sha256.hex public) 0 16 in
-      let signature_json =
-        json_object
+      let signature_obj =
+        Pia__Json.Obj
           [
-            ("algorithm", json_string "ed25519");
-            ("key_id", json_string key_id);
-            ("signature", json_string (hex_encode (Ed25519.sign seed unsigned)));
+            ("algorithm", Pia__Json.Str "ed25519");
+            ("key_id", Pia__Json.Str key_id);
+            ( "signature",
+              Pia__Json.Str (hex_encode (Ed25519.sign seed canonical)) );
           ]
       in
-      render signature_json
+      Pia__Json.render (Contract_trust.with_provenance unsigned_obj signature_obj)

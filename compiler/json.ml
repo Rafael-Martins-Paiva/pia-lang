@@ -61,6 +61,68 @@ let render value =
   render_into into value;
   Buffer.contents into
 
+(* Canonical rendering (RFC 8785 subset for the value shapes this
+   project emits): object keys sorted bytewise, no whitespace,
+   minimal string escaping with the short control forms. Used as
+   the signed payload for contract provenance so verification
+   does not depend on field order or formatting choices of the
+   generator. Numbers render as ints (contracts carry no floats
+   as JSON numbers; %g fallback is deterministic on both sides
+   because both canonicalize from parsed values). *)
+let canonical_escape into value =
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string into "\\\""
+      | '\\' -> Buffer.add_string into "\\\\"
+      | '\n' -> Buffer.add_string into "\\n"
+      | '\r' -> Buffer.add_string into "\\r"
+      | '\t' -> Buffer.add_string into "\\t"
+      | '\008' -> Buffer.add_string into "\\b"
+      | '\012' -> Buffer.add_string into "\\f"
+      | c when Char.code c < 0x20 ->
+          Printf.bprintf into "\\u%04x" (Char.code c)
+      | c -> Buffer.add_char into c)
+    value
+
+let rec canonical_into into = function
+  | Null -> Buffer.add_string into "null"
+  | Bool true -> Buffer.add_string into "true"
+  | Bool false -> Buffer.add_string into "false"
+  | Int value -> Printf.bprintf into "%d" value
+  | Float value -> Printf.bprintf into "%g" value
+  | Str value ->
+      Buffer.add_char into '"';
+      canonical_escape into value;
+      Buffer.add_char into '"'
+  | Arr items ->
+      Buffer.add_char into '[';
+      List.iteri
+        (fun index item ->
+          if index > 0 then Buffer.add_char into ',';
+          canonical_into into item)
+        items;
+      Buffer.add_char into ']'
+  | Obj fields ->
+      let sorted =
+        List.sort (fun (left, _) (right, _) -> String.compare left right) fields
+      in
+      Buffer.add_char into '{';
+      List.iteri
+        (fun index (name, value) ->
+          if index > 0 then Buffer.add_char into ',';
+          Buffer.add_char into '"';
+          canonical_escape into name;
+          Buffer.add_string into "\":";
+          canonical_into into value)
+        sorted;
+      Buffer.add_char into '}'
+
+let canonical_render value =
+  let into = Buffer.create 256 in
+  canonical_into into value;
+  Buffer.contents into
+
 let parse source =
   let length = String.length source in
   let position = ref 0 in

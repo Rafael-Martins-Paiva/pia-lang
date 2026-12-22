@@ -122,6 +122,16 @@ def main():
                 saw_output = True
         elif msg.get("event") == "terminated":
             terminated = True
+    # Drain briefly: the stdout reader thread may deliver the
+    # output event just after the socket EOF terminated event.
+    drain_deadline = time.time() + 10
+    while not saw_output and time.time() < drain_deadline:
+        try:
+            msg = responses.get(timeout=2)
+        except queue.Empty:
+            break
+        if msg.get("event") == "output" and "3" in msg["body"].get("output", ""):
+            saw_output = True
     assert stack_checked, "never stopped at breakpoint"
     assert saw_output, "program output 3 not observed"
     assert terminated, "no terminated event"

@@ -208,6 +208,119 @@ let parse_return_type ~module_name signature =
       fail
         ("unsupported function signature in contract: `" ^ signature ^ "`")
 
+(* Structured type encoding (schema 0.4): types cross the contract
+   boundary as JSON objects, never as rendered prose. *)
+let rec type_of_json ~module_name json =
+  match json with
+  | Json.Obj fields ->
+      let field name =
+        match List.assoc_opt name fields with
+        | Some value -> value
+        | None -> fail ("contract type missing field `" ^ name ^ "`")
+      in
+      let kind =
+        match List.assoc_opt "kind" fields with
+        | Some (Json.Str kind) -> kind
+        | _ -> fail "contract type missing kind"
+      in
+      let string_field name =
+        match field name with
+        | Json.Str value -> value
+        | _ -> fail ("contract type field `" ^ name ^ "` must be a string")
+      in
+      let list_field name =
+        match field name with
+        | Json.Arr items -> items
+        | _ -> fail ("contract type field `" ^ name ^ "` must be an array")
+      in
+      let item = type_of_json ~module_name in
+      (match kind with
+       | "unit" -> Ast.Unit
+       | "bool" -> Ast.Bool
+       | "int" -> Ast.Int
+       | "float" -> Ast.Float
+       | "str" -> Ast.Str
+       | "bytes" -> Ast.Bytes
+       | "error" -> Ast.Named "error"
+       | "var" -> Ast.Named (string_field "name")
+       | "list" -> Ast.ListOf (item (field "element"))
+       | "option" -> Ast.OptionOf (item (field "element"))
+       | "result" ->
+           Ast.ResultOf (item (field "ok"), item (field "error"))
+       | "tuple" -> (
+           match List.map item (list_field "items") with
+           | [] -> Ast.Unit
+           | [ single ] -> single
+           | items -> Ast.TupleOf items)
+       | "named" ->
+           let name = string_field "name" in
+           let args = List.map item (list_field "args") in
+           let segments = String.split_on_char ':' name |> List.filter ((<>) "") in
+           let capitalized segment =
+             segment <> ""
+             && segment.[0] >= 'A'
+             && segment.[0] <= 'Z'
+           in
+           (match segments with
+            | [ param; associated ]
+              when capitalized param && capitalized associated ->
+                Ast.TypeProjection (param, associated, args)
+            | _ ->
+                if args = [] then Ast.Named name
+                else Ast.Apply (name, args))
+       | "fun" ->
+           Ast.FunctionOf
+             ( List.map item (list_field "params"),
+               item (field "return") )
+       | "fun_named" ->
+           Ast.FunctionOf
+             ( List.map
+                 (fun param ->
+                   match param with
+                   | Json.Obj _ -> item (field_of param "type")
+                   | _ -> fail "contract fun_named param must be an object")
+                 (list_field "params"),
+               item (field "return") )
+       | other -> fail ("unknown contract type kind `" ^ other ^ "`"))
+  | _ -> fail "contract type must be a JSON object (schema 0.4)"
+
+and field_of json name =
+  match json with
+  | Json.Obj fields -> (
+      match List.assoc_opt name fields with
+      | Some value -> value
+      | None -> fail ("contract type missing field `" ^ name ^ "`"))
+  | _ -> fail "contract type must be a JSON object (schema 0.4)"
+
+(* Render an Ast.type_expr back to the textual grammar the trait
+   substitution pipeline consumes (trait_type_args, associated
+   types, supertrait args). *)
+let rec rendered_of_type_expr = function
+  | Ast.Unit -> "unit"
+  | Ast.Bool -> "bool"
+  | Ast.Int -> "int"
+  | Ast.Float -> "float"
+  | Ast.Str -> "str"
+  | Ast.Bytes -> "bytes"
+  | Ast.Named name -> name
+  | Ast.Apply (name, args) ->
+      name ^ "[" ^ String.concat ", " (List.map rendered_of_type_expr args) ^ "]"
+  | Ast.ListOf item -> "list[" ^ rendered_of_type_expr item ^ "]"
+  | Ast.OptionOf item -> "option[" ^ rendered_of_type_expr item ^ "]"
+  | Ast.ResultOf (ok, error) ->
+      "result[" ^ rendered_of_type_expr ok ^ ", "
+      ^ rendered_of_type_expr error ^ "]"
+  | Ast.TupleOf items ->
+      "(" ^ String.concat ", " (List.map rendered_of_type_expr items) ^ ")"
+  | Ast.FunctionOf (params, return_) ->
+      "("
+      ^ String.concat ", " (List.map rendered_of_type_expr params)
+      ^ ") -> " ^ rendered_of_type_expr return_
+  | Ast.TypeProjection (base, associated, args) ->
+      base ^ "::" ^ associated
+      ^ (if args = [] then ""
+         else "[" ^ String.concat ", " (List.map rendered_of_type_expr args) ^ "]")
+
 (* ---- synthetic defaults for primitive types -------------------------- *)
 
 let rec default_for_type = function
@@ -411,8 +524,7 @@ let rec statement_of_json ~module_name value =
       | Some name, Some let_value ->
           let type_expr =
             match Json.get "type" value with
-            | Some (Json.Str type_text) ->
-                Some (parse_type_string ~module_name type_text)
+            | Some json -> Some (type_of_json ~module_name json)
             | _ -> None
           in
           Some
@@ -658,9 +770,9 @@ let merge_simple_constraints simple =
     [] simple
 
 let field_of_json ~module_name ~with_default obj =
-  match (get_string_opt obj "name", get_string_opt obj "type") with
-  | Some name, Some type_text ->
-      let type_expr = parse_type_string ~module_name type_text in
+  match (get_string_opt obj "name", Json.get "type" obj) with
+  | Some name, Some type_json ->
+      let type_expr = type_of_json ~module_name type_json in
       let has_default =
         match get_bool_opt obj "has_default" with
         | Some value -> value
@@ -741,10 +853,9 @@ let item_of_json ~module_name obj =
                         let payload =
                           List.filter_map
                             (fun param ->
-                              match get_string_opt param "type" with
-                              | Some type_text ->
-                                  Some
-                                    (parse_type_string ~module_name type_text)
+                              match Json.get "type" param with
+                              | Some json ->
+                                  Some (type_of_json ~module_name json)
                               | None -> None)
                             params
                         in
@@ -806,9 +917,8 @@ let item_of_json ~module_name obj =
           let payload =
             List.filter_map
               (fun param ->
-                match get_string_opt param "type" with
-                | Some type_text ->
-                    Some (parse_type_string ~module_name type_text)
+                match Json.get "type" param with
+                | Some json -> Some (type_of_json ~module_name json)
                 | None -> None)
               params
           in
@@ -878,12 +988,10 @@ let item_of_json ~module_name obj =
                   (fun param ->
                     match
                       ( get_string_opt param "name",
-                        get_string_opt param "type" )
+                        Json.get "type" param )
                     with
-                    | Some param_name, Some type_text ->
-                        let type_expr =
-                          parse_type_string ~module_name type_text
-                        in
+                    | Some param_name, Some type_json ->
+                        let type_expr = type_of_json ~module_name type_json in
                         let has_default =
                           match get_bool_opt param "has_default" with
                           | Some value -> value
@@ -924,7 +1032,10 @@ let item_of_json ~module_name obj =
                  type_param_constraint_args = constraint_args;
                  params;
                  return_type =
-                   Some (parse_return_type ~module_name signature);
+                   Some
+                     (match Json.get "return_type" obj with
+                      | Some json -> type_of_json ~module_name json
+                      | None -> parse_return_type ~module_name signature);
                  attributes =
                    list_attribute "cap"
                      (string_list obj "required_cap")
@@ -943,10 +1054,12 @@ let item_of_json ~module_name obj =
   | Some "value" -> (
       match
         ( get_string_opt obj "name",
-          get_string_opt obj "type_signature" )
+          match Json.get "type" obj with
+          | Some _ as json -> json
+          | None -> Json.get "type_signature" obj )
       with
-      | Some name, Some signature -> (
-          let type_expr = parse_type_string ~module_name signature in
+      | Some name, Some (Json.Obj _ as json) -> (
+          let type_expr = type_of_json ~module_name json in
           match default_for_type type_expr with
           | Some value ->
               Some
@@ -1086,16 +1199,22 @@ let trait_items_of_json ~module_name obj =
                             (fun param ->
                               match
                                 ( get_string_opt param "name",
-                                  get_string_opt param "type" )
+                                  Json.get "type" param )
                               with
-                              | Some param_name, Some type_text ->
-                                  Some (param_name, type_text)
+                              | Some param_name, Some type_json ->
+                                  Some
+                                    ( param_name,
+                                      rendered_of_type_expr
+                                        (type_of_json ~module_name type_json) )
                               | _ -> None)
                             params
                     in
                     let return_text =
-                      Option.value ~default:"unit"
-                        (get_string_opt meth "return_type")
+                      match Json.get "return_type" meth with
+                      | Some json ->
+                          rendered_of_type_expr
+                            (type_of_json ~module_name json)
+                      | None -> "unit"
                     in
                     let default_body =
                       match Json.get "default_body" meth with
@@ -1174,7 +1293,16 @@ let trait_items_of_json ~module_name obj =
                         Option.value ~default:""
                           (get_string_opt entry "name")
                       in
-                      let args = string_list entry "type_args" in
+                      let args =
+                        match Json.get "type_args" entry with
+                        | Some (Json.Arr items) ->
+                            List.map
+                              (fun item ->
+                                rendered_of_type_expr
+                                  (type_of_json ~module_name item))
+                              items
+                        | _ -> []
+                      in
                       let text =
                         if args = [] then name
                         else
@@ -1255,7 +1383,14 @@ let trait_items_of_json ~module_name obj =
                     | None -> None
                     | Some target_text ->
                         let trait_arg_texts =
-                          string_list impl "trait_type_args"
+                          (match Json.get "trait_type_args" impl with
+                           | Some (Json.Arr items) ->
+                               List.map
+                                 (fun item ->
+                                   rendered_of_type_expr
+                                     (type_of_json ~module_name item))
+                                 items
+                           | _ -> string_list impl "trait_type_args")
                         in
                         let associated =
                           match get_list_opt impl "associated_types" with
@@ -1265,13 +1400,14 @@ let trait_items_of_json ~module_name obj =
                                 (fun entry ->
                                   match
                                     ( get_string_opt entry "name",
-                                      get_string_opt entry "type" )
+                                      Json.get "type" entry )
                                   with
-                                  | Some name, Some type_text ->
+                                  | Some name, Some type_json ->
                                       Some
                                         ( name,
                                           string_list entry "params",
-                                          type_text )
+                                          rendered_of_type_expr
+                                            (type_of_json ~module_name type_json) )
                                   | _ -> None)
                                 entries
                         in
@@ -1445,10 +1581,10 @@ let load ~contents =
       fail ("invalid .piai contract: " ^ message)
   in
   (match get_string_opt contract "schema_version" with
-  | Some "0.3" -> ()
+  | Some "0.4" -> ()
   | Some other ->
       fail
-        ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.3)")
+        ("unsupported .piai schema_version `" ^ other ^ "` (expected 0.4)")
    | None -> fail "missing schema_version in .piai contract");
   let module_object =
     match Json.get "module" contract with

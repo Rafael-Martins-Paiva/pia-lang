@@ -290,7 +290,7 @@ version = 1
   | Ok rendered ->
       check "contract generated" true;
       check "contract includes schema"
-        (string_contains rendered "\"schema_version\":\"0.3\"");
+        (string_contains rendered "\"schema_version\":\"0.4\"");
       check "contract includes exposed only"
         (string_contains rendered "\"name\":\"make\"");
       check "contract excludes internals"
@@ -954,7 +954,7 @@ let test_cli_tools () =
   check "pia doc checked contract markdown"
     (string_contains doc_output "# run"
     && string_contains doc_output "```json"
-    && string_contains doc_output "\"schema_version\":\"0.3\"");
+    && string_contains doc_output "\"schema_version\":\"0.4\"");
   write run_source
     "#[expose(inc, main)]\n\n# Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
   let doc_comment_status, doc_comment_output =

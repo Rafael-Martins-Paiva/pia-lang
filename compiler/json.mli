@@ -11,6 +11,7 @@ exception Parse_error of string
 
 val parse : string -> t
 val render : t -> string
+val canonical_render : t -> string
 val get : string -> t -> t option
 val as_string : t -> string option
 val as_int : t -> int option

@@ -181,55 +181,43 @@ let load_config ~trust_roots ~trust_revocations ~require_signed =
       | Ok (revoked_keys, revoked_hashes) ->
           Ok { roots; revoked_keys; revoked_hashes; require_signed })
 
-let find_substring ~from needle haystack =
-  let needle_length = String.length needle in
-  let haystack_length = String.length haystack in
-  let rec loop index =
-    if index + needle_length > haystack_length then None
-    else if String.sub haystack index needle_length = needle then Some index
-    else loop (index + 1)
-  in
-  if needle_length = 0 then Some from else loop from
+let map_module_fields f =
+  function
+  | Json.Obj fields ->
+      Json.Obj
+        (List.map
+           (fun (key, value) -> if key = "module" then (key, f value) else (key, value))
+           fields)
+  | other -> other
 
-let signature_value_span contents value_start =
-  let length = String.length contents in
-  let rec skip_ws index =
-    if index < length then
-      match contents.[index] with
-      | ' ' | '\t' | '\n' | '\r' -> skip_ws (index + 1)
-      | _ -> index
-    else index
-  in
-  let start = skip_ws value_start in
-  if start >= length then None
-  else
-    match contents.[start] with
-    | 'n' ->
-        if
-          start + 4 <= length && String.sub contents start 4 = "null"
-        then Some (start, start + 4, true)
-        else None
-    | '{' ->
-        let rec scan index depth in_string escaped =
-          if index >= length then None
-          else
-            let c = contents.[index] in
-            if in_string then
-              if escaped then scan (index + 1) depth true false
-              else if c = '\\' then scan (index + 1) depth true true
-              else if c = '"' then scan (index + 1) depth false false
-              else scan (index + 1) depth true false
-            else if c = '"' then scan (index + 1) depth true false
-            else if c = '{' then scan (index + 1) (depth + 1) false false
-            else if c = '}' then
-              if depth = 1 then Some (index + 1)
-              else scan (index + 1) (depth - 1) false false
-            else scan (index + 1) depth false false
-        in
-        (match scan start 0 false false with
-        | Some finish -> Some (start, finish, false)
-        | None -> None)
-    | _ -> None
+let without_provenance json =
+  map_module_fields
+    (function
+     | Json.Obj fields ->
+         Json.Obj
+           (List.filter (fun (key, _) -> key <> "provenance_signature") fields)
+     | other -> other)
+    json
+
+let with_provenance json signature =
+  map_module_fields
+    (function
+     | Json.Obj fields ->
+         if List.mem_assoc "provenance_signature" fields then
+           Json.Obj
+             (List.map
+                (fun (key, value) ->
+                  if key = "provenance_signature" then (key, signature)
+                  else (key, value))
+                fields)
+         else Json.Obj (fields @ [ ("provenance_signature", signature) ])
+     | other -> other)
+    json
+
+let provenance_signature_of json =
+  match Json.get "module" json with
+  | Some (Json.Obj fields) -> List.assoc_opt "provenance_signature" fields
+  | _ -> None
 
 let field_string obj name =
   match Json.get name obj with Some value -> Json.as_string value | None -> None
@@ -267,118 +255,72 @@ let verify_contents config ~path ~contents =
           (make_error "E_TRUST_REVOKED"
              ("contract `" ^ module_name ^ "` revoked by hash " ^ module_hash))
       else
-        let field = "\"provenance_signature\":" in
-        let first = find_substring ~from:0 field contents in
-        let second =
-          match first with
-          | Some index -> find_substring ~from:(index + 1) field contents
-          | None -> None
+        let unsigned_error () =
+          Error
+            (make_error "E_TRUST_UNSIGNED_CONTRACT"
+               ("contract `" ^ module_name
+              ^ "` is unsigned but a verified signature is \
+                 required (trust roots configured or strict mode)"))
         in
-        match (first, second) with
-        | Some _, Some _ ->
-            Error
-              (make_error "E_TRUST_SIGNATURE"
-                 ("multiple provenance_signature fields in `" ^ path ^ "`"))
-        | None, _ ->
+        match provenance_signature_of json with
+        | None | Some Json.Null ->
             if config.roots <> [] || config.require_signed then
-              Error
-                (make_error "E_TRUST_UNSIGNED_CONTRACT"
-                   ("contract `" ^ module_name
-                  ^ "` has no provenance signature but a verified signature \
-                     is required (trust roots configured or strict mode)"))
+              unsigned_error ()
             else Ok ()
-        | Some index, None -> (
-            let value_start = index + String.length field in
-            match signature_value_span contents value_start with
-            | None ->
-                Error
-                  (make_error "E_TRUST_SIGNATURE"
-                     ("malformed provenance_signature in `" ^ path ^ "`"))
-            | Some (span_start, span_end, is_null) ->
-                if is_null then
-                  if config.roots <> [] || config.require_signed then
+        | Some signature_object -> (
+            let algorithm = field_string signature_object "algorithm" in
+            let key_id = field_string signature_object "key_id" in
+            let signature_hex = field_string signature_object "signature" in
+            match (algorithm, key_id, signature_hex) with
+            | Some "ed25519", Some key_id, Some signature_hex -> (
+                if List.mem key_id config.revoked_keys then
+                  Error
+                    (make_error "E_TRUST_REVOKED"
+                       ("signing key `" ^ key_id
+                      ^ "` for contract `" ^ module_name
+                      ^ "` is revoked"))
+                else if config.roots = [] then
+                  if config.require_signed then
                     Error
                       (make_error "E_TRUST_UNSIGNED_CONTRACT"
                          ("contract `" ^ module_name
-                        ^ "` is unsigned but a verified signature is \
-                           required (trust roots configured or strict mode)"))
+                        ^ "` is signed by `" ^ key_id
+                        ^ "` but strict mode requires configured \
+                           trust roots to verify it against"))
                   else Ok ()
                 else
-                  let span_text =
-                    String.sub contents span_start (span_end - span_start)
-                  in
-                  let signature_json =
-                    try Ok (Json.parse span_text)
-                    with Json.Parse_error message -> Error message
-                  in
-                  (match signature_json with
-                  | Error message ->
+                  match List.assoc_opt key_id config.roots with
+                  | None ->
                       Error
-                        (make_error "E_TRUST_SIGNATURE"
-                           ("malformed provenance signature object in `" ^ path
-                           ^ "`: " ^ message))
-                  | Ok signature_object -> (
-                      let algorithm =
-                        field_string signature_object "algorithm"
-                      in
-                      let key_id = field_string signature_object "key_id" in
-                      let signature_hex =
-                        field_string signature_object "signature"
-                      in
-                      match (algorithm, key_id, signature_hex) with
-                      | Some "ed25519", Some key_id, Some signature_hex -> (
-                          if List.mem key_id config.revoked_keys then
-                            Error
-                              (make_error "E_TRUST_REVOKED"
-                                 ("signing key `" ^ key_id
-                                ^ "` for contract `" ^ module_name
-                                ^ "` is revoked"))
-                          else if config.roots = [] then
-                            if config.require_signed then
-                              Error
-                                (make_error "E_TRUST_UNSIGNED_CONTRACT"
-                                   ("contract `" ^ module_name
-                                  ^ "` is signed by `" ^ key_id
-                                  ^ "` but strict mode requires configured \
-                                     trust roots to verify it against"))
-                            else Ok ()
+                        (make_error "E_TRUST_UNTRUSTED_KEY"
+                           ("contract `" ^ module_name
+                          ^ "` signed by untrusted key `" ^ key_id
+                          ^ "` (not in trust roots)"))
+                  | Some public -> (
+                      match decode_hex signature_hex with
+                      | Some signature
+                        when String.length signature = 64 ->
+                          let canonical =
+                            Json.canonical_render (without_provenance json)
+                          in
+                          if Ed25519.verify public canonical signature then
+                            Ok ()
                           else
-                            match List.assoc_opt key_id config.roots with
-                            | None ->
-                                Error
-                                  (make_error "E_TRUST_UNTRUSTED_KEY"
-                                     ("contract `" ^ module_name
-                                    ^ "` signed by untrusted key `" ^ key_id
-                                    ^ "` (not in trust roots)"))
-                            | Some public -> (
-                                match decode_hex signature_hex with
-                                | Some signature
-                                  when String.length signature = 64 ->
-                                    let unsigned =
-                                      String.sub contents 0 span_start
-                                      ^ "null"
-                                      ^
-                                      String.sub contents span_end
-                                        (String.length contents - span_end)
-                                    in
-                                    if Ed25519.verify public unsigned signature
-                                    then Ok ()
-                                    else
-                                      Error
-                                        (make_error "E_TRUST_SIGNATURE"
-                                           ("invalid Ed25519 signature on \
-                                             contract `" ^ module_name ^ "`"))
-                                | _ ->
-                                    Error
-                                      (make_error "E_TRUST_SIGNATURE"
-                                         ("malformed signature encoding in `"
-                                         ^ path ^ "`"))))
+                            Error
+                              (make_error "E_TRUST_SIGNATURE"
+                                 ("invalid Ed25519 signature on \
+                                    contract `" ^ module_name ^ "`"))
                       | _ ->
                           Error
                             (make_error "E_TRUST_SIGNATURE"
-                               ("unsupported provenance signature in `" ^ path
-                               ^ "`; expected ed25519 algorithm, key_id, \
-                                  signature"))))))
+                               ("malformed signature encoding in `" ^ path
+                               ^ "`"))))
+            | _ ->
+                Error
+                  (make_error "E_TRUST_SIGNATURE"
+                     ("unsupported provenance signature in `" ^ path
+                    ^ "`; expected ed25519 algorithm, key_id, \
+                       signature"))))
 
 let read_seed_file path =
   match
