@@ -3659,7 +3659,7 @@ def main() -> unit:
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
         let channel = open_in_bin log_path in
@@ -3688,7 +3688,7 @@ def main() -> unit:
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok artifact ->
       let status =
-        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
       in
       check "async spawn unknown id fails at runtime" (status <> 0);
       Sys.remove artifact
@@ -3741,7 +3741,7 @@ def main() -> unit:
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
         let channel = open_in_bin log_path in
@@ -3792,7 +3792,7 @@ def main() -> unit:
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
         let channel = open_in_bin log_path in
@@ -3861,7 +3861,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -3911,7 +3911,7 @@ def main() -> unit:
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          ("PIA_COOPERATIVE=1 " ^ Filename.quote artifact ^ " > "
+          ("PIA_COOPERATIVE=1 timeout 60 " ^ Filename.quote artifact ^ " > "
          ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
@@ -3949,7 +3949,7 @@ def main() -> unit:
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok artifact ->
       let status =
-        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
       in
       check "parallel cancel exits cleanly" (status = 0);
       Sys.remove artifact;
@@ -3981,7 +3981,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4024,7 +4024,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4070,7 +4070,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4126,7 +4126,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4180,7 +4180,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4233,7 +4233,7 @@ def main() -> unit:
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
         let channel = open_in_bin log_path in
@@ -4281,7 +4281,7 @@ def main() -> unit:
         let log_path = artifact ^ "." ^ name ^ ".log" in
         let status =
           Sys.command
-            (env_prefix ^ Filename.quote artifact ^ " > "
+            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
            ^ Filename.quote log_path ^ " 2>&1")
         in
         let output =
@@ -4315,7 +4315,7 @@ def main() -> unit:
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok artifact ->
       let status =
-        Sys.command (Filename.quote artifact ^ " > /dev/null 2>&1")
+        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
       in
       check "send on closed channel fails at runtime" (status <> 0);
       Sys.remove artifact;
@@ -4336,7 +4336,7 @@ def main() -> unit:
   | Ok artifact ->
       let status =
         Sys.command
-          ("PIA_COOPERATIVE=1 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
+          ("PIA_COOPERATIVE=1 timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
       in
       check "cooperative recv deadlock fails at runtime" (status <> 0);
       Sys.remove artifact

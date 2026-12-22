@@ -49,6 +49,7 @@ typedef struct {
     int joined;
     int done;
     int cancelled;
+    int preempt_requested;
     int failed;
 } PiaTask;
 
@@ -148,8 +149,16 @@ void pia_exit_critical(void) {
 
 static void pia_preempt_handler(int signal_number) {
     (void)signal_number;
-    /* Async-signal-safe: interrupts blocking system calls (e.g. nanosleep)
-       so they can check cancellation and raise safely. */
+    /* Async-signal-safe: only records the request (atomic store).
+       Raising/longjmp happens at the next safepoint, EINTR wakeup,
+       or explicit poll (pia_spin_forever). The handler is installed
+       without SA_RESTART so blocking syscalls return EINTR and
+       their loops can re-check cancellation. */
+    if (pia_current_task != (size_t)-1
+        && __atomic_load_n(&pia_task_at(pia_current_task)->cancelled,
+                           __ATOMIC_ACQUIRE))
+        __atomic_store_n(&pia_task_at(pia_current_task)->preempt_requested,
+                         1, __ATOMIC_RELEASE);
 }
 
 static pthread_once_t pia_preempt_once = PTHREAD_ONCE_INIT;
@@ -159,7 +168,7 @@ static void pia_install_preempt_handler(void) {
     memset(&action, 0, sizeof(action));
     action.sa_handler = pia_preempt_handler;
     sigemptyset(&action.sa_mask);
-    action.sa_flags = SA_RESTART;
+    action.sa_flags = 0; /* no SA_RESTART: interrupt blocking calls */
     (void)sigaction(SIGURG, &action, NULL);
 }
 
@@ -566,6 +575,7 @@ static PValue pia_enqueue_to(PiaPool *pool, PValue thunk) {
     task->joined = 0;
     task->done = 0;
     task->cancelled = 0;
+    task->preempt_requested = 0;
     task->failed = 0;
     /* Publish the id only after the slot is fully initialized and
        its segment is reachable from the GC-rooted directory. */
@@ -997,12 +1007,24 @@ int pia_tasks_wait_all_done(int max_attempts) {
 PValue pia_unit(void) { return pia_make(P_UNIT); }
 
 /* FFI helper for exercising preemptive cancellation across an
-   FFI boundary: spins forever in a tight loop with no safepoint,
-   so only the SIGURG preemption trampoline (or process exit)
-   stops it. Exposed for `#[extern(pia_spin_forever)]` programs. */
+   FFI boundary: spins in a tight loop with no safepoint, polling
+   the current task's cancellation flags so `cancel` stops it via
+   the structured marker exception (finally blocks on the Pia
+   side of the FFI call still run). Exposed for
+   `#[extern(pia_spin_forever)]` programs. Real FFI loops that
+   must be cancellable need an equivalent poll (or a syscall that
+   returns EINTR into a checking loop, like pia_sleep_ms). */
 PValue pia_spin_forever(void) {
     volatile unsigned long long counter = 0;
-    for (;;) counter++;
+    for (;;) {
+        counter++;
+        if ((counter & 2047ULL) == 0 && pia_current_task != (size_t)-1) {
+            PiaTask *task = pia_task_at(pia_current_task);
+            if (__atomic_load_n(&task->preempt_requested, __ATOMIC_ACQUIRE)
+                || __atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
+                pia_raise_cancel();
+        }
+    }
 }
 
 PValue *pia_alloc(void) { PValue *cell = (PValue *)pia_xmalloc(sizeof(PValue)); *cell = pia_make(P_UNIT); return cell; }
