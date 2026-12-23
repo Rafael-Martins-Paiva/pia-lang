@@ -1,2 +1,2 @@
-(lang dune 3.0)
+(lang dune 2.9)
 (name pia)
