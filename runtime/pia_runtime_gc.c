@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sched.h>
+#include <unistd.h>
 
 /* Conservative stack/heap word scans intentionally race mutator
    writes (any word read was a valid pointer at read time); exclude
