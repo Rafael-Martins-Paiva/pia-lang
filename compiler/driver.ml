@@ -109,17 +109,46 @@ let root_module_stage source (checked : Checker.result) :
       Check_registry.module_key
         (module_name_from_path source.Source_file.name)
   in
-  match
-    List.find_opt
+  (* The loader names the root module by its logical dotted path
+     (e.g. a folder entry src/auth/users.pia is auth.users), and
+     expands nested modules from the same file afterwards; the
+     root is the shortest-named checked module from the root
+     file's own path. Basename match is only a fallback. *)
+  let same_file =
+    List.filter
       (fun checked_module ->
-        checked_module.Checker.checked_module_name = root_name)
+        Loader.canonical_path checked_module.Checker.checked_module_path
+        = Loader.canonical_path source.Source_file.name)
       checked.modules
-  with
+  in
+  let shortest_named modules =
+    match modules with
+    | [] -> None
+    | first :: rest ->
+        Some
+          (List.fold_left
+             (fun best candidate ->
+               if
+                 String.length candidate.Checker.checked_module_name
+                 < String.length best.Checker.checked_module_name
+               then candidate
+               else best)
+             first rest)
+  in
+  match shortest_named same_file with
   | Some checked_module -> Ok checked_module
   | None -> (
-      match List.rev checked.modules with
-      | checked_module :: _ -> Ok checked_module
-      | [] -> fail1 "E_INTERNAL" "no checked modules" source)
+      match
+        List.find_opt
+          (fun checked_module ->
+            checked_module.Checker.checked_module_name = root_name)
+          checked.modules
+      with
+      | Some checked_module -> Ok checked_module
+      | None -> (
+          match List.rev checked.modules with
+          | checked_module :: _ -> Ok checked_module
+          | [] -> fail1 "E_INTERNAL" "no checked modules" source))
 
 let contract_stage source (checked : Checker.result) checked_module ~options :
     string stage_result =

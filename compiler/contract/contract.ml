@@ -1191,8 +1191,8 @@ let trait_json (checked_module : Checker.checked_module) registry trait_key
           ) );
     ]
 
-let value_json (checked_module : Checker.checked_module) value =
-  let info = value.Checker.checked_value_info in
+let value_json_of_info (checked_module : Checker.checked_module)
+    (info : Check_registry.value_info) =
   json_object
     [
       ("kind", json_string "value");
@@ -1209,6 +1209,9 @@ let value_json (checked_module : Checker.checked_module) value =
       );
     ]
 
+let value_json (checked_module : Checker.checked_module) value =
+  value_json_of_info checked_module value.Checker.checked_value_info
+
 let hex_encode bytes =
   let output = Buffer.create (String.length bytes * 2) in
   String.iter
@@ -1224,6 +1227,32 @@ let generate ?sign_seed ~registry ~checked_modules
   let module_name = checked_module.Checker.checked_module_name in
   let source_hash =
     "sha256:" ^ Sha256.sha256_hex checked_module.checked_module_source
+  in
+  (* Facade re-exports owned by this module: (exposed short name,
+     origin-qualified name) for every registry re-export whose
+     facade key lives under this module and whose short name is
+     exposed here. Rendered below from the origin declarations. *)
+  let facade_prefix = Check_registry.module_key module_name ^ "::" in
+  let reexport_entries =
+    Hashtbl.fold
+      (fun facade_key origin_key accumulated ->
+        if String.starts_with ~prefix:facade_prefix facade_key then
+          let short =
+            String.sub facade_key (String.length facade_prefix)
+              (String.length facade_key - String.length facade_prefix)
+          in
+          if exposed checked_module short then
+            (short, origin_key) :: accumulated
+          else accumulated
+        else accumulated)
+      registry.Check_registry.reexports []
+  in
+  let reexported_function_infos =
+    List.filter_map
+      (fun (_short, origin_key) ->
+        Hashtbl.find_opt registry.Check_registry.functions
+          (Check_registry.canonical registry origin_key))
+      reexport_entries
   in
   let functions =
     checked_module.checked_functions
@@ -1254,6 +1283,19 @@ let generate ?sign_seed ~registry ~checked_modules
              function_json_of_info checked_module info inferred_requirements)
     in
     functions @ externs
+    @ List.filter_map
+        (fun (short, origin_key) ->
+          match
+            Hashtbl.find_opt registry.Check_registry.functions
+              (Check_registry.canonical registry origin_key)
+          with
+          | None -> None
+          | Some info ->
+              Some
+                (function_json_of_info checked_module
+                   { info with func_short_name = short }
+                   inferred_requirements))
+        reexport_entries
   in
   let values =
     checked_module.checked_values
@@ -1304,7 +1346,55 @@ let generate ?sign_seed ~registry ~checked_modules
     |> List.sort (fun left right -> compare left right)
   in
   let trust = checked_module.checked_module_trust in
-  let exposed_items = functions @ values @ types @ traits @ exceptions in
+  let exposed_items =
+    functions @ values @ types @ traits @ exceptions
+    @ List.filter_map
+        (fun (short, origin_key) ->
+          match
+            Hashtbl.find_opt registry.Check_registry.values
+              (Check_registry.canonical registry origin_key)
+          with
+          | None -> None
+          | Some info ->
+              Some
+                (value_json_of_info checked_module
+                   { info with value_short_name = short }))
+        reexport_entries
+    @ List.filter_map
+        (fun (short, origin_key) ->
+          match
+            Hashtbl.find_opt registry.Check_registry.types
+              (Check_registry.canonical registry origin_key)
+          with
+          | None -> None
+          | Some info ->
+              Some
+                (type_json checked_module
+                   { info with type_short_name = short }))
+        reexport_entries
+    @ List.filter_map
+        (fun (short, origin_key) ->
+          let canonical_key = Check_registry.canonical registry origin_key in
+          match Hashtbl.find_opt registry.Check_registry.traits canonical_key with
+          | None -> None
+          | Some info ->
+              Some
+                (trait_json checked_module registry canonical_key
+                   { info with trait_short_name = short }))
+        reexport_entries
+    @ List.filter_map
+        (fun (_short, origin_key) ->
+          let canonical_key = Check_registry.canonical registry origin_key in
+          match
+            Hashtbl.find_opt registry.Check_registry.exception_payloads
+              canonical_key
+          with
+          | None -> None
+          | Some payload ->
+              Some
+                (exception_json checked_module registry canonical_key payload))
+        reexport_entries
+  in
   let exposed_items =
     List.sort (fun left right -> compare left right) exposed_items
   in
@@ -1433,7 +1523,20 @@ let generate ?sign_seed ~registry ~checked_modules
                    collect_funcs accumulated rest
                  else collect_funcs accumulated rest
            in
-           sorted_strings (collect_funcs [] checked_module.checked_functions))
+           let dependencies = collect_funcs [] checked_module.checked_functions in
+           let dependencies =
+             List.fold_left
+               (fun accumulated (info : Check_registry.function_info) ->
+                 let accumulated =
+                   List.fold_left collect accumulated
+                     (List.map
+                        (fun param -> param.Check_registry.param_type)
+                        info.func_params)
+                 in
+                 collect accumulated info.func_return)
+               dependencies reexported_function_infos
+           in
+           sorted_strings dependencies)
       );
       ( "expose_list",
         if checked_module.checked_exposed_all then json_string_list [ "all" ]

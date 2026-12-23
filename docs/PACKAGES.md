@@ -70,6 +70,7 @@ Princípios de segurança, em ordem:
 [package]
 name = "minha-app"
 version = "0.1.0"
+src = "src"            # opcional: raiz de import dos módulos do pacote
 
 [dependencies]
 storage = { path = "../storage" }   # fase local; depois registry/git
@@ -86,6 +87,11 @@ fs.read = ["data/in.csv"]
 no_ambient_capabilities = true
 require_trusted_imports = true
 ```
+
+`src` é a raiz de import dos módulos do próprio pacote (nome pontilhado →
+caminho sob ela); omitido, vale o diretório do manifesto. É sempre relativo
+e dentro do pacote — `src = "../fora"` é rejeitado na carga do manifesto.
+Dependências resolvem os próprios imports sob a raiz delas, declarada ou não.
 
 ### `pia.lock` — resolução exata (gerado, diffável)
 

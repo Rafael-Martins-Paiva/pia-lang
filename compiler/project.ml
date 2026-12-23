@@ -25,6 +25,9 @@ type project = {
   lock_path : string;
   package_name : string;
   package_version : string;
+  (* [package] src: import root of this package's own modules.
+     [None] is the convention default: the manifest directory. *)
+  package_src : string option;
   dependencies : dependency list;
   grants : (string * grant list) list;
   strict : bool option;
@@ -721,7 +724,7 @@ let git_cache_root name rev =
   in
   Filename.concat (Filename.concat (pion_cache_dir ()) name) rev_part
 
-let load_project_at root =
+let load_project_at_raw root =
   let toml_path = Filename.concat root "pia.toml" in
   match read_file toml_path with
   | Error message ->
@@ -857,6 +860,7 @@ let load_project_at root =
               lock_path = Filename.concat root "pia.lock";
               package_name;
               package_version;
+              package_src = string_field package_fields "src";
               dependencies;
               grants;
               strict =
@@ -872,6 +876,34 @@ let load_project_at root =
                  | Some (Toml_array members) -> members
                  | _ -> []);
             })
+
+(* [package] src is a relative import root inside the package: it
+   may be "." or nested ("src", "lib/core") but never absolute and
+   never escaping the manifest directory through "..". *)
+let valid_package_src raw =
+  if raw = "" || not (Filename.is_relative raw) then false
+  else
+    let rec fold depth = function
+      | [] -> true
+      | ("" | ".") :: rest -> fold depth rest
+      | ".." :: rest -> depth > 0 && fold (depth - 1) rest
+      | _ :: rest -> fold (depth + 1) rest
+    in
+    fold 0 (String.split_on_char '/' raw)
+
+let load_project_at root =
+  match load_project_at_raw root with
+  | Error _ as failure -> failure
+  | Ok project -> (
+      match project.package_src with
+      | Some raw when not (valid_package_src raw) ->
+          Error
+            [
+              lock_error project.toml_path
+                ("[package] src = \"" ^ raw
+                ^ "\" must be a relative path inside the package directory");
+            ]
+      | _ -> Ok project)
 
 let discover_project start_dir =
   let rec walk dir =
@@ -1106,6 +1138,25 @@ let relative_from ~from_abs ~to_abs =
   let _, from_rest, to_rest = common 0 from_parts to_parts in
   let ups = List.init (List.length from_rest) (fun _ -> "..") in
   match ups @ to_rest with [] -> "." | parts -> String.concat "/" parts
+
+(* Import root of a package's own modules: the [package] src
+   override when declared, otherwise the manifest directory
+   itself (the convention default). Always absolute-normalised. *)
+let source_root project =
+  normalize_absolute
+    (Filename.concat project.project_root
+       (Option.value ~default:"." project.package_src))
+
+(* Source root for a package directory that may or may not carry
+   a manifest: a missing/unreadable manifest means the directory
+   itself is the import root (legacy layout). An empty root (an
+   unresolved registry dependency) stays empty. *)
+let source_root_of_package root =
+  if root = "" then ""
+  else
+    match load_project_at root with
+    | Ok project -> source_root project
+    | Error _ -> normalize_absolute root
 
 (* sha256 over the sorted .piai artifacts present in the dependency
    tree (empty input hashes to the sha256 of the empty string). The

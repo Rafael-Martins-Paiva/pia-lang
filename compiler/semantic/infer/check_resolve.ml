@@ -778,6 +778,13 @@ let collect_defined_names (module_ : Ast.module_) =
       | Ast.Trait trait -> names := trait.name :: !names
       | Ast.Exception exception_ -> names := exception_.name :: !names
       | Ast.TypeAlias type_alias -> names := type_alias.name :: !names
+      | Ast.Import import_ ->
+          (* An imported binding counts as defined in this module so
+             a facade module can list it in #[expose] (re-export);
+             exposure at the origin is still enforced separately by
+             register_import when the import itself is checked. *)
+          names :=
+            Option.value ~default:import_.name import_.alias :: !names
       | _ -> ())
     module_.items;
   List.rev !names

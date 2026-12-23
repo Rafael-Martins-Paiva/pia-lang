@@ -2301,6 +2301,7 @@ let verify_exposed_signature = Check_exposure.verify_exposed_signature
 let verify_exposed_types = Check_exposure.verify_exposed_types
 let verify_release = Check_exposure.verify_release
 let register_import = Check_registration.register_import
+let register_reexports = Check_registration.register_reexports
 type expanded_module = string * string * string * Ast.module_
 
 let rec expand_nested_modules (modules : expanded_module list) =
@@ -2343,6 +2344,10 @@ let rec expand_nested_modules (modules : expanded_module list) =
 
 let check_modules ~registry ~modules ~unseal ~release ~no_expose_all =
   let modules = expand_nested_modules modules in
+  List.iter
+    (fun (module_name, _, _, module_) ->
+      register_reexports registry module_name module_)
+    modules;
   let checked_modules = ref [] in
   (* Multi-error recovery: failures inside one function or module are
      recorded and checking continues with the remaining items so a single

@@ -146,6 +146,27 @@ let diagnostic_explanation code =
       Some
         "Secret-derived data cannot flow to a public output. Use \
          `declassify(value, reason=\"...\", authority=\"...\")` explicitly."
+  | "E_IMPORT_UNKNOWN_MODULE" ->
+      Some
+        "No module with that dotted name was found from the package \
+         import root ([package] src in pia.toml, or the manifest \
+         directory by convention), a dependency root, the importing \
+         file's directory, or the shipped stdlib. Check the spelling \
+         against the folder layout: `from auth.users import ...` \
+         expects auth/users.pia under the import root."
+  | "E_IMPORT_DUPLICATE_MODULE" ->
+      Some
+        "Two different source files claim the same logical module \
+         name (for example auth/users.pia and a nested \
+         `module users:` inside auth.pia, both loaded). Keep exactly \
+         one definition per logical module name."
+  | "W_IMPORT_FILE_RELATIVE" ->
+      Some
+        "The import only resolved relative to the importing file's \
+         directory, not from the package import root. This is \
+         deprecated: rewrite it with the package-root dotted name \
+         (shown in the warning) so the import keeps working when \
+         files move."
   | _ -> None
 
 let run_explain code =

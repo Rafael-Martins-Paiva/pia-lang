@@ -149,6 +149,9 @@ val register_functions :
 val register_values :
   Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
 
+val register_reexports :
+  Check_registry.registry -> string -> Ast.module_ -> unit
+
 val check_value :
   Check_registry.registry ->
   string ->

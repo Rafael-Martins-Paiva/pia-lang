@@ -1021,7 +1021,10 @@ let test_cli_tools () =
   let new_status, _ = command ("new " ^ Filename.quote project) "" in
   let generated_main = Filename.concat project "main.pia" in
   check "pia new scaffolds project"
-    (new_status = 0 && Sys.file_exists generated_main);
+    (new_status = 0
+    && Sys.file_exists generated_main
+    && Sys.file_exists (Filename.concat project "pia.toml")
+    && Sys.file_exists (Filename.concat project "pia.lock"));
   let new_run_status, new_run_output =
     command ("run " ^ Filename.quote generated_main) ""
   in
@@ -4301,6 +4304,82 @@ let test_strict_and_transitive_lock () =
        check "orphan: rejected in strict mode"
          (has_code "E_TRAIT_ORPHAN" diagnostics))
 
+let test_dep_package_src () =
+  let directory = Filename.temp_file "pia-dep-src" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_text path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let deps_dir = Filename.concat directory "deps" in
+  let dep_dir = Filename.concat deps_dir "dep" in
+  let dep_lib_dir = Filename.concat dep_dir "lib" in
+  Sys.mkdir deps_dir 0o700;
+  Sys.mkdir dep_dir 0o700;
+  Sys.mkdir dep_lib_dir 0o700;
+  (* The dependency's own import root is its [package] src, so its
+     module `dep` lives at lib/dep.pia inside the package tree. *)
+  write_text
+    (Filename.concat dep_dir "pia.toml")
+    "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nsrc = \"lib\"\n";
+  write_text
+    (Filename.concat dep_lib_dir "dep.pia")
+    "#[expose(greeting)]\n\ndef greeting() -> str:\n    return \"hi\"\n";
+  write_text
+    (Filename.concat directory "pia.toml")
+    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+     dep = { path = \"deps/dep\" }\n";
+  let main_path = Filename.concat directory "main.pia" in
+  let main_source =
+    "from std_io import print\nfrom dep import greeting\n\n\
+     def main() -> unit:\n    print(greeting())\n"
+  in
+  write_text main_path main_source;
+  (match Pia.Project.load_project_at directory with
+  | Error diagnostics ->
+      check "dep src: project loads" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok project -> (
+      match Pia.Project.write_lock project with
+      | Error diagnostics ->
+          check "dep src: lock writes" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok () -> (
+          match
+            Pia.check_source ~source_name:main_path ~contents:main_source
+              ~options:snippet_options ()
+          with
+          | Ok () -> check "dep src: import resolves under dep src" true
+          | Error diagnostics ->
+              check "dep src: import resolves under dep src" false;
+              prerr_endline (Diagnostic.render_all diagnostics);
+          (match
+             Pia.build_source ~source_name:main_path ~contents:main_source
+               ~options:snippet_options ()
+           with
+          | Error diagnostics ->
+              check "dep src: builds" false;
+              prerr_endline (Diagnostic.render_all diagnostics)
+          | Ok artifact ->
+              let log_path = artifact ^ ".test.log" in
+              let status =
+                Sys.command
+                  (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+                  ^ " 2>&1")
+              in
+              let output =
+                let channel = open_in_bin log_path in
+                Fun.protect
+                  ~finally:(fun () -> close_in_noerr channel)
+                  (fun () ->
+                    really_input_string channel (in_channel_length channel))
+              in
+              check "dep src: runs" (status = 0);
+              check_string "dep src: output" "hi\n" output))))
+
 let () =
   Harness.finish [
     test_rejections;
@@ -4336,4 +4415,5 @@ let () =
     test_source_map;
     test_privileges;
     test_strict_and_transitive_lock;
+    test_dep_package_src;
   ]

@@ -34,6 +34,12 @@ lookup_module m name       → m.exposed
 
 O contexto de resolução precisa saber **o módulo corrente**. Olhar de dentro não exige `#[expose]`; olhar de fora exige. `#[expose]` controla fronteira, não visibilidade local.
 
+### Raiz de import, pastas e fachada
+
+A identidade de um módulo é o caminho pontilhado relativo à **raiz de import** do pacote: por convenção o diretório do `pia.toml`; `[package] src = "src"` no manifesto muda a raiz (override, sempre relativo e dentro do pacote). Pasta é só namespace — `auth.users` é `auth/users.pia` sob a raiz, importável de qualquer arquivo do pacote, sem `__init__`. Ordem de resolução de um import: raiz de fonte das dependências → raiz do próprio pacote → diretório do arquivo importador (legado depreciado, `W_IMPORT_FILE_RELATIVE`, apenas quando resolve dentro do pacote próprio) → stdlib; o `.piai` irmão é fallback em cada rota. O mesmo nome lógico vindo de dois arquivos (p.ex. `auth/users.pia` e `module users:` dentro de `auth.pia`, ambos carregados) é `E_IMPORT_DUPLICATE_MODULE`.
+
+Um arquivo irmão da pasta — `auth.pia` ao lado de `auth/` — é a fachada do pacote: ele importa dos submódulos e lista os nomes no próprio `#[expose]`, re-exportando-os (a identidade do item continua a da origem, inclusive para tipos nominais; a origem precisa expor o nome). Pacote de um arquivo só dispensa a fachada: fica só `auth.pia`.
+
 ### Erros
 
 ```text

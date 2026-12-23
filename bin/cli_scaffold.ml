@@ -8,13 +8,23 @@ let run_new directory =
   else
     try
       Sys.mkdir directory 0o755;
-      let source_name = Filename.concat directory "main.pia" in
-      let channel = open_out_bin source_name in
-      Fun.protect
-        ~finally:(fun () -> close_out_noerr channel)
-        (fun () ->
-          output_string channel
-            "from std_io import print\n\ndef main() -> unit:\n    print(\"hello, pia\")\n");
+      let write_file name contents =
+        let channel = open_out_bin (Filename.concat directory name) in
+        Fun.protect
+          ~finally:(fun () -> close_out_noerr channel)
+          (fun () -> output_string channel contents)
+      in
+      (* A manifest with no [package] src: the convention default
+         makes the project directory the import root, so modules in
+         subfolders import as `from auth.users import ...` from
+         anywhere in the project. The empty lock keeps a fresh
+         project checkable before any dependency is pinned. *)
+      let package_name = String.escaped (Filename.basename directory) in
+      write_file "pia.toml"
+        ("[package]\nname = \"" ^ package_name ^ "\"\nversion = \"0.0.0\"\n");
+      write_file "pia.lock" "{\"version\":1,\"dependencies\":[]}\n";
+      write_file "main.pia"
+        "from std_io import print\n\ndef main() -> unit:\n    print(\"hello, pia\")\n";
       print_endline directory;
       Ok ()
     with Sys_error message -> Error [ io_diagnostic directory message ]

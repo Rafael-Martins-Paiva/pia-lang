@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Package-root module resolution with folder modules: imports now
+  resolve from the project import root first — the manifest directory
+  by convention, or `[package] src` in `pia.toml` as an override
+  (validated relative and inside the package; dependencies honour
+  their own `src`). Dotted names map to folder paths
+  (`from auth.users import make` finds `auth/users.pia` under the
+  root), so sibling domains import each other by package name and a
+  folder needs no `__init__`. A sibling facade file (`auth.pia` next
+  to `auth/`) re-exports the imported names it lists in `#[expose]`
+  (origin identity preserved, including nominal types; the origin
+  must expose them). File-relative resolution inside the importer's
+  own package is deprecated (`W_IMPORT_FILE_RELATIVE`, package-root
+  name suggested) and stays silent without a manifest. Module
+  identity is now the anchor-relative logical path; the same logical
+  module defined by two files is `E_IMPORT_DUPLICATE_MODULE`.
+  `pia new` scaffolds `pia.toml` + an empty `pia.lock`.
+
 ### Changed (breaking)
 
 - Privilege system hardening (breaking): removed the inert

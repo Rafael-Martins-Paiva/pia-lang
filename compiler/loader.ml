@@ -25,8 +25,50 @@ let module_name_from_path path =
   | None -> base
 
 let canonical_path path =
-  if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
-  else path
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  (* Lexical normalisation ("."/".." resolved without touching the
+     filesystem) so the same file reached through different relative
+     spellings keys identically in the seen/logical maps. *)
+  let components =
+    List.filter (fun c -> c <> "" && c <> ".") (String.split_on_char '/' absolute)
+  in
+  let rec fold accumulated = function
+    | [] -> List.rev accumulated
+    | ".." :: rest -> (
+        match accumulated with
+        | _ :: popped -> fold popped rest
+        | [] -> fold [] rest)
+    | component :: rest -> fold (component :: accumulated) rest
+  in
+  "/" ^ String.concat "/" (fold [] components)
+
+let path_components path =
+  List.filter (fun c -> c <> "") (String.split_on_char '/' path)
+
+let dotted_join = String.concat "."
+
+let parent_logical logical =
+  let components = String.split_on_char '.' logical in
+  match List.rev components with
+  | [] | [_] -> ""
+  | _ :: reversed_parent -> dotted_join (List.rev reversed_parent)
+
+let append_logical prefix suffix =
+  match (prefix, suffix) with
+  | "", s -> s
+  | p, "" -> p
+  | p, s -> p ^ "." ^ s
+
+let chop_module_suffix path =
+  match Filename.chop_suffix_opt ~suffix:".pia" path with
+  | Some base -> base
+  | None -> (
+      match Filename.chop_suffix_opt ~suffix:".piai" path with
+      | Some base -> base
+      | None -> path)
 
 (* Typed loader stages: lex/parse, read/parse, dependency collection
    and checking return stage results instead of raising through
@@ -61,7 +103,7 @@ let lex_parse_stage file contents : Ast.module_ stage_result =
             ~message:(Printexc.to_string exception_) ();
         ]
 
-let read_parse_stage path : source_module stage_result =
+let read_parse_stage path logical_name : source_module stage_result =
   match read_file path with
   | Error message ->
       Error
@@ -74,14 +116,14 @@ let read_parse_stage path : source_module stage_result =
       | Ok syntax ->
           Ok
             {
-              module_name = module_name_from_path path;
+              module_name = logical_name;
               module_path = path;
               module_source = contents;
               syntax;
             }
       | Error _ as failure -> failure)
 
-let contract_stage trust_config path : source_module stage_result =
+let contract_stage trust_config path logical_name : source_module stage_result =
   match read_file path with
   | Error message ->
       Error
@@ -99,12 +141,12 @@ let contract_stage trust_config path : source_module stage_result =
             ]
       | Ok () ->
           try
-            let contract_module_name, contents, syntax =
+            let _contract_module_name, contents, syntax =
               Contract_load.load_file path
             in
             Ok
               {
-                module_name = contract_module_name;
+                module_name = logical_name;
                 module_path = path;
                 module_source = contents;
                 syntax;
@@ -124,6 +166,56 @@ let rec imported_module_names (module_ : Ast.module_) =
       | Ast.Submodule nested -> imported_module_names nested
       | _ -> [])
     module_.items
+
+(* Imports with the logical dotted prefix of the module that owns
+   them (the file module, or file::nested path while descending),
+   so collection can resolve each spelling against the right
+   importer and rewrite it to the canonical logical name. *)
+type located_import = { imp_prefix : string; imp_decl : Ast.import_decl }
+
+let rec imported_modules ~prefix (module_ : Ast.module_) =
+  List.concat_map
+    (fun item ->
+      match item with
+      | Ast.Import import_ -> [ { imp_prefix = prefix; imp_decl = import_ } ]
+      | Ast.Submodule nested ->
+          let nested_prefix =
+            match nested.Ast.name with
+            | Some name -> append_logical prefix name
+            | None -> prefix
+          in
+          imported_modules ~prefix:nested_prefix nested
+      | _ -> [])
+    module_.items
+
+(* Replace every import's module name by the canonical logical name
+   recorded during collection, keyed by (owner prefix, spelling). *)
+let rewrite_imports rewrites prefix (module_ : Ast.module_) =
+  let rec items prefix item_list =
+    List.map
+      (fun item ->
+        match item with
+        | Ast.Import import_ ->
+            let module_name =
+              match
+                Hashtbl.find_opt rewrites (prefix, import_.module_name)
+              with
+              | Some logical -> logical
+              | None -> import_.module_name
+            in
+            Ast.Import { import_ with Ast.module_name }
+        | Ast.Submodule nested ->
+            let nested_prefix =
+              match nested.Ast.name with
+              | Some name -> append_logical prefix name
+              | None -> prefix
+            in
+            Ast.Submodule
+              { nested with Ast.items = items nested_prefix nested.Ast.items }
+        | other -> other)
+      item_list
+  in
+  { module_ with Ast.items = items prefix module_.items }
 
 let stdlib_roots =
   let executable_dir = Filename.dirname (canonical_path Sys.executable_name) in
@@ -178,7 +270,8 @@ let rec nested_module_components components items =
    project manifest content: collect_resolved walks and hashes trees,
    so it must not run per import. The manifest hash keys the cache so
    an edited pia.toml in the same process never serves stale roots. *)
-let transitive_deps_cache : (string, (string * string) list) Hashtbl.t =
+let transitive_deps_cache :
+    (string, (string * string * string) list) Hashtbl.t =
   Hashtbl.create 4
 
 let transitive_deps (project : Project.project) =
@@ -196,169 +289,432 @@ let transitive_deps (project : Project.project) =
         match Project.collect_resolved project with
         | Ok resolved ->
             List.map
-              (fun (entry, root) -> (entry.Project.entry_name, root))
+              (fun (entry, root) ->
+                ( entry.Project.entry_name,
+                  root,
+                  Project.source_root_of_package root ))
               resolved
         | Error _ -> []
       in
       Hashtbl.replace transitive_deps_cache key deps;
       deps
 
-let find_dependency project_opt current_path module_name =
-  let from_project =
-    match project_opt with
-    | None -> None
-    | Some (project : Project.project) -> (
-        let components = String.split_on_char '.' module_name in
-        match components with
-        | [] -> None
-        | first :: _nested_components -> (
-            (* Solved (collect_resolved) roots win over per-manifest
-               roots: the solver may re-resolve a registry dep to a
-               combined-constraint version different from the direct
-               manifest's single-requirement pick. *)
-            let roots =
-              transitive_deps project
-              @ List.map
-                  (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
-                  project.Project.dependencies
-            in
-            match List.find_opt (fun (name, _) -> name = first) roots with
-            | None -> None
-            | Some (_, dep_root) ->
-                let relative =
-                  String.concat Filename.dir_sep components ^ ".pia"
-                in
-                let candidate = Filename.concat dep_root relative in
-                if Sys.file_exists candidate then Some candidate else None))
-  in
-  match from_project with
-  | Some _ as found -> found
-  | None -> (
-      let directory = Filename.dirname current_path in
-      let components = String.split_on_char '.' module_name in
-      match components with
-      | [] -> None
-      | first :: nested_components ->
-          let nested_file_path =
-            Filename.concat directory
-              (String.concat Filename.dir_sep components ^ ".pia")
-          in
-          if Sys.file_exists nested_file_path then Some nested_file_path
-          else
-            let flat_file_path = Filename.concat directory (first ^ ".pia") in
-            if Sys.file_exists flat_file_path then
-              let source =
-                match read_file flat_file_path with
-                | Ok source -> source
-                | Error _ -> ""
-              in
-              let syntax_opt =
-                match lex_parse_stage flat_file_path source with
-                | Ok syntax -> Some syntax
-                | Error _ -> None
-              in
-              if nested_components = [] then Some flat_file_path
-              else if
-                (match syntax_opt with
-                | Some syntax ->
-                    nested_module_components nested_components syntax.items
-                | None -> true)
-              then Some flat_file_path
-              else None
-            else None)
+(* ---- import anchors -------------------------------------------------- *)
 
-let rec collect_stage project_opt trust_config current_path (module_ : Ast.module_) accumulated seen
-    stack parse_errors : unit stage_result =
-  if List.mem current_path !stack then
+type anchor_kind = Dependency_anchor | Own_anchor
+
+type anchor = {
+  anchor_name : string; (* dependency name; "" for the own package *)
+  anchor_root : string; (* normalised absolute import root *)
+  anchor_kind : anchor_kind;
+}
+
+let dep_anchors (project : Project.project) =
+  (* Solved (collect_resolved) roots win over per-manifest roots:
+     the solver may re-resolve a registry dep to a
+     combined-constraint version different from the direct
+     manifest's single-requirement pick. Every matching root is
+     tried in order, so a root missing the file falls through to
+     the next. *)
+  let from_roots roots =
+    List.filter_map
+      (fun (name, _package_root, source_root) ->
+        if source_root = "" then None
+        else
+          Some
+            {
+              anchor_name = name;
+              anchor_root = source_root;
+              anchor_kind = Dependency_anchor;
+            })
+      roots
+  in
+  from_roots (transitive_deps project)
+  @ from_roots
+      (List.map
+         (fun dep ->
+           ( dep.Project.dep_name,
+             dep.Project.dep_root,
+             Project.source_root_of_package dep.Project.dep_root ))
+         project.Project.dependencies)
+
+let own_anchor_of (project : Project.project) =
+  {
+    anchor_name = "";
+    anchor_root = Project.source_root project;
+    anchor_kind = Own_anchor;
+  }
+
+let anchors_for_project project_opt =
+  match project_opt with
+  | None -> ([], None)
+  | Some project ->
+      let own = own_anchor_of project in
+      (dep_anchors project @ [ own ], Some own)
+
+(* Logical dotted name of a source file under an anchor root:
+   the path relative to the root, suffix stripped. The longest
+   matching root wins (a dependency vendored inside the project
+   tree keeps its own identity). *)
+let logical_of_path anchors path =
+  let candidate =
+    path_components (chop_module_suffix (canonical_path path))
+  in
+  let best : (int * string) option ref = ref None in
+  List.iter
+    (fun anchor ->
+      let root = path_components (canonical_path anchor.anchor_root) in
+      let root_length = List.length root in
+      if List.length candidate > root_length then
+        let prefix_matches =
+          List.for_all2 ( = ) root
+            (List.init root_length (fun i -> List.nth candidate i))
+        in
+        if prefix_matches then
+          let rest =
+            List.init (List.length candidate - root_length) (fun i ->
+                List.nth candidate (root_length + i))
+          in
+          let score = root_length in
+          match !best with
+          | Some (best_score, _) when best_score >= score -> ()
+          | _ -> best := Some (score, dotted_join rest))
+    anchors;
+  match !best with Some (_, logical) -> Some logical | None -> None
+
+let contract_sibling path =
+  match Filename.chop_suffix_opt ~suffix:".pia" path with
+  | Some base -> base ^ ".piai"
+  | None -> path ^ ".piai"
+
+let source_or_contract_exists path =
+  Sys.file_exists path || Sys.file_exists (contract_sibling path)
+
+let find_stdlib_candidate relative =
+  let rec scan_source = function
+    | [] -> None
+    | root :: rest ->
+        let path = Filename.concat root (relative ^ ".pia") in
+        if Sys.file_exists path then Some path else scan_source rest
+  in
+  let rec scan_contract = function
+    | [] -> None
+    | root :: rest ->
+        let contract = Filename.concat root (relative ^ ".piai") in
+        if Sys.file_exists contract then
+          Some (Filename.concat root (relative ^ ".pia"))
+        else scan_contract rest
+  in
+  match scan_source stdlib_roots with
+  | Some _ as found -> found
+  | None -> scan_contract stdlib_roots
+
+type resolution_via =
+  | Via_dependency
+  | Via_own_anchor
+  | Via_file_fallback
+  | Via_stdlib
+
+type resolved_import = {
+  r_path : string; (* desired .pia path (may only exist as .piai) *)
+  r_logical : string; (* canonical logical name the import targets *)
+  r_file_logical : string;
+      (* logical name of the file itself: differs from [r_logical]
+         only for a flat file found holding the target as a nested
+         module, where the file registers under its own name and
+         the checker expansion yields the nested one *)
+  r_via : resolution_via;
+}
+
+let resolve_import anchors own_anchor current_path importer_logical spelling =
+  let components = String.split_on_char '.' spelling in
+  match components with
+  | [] -> None
+  | first :: nested_components ->
+      let relative_pia =
+        String.concat Filename.dir_sep components ^ ".pia"
+      in
+      let try_anchor anchor =
+        let candidate = Filename.concat anchor.anchor_root relative_pia in
+        if source_or_contract_exists candidate then
+          Some
+            {
+              r_path = candidate;
+              r_logical = spelling;
+              r_file_logical = spelling;
+              r_via =
+                (match anchor.anchor_kind with
+                | Dependency_anchor -> Via_dependency
+                | Own_anchor -> Via_own_anchor);
+            }
+        else None
+      in
+      let dep_attempt =
+        List.find_map
+          (fun anchor ->
+            if
+              anchor.anchor_kind = Dependency_anchor
+              && anchor.anchor_name = first
+            then try_anchor anchor
+            else None)
+          anchors
+      in
+      let own_attempt =
+        match own_anchor with None -> None | Some anchor -> try_anchor anchor
+      in
+      (match dep_attempt with
+      | Some _ as found -> found
+      | None -> (
+          match own_attempt with
+          | Some _ as found -> found
+          | None -> (
+              let directory = Filename.dirname current_path in
+              let fallback_logical path =
+                match logical_of_path anchors path with
+                | Some logical -> logical
+                | None ->
+                    append_logical (parent_logical importer_logical) spelling
+              in
+              let nested_file_path =
+                Filename.concat directory relative_pia
+              in
+              if source_or_contract_exists nested_file_path then
+                Some
+                  {
+                    r_path = nested_file_path;
+                    r_logical = fallback_logical nested_file_path;
+                    r_file_logical = fallback_logical nested_file_path;
+                    r_via = Via_file_fallback;
+                  }
+              else
+                let flat_file_path =
+                  Filename.concat directory (first ^ ".pia")
+                in
+                let flat_attempt =
+                  if not (source_or_contract_exists flat_file_path) then None
+                  else
+                    let source =
+                      match read_file flat_file_path with
+                      | Ok source -> source
+                      | Error _ -> ""
+                    in
+                    let syntax_opt =
+                      match lex_parse_stage flat_file_path source with
+                      | Ok syntax -> Some syntax
+                      | Error _ -> None
+                    in
+                    let nested_ok =
+                      match nested_components with
+                      | [] -> true
+                      | _ -> (
+                          match syntax_opt with
+                          | Some syntax ->
+                              nested_module_components nested_components
+                                syntax.items
+                          | None -> true)
+                    in
+                    if not nested_ok then None
+                    else
+                      let base_logical =
+                        match logical_of_path anchors flat_file_path with
+                        | Some logical -> logical
+                        | None ->
+                            append_logical
+                              (parent_logical importer_logical)
+                              first
+                      in
+                      let logical =
+                        append_logical base_logical
+                          (dotted_join nested_components)
+                      in
+                      Some
+                        {
+                          r_path = flat_file_path;
+                          r_logical = logical;
+                          r_file_logical = base_logical;
+                          r_via = Via_file_fallback;
+                        }
+                in
+                (match flat_attempt with
+                | Some _ as found -> found
+                | None -> (
+                    match find_stdlib_candidate
+                            (String.concat Filename.dir_sep components) with
+                    | Some path ->
+                        Some
+                          {
+                            r_path = path;
+                            r_logical = spelling;
+                            r_file_logical = spelling;
+                            r_via = Via_stdlib;
+                          }
+                    | None -> None)))))
+
+let find_dependency project_opt current_path module_name =
+  let anchors, own_anchor = anchors_for_project project_opt in
+  match
+    resolve_import anchors own_anchor current_path
+      (module_name_from_path current_path) module_name
+  with
+  | Some resolved -> Some resolved.r_path
+  | None -> None
+
+let rec collect_stage anchors own_anchor trust_config current_path
+    current_logical (module_ : Ast.module_) accumulated seen known_logical
+    stack parse_errors load_warnings : Ast.module_ stage_result =
+  let current_canonical = canonical_path current_path in
+  if List.mem current_canonical !stack then
     Error
       [
         Diagnostic.error ~code:"E_IMPORT_UNKNOWN_MODULE"
-          ~message:"cyclic module import" ();
+          ~message:("cyclic module import involving `" ^ current_path ^ "`")
+          ();
       ]
   else begin
-    stack := current_path :: !stack;
-    let outcome : unit stage_result ref = ref (Ok ()) in
+    stack := current_canonical :: !stack;
+    let outcome : Ast.module_ stage_result ref = ref (Ok module_) in
+    let rewrites : ((string * string), string) Hashtbl.t = Hashtbl.create 16 in
     List.iter
-      (fun module_name ->
-        if !outcome = Ok () then begin
-          let relative =
-            String.concat Filename.dir_sep (String.split_on_char '.' module_name)
-          in
-          let local_path =
-            Filename.concat (Filename.dirname current_path) (relative ^ ".pia")
-          in
-          let dependency_path =
-            match find_dependency project_opt current_path module_name with
-            | Some path -> path
-            | None -> (
-                match find_stdlib_module relative with
-                | Some path -> path
-                | None -> local_path)
-          in
-          let contract_candidate =
-            let local_contract =
-              match Filename.chop_suffix_opt ~suffix:".pia" dependency_path with
-              | Some base -> base ^ ".piai"
-              | None -> dependency_path ^ ".piai"
-            in
-            if Sys.file_exists local_contract then Some local_contract
-            else
-              let rec scan_stdlib roots =
-                match roots with
-                | [] -> None
-                | root :: rest ->
-                    let path = Filename.concat root (relative ^ ".piai") in
-                    if Sys.file_exists path then Some path else scan_stdlib rest
-              in
-              scan_stdlib stdlib_roots
-          in
-          let resolved =
-            if Sys.file_exists dependency_path then Some (dependency_path, false)
-            else
-              (match contract_candidate with
-              | Some path -> Some (path, true)
-              | None -> None)
-          in
-          (match resolved with
-          | None ->
+      (fun located ->
+        match !outcome with
+        | Error _ -> ()
+        | Ok _ ->
+            let import_ = located.imp_decl in
+            let spelling = import_.module_name in
+            let fail code message =
               outcome :=
                 Error
                   [
-                    Diagnostic.error ~code:"E_IMPORT_UNKNOWN_MODULE"
-                      ~message:
-                        ("unknown module `" ^ module_name ^ "`; expected `"
-                        ^ local_path ^ "` or shipped `" ^ relative
-                        ^ ".pia`")
-                      ();
+                    Diagnostic.error ~code ~message ?span:import_.span ();
                   ]
-          | Some (resolved_path, from_contract) ->
-              let canonical = canonical_path resolved_path in
-              if not (List.mem canonical !seen) then begin
-                seen := canonical :: !seen;
-                let dep_stage =
-                  if from_contract then
-                    contract_stage trust_config resolved_path
-                  else read_parse_stage resolved_path
+            in
+            (match
+               resolve_import anchors own_anchor current_path
+                 located.imp_prefix spelling
+             with
+            | None ->
+                let relative =
+                  String.concat Filename.dir_sep (String.split_on_char '.' spelling)
                 in
-                (match dep_stage with
-                | Error diags -> parse_errors := diags @ !parse_errors
-                | Ok dependency -> (
-                    match
-                      collect_stage project_opt trust_config resolved_path dependency.syntax
-                        accumulated seen stack parse_errors
-                    with
-                    | Ok () ->
-                        accumulated := !accumulated @ [ dependency ]
-                    | Error _ as failure -> outcome := failure))
-              end)
-        end)
-      (imported_module_names module_);
+                let local_path =
+                  Filename.concat (Filename.dirname current_path)
+                    (relative ^ ".pia")
+                in
+                let expected =
+                  match own_anchor with
+                  | Some anchor ->
+                      Filename.concat anchor.anchor_root (relative ^ ".pia")
+                      :: [ local_path ]
+                  | None -> [ local_path ]
+                in
+                fail "E_IMPORT_UNKNOWN_MODULE"
+                  ("unknown module `" ^ spelling ^ "`; expected `"
+                  ^ String.concat "`, `" expected
+                  ^ "` or shipped `" ^ relative ^ ".pia`")
+            | Some resolved ->
+                Hashtbl.replace rewrites
+                  (located.imp_prefix, spelling)
+                  resolved.r_logical;
+                (* File-relative resolution inside the importer's own
+                   package is deprecated in favour of the package-root
+                   spelling; outside the package (dependencies, no
+                   manifest, stdlib) it stays silent legacy behaviour. *)
+                let under_own =
+                  match own_anchor with
+                  | Some anchor ->
+                      logical_of_path [ anchor ] resolved.r_path <> None
+                  | None -> false
+                in
+                if
+                  resolved.r_via = Via_file_fallback
+                  && under_own
+                  && resolved.r_logical <> spelling
+                then
+                  load_warnings :=
+                    Diagnostic.warning ~code:"W_IMPORT_FILE_RELATIVE"
+                      ~message:
+                        ("module `" ^ spelling
+                       ^ "` resolved relative to the importing file; \
+                          use the package-root name `"
+                        ^ resolved.r_logical ^ "`")
+                      ?span:import_.span
+                      ~hints:
+                        [
+                          "prefer imports from the package root \
+                           (see [package] src in pia.toml)";
+                        ]
+                      ()
+                    :: !load_warnings;
+                let resolved_source =
+                  if Sys.file_exists resolved.r_path then
+                    Some (resolved.r_path, false)
+                  else if Sys.file_exists (contract_sibling resolved.r_path) then
+                    Some (contract_sibling resolved.r_path, true)
+                  else None
+                in
+                (match resolved_source with
+                | None ->
+                    fail "E_IMPORT_UNKNOWN_MODULE"
+                      ("unknown module `" ^ spelling ^ "`")
+                | Some (resolved_path, from_contract) ->
+                    let canonical = canonical_path resolved_path in
+                    if List.mem canonical !stack then
+                      fail "E_IMPORT_UNKNOWN_MODULE"
+                        ("cyclic module import of `" ^ spelling ^ "`")
+                    else
+                      (match
+                         Hashtbl.find_opt known_logical
+                           resolved.r_file_logical
+                       with
+                      | Some existing when existing <> canonical ->
+                          fail "E_IMPORT_DUPLICATE_MODULE"
+                            ("logical module `" ^ resolved.r_file_logical
+                            ^ "` is defined by both `" ^ existing
+                            ^ "` and `" ^ canonical ^ "`")
+                      | _ ->
+                          Hashtbl.replace known_logical
+                            resolved.r_file_logical canonical;
+                          if not (List.mem canonical !seen) then begin
+                            seen := canonical :: !seen;
+                            let dep_stage =
+                              if from_contract then
+                                contract_stage trust_config resolved_path
+                                  resolved.r_file_logical
+                              else
+                                read_parse_stage resolved_path
+                                  resolved.r_file_logical
+                            in
+                            (match dep_stage with
+                            | Error diags ->
+                                parse_errors := diags @ !parse_errors
+                            | Ok dependency -> (
+                                match
+                                  collect_stage anchors own_anchor
+                                    trust_config resolved_path
+                                    resolved.r_file_logical dependency.syntax
+                                    accumulated seen known_logical stack
+                                    parse_errors load_warnings
+                                with
+                                | Ok rewritten_syntax ->
+                                    accumulated :=
+                                      !accumulated
+                                      @ [
+                                          {
+                                            dependency with
+                                            syntax = rewritten_syntax;
+                                          };
+                                        ]
+                                | Error _ as failure -> outcome := failure))
+                          end))))
+      (imported_modules ~prefix:current_logical module_);
     (match !stack with _ :: rest -> stack := rest | [] -> ());
-    !outcome
+    (match !outcome with
+    | Error _ as failure -> failure
+    | Ok _ -> Ok (rewrite_imports rewrites current_logical module_))
   end
 
 
-let aliases_for (module_ : Ast.module_) =
+let aliases_for registry (module_ : Ast.module_) =
   let aliases = Check_types.aliases () in
   List.iter
     (fun item ->
@@ -366,7 +722,12 @@ let aliases_for (module_ : Ast.module_) =
       | Ast.Import import_ ->
           let target_module = Check_registry.module_key import_.module_name in
           let alias = Option.value ~default:import_.name import_.alias in
-          let target_name = target_module ^ "::" ^ import_.name in
+          (* Through facades: resolve to the origin-qualified name so
+             nominal type identity and declarations line up. *)
+          let target_name =
+            Check_registry.canonical registry
+              (target_module ^ "::" ^ import_.name)
+          in
           Hashtbl.replace aliases.Check_types.names alias target_name;
           Hashtbl.replace aliases.Check_types.type_names alias target_name
       | _ -> ())
@@ -494,7 +855,9 @@ let validate_dep_caps project_opt checked =
               (List.map
                  (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
                  project.Project.dependencies
-               @ transitive_deps project)
+               @ List.map
+                   (fun (name, root, _source_root) -> (name, root))
+                   (transitive_deps project))
           in
           let dep_name =
             let dep_roots =
@@ -624,9 +987,18 @@ let rec check_source_stage ~source_name ~contents ~options =
                         ~span:(Span.empty ~file:root_path) ();
                     ]
               | Ok trust_config ->
+              let anchors, own_anchor = anchors_for_project project_opt in
+              let root_logical =
+                match own_anchor with
+                | Some anchor -> (
+                    match logical_of_path [ anchor ] root_path with
+                    | Some logical -> logical
+                    | None -> module_name_from_path root_path)
+                | None -> module_name_from_path root_path
+              in
               let root =
                 {
-                  module_name = module_name_from_path root_path;
+                  module_name = root_logical;
                   module_path = root_path;
                   module_source = contents;
                   syntax = root_syntax;
@@ -634,16 +1006,35 @@ let rec check_source_stage ~source_name ~contents ~options =
               in
               let accumulated = ref [] in
               let seen = ref [ canonical_path root_path ] in
+              let known_logical : (string, string) Hashtbl.t =
+                Hashtbl.create 16
+              in
+              Hashtbl.replace known_logical root_logical
+                (canonical_path root_path);
               let stack = ref [] in
               let parse_errors = ref [] in
+              let load_warnings = ref [] in
               bind_stage
-                (collect_stage project_opt trust_config root_path root_syntax accumulated
-                   seen stack parse_errors)
-                (fun () ->
+                (collect_stage anchors own_anchor trust_config root_path
+                   root_logical root_syntax accumulated seen known_logical
+                   stack parse_errors load_warnings)
+                (fun rewritten_root ->
                   match !parse_errors with
                   | [] ->
-                      check_modules_stage_with_project project_opt
-                        (!accumulated @ [ root ]) ~options
+                      let root = { root with syntax = rewritten_root } in
+                      (match
+                         check_modules_stage_with_project project_opt
+                           (!accumulated @ [ root ]) ~options
+                       with
+                      | Ok checked ->
+                          Ok
+                            {
+                              checked with
+                              Checker.warnings =
+                                List.rev !load_warnings
+                                @ checked.Checker.warnings;
+                            }
+                      | Error _ as failure -> failure)
                   | _ -> Error (List.rev !parse_errors))))
 
 and check_modules modules ~options =
@@ -683,7 +1074,11 @@ and check_modules modules ~options =
         (Check_registry.module_key source.module_name)
         source.syntax)
     expanded_modules;
-  let aliases source = aliases_for source.syntax in
+  List.iter
+    (fun source ->
+      Checker.register_reexports registry source.module_name source.syntax)
+    expanded_modules;
+  let aliases source = aliases_for registry source.syntax in
   List.iter
     (fun source ->
       Checker.complete_type_defs registry

@@ -196,6 +196,9 @@ type registry = {
   traits : (string, trait_info) Hashtbl.t;
   trait_impls : (string, trait_impl_info list) Hashtbl.t;
   values : (string, value_info) Hashtbl.t;
+  (* Facade re-export map: facade-qualified name -> origin-qualified
+     name, for imported names a module lists in its #[expose]. *)
+  reexports : (string, string) Hashtbl.t;
   exception_payloads : (string, ty list) Hashtbl.t;
   exception_payload_names : (string, string list) Hashtbl.t;
   exception_type_params : (string, string list) Hashtbl.t;
@@ -225,6 +228,7 @@ let registry () =
     traits = Hashtbl.create 32;
     trait_impls = Hashtbl.create 32;
     values = Hashtbl.create 64;
+    reexports = Hashtbl.create 32;
     exception_payloads = Hashtbl.create 32;
     exception_payload_names = Hashtbl.create 32;
     exception_type_params = Hashtbl.create 32;
@@ -237,6 +241,20 @@ type aliases = Check_types.aliases = {
 }
 
 let aliases = Check_types.aliases
+
+(* Follow facade re-export chains to the origin-qualified name.
+   The visited list bounds the walk if a hand-built registry ever
+   contains a cycle (loader-collected graphs are acyclic). *)
+let canonical registry name =
+  let rec follow seen name =
+    if List.mem name seen then name
+    else
+      match Hashtbl.find_opt registry.reexports name with
+      | None -> name
+      | Some next -> follow (name :: seen) next
+  in
+  follow [] name
+
 let module_key name = String.concat "::" (String.split_on_char '.' name)
 let qualified module_name name = module_key module_name ^ "::" ^ name
 let attribute = Check_attributes.attribute

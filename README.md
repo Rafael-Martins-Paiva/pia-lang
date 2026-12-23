@@ -10,6 +10,8 @@ Nada atravessa a fronteira do módulo sem um #[expose(...)] explícito.
 
 Dentro de um módulo, tudo o que ele define pode ser usado. Fora, somente nomes listados em `#[expose]`. Nomes iniciados por `_` não mudam exposição. Módulos são arquivos `.pia`; imports usam `from storage import public_read`, `from storage import Config as C` e são verificados contra `#[expose]`. `#[expose(all)]` exige `#[confirm(dev_only)]`, `legacy`, ou `migration`, é rejeitado em `--release`, e pode ser bloqueado por `#[policy(no_expose_all)]`. `--unseal=module|*`, somente para builds dev, abre a fronteira para aquele build sem editar o fonte; `--release` rejeita `unseal`, `legacy`, `dev_only` quando aplicável.
 
+Imports são resolvidos primeiro pela raiz do pacote — o diretório do `pia.toml` por convenção, ou `[package] src` como override: `from auth.users import make` procura `auth/users.pia` sob a raiz, de qualquer arquivo do projeto (pasta = namespace, sem `__init__`). Um `auth.pia` irmão de `auth/` é a fachada do pacote e re-exporta os nomes que lista em `#[expose]`. Resolver só pelo diretório do arquivo importador é legado depreciado e emite `W_IMPORT_FILE_RELATIVE` dentro do próprio pacote.
+
 ## Núcleo implementado
 
 ```text

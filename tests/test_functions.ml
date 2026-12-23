@@ -825,6 +825,239 @@ def main() -> unit:
         output;
       if status <> 0 then prerr_endline output
 
+let test_module_folders () =
+  let directory = Filename.temp_file "pia-module-folders" ".pia" in
+  Sys.remove directory;
+  Sys.mkdir directory 0o700;
+  let write_file path contents =
+    let channel = open_out_bin path in
+    Fun.protect
+      ~finally:(fun () -> close_out_noerr channel)
+      (fun () -> output_string channel contents)
+  in
+  let mkdir_at base name = Sys.mkdir (Filename.concat base name) 0o700 in
+  let src = Filename.concat directory "src" in
+  mkdir_at directory "src";
+  mkdir_at src "auth";
+  mkdir_at src "billing";
+  write_file (Filename.concat directory "pia.toml")
+    "[package]\nname = \"folders\"\nversion = \"0.1.0\"\nsrc = \"src\"\n";
+  write_file (Filename.concat directory "pia.lock")
+    "{\"version\":1,\"dependencies\":[]}\n";
+  write_file
+    (Filename.concat (Filename.concat src "billing") "invoice.pia")
+    {pia|#[expose(charge, Config)]
+
+record Config:
+    host: str
+    port: int = 443
+
+def charge(x: int) -> int:
+    return x + 1
+|pia};
+  write_file
+    (Filename.concat (Filename.concat src "auth") "helper.pia")
+    {pia|#[expose(help)]
+
+def help(x: int) -> int:
+    return x * 2
+|pia};
+  write_file
+    (Filename.concat (Filename.concat src "auth") "users.pia")
+    {pia|#[expose(make, Config)]
+
+from billing.invoice import charge, Config
+from helper import help
+
+def make(config: Config) -> int:
+    return help(charge(config.port))
+
+def secret(x: int) -> int:
+    return x
+|pia};
+  let facade_source =
+    {pia|#[expose(make, Config)]
+
+from auth.users import make, Config
+|pia}
+  in
+  let facade_path = Filename.concat src "auth.pia" in
+  write_file facade_path facade_source;
+  let main_path = Filename.concat src "main.pia" in
+  let main_source =
+    {pia|from std_io import print
+from auth import make, Config
+
+def main() -> unit:
+    let config = Config(host="example.com", port=20)
+    print(make(config))
+|pia}
+  in
+  write_file main_path main_source;
+  let has_code code diagnostics =
+    List.exists
+      (fun diagnostic -> diagnostic.Diagnostic.code = code)
+      diagnostics
+  in
+  (* Package-root imports (convention + src override), cousin
+     billing.invoice from auth.users, and the auth facade all
+     resolve; the sibling-by-basename helper import in users.pia
+     is the one file-relative fallback and must warn once, at the
+     importing file. *)
+  (match
+     Pia.check_source_with_warnings ~source_name:main_path
+       ~contents:main_source ~options:snippet_options ()
+   with
+  | Ok warnings ->
+      check "folder modules: check through facade passes" true;
+      let users_path =
+        Filename.concat (Filename.concat src "auth") "users.pia"
+      in
+      check "folder modules: file-relative fallback warns at importer"
+        (List.exists
+           (fun diagnostic ->
+             diagnostic.Diagnostic.code = "W_IMPORT_FILE_RELATIVE"
+             && (match diagnostic.Diagnostic.severity with
+                 | Diagnostic.Warning -> true
+                 | Diagnostic.Error -> false)
+             && (match diagnostic.Diagnostic.span with
+                | Some span -> span.Span.file = users_path
+                | None -> false))
+           warnings)
+  | Error diagnostics ->
+      check "folder modules: check through facade passes" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  (match
+     Pia.build_source ~source_name:main_path ~contents:main_source
+       ~options:snippet_options ()
+   with
+  | Error diagnostics ->
+      check "folder modules: builds through facade" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "folder modules: runs through facade" (status = 0);
+      check_string "folder modules: facade output" "42\n" output);
+  (match
+     Pia.contract_source ~source_name:facade_path ~contents:facade_source
+       ~options:snippet_options ()
+   with
+  | Error diagnostics ->
+      check "folder modules: facade contract renders" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok rendered ->
+      check "folder modules: facade contract has re-exported function"
+        (string_contains rendered "\"name\":\"make\"");
+      check "folder modules: facade contract has re-exported type"
+        (string_contains rendered "\"name\":\"Config\""));
+  (* A facade cannot re-export what the origin does not expose. *)
+  (match
+     Pia.check_source ~source_name:facade_path
+       ~contents:
+         "#[expose(secret)]\n\nfrom auth.users import secret\n"
+       ~options:snippet_options ()
+   with
+  | Ok () ->
+      check "folder modules: facade cannot re-export private name" false
+  | Error diagnostics ->
+      check "folder modules: facade cannot re-export private name"
+        (has_code "E_IMPORT_UNEXPOSED" diagnostics));
+  (* Convention default: no [package] src means the manifest
+     directory itself is the import root. *)
+  let plain = Filename.concat directory "plain" in
+  mkdir_at directory "plain";
+  mkdir_at plain "auth";
+  write_file (Filename.concat plain "pia.toml")
+    "[package]\nname = \"plain\"\nversion = \"0.1.0\"\n";
+  write_file (Filename.concat plain "pia.lock")
+    "{\"version\":1,\"dependencies\":[]}\n";
+  write_file
+    (Filename.concat (Filename.concat plain "auth") "users.pia")
+    {pia|#[expose(make)]
+
+def make(x: int) -> int:
+    return x + 1
+|pia};
+  (match
+     Pia.check_source
+       ~source_name:(Filename.concat plain "main.pia")
+       ~contents:
+         "from auth.users import make\n\ndef main() -> unit:\n    \
+          let _x = make(1)\n    unit\n"
+       ~options:snippet_options ()
+   with
+  | Ok () ->
+      check "folder modules: convention default import root" true
+  | Error diagnostics ->
+      check "folder modules: convention default import root" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  (* The same logical module from a folder file and from a nested
+     module in a sibling file is a hard duplicate, not a silent
+     take-the-file precedence. *)
+  let dup = Filename.temp_file "pia-module-dup" ".pia" in
+  Sys.remove dup;
+  Sys.mkdir dup 0o700;
+  mkdir_at dup "auth";
+  write_file
+    (Filename.concat dup "auth.pia")
+    {pia|#[expose(root_fn)]
+
+def root_fn(x: int) -> int:
+    return x
+
+module Users:
+    #[expose(add)]
+    def add(left: int, right: int) -> int:
+        return left + right
+|pia};
+  write_file
+    (Filename.concat (Filename.concat dup "auth") "Users.pia")
+    {pia|#[expose(add)]
+
+def add(left: int, right: int) -> int:
+    return left + right
+|pia};
+  (match
+     Pia.check_source
+       ~source_name:(Filename.concat dup "main.pia")
+       ~contents:
+         "from auth import root_fn\nfrom auth.Users import add\n\n\
+          def main() -> unit:\n    let _x = root_fn(1)\n    \
+          let _y = add(1, 2)\n    unit\n"
+       ~options:snippet_options ()
+   with
+  | Ok () -> check "folder modules: duplicate logical module rejected" false
+  | Error diagnostics ->
+      check "folder modules: duplicate logical module rejected"
+        (has_code "E_IMPORT_DUPLICATE_MODULE" diagnostics));
+  (* [package] src escaping the package directory is rejected. *)
+  let bad = Filename.concat directory "bad" in
+  mkdir_at directory "bad";
+  write_file (Filename.concat bad "pia.toml")
+    "[package]\nname = \"bad\"\nversion = \"0.1.0\"\nsrc = \"../outside\"\n";
+  write_file (Filename.concat bad "pia.lock")
+    "{\"version\":1,\"dependencies\":[]}\n";
+  (match
+     Pia.check_source
+       ~source_name:(Filename.concat bad "main.pia")
+       ~contents:"def main() -> unit:\n    unit\n"
+       ~options:snippet_options ()
+   with
+  | Ok () -> check "folder modules: escaping src rejected" false
+  | Error diagnostics ->
+      check "folder modules: escaping src rejected"
+        (has_code "E_LOCK" diagnostics))
+
 let () =
   Harness.finish [
     test_closures;
@@ -844,4 +1077,5 @@ let () =
     test_nested_module_exposure_rejection;
     test_nested_module_contract;
     test_nested_module_c_backend;
+    test_module_folders;
   ]

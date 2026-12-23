@@ -45,3 +45,6 @@ val register_import :
   Ast.import_decl ->
   Check_types.aliases ->
   unit
+
+val register_reexports :
+  Check_registry.registry -> string -> Ast.module_ -> unit

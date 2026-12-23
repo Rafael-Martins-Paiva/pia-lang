@@ -39,6 +39,20 @@ let register_module_shell registry module_name module_path
   | Some privileges ->
       Check_attributes.check_privilege_consistency ~caps:module_caps
         ~effects:module_effects privileges);
+  (match Hashtbl.find_opt registry.Check_registry.modules module_name with
+  | Some existing when existing.Check_registry.module_path <> module_path ->
+      Check_error.fail ~code:"E_IMPORT_DUPLICATE_MODULE"
+        ~message:
+          ("module `" ^ module_name ^ "` is defined by both `"
+          ^ existing.Check_registry.module_path ^ "` and `" ^ module_path
+          ^ "`")
+        ~hints:
+          [
+            "a logical module name must come from exactly one source \
+             file (folder file vs nested `module` in another file)";
+          ]
+        ()
+  | _ -> ());
   let module_info =
     {
       Check_registry.module_name;
@@ -645,7 +659,10 @@ let register_import registry module_name ~unseal ~release
   let target_module = Check_registry.module_key import_.module_name in
   let short_name = import_.name in
   let alias = Option.value ~default:short_name import_.alias in
-  let target_name = target_module ^ "::" ^ short_name in
+  let direct_target_name = target_module ^ "::" ^ short_name in
+  (* Through a facade the identity is the origin item: a type
+     re-exported by a facade is the very same nominal type. *)
+  let target_name = Check_registry.canonical registry direct_target_name in
   let module_info =
     match Hashtbl.find_opt registry.Check_registry.modules target_module with
     | Some module_info -> module_info
@@ -659,6 +676,8 @@ let register_import registry module_name ~unseal ~release
     || Hashtbl.mem registry.Check_registry.types target_name
     || Hashtbl.mem registry.Check_registry.constructors target_name
     || Hashtbl.mem registry.Check_registry.values target_name
+    || Hashtbl.mem registry.Check_registry.traits target_name
+    || Hashtbl.mem registry.Check_registry.exception_payloads target_name
     || List.mem short_name module_info.defined_names
   in
   let name_exposed =
@@ -701,3 +720,23 @@ let register_import registry module_name ~unseal ~release
   let _ = module_name in
   let _ = release in
   ()
+
+(* A facade module re-exports the imported bindings it lists in
+   #[expose]: record facade-qualified -> origin-qualified so every
+   later lookup (aliases, calls, constructors, contracts) resolves
+   to the origin item and its identity. Purely syntactic — whether
+   the origin actually exposes the name is enforced when the
+   facade's own imports are checked by register_import. *)
+let register_reexports registry module_name (module_ : Ast.module_) =
+  let exposed_all, exposed_names = expose_spec module_.attributes in
+  List.iter
+    (fun item ->
+      match item with
+      | Ast.Import import_ ->
+          let alias = Option.value ~default:import_.name import_.alias in
+          if exposed_all || List.mem alias exposed_names then
+            Hashtbl.replace registry.Check_registry.reexports
+              (Check_registry.qualified module_name alias)
+              (Check_registry.qualified import_.module_name import_.name)
+      | _ -> ())
+    module_.items
