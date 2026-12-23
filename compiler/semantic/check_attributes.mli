@@ -27,7 +27,6 @@ val effects_of : Ast.attribute list -> Ast.ident -> string list option
 
 type privilege_param_value =
   | PInt of int
-  | PStr of string
   | PIntList of int list
   | PStrList of string list
 
@@ -39,6 +38,8 @@ val privileges_of_string_opt : string -> privilege list option
 val privilege_string : privilege -> string
 val sort_privileges : privilege list -> privilege list
 val merge_privileges : privilege list -> privilege list -> privilege list
+val merge_privilege_requirements :
+  privilege list -> privilege list -> privilege list
 val call_missing : privilege list -> privilege list -> privilege list
 val narrowing_ok : privilege list -> privilege list -> bool
 val privilege_names_subset : privilege list -> privilege list -> bool

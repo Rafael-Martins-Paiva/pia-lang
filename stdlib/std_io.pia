@@ -3,24 +3,31 @@
 
 from std_security import untrusted
 
+#[privileges(stdio.print)]
 def print[T](value: T) -> unit:
     __print(value)
 
+#[privileges(stdio.print)]
 def secure_log(value: str) -> unit:
     __secure_log(value)
 
+#[privileges(stdio.print)]
 def eprint[T](value: T) -> unit:
     __eprint(value)
 
+#[privileges(stdio.print)]
 def print_html(value: SafeHtml) -> unit:
     __print(value)
 
+#[privileges(stdio.read)]
 def read_line() -> option[str]:
     __read_line()
 
+#[privileges(stdio.read)]
 def read_all() -> str:
     __read_all()
 
+#[privileges(stdio.read)]
 def read_line_untrusted() -> option[Untrusted[str]]:
     match __read_line():
         case Some(line):

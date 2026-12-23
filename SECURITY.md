@@ -59,12 +59,19 @@ this file is the short version. Pia verifies, at compile time:
 
 ## Explicit non-goals / not yet provided
 
-- **Runtime capability grants.** Privilege bounds over dynamic values
-  (path strings, sizes) are declared obligations checked against
-  callees and literals, not enforced by the runtime. `#[privileges]`
-  path scopes are checked for statically known literals and for
-  declaration narrowing; a dynamic path is trusted to follow the
-  declaration of the function that received it.
+- **Runtime capability grants (host-configured).** Compile-time
+  privilege bounds over dynamic values (path strings, sizes) remain
+  declared obligations: declared bounds propagate transitively
+  through callees and statically known literals are checked (with
+  paths normalized lexically before scope matching), but the size
+  or value of a dynamic argument is not proven. Separately, when
+  the host process sets a non-empty `PIA_GRANTS` environment
+  variable, the gated runtime primitives enforce those grants
+  directly (filesystem by path, env by name, connects by host,
+  process execution by program, SQL by database path) and deny
+  anything not granted; unset or empty, no runtime enforcement
+  applies. Malformed privilege entries in `.piai` contracts reject
+  the contract fail-closed.
 - **Full ownership/borrow proving.** Only minimal `#[linear]`
   move-once tracking, lexical borrow regions and typed lifetimes are
   implemented (see `docs/PROFILE.md`); there is no ref-to-field, no

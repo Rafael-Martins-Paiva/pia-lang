@@ -217,6 +217,7 @@ PValue pia_tenant_wrap(PValue value);
 PValue pia_scoped_wrap(PValue tenant, PValue value);
 PValue pia_tenant_id(PValue name);
 PValue pia_has_grant(PValue verb, PValue scope);
+PValue pia_secure_eq(PValue left, PValue right);
 void pia_debug_stmt(const char *file, int line, const char *function_name);
 PValue pia_tenant_id_text(PValue tenant);
 PValue pia_trusted_wrap(PValue value);

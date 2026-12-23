@@ -3,12 +3,15 @@
 
 from std_security import secret
 
+#[privileges(filesystem.read)]
 def read_file(path: str) -> result[str, str]:
     __read_file(path)
 
+#[privileges(filesystem.read)]
 def read_chunks(path: str, chunk_size: int) -> result[list[str], str]:
     __read_file_chunks(path, chunk_size)
 
+#[privileges(filesystem.read)]
 def read_file_secret(path: str) -> result[Secret[str], str]:
     match __read_file(path):
         case Ok(content):
@@ -16,12 +19,15 @@ def read_file_secret(path: str) -> result[Secret[str], str]:
         case Err(error):
             return Err(error)
 
+#[privileges(filesystem.write)]
 def write_file(path: str, content: str) -> result[unit, str]:
     __write_file(path, content)
 
+#[privileges(filesystem.read)]
 def read_file_safe(path: FilePathSafe) -> result[str, str]:
     return __read_file(__file_path_text(path))
 
+#[privileges(filesystem.write)]
 def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
     return __write_file(__file_path_text(path), content)
 
@@ -30,29 +36,38 @@ record FileInfo:
     is_dir: bool
     modified_unix_ms: int
 
+#[privileges(filesystem.read)]
 def exists(path: str) -> bool:
     __file_exists(path)
 
+#[privileges(filesystem.read)]
 def is_dir(path: str) -> bool:
     __is_dir(path)
 
+#[privileges(filesystem.read)]
 def list_dir(path: str) -> result[list[str], str]:
     __list_dir(path)
 
+#[privileges(filesystem.write)]
 def make_dir(path: str) -> result[unit, str]:
     __make_dir(path)
 
+#[privileges(filesystem.write)]
 def remove(path: str) -> result[unit, str]:
     __remove_path(path)
 
+#[privileges(filesystem.write)]
 def rename(from_path: str, to_path: str) -> result[unit, str]:
     __rename_path(from_path, to_path)
 
+#[privileges(filesystem.write)]
 def append(path: str, content: str) -> result[unit, str]:
     __append_file(path, content)
 
+#[privileges(filesystem.read)]
 def read_bytes(path: str) -> result[bytes, str]:
     __read_file_bytes(path)
 
+#[privileges(filesystem.read)]
 def stat(path: str) -> result[FileInfo, str]:
     __file_stat(path)

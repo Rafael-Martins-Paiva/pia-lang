@@ -235,8 +235,6 @@ let privilege_param_value_json = function
   | Check_attributes.PInt value ->
       json_object
         [ ("kind", json_string "int"); ("value", string_of_int value) ]
-  | Check_attributes.PStr value ->
-      json_object [ ("kind", json_string "str"); ("value", json_string value) ]
   | Check_attributes.PIntList values ->
       json_object
         [

@@ -40,15 +40,19 @@ def _socket_result(value: result[int, str]) -> result[Socket, str]:
         case Err(error):
             return Err(error)
 
+#[privileges(net.connect)]
 def tcp_connect(host: str, port: int) -> result[Socket, str]:
     return _socket_result(__tcp_connect(host, port))
 
+#[privileges(net.listen)]
 def tcp_listen(host: str, port: int) -> result[Socket, str]:
     return _socket_result(__tcp_listen(host, port))
 
+#[privileges(net.accept)]
 def tcp_accept(listener: Socket) -> result[Socket, str]:
     return _socket_result(__tcp_accept(listener.fd))
 
+#[privileges(net.send)]
 def tcp_send(socket: Socket, data: str) -> result[int, str]:
     let mut offset = 0
     while offset < len(data):
@@ -61,9 +65,11 @@ def tcp_send(socket: Socket, data: str) -> result[int, str]:
                 offset = offset + sent
     return Ok(offset)
 
+#[privileges(net.recv)]
 def tcp_recv(socket: Socket, max_bytes: int) -> result[str, str]:
     return __tcp_recv(socket.fd, max_bytes)
 
+#[privileges(net.recv)]
 def tcp_recv_all(socket: Socket) -> result[str, str]:
     let mut output = ""
     let mut done = false
@@ -80,24 +86,31 @@ def tcp_recv_all(socket: Socket) -> result[str, str]:
                         return Err("response too large")
     return Ok(output)
 
+#[privileges(net.close)]
 def tcp_close(socket: Socket) -> result[unit, str]:
     return __tcp_close(socket.fd)
 
+#[privileges(net.local_port)]
 def local_port(socket: Socket) -> result[int, str]:
     return __tcp_local_port(socket.fd)
 
+#[privileges(net.udp)]
 def udp_bind(port: int) -> result[Socket, str]:
     return _socket_result(__udp_bind(port))
 
+#[privileges(net.udp)]
 def udp_send_to(socket: Socket, host: str, port: int, data: str) -> result[int, str]:
     return __udp_send_to(socket.fd, host, port, data)
 
+#[privileges(net.udp)]
 def udp_recv_from(socket: Socket, max_bytes: int) -> result[(str, str, int), str]:
     return __udp_recv_from(socket.fd, max_bytes)
 
+#[privileges(net.udp)]
 def udp_close(socket: Socket) -> result[unit, str]:
     return __udp_close(socket.fd)
 
+#[privileges(net.timeout)]
 def set_timeout(socket: Socket, milliseconds: int) -> result[unit, str]:
     return __set_sock_timeout(socket.fd, milliseconds)
 
@@ -105,6 +118,7 @@ def set_timeout(socket: Socket, milliseconds: int) -> result[unit, str]:
 -- 0 = immediate check), returning the ready subset. This is the
 -- readiness primitive for hand-written nonblocking loops; the
 -- generated `select` statement itself covers channels/futures.
+#[privileges(net.timeout)]
 def poll_readable(sockets: list[Socket], timeout_ms: int) -> result[list[Socket], str]:
     let mut fds: list[int] = []
     let mut index = 0
@@ -121,6 +135,7 @@ def poll_readable(sockets: list[Socket], timeout_ms: int) -> result[list[Socket]
                     ready = ready + [socket]
             return Ok(ready)
 
+#[privileges(net.tls)]
 def tls_connect(host: str, port: int) -> result[TlsSocket, str]:
     match __tls_connect(host, port):
         case Err(error):
@@ -131,6 +146,7 @@ def tls_connect(host: str, port: int) -> result[TlsSocket, str]:
 -- tls_connect_verified verifies the peer against the system
 -- default CA store (chain + hostname); prefer it over
 -- tls_connect whenever the peer identity matters.
+#[privileges(net.tls)]
 def tls_connect_verified(host: str, port: int) -> result[TlsSocket, str]:
     match __tls_connect_verified(host, port):
         case Err(error):
@@ -138,6 +154,7 @@ def tls_connect_verified(host: str, port: int) -> result[TlsSocket, str]:
         case Ok(handle):
             return Ok(TlsSocket(handle=handle))
 
+#[privileges(net.tls)]
 def tls_send(socket: TlsSocket, data: str) -> result[int, str]:
     let mut offset = 0
     while offset < len(data):
@@ -150,9 +167,11 @@ def tls_send(socket: TlsSocket, data: str) -> result[int, str]:
                 offset = offset + sent
     return Ok(offset)
 
+#[privileges(net.tls)]
 def tls_recv(socket: TlsSocket, max_bytes: int) -> result[str, str]:
     return __tls_recv(socket.handle, max_bytes)
 
+#[privileges(net.tls)]
 def tls_recv_all(socket: TlsSocket) -> result[str, str]:
     let mut output = ""
     let mut done = false
@@ -169,9 +188,11 @@ def tls_recv_all(socket: TlsSocket) -> result[str, str]:
                         return Err("response too large")
     return Ok(output)
 
+#[privileges(net.tls)]
 def tls_close(socket: TlsSocket) -> result[unit, str]:
     return __tls_close(socket.handle)
 
+#[privileges(net.tls)]
 def tls_listen(port: int, cert_path: str, key_path: str) -> result[TlsListener, str]:
     match __tls_listen(port, cert_path, key_path):
         case Err(error):
@@ -179,6 +200,7 @@ def tls_listen(port: int, cert_path: str, key_path: str) -> result[TlsListener, 
         case Ok(handle):
             return Ok(TlsListener(handle=handle))
 
+#[privileges(net.tls)]
 def tls_accept(listener: TlsListener) -> result[TlsSocket, str]:
     match __tls_accept(listener.handle):
         case Err(error):
@@ -186,6 +208,7 @@ def tls_accept(listener: TlsListener) -> result[TlsSocket, str]:
         case Ok(handle):
             return Ok(TlsSocket(handle=handle))
 
+#[privileges(net.tls)]
 def tls_listener_close(listener: TlsListener) -> result[unit, str]:
     return __tls_close(listener.handle)
 
@@ -316,6 +339,7 @@ def _find_text(text: str, needle: str, start: int) -> int:
         index = index + 1
     return -1
 
+#[privileges()]
 def parse_url(text: str) -> result[Url, str]:
     if not starts_with(text, "http://"):
         return Err("only http:// urls are supported; https is not supported")
@@ -363,6 +387,7 @@ def parse_url(text: str) -> result[Url, str]:
         return Err("invalid path in url")
     return Ok(Url(host=host, port=port, path=path))
 
+#[privileges()]
 def header_value(headers: list[(str, str)], name: str) -> option[str]:
     let wanted = lower(name)
     let mut index = 0
@@ -554,6 +579,7 @@ def _build_request(request: HttpRequest) -> result[str, str]:
     output = output + "\r\n" + request.body
     return Ok(output)
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_request(request: HttpRequest) -> result[HttpResponse, str]:
     match _build_request(request):
         case Err(error):
@@ -576,15 +602,18 @@ def http_request(request: HttpRequest) -> result[HttpResponse, str]:
                                     tcp_close(socket)
                                     return _parse_response(raw)
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_get(host: str, port: int, path: str) -> result[HttpResponse, str]:
     return http_request(HttpRequest(method="GET", host=host, port=port, path=path))
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
     let mut headers: list[(str, str)] = []
     if content_type != "":
         headers = headers + [("Content-Type", content_type)]
     return http_request(HttpRequest(method="POST", host=host, port=port, path=path, headers=headers, body=body))
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_get_url(url: str) -> result[HttpResponse, str]:
     match parse_url(url):
         case Err(error):
@@ -592,6 +621,7 @@ def http_get_url(url: str) -> result[HttpResponse, str]:
         case Ok(parsed):
             return http_get(parsed.host, parsed.port, parsed.path)
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_post_url(url: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
     match parse_url(url):
         case Err(error):
@@ -599,9 +629,11 @@ def http_post_url(url: str, body: str, content_type: str = "application/json") -
         case Ok(parsed):
             return http_post(parsed.host, parsed.port, parsed.path, body, content_type)
 
+#[privileges()]
 def trust_url(url: Url, allowed_hosts: list[str]) -> result[UrlTrusted, str]:
     return __trust_url(url.host, url.port, url.path, allowed_hosts)
 
+#[privileges()]
 def trust_url_text(text: str, allowed_hosts: list[str]) -> result[UrlTrusted, str]:
     match parse_url(text):
         case Err(error):
@@ -609,6 +641,7 @@ def trust_url_text(text: str, allowed_hosts: list[str]) -> result[UrlTrusted, st
         case Ok(parsed):
             return trust_url(parsed, allowed_hosts)
 
+#[privileges(net.close, net.connect, net.recv, net.send)]
 def http_get_trusted(url: UrlTrusted) -> result[HttpResponse, str]:
     match parse_url(__url_trusted_text(url)):
         case Err(error):
@@ -646,11 +679,13 @@ def _server_request(method: str, path: str, headers: list[(str, str)], body: str
             unit
     return HttpRequest(method=method, host=host, port=port, path=path, headers=headers, body=body)
 
+#[privileges(net.recv, net.tls)]
 def _fd_recv(fd: int, use_tls: bool, max_bytes: int) -> result[str, str]:
     if use_tls:
         return __tls_recv(fd, max_bytes)
     return __tcp_recv(fd, max_bytes)
 
+#[privileges(net.send, net.tls)]
 def _fd_send(fd: int, use_tls: bool, data: str) -> result[int, str]:
     let mut offset = 0
     while offset < len(data):
@@ -663,6 +698,7 @@ def _fd_send(fd: int, use_tls: bool, data: str) -> result[int, str]:
                 offset = offset + sent
     return Ok(offset)
 
+#[privileges(net.recv, net.tls)]
 def _read_body_by_length(fd: int, use_tls: bool, rest: str, expected: int) -> result[str, str]:
     let mut raw = rest
     while len(raw) < expected:
@@ -675,6 +711,7 @@ def _read_body_by_length(fd: int, use_tls: bool, rest: str, expected: int) -> re
                 raw = raw + chunk
     return Ok(slice(raw, 0, expected))
 
+#[privileges(net.recv, net.tls)]
 def _read_request(fd: int, use_tls: bool) -> result[HttpRequest, str]:
     let mut raw = ""
     let mut head_end = -1
@@ -758,6 +795,7 @@ def _status_text(status: int) -> str:
         case _:
             return "Status"
 
+#[privileges(net.send, net.tls)]
 def _send_response(fd: int, use_tls: bool, response: HttpResponse) -> result[unit, str]:
     let status_text = response.status_text if response.status_text != "" else _status_text(response.status)
     let mut head = "HTTP/1.1 " + to_str(response.status) + " " + status_text + "\r\n"
@@ -782,6 +820,7 @@ def _send_response(fd: int, use_tls: bool, response: HttpResponse) -> result[uni
 -- and serving continues; an accept failure stops the loop and is
 -- returned as Err. Request bodies are framed by Content-Length
 -- or chunked Transfer-Encoding (64 MiB cap, matching the client).
+#[privileges(net.accept, net.close, net.listen, net.recv, net.send, net.tls)]
 def http_serve(host: str, port: int, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
     match tcp_listen(host, port):
         case Err(error):
@@ -811,6 +850,7 @@ record HttpRoute:
     method: str
     path: str
 
+#[privileges()]
 def http_route(method: str, path: str) -> HttpRoute:
     return HttpRoute(method=method, path=path)
 
@@ -818,6 +858,7 @@ record HttpRoutes:
     routes: list[HttpRoute]
     handlers: list[HttpRequest -> HttpResponse]
 
+#[privileges()]
 def http_routes(routes: list[HttpRoute], handlers: list[HttpRequest -> HttpResponse]) -> HttpRoutes:
     if len(routes) != len(handlers):
         panic("http_routes requires one handler per route")
@@ -830,6 +871,7 @@ def _route_matches(route: HttpRoute, request: HttpRequest) -> bool:
         return starts_with(request.path, slice(route.path, 0, len(route.path) - 1))
     return route.path == request.path
 
+#[privileges()]
 def http_dispatch(routes: HttpRoutes, request: HttpRequest) -> HttpResponse:
     let mut index = 0
     while index < len(routes.routes):
@@ -838,6 +880,7 @@ def http_dispatch(routes: HttpRoutes, request: HttpRequest) -> HttpResponse:
         index = index + 1
     return HttpResponse(status=404, status_text="Not Found", headers=[], body="not found")
 
+#[privileges(net.accept, net.close, net.listen, net.recv, net.send, net.tls)]
 def http_serve_routes(host: str, port: int, routes: HttpRoutes) -> result[unit, str]:
     return http_serve(host, port, fn(request: HttpRequest) -> HttpResponse: http_dispatch(routes, request))
 
@@ -846,6 +889,7 @@ def http_serve_routes(host: str, port: int, routes: HttpRoutes) -> result[unit, 
 -- with a self-signed or mismatched certificate is rejected.
 -- For deliberately unauthenticated channels use tls_connect
 -- directly and build the request by hand.
+#[privileges(net.tls)]
 def https_request(request: HttpRequest) -> result[HttpResponse, str]:
     match _build_request(request):
         case Err(error):
@@ -868,15 +912,18 @@ def https_request(request: HttpRequest) -> result[HttpResponse, str]:
                                     tls_close(socket)
                                     return _parse_response(raw)
 
+#[privileges(net.tls)]
 def https_get(host: str, port: int, path: str) -> result[HttpResponse, str]:
     return https_request(HttpRequest(method="GET", host=host, port=port, path=path))
 
+#[privileges(net.tls)]
 def https_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, str]:
     return https_request(HttpRequest(method="POST", host=host, port=port, path=path, body=body, headers=[("Content-Type", content_type)]))
 
 -- HTTPS counterpart of http_serve: same request/response handling
 -- over TLS connections (certificate and key are filesystem paths
 -- in PEM form, loaded by the runtime's TLS context).
+#[privileges(net.recv, net.send, net.tls)]
 def https_serve(port: int, cert_path: str, key_path: str, handler: HttpRequest -> HttpResponse) -> result[unit, str]:
     match tls_listen(port, cert_path, key_path):
         case Err(error):

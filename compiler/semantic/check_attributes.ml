@@ -149,15 +149,15 @@ let effects_of attributes name =
 (* ---- Granular privileges ----------------------------------------------
    `#[privileges(...)]` refines the flat `#[cap]`/`#[effect]` dimensions
    into named operations with bounded parameters, e.g.
-   `filesystem.write(max_bytes=4096)` or `filesystem.max_open_files(10)`.
-   Every catalog entry maps to a gated primitive (or, for domain limits
-   such as `max_open_files`, to a narrowing bound on that domain), so a
-   declared privilege is never inert decoration: it is checked against
-   inferred usage, module ceilings, callers and contracts. *)
+   `filesystem.write(max_bytes=4096)`. Every catalog entry maps to at
+   least one gated primitive (see the single primitive table in
+   `security_checks.ml`), so a declared privilege is never inert
+   decoration: it is checked against inferred usage, module ceilings,
+   callers and contracts, and its bounds propagate transitively
+   through declared callees. *)
 
 type privilege_param_value =
   | PInt of int
-  | PStr of string
   | PIntList of int list
   | PStrList of string list
 
@@ -172,54 +172,55 @@ type privilege_spec = {
   spec_name : string;
   spec_cap : string;
   spec_effect : string;
-  spec_positional : string option;
   spec_params : (string * privilege_param_kind) list;
 }
 
-let spec name cap effect positional params =
-  { spec_name = name; spec_cap = cap; spec_effect = effect; spec_positional = positional; spec_params = params }
+let spec name cap effect params =
+  { spec_name = name; spec_cap = cap; spec_effect = effect; spec_params = params }
 
 let positive_int = PrivIntParam 1
 let any_int = PrivIntParam min_int
 
 let privilege_catalog =
   [
-    spec "filesystem.read" "fs" "fs" None
+    spec "filesystem.read" "fs" "fs"
       [ ("max_bytes", positive_int); ("paths", PrivStrListParam) ];
-    spec "filesystem.write" "fs" "fs" None
+    spec "filesystem.write" "fs" "fs"
       [ ("max_bytes", positive_int); ("paths", PrivStrListParam) ];
-    spec "filesystem.max_open_files" "fs" "fs" (Some "limit") [ ("limit", positive_int) ];
-    spec "net.connect" "net" "net" None [ ("hosts", PrivStrListParam) ];
-    spec "net.listen" "net" "net" None
+    spec "net.connect" "net" "net" [ ("hosts", PrivStrListParam) ];
+    spec "net.listen" "net" "net"
       [ ("hosts", PrivStrListParam); ("ports", PrivIntListParam) ];
-    spec "net.accept" "net" "net" None [];
-    spec "net.send" "net" "net" None [ ("max_bytes", positive_int) ];
-    spec "net.recv" "net" "net" None [ ("max_bytes", positive_int) ];
-    spec "net.close" "net" "net" None [];
-    spec "net.local_port" "net" "net" None [];
-    spec "net.udp" "net" "net" None [];
-    spec "net.timeout" "net" "net" None [];
-    spec "net.tls" "net" "net" None [];
-    spec "env.read" "env" "env" None [ ("names", PrivStrListParam) ];
-    spec "stdio.print" "stdio" "stdio" None [ ("max_bytes", positive_int) ];
-    spec "stdio.read" "stdio" "stdio" None [ ("max_bytes", positive_int) ];
-    spec "time.read" "time" "time" None [];
-    spec "time.sleep" "time" "time" None [];
-    spec "rng.int" "rng" "rng" None [ ("min", any_int); ("max", any_int) ];
-    spec "rng.bytes" "rng" "rng" None [ ("max_bytes", positive_int) ];
-    spec "crypto.hash" "crypto" "crypto" None [];
-    spec "crypto.mac" "crypto" "crypto" None [];
-    spec "crypto.kdf" "crypto" "crypto" None [ ("max_iterations", positive_int) ];
-    spec "crypto.encrypt" "crypto" "crypto" None [ ("max_bytes", positive_int) ];
-    spec "crypto.decrypt" "crypto" "crypto" None [ ("max_bytes", positive_int) ];
-    spec "crypto.sign" "crypto" "crypto" None [];
-    spec "process.exec" "process" "process" None [ ("commands", PrivStrListParam) ];
-    spec "db.execute" "db" "db" None [];
+    spec "net.accept" "net" "net" [];
+    spec "net.send" "net" "net" [ ("max_bytes", positive_int) ];
+    spec "net.recv" "net" "net" [ ("max_bytes", positive_int) ];
+    spec "net.close" "net" "net" [];
+    spec "net.local_port" "net" "net" [];
+    spec "net.udp" "net" "net"
+      [ ("hosts", PrivStrListParam); ("max_bytes", positive_int) ];
+    spec "net.timeout" "net" "net" [];
+    spec "net.tls" "net" "net" [ ("max_bytes", positive_int) ];
+    spec "env.read" "env" "env" [ ("names", PrivStrListParam) ];
+    spec "stdio.print" "stdio" "stdio" [ ("max_bytes", positive_int) ];
+    spec "stdio.read" "stdio" "stdio" [ ("max_bytes", positive_int) ];
+    spec "time.read" "time" "time" [];
+    spec "time.sleep" "time" "time" [];
+    spec "rng.int" "rng" "rng" [ ("min", any_int); ("max", any_int) ];
+    spec "rng.bytes" "rng" "rng" [ ("max_bytes", positive_int) ];
+    spec "crypto.hash" "crypto" "crypto" [];
+    spec "crypto.mac" "crypto" "crypto" [];
+    spec "crypto.kdf" "crypto" "crypto" [ ("max_iterations", positive_int) ];
+    spec "crypto.encrypt" "crypto" "crypto" [ ("max_bytes", positive_int) ];
+    spec "crypto.decrypt" "crypto" "crypto" [ ("max_bytes", positive_int) ];
+    spec "crypto.sign" "crypto" "crypto" [];
+    spec "crypto.verify" "crypto" "crypto" [];
+    spec "crypto.key_exchange" "crypto" "crypto" [];
+    spec "process.exec" "process" "process" [ ("commands", PrivStrListParam) ];
+    spec "db.execute" "db" "db" [];
     (* Native calls and external memory live only behind this privilege:
        `extern def` declarations must sit in a module declaring it, and
        the language exposes no raw pointer type — external memory is
        reachable solely through opaque handles owned by that module. *)
-    spec "ffi.native" "unsafe" "unsafe" None [];
+    spec "ffi.native" "unsafe" "unsafe" [];
   ]
 
 let known_privileges = List.map (fun s -> s.spec_name) privilege_catalog
@@ -259,22 +260,14 @@ let escape_privilege_string value =
 
 let privilege_param_value_string = function
   | PInt value -> string_of_int value
-  | PStr value -> escape_privilege_string value
   | PIntList values -> "[" ^ String.concat ", " (List.map string_of_int values) ^ "]"
   | PStrList values ->
       "[" ^ String.concat ", " (List.map escape_privilege_string values) ^ "]"
 
 let privilege_string privilege =
-  let positional =
-    match privilege_spec_of privilege.priv_name with
-    | Some spec -> spec.spec_positional
-    | None -> None
-  in
-  match (positional, privilege.priv_params) with
-  | Some positional_name, [ (name, value) ] when name = positional_name ->
-      privilege.priv_name ^ "(" ^ privilege_param_value_string value ^ ")"
-  | _, [] -> privilege.priv_name
-  | _, params ->
+  match privilege.priv_params with
+  | [] -> privilege.priv_name
+  | params ->
       privilege.priv_name ^ "("
       ^ String.concat ", "
           (List.map
@@ -439,23 +432,61 @@ let path_scope_base_components scope =
   in
   if scope = "**" then [] else if path_scope_is_prefix scope then drop_last components else components
 
+(* Lexically normalize a concrete path's components: `.` and empty
+   components vanish, `..` pops the previous component. Returns
+   [None] when the path is absolute or escapes the relative root
+   (`..` with nothing to pop) — such a path is contained in no
+   relative scope, not even `**`. This normalization is applied to
+   the *required* side (literal arguments, scopes being narrowed),
+   so `data/../secret` is compared as `secret`, never as `data/…`. *)
+let normalize_path_components components =
+  let pop = function
+    | [] -> None
+    | _ :: rest -> Some rest
+  in
+  let rec fold accumulated = function
+    | [] -> Some (List.rev accumulated)
+    | "" :: rest | "." :: rest -> fold accumulated rest
+    | ".." :: rest -> (
+        match pop accumulated with
+        | None -> None
+        | Some popped -> fold popped rest)
+    | component :: rest -> fold (component :: accumulated) rest
+  in
+  fold [] components
+
+let normalize_relative_path path =
+  if String.starts_with ~prefix:"/" path then None
+  else normalize_path_components (String.split_on_char '/' path)
+
 let path_scope_contains granted required =
-  if path_scope_is_prefix granted then
-    let prefix = path_scope_base_components granted in
-    let required_base =
-      if path_scope_is_prefix required then path_scope_base_components required
-      else String.split_on_char '/' required
-    in
-    let rec matches prefix_components required_components =
-      match prefix_components with
-      | [] -> true
-      | head :: rest -> (
-          match required_components with
-          | head' :: rest' when head = head' -> matches rest rest'
-          | _ -> false)
-    in
-    matches prefix required_base
-  else granted = required
+  let required_components =
+    if path_scope_is_prefix required then
+      normalize_path_components (path_scope_base_components required)
+    else normalize_relative_path required
+  in
+  match required_components with
+  | None -> false
+  | Some required_components ->
+      if path_scope_is_prefix granted then
+        let prefix =
+          match normalize_path_components (path_scope_base_components granted) with
+          | Some components -> components
+          | None -> path_scope_base_components granted
+        in
+        let rec matches prefix_components required_components =
+          match prefix_components with
+          | [] -> true
+          | head :: rest -> (
+              match required_components with
+              | head' :: rest' when head = head' -> matches rest rest'
+              | _ -> false)
+        in
+        matches prefix required_components
+      else (
+        match normalize_relative_path granted with
+        | Some granted_components -> granted_components = required_components
+        | None -> false)
 
 let path_in_scopes scopes path =
   List.exists (fun scope -> path_scope_contains scope path) scopes
@@ -548,21 +579,13 @@ let parse_privilege_entry raw =
               String.sub arg (equals + 1) (String.length arg - equals - 1)
             in
             add_param param_name value_raw
-        | None -> (
-            match spec.spec_positional with
-            | None ->
-                priv_fail "E_PRIVILEGE_PARAM"
-                  ("privilege `" ^ name ^ "` has no positional parameter; use `"
-                  ^ name ^ "("
-                  ^ String.concat ", " (List.map fst spec.spec_params)
-                  ^ "=...)`")
-            | Some positional_name -> add_param positional_name arg))
+        | None ->
+            priv_fail "E_PRIVILEGE_PARAM"
+              ("privilege `" ^ name ^ "` parameters are named; use `"
+              ^ name ^ "("
+              ^ String.concat ", " (List.map fst spec.spec_params)
+              ^ "=...)`"))
       args;
-    (match spec.spec_positional with
-    | Some positional_name when not (List.mem_assoc positional_name !params) ->
-        priv_fail "E_PRIVILEGE_PARAM"
-          ("privilege `" ^ name ^ "` requires a `" ^ positional_name ^ "` parameter")
-    | _ -> ());
     let params = List.rev !params in
     if name = "rng.int" then begin
       let lo = match List.assoc_opt "min" params with Some (PInt v) -> Some v | _ -> None in
@@ -617,7 +640,6 @@ let sort_privileges privileges =
 let privilege_param_covers ~priv_name ~param_name granted required =
   match (granted, required) with
   | PInt g, PInt r -> r <= g
-  | PStr g, PStr r -> g = r
   | PIntList g, PIntList r -> List.for_all (fun v -> List.mem v g) r
   | PStrList g, PStrList r
     when param_name = "paths"
@@ -687,13 +709,16 @@ let privilege_names_subset required granted =
 let merge_privilege_param_values left right =
   match (left, right) with
   | PInt a, PInt b -> Some (PInt (max a b))
-  | PStr a, PStr b -> if a = b then Some left else None
   | PIntList a, PIntList b ->
       Some (PIntList (List.sort_uniq compare (a @ b)))
   | PStrList a, PStrList b ->
       Some (PStrList (List.sort_uniq String.compare (a @ b)))
   | _ -> None
 
+(* Grant merge (declared caller privileges ∪ `with` caps): a parameter
+   present on only one side is dropped, i.e. the unbounded side wins.
+   This is the documented `with` escape hatch; it must NOT be used to
+   accumulate inferred requirements — see below. *)
 let merge_privileges left right =
   let merged =
     List.fold_left
@@ -719,6 +744,50 @@ let merge_privileges left right =
                                 (fun merged_value -> (param_name, merged_value))
                                 (merge_privilege_param_values value other))
                         p.priv_params;
+                  })
+              accumulated)
+      left right
+  in
+  sort_privileges merged
+
+(* Requirement merge (union of what call sites actually need):
+   a parameter present on either side is kept — for [PInt] the larger
+   bound (a caller must cover every callee), for lists the union.
+   Used by transitive inference so bounds declared by a callee
+   propagate to its callers instead of being intersected away. *)
+let merge_privilege_requirements left right =
+  let merged_params existing incoming =
+    let names =
+      List.sort_uniq String.compare
+        (List.map fst existing @ List.map fst incoming)
+    in
+    List.filter_map
+      (fun param_name ->
+        match (List.assoc_opt param_name existing, List.assoc_opt param_name incoming) with
+        | Some value, None | None, Some value -> Some (param_name, value)
+        | Some a, Some b ->
+            Option.map
+              (fun value -> (param_name, value))
+              (merge_privilege_param_values a b)
+        | None, None -> None)
+      names
+  in
+  let merged =
+    List.fold_left
+      (fun accumulated privilege ->
+        match
+          List.find_opt (fun p -> p.priv_name = privilege.priv_name) accumulated
+        with
+        | None -> accumulated @ [ privilege ]
+        | Some _ ->
+            List.map
+              (fun p ->
+                if p.priv_name <> privilege.priv_name then p
+                else
+                  {
+                    p with
+                    priv_params =
+                      merged_params p.priv_params privilege.priv_params;
                   })
               accumulated)
       left right

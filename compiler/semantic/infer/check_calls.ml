@@ -287,7 +287,7 @@ and check_call_regular (ctx : Check_context.t) vars
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__tenant_id" || name = "__tenant_id_text"
-               || name = "__has_grant" then
+               || name = "__has_grant" || name = "__secure_eq" then
             check_builtin_call ctx
               vars callee name arguments
           else if name = "__sql_template" then
@@ -1766,15 +1766,49 @@ and check_builtin_call_regular (ctx : Check_context.t)
   in
   (* The stdio primitives are library implementation details (the `write`
      under the `stdio`): only the `std_io` module may call them directly. *)
+  (* Primitive access requires provenance, not just a name: the
+     calling module must be the shipped stdlib module, i.e. its
+     source file lives under a stdlib root (`…/stdlib/<allowed>.pia`
+     or the installed `…/share/pia/<allowed>.pia` layout). A local
+     file that merely shares the module name `std_crypto` (shadow
+     module in a project directory) does not qualify — the shipped
+     library is part of the TCB, a same-named local file is not. *)
+  let shipped_stdlib_file allowed path =
+    let rec fold accumulated = function
+      | [] -> List.rev accumulated
+      | "" :: rest | "." :: rest -> fold accumulated rest
+      | ".." :: rest -> (
+          match accumulated with
+          | _ :: popped -> fold popped rest
+          | [] -> fold [] rest)
+      | component :: rest -> fold (component :: accumulated) rest
+    in
+    let components = fold [] (String.split_on_char '/' path) in
+    match List.rev components with
+    | filename :: "stdlib" :: _ -> filename = allowed ^ ".pia"
+    | filename :: "pia" :: "share" :: _ -> filename = allowed ^ ".pia"
+    | _ -> false
+  in
   let assert_primitive_module ~allowed name public_name =
-    if
-      not
-        (ctx.module_name = allowed
-        || String.starts_with ~prefix:(allowed ^ "::") ctx.module_name)
-    then
+    let name_matches =
+      ctx.module_name = allowed
+      || String.starts_with ~prefix:(allowed ^ "::") ctx.module_name
+    in
+    let provenance_matches =
+      match
+        Hashtbl.find_opt ctx.registry.Check_registry.modules
+          ctx.module_name
+      with
+      | Some info ->
+          shipped_stdlib_file allowed
+            info.Check_registry.module_path
+      | None -> false
+    in
+    if not (name_matches && provenance_matches) then
       fail ~code:"E_TYPE_UNKNOWN"
         ~message:
-          ("`" ^ name ^ "` is internal to the `" ^ allowed ^ "` library")
+          ("`" ^ name ^ "` is internal to the shipped `" ^ allowed
+         ^ "` library module")
         ~hints:[ "from " ^ allowed ^ " import " ^ public_name ]
         ()
   in
@@ -2572,6 +2606,12 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify (List.nth checked_types 0) TStr;
       unify (List.nth checked_types 1) TStr;
       (TBool, Ast.Call (Ast.Variable "__has_grant", checked_arguments))
+  | "__secure_eq" ->
+      assert_primitive_module ~allowed:"std_crypto" name "secure_eq";
+      check_arity "__secure_eq" 2 arguments;
+      unify (List.nth checked_types 0) TStr;
+      unify (List.nth checked_types 1) TStr;
+      (TBool, Ast.Call (Ast.Variable "__secure_eq", checked_arguments))
   | "__tenant_id_text" ->
       assert_primitive_module ~allowed:"std_security" name "tenant_same";
       let type_ = one "__tenant_id_text" in

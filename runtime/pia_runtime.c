@@ -84,7 +84,10 @@ void pia_fail2(const char *message, const char *detail) {
     exit(1);
 }
 
-
+/* Host-configured runtime grants (see the Dynamic privilege grants
+   section near pia_has_grant). Defined below; gated primitives call
+   this before performing the operation. */
+static void pia_require_grant(const char *verb, PValue scope);
 
 PValue pia_print(PValue value) {
     if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stdout); }
@@ -150,6 +153,7 @@ static PValue pia_errno_error(int error_number) {
 #define PIA_MAX_READ_FILE_BYTES ((size_t)64 * 1024 * 1024)
 
 PValue pia_read_file(PValue path) {
+    pia_require_grant("filesystem.read", path);
     pia_require_cstr(path, "read_file");
     FILE *file = fopen(path.data, "rb");
     if (file == NULL) return pia_errno_error(errno);
@@ -174,6 +178,7 @@ PValue pia_read_file(PValue path) {
 }
 
 PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
+    pia_require_grant("filesystem.read", path);
     pia_require_cstr(path, "read_chunks");
     if (chunk_size.tag != P_INT || chunk_size.int_value <= 0) {
         pia_fail("read_chunks requires positive integer chunk size");
@@ -207,6 +212,7 @@ PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
 }
 
 PValue pia_write_file(PValue path, PValue content) {
+    pia_require_grant("filesystem.write", path);
     pia_require_cstr(path, "write_file");
     if (content.tag != P_STR) pia_fail("write_file requires str content");
     FILE *file = fopen(path.data, "wb");
@@ -229,16 +235,19 @@ static int pia_path_usable(PValue path) {
 }
 
 PValue pia_file_exists(PValue path) {
+    pia_require_grant("filesystem.read", path);
     struct stat info;
     return pia_bool(pia_path_usable(path) && stat(path.data, &info) == 0);
 }
 
 PValue pia_is_dir(PValue path) {
+    pia_require_grant("filesystem.read", path);
     struct stat info;
     return pia_bool(pia_path_usable(path) && stat(path.data, &info) == 0 && S_ISDIR(info.st_mode));
 }
 
 PValue pia_list_dir(PValue path) {
+    pia_require_grant("filesystem.read", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     DIR *dir = opendir(path.data);
     if (dir == NULL) return pia_errno_error(errno);
@@ -266,18 +275,22 @@ PValue pia_list_dir(PValue path) {
 }
 
 PValue pia_make_dir(PValue path) {
+    pia_require_grant("filesystem.write", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     if (mkdir(path.data, 0777) != 0) return pia_errno_error(errno);
     return pia_ok_value(pia_unit());
 }
 
 PValue pia_remove_path(PValue path) {
+    pia_require_grant("filesystem.write", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     if (remove(path.data) != 0) return pia_errno_error(errno);
     return pia_ok_value(pia_unit());
 }
 
 PValue pia_rename_path(PValue from, PValue to) {
+    pia_require_grant("filesystem.write", from);
+    pia_require_grant("filesystem.write", to);
     if (!pia_path_usable(from) || !pia_path_usable(to))
         return pia_err_value(pia_str("invalid path"));
     if (rename(from.data, to.data) != 0) return pia_errno_error(errno);
@@ -285,6 +298,7 @@ PValue pia_rename_path(PValue from, PValue to) {
 }
 
 PValue pia_append_file(PValue path, PValue content) {
+    pia_require_grant("filesystem.write", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     if (content.tag != P_STR) pia_fail("append_file requires str content");
     FILE *file = fopen(path.data, "ab");
@@ -299,6 +313,7 @@ PValue pia_append_file(PValue path, PValue content) {
 }
 
 PValue pia_read_file_bytes(PValue path) {
+    pia_require_grant("filesystem.read", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     FILE *file = fopen(path.data, "rb");
     if (file == NULL) return pia_errno_error(errno);
@@ -323,6 +338,7 @@ PValue pia_read_file_bytes(PValue path) {
 }
 
 PValue pia_file_stat(PValue path) {
+    pia_require_grant("filesystem.read", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     struct stat info;
     if (stat(path.data, &info) != 0) return pia_errno_error(errno);
@@ -335,6 +351,7 @@ PValue pia_file_stat(PValue path) {
 }
 
 PValue pia_get_env(PValue name) {
+    pia_require_grant("env.read", name);
     pia_require_cstr(name, "get_env");
     if (name.len == 0) return pia_none_value();
     const char *value = getenv(name.data);
@@ -518,13 +535,15 @@ static int pia_net_connect_wait(int fd, struct sockaddr *address,
     return 0;
 }
 
-PValue pia_tcp_connect(PValue host, PValue port_value) {
+static PValue pia_tcp_connect_inner(PValue host, PValue port_value,
+                                     int enforce_grant) {
     int port = pia_net_port_of(port_value, "tcp_connect", 0);
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     struct addrinfo *current = NULL;
     int last_error = EINVAL;
     pia_require_cstr(host, "tcp_connect");
+    if (enforce_grant) pia_require_grant("net.connect", host);
     if (port < 0) return pia_err_value(pia_str("invalid port"));
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -572,7 +591,12 @@ PValue pia_tcp_connect(PValue host, PValue port_value) {
     return pia_errno_error(last_error);
 }
 
+PValue pia_tcp_connect(PValue host, PValue port_value) {
+    return pia_tcp_connect_inner(host, port_value, 1);
+}
+
 PValue pia_tcp_listen(PValue host, PValue port_value) {
+    pia_require_grant("net.listen", host);
     int port = pia_net_port_of(port_value, "tcp_listen", 1);
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
@@ -752,6 +776,7 @@ PValue pia_udp_bind(PValue port_value) {
 
 PValue pia_udp_send_to(PValue fd_value, PValue host, PValue port_value,
                        PValue data) {
+    pia_require_grant("net.udp", host);
     int fd = pia_net_fd_of(fd_value, "udp_send_to");
     int port = pia_net_port_of(port_value, "udp_send_to", 0);
     struct addrinfo hints;
@@ -1144,7 +1169,8 @@ static PValue pia_tls_connect_impl(PValue host, PValue port_value,
     if (!pia_tls_available()) {
         return pia_err_value(pia_str("TLS library unavailable (libssl)"));
     }
-    connected = pia_tcp_connect(host, port_value);
+    pia_require_grant("net.tls", host);
+    connected = pia_tcp_connect_inner(host, port_value, 0);
     if (connected.tag == P_ENUM && connected.name != NULL
         && strcmp(connected.name, "Err") == 0) {
         return connected;
@@ -2643,6 +2669,7 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
 
 static PValue pia_sql_exec_impl(PValue db_path, PValue sql, PValue params,
                                   int typed) {
+    pia_require_grant("db.execute", db_path);
     PiaSqliteDb *db = NULL;
     PiaSqliteStmt *stmt = NULL;
     PValue error = pia_unit();
@@ -2670,6 +2697,7 @@ static PValue pia_sql_exec_impl(PValue db_path, PValue sql, PValue params,
 
 static PValue pia_sql_query_impl(PValue db_path, PValue sql, PValue params,
                                    int typed) {
+    pia_require_grant("db.execute", db_path);
     PiaSqliteDb *db = NULL;
     PiaSqliteStmt *stmt = NULL;
     PValue error = pia_unit();
@@ -3133,10 +3161,20 @@ PValue pia_tenant_id(PValue name) {
 /* Dynamic privilege grants: the host process configures grants
    via the PIA_GRANTS environment variable (comma-separated
    verb:scope entries; scope "*" matches any scope, a trailing
-   "*" makes the entry a prefix match). std_security.has_grant
-   is the Pia-facing check for values that only exist at runtime
-   (decoded config, network input), where the compile-time
-   privilege system cannot see the scope. Default deny. */
+   "*" makes the entry a prefix match). Verbs are the compile-time
+   privilege names (`filesystem.read`, `net.connect`, ...); the
+   legacy `fs.` prefix is accepted as an alias of `filesystem.`.
+
+   std_security.has_grant exposes the check to Pia code. In
+   addition, when PIA_GRANTS is present and non-empty in the
+   environment, the gated runtime primitives
+   enforce it directly via pia_require_grant below — reads and
+   writes are scoped by path, env reads by variable name, connects
+   by host, process execution by program, SQL by database path.
+   When the variable is unset there is no runtime enforcement and
+   only the compile-time privilege system applies; that keeps
+   unconfigured programs working exactly as before. Default deny
+   applies to has_grant queries in all cases. */
 typedef struct PiaGrant {
     char *verb;
     char *scope;
@@ -3145,9 +3183,14 @@ typedef struct PiaGrant {
 #define PIA_GRANT_MAX 256
 static PiaGrant pia_grants[PIA_GRANT_MAX];
 static int pia_grant_count = -1;
+static int pia_grants_configured = 0;
 
 static void pia_load_grants_once(void) {
     const char *env = getenv("PIA_GRANTS");
+    /* Present-but-empty counts as unconfigured: embedders and test
+       harnesses routinely export an empty variable, and treating
+       that as "deny everything" would be a footgun. */
+    pia_grants_configured = env != NULL && env[0] != '\0';
     pia_grant_count = 0;
     if (env == NULL) return;
     const char *cursor = env;
@@ -3181,36 +3224,99 @@ static void pia_load_grants_once(void) {
     }
 }
 
-PValue pia_has_grant(PValue verb_value, PValue scope_value) {
+static void pia_ensure_grants_loaded(void) {
     static pthread_once_t pia_grants_once = PTHREAD_ONCE_INIT;
-    const char *verb = NULL;
-    const char *scope = NULL;
-    size_t scope_len = 0;
-    if (verb_value.tag != P_STR || scope_value.tag != P_STR)
-        pia_fail("has_grant requires str verb and scope");
     pthread_once(&pia_grants_once, pia_load_grants_once);
-    verb = verb_value.data;
-    scope = scope_value.data;
-    scope_len = scope_value.len;
+}
+
+static int pia_verb_matches(const char *grant_verb, const char *verb) {
+    if (strcmp(grant_verb, verb) == 0) return 1;
+    if (strncmp(grant_verb, "filesystem.", 11) == 0
+        && strncmp(verb, "fs.", 3) == 0)
+        return strcmp(grant_verb + 11, verb + 3) == 0;
+    if (strncmp(grant_verb, "fs.", 3) == 0
+        && strncmp(verb, "filesystem.", 11) == 0)
+        return strcmp(grant_verb + 3, verb + 11) == 0;
+    return 0;
+}
+
+static int pia_grant_match(const char *verb, const char *scope,
+                           size_t scope_len) {
     for (int index = 0; index < pia_grant_count; index++) {
         PiaGrant *grant = &pia_grants[index];
         size_t grant_scope_len = strlen(grant->scope);
-        if (strcmp(grant->verb, verb) != 0) continue;
-        if (strcmp(grant->scope, "*") == 0) return pia_bool(1);
+        if (!pia_verb_matches(grant->verb, verb)) continue;
+        if (strcmp(grant->scope, "*") == 0) return 1;
         if (grant_scope_len > 0
             && grant->scope[grant_scope_len - 1] == '*') {
             size_t prefix_len = grant_scope_len - 1;
             if (scope_len >= prefix_len
                 && (prefix_len == 0
                     || memcmp(scope, grant->scope, prefix_len) == 0))
-                return pia_bool(1);
+                return 1;
             continue;
         }
         if (strlen(grant->scope) == scope_len
             && memcmp(scope, grant->scope, scope_len) == 0)
-            return pia_bool(1);
+            return 1;
     }
-    return pia_bool(0);
+    return 0;
+}
+
+PValue pia_has_grant(PValue verb_value, PValue scope_value) {
+    const char *verb = NULL;
+    const char *scope = NULL;
+    size_t scope_len = 0;
+    if (verb_value.tag != P_STR || scope_value.tag != P_STR)
+        pia_fail("has_grant requires str verb and scope");
+    pia_ensure_grants_loaded();
+    verb = verb_value.data;
+    scope = scope_value.data;
+    scope_len = scope_value.len;
+    return pia_bool(pia_grant_match(verb, scope, scope_len));
+}
+
+/* Enforcement point used by gated primitives. No-ops unless the
+   host configured PIA_GRANTS; denies (fatally, like other runtime
+   checks) when no grant covers verb+scope. */
+static void pia_require_grant(const char *verb, PValue scope) {
+    pia_ensure_grants_loaded();
+    if (!pia_grants_configured) return;
+    if ((scope.tag != P_STR && scope.tag != P_BYTES)
+        || (scope.len > 0 && scope.data == NULL))
+        pia_fail("privilege denied by PIA_GRANTS host policy: bad scope");
+    if (!pia_grant_match(verb, scope.data != NULL ? scope.data : "",
+                         scope.len))
+        pia_fail2("privilege denied by PIA_GRANTS host policy", verb);
+}
+
+/* Constant-time equality for secrets: always scans the longer
+   input, accumulates XOR differences without branching on the
+   compared bytes, and never exits early on a mismatch. Lengths
+   are treated as public (the scan time depends on the maximum
+   length), which is the standard contract for MAC/password
+   comparisons whose operands have fixed or public lengths. */
+PValue pia_secure_eq(PValue left, PValue right) {
+    size_t left_len = 0;
+    size_t right_len = 0;
+    size_t longest = 0;
+    unsigned char difference = 0;
+    if ((left.tag != P_STR && left.tag != P_BYTES)
+        || (right.tag != P_STR && right.tag != P_BYTES)
+        || left.tag != right.tag)
+        pia_fail("secure_eq requires two str (or two bytes) values");
+    left_len = left.len;
+    right_len = right.len;
+    longest = left_len > right_len ? left_len : right_len;
+    difference = (unsigned char)(left_len != right_len);
+    for (size_t index = 0; index < longest; index++) {
+        unsigned char left_byte =
+            index < left_len ? (unsigned char)left.data[index] : 0;
+        unsigned char right_byte =
+            index < right_len ? (unsigned char)right.data[index] : 0;
+        difference = (unsigned char)(difference | (left_byte ^ right_byte));
+    }
+    return pia_bool(difference == 0);
 }
 
 PValue pia_tenant_id_text(PValue tenant) {
@@ -3354,6 +3460,7 @@ static void pia_apply_cwd_env(PValue cwd, PValue env) {
 }
 
 static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PValue env, int capture) {
+    pia_require_grant("process.exec", program);
     char **argv = NULL;
     int pipe_fds[2];
     int err_pipe[2];

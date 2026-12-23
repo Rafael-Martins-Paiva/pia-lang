@@ -1128,6 +1128,35 @@ let test_cli_tools () =
   check "dynamic grants default-deny without configuration"
     (grant_deny_status = 0
      && string_contains grant_deny_output "false\nfalse\nfalse\nfalse\n");
+  (* Runtime enforcement: with PIA_GRANTS configured, gated
+     primitives deny operations outside the granted scope and
+     allow the ones inside it. *)
+  let grant_write_source =
+    "#[expose(main)]\n#[privileges(filesystem.write, stdio.print)]\n\nfrom std_fs import write_file\nfrom std_io import print\n\ndef main() -> unit:\n    match write_file(\"/tmp/pia-grant-denied.txt\", \"x\"):\n        case Ok(_):\n            print(\"wrote\")\n        case Err(e):\n            print(\"err:\" + e)\n"
+  in
+  let grant_write_name = Filename.concat directory "grant_write.pia" in
+  write grant_write_name grant_write_source;
+  Unix.putenv "PIA_GRANTS" "filesystem.write:/tmp/pia-grant-ok-*";
+  let grant_write_denied_status, grant_write_denied_output =
+    command ("run " ^ Filename.quote grant_write_name) ""
+  in
+  check "dynamic grants enforce filesystem.write scope at runtime"
+    (grant_write_denied_status <> 0
+     && string_contains grant_write_denied_output "privilege denied");
+  let grant_write_ok_source =
+    "#[expose(main)]\n#[privileges(filesystem.write, stdio.print)]\n\nfrom std_fs import write_file\nfrom std_io import print\n\ndef main() -> unit:\n    match write_file(\"/tmp/pia-grant-ok-1.txt\", \"x\"):\n        case Ok(_):\n            print(\"wrote\")\n        case Err(e):\n            print(\"err:\" + e)\n"
+  in
+  let grant_write_ok_name = Filename.concat directory "grant_write_ok.pia" in
+  write grant_write_ok_name grant_write_ok_source;
+  let grant_write_ok_status, grant_write_ok_output =
+    command ("run " ^ Filename.quote grant_write_ok_name) ""
+  in
+  Unix.putenv "PIA_GRANTS" "";
+  check "dynamic grants allow granted filesystem.write scope"
+    (grant_write_ok_status = 0
+     && string_contains grant_write_ok_output "wrote");
+  remove_if_exists "/tmp/pia-grant-ok-1.txt";
+  remove_if_exists "/tmp/pia-grant-denied.txt";
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
@@ -1503,6 +1532,22 @@ let test_gated_primitives () =
   expect_error "internal __random_bytes primitive outside std_crypto"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __random_bytes(32)";
+  (* Provenance: a local file named std_crypto.pia outside a stdlib
+     root must not reach the primitives by name alone. *)
+  (match
+     Pia.check_source
+       ~source_name:"/tmp/pia-shadow-check/std_crypto.pia"
+       ~contents:
+         "#[expose(main)]\n\ndef main() -> unit:\n    let _ = __sha256(\"x\")\n    unit\n"
+       ~options:snippet_options ()
+   with
+  | Ok () -> check "shadow std_crypto module cannot call __sha256" false
+  | Error diagnostics ->
+      check "shadow std_crypto module cannot call __sha256"
+        (List.exists
+           (fun diagnostic ->
+             diagnostic.Diagnostic.code = "E_TYPE_UNKNOWN")
+           diagnostics));
   expect_error "sha256_hex under pure effect" "E_PURE_VIOLATION"
     "#[effect(pure)]\n\nfrom std_crypto import sha256_hex\n\ndef main() -> unit:\n\
      \    let _digest = sha256_hex(\"x\")";
@@ -3709,8 +3754,7 @@ module FileSystem:
     #[expose(read_config, update_config)]
     #[privileges(
         filesystem.read,
-        filesystem.write(max_bytes=1048576),
-        filesystem.max_open_files(10)
+        filesystem.write(max_bytes=1048576)
     )]
     from std_fs import read_file, write_file
 
@@ -3896,6 +3940,51 @@ def update_config(path: str, content: str) -> result[unit, str]:
   | Error diagnostics ->
       check "privileges: wider caller accepted through contract" false;
       prerr_endline (Diagnostic.render_all diagnostics));
+  (* A privilege parameter with an unknown kind in a .piai contract
+     must reject the contract, not be silently dropped (which would
+     widen the privilege to unbounded). *)
+  let replace_all needle replacement haystack =
+    let needle_length = String.length needle in
+    let rec loop index accumulated =
+      if index + needle_length > String.length haystack then
+        String.concat ""
+          (List.rev
+             (String.sub haystack index (String.length haystack - index)
+              :: accumulated))
+      else if String.sub haystack index needle_length = needle then
+        loop (index + needle_length) (replacement :: accumulated)
+      else loop (index + 1) (String.sub haystack index 1 :: accumulated)
+    in
+    loop 0 []
+  in
+  let dep_contract =
+    let channel =
+      open_in_bin (Filename.concat directory "dep.piai")
+    in
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr channel)
+      (fun () -> really_input_string channel (in_channel_length channel))
+  in
+  let tampered =
+    replace_all "\"name\":\"max_bytes\",\"value\":{\"kind\":\"int\""
+      "\"name\":\"max_bytes\",\"value\":{\"kind\":\"bogus\""
+      dep_contract
+  in
+  write_text (Filename.concat directory "dep.piai") tampered;
+  (match
+     Pia.check_source ~source_name:main_path ~contents:wide_source
+       ~options:snippet_options ()
+   with
+  | Ok () ->
+      check "privileges: malformed contract privilege rejected" false
+  | Error diagnostics ->
+      check "privileges: malformed contract privilege rejected"
+        (List.exists
+           (fun diagnostic ->
+             diagnostic.Diagnostic.code = "E_CONTRACT"
+             && string_contains diagnostic.Diagnostic.message
+                  "malformed privilege")
+           diagnostics));
   (* Library grants in pia.toml *)
   let project_dir = Filename.concat directory "proj" in
   Sys.mkdir project_dir 0o700;
@@ -4028,6 +4117,47 @@ let test_strict_and_transitive_lock () =
      def save(content: str) -> result[unit, str]:\n\
      \    return write_file(\"data/out.txt\", content)\n\n\
      def main() -> unit:\n    print(\"x\")\n";
+  expect_error "privileges: literal path with .. escapes scope rejected"
+    "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+     #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
+     from std_fs import read_file\nfrom std_io import print\n\n\
+     def main() -> unit:\n\
+    \    match read_file(\"data/../secret.txt\"):\n\
+    \        case Ok(t):\n            print(t)\n\
+    \        case Err(e):\n            print(e)\n";
+  expect_error "privileges: absolute literal path escapes ** scope rejected"
+    "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+     #[privileges(filesystem.read(paths=[\"**\"]), stdio.print)]\n\n\
+     from std_fs import read_file\nfrom std_io import print\n\n\
+     def main() -> unit:\n\
+    \    match read_file(\"/etc/passwd\"):\n\
+    \        case Ok(t):\n            print(t)\n\
+    \        case Err(e):\n            print(e)\n";
+  expect_error "privileges: bound laundering through undeclared helper rejected"
+    "E_PRIVILEGE_MISSING_CALLER"
+    "#[expose(main)]\n\n\
+     from std_fs import write_file\n\n\
+     #[privileges(filesystem.write(max_bytes=4096))]\n\
+     def inner(path: str, content: str) -> result[unit, str]:\n\
+    \    return write_file(path, content)\n\n\
+     def middle(path: str, content: str) -> result[unit, str]:\n\
+    \    return inner(path, content)\n\n\
+     #[privileges(filesystem.write(max_bytes=1024))]\n\
+     def main() -> unit:\n\
+    \    let _ = middle(\"x.txt\", \"y\")\n    unit\n";
+  expect_error "privileges: crypto.verify is not crypto.sign"
+    "E_PRIVILEGE_MISSING_CALLER"
+    "#[expose(main)]\n\n\
+     from std_crypto import ed25519_verify\n\n\
+     #[privileges(crypto.sign)]\n\
+     def main() -> unit:\n\
+    \    let _ = ed25519_verify(\"k\", \"m\", \"s\")\n    unit\n";
+  expect_error "privileges: removed filesystem.max_open_files is unknown"
+    "E_PRIVILEGE_UNKNOWN"
+    "#[expose(main)]\n#[privileges(filesystem.max_open_files(10))]\n\n\
+     def main() -> unit:\n    unit\n";
   (* Temp project: app -> mid -> leaf, plus an orphan-impl fixture. *)
   let directory = Filename.temp_file "pia-strict-proj" ".pia" in
   Sys.remove directory;

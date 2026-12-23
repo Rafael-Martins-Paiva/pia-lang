@@ -580,6 +580,10 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       emitf ctx.emitter "PValue %s = pia_has_grant(%s);" result
         (String.concat ", " argument_names);
       result
+  | "__secure_eq" ->
+      emitf ctx.emitter "PValue %s = pia_secure_eq(%s);" result
+        (String.concat ", " argument_names);
+      result
   | "__tenant_id" ->
       emitf ctx.emitter "PValue %s = pia_tenant_id(%s);" result
         (String.concat ", " argument_names);

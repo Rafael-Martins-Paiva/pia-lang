@@ -79,6 +79,7 @@ let synthetic_builtin_type name expected =
     | "__html_escape" -> Some (TFun ([ TStr ], TNamed ("SafeHtml", [])))
     | "__tenant_id" -> Some (TFun ([ TStr ], TNamed ("TenantId", [])))
     | "__has_grant" -> Some (TFun ([ TStr; TStr ], TBool))
+    | "__secure_eq" -> Some (TFun ([ TStr; TStr ], TBool))
     | "__tenant_id_text" -> Some (TFun ([ TNamed ("TenantId", []) ], TStr))
     | "__sql_template" ->
         Some (TFun ([ TStr ], TResult (TNamed ("TrustedSqlString", []), TStr)))

@@ -10,7 +10,7 @@ let add_privilege requirements name =
   {
     requirements with
     privs =
-      Check_attributes.merge_privileges requirements.privs
+      Check_attributes.merge_privilege_requirements requirements.privs
         [ { Check_attributes.priv_name = name; priv_params = [] } ];
   }
 let merge_unique left right = List.sort_uniq String.compare (left @ right)
@@ -23,6 +23,116 @@ let add_effect requirements effect =
 
 let subset required allowed =
   List.for_all (fun item -> List.mem item allowed) required
+
+(* ---- Primitive privilege table (single source of truth) ----------------
+   Every gated runtime primitive used by a stdlib wrapper maps here to
+   its capability, effect and privilege. The AST scanner, the builtin
+   requirement tables and the call-site whitelist are all derived from
+   this list, so they cannot drift apart. A primitive with an empty
+   cap/effect and no privilege (`__secure_eq`) is pure by construction. *)
+type primitive_info = {
+  prim_cap : string;
+  prim_effect : string;
+  prim_priv : string option;
+}
+
+let primitive_table =
+  let entry name cap effect priv =
+    (name, { prim_cap = cap; prim_effect = effect; prim_priv = priv })
+  in
+  let priv name priv_name =
+    let domain =
+      match String.split_on_char '.' priv_name with
+      | domain :: _ -> domain
+      | [] -> priv_name
+    in
+    entry name domain domain (Some priv_name)
+  in
+  [
+    priv "__print" "stdio.print";
+    priv "__secure_log" "stdio.print";
+    priv "__eprint" "stdio.print";
+    priv "__read_line" "stdio.read";
+    priv "__read_all" "stdio.read";
+    entry "__read_file" "fs" "fs" (Some "filesystem.read");
+    entry "__read_file_chunks" "fs" "fs" (Some "filesystem.read");
+    entry "__file_exists" "fs" "fs" (Some "filesystem.read");
+    entry "__is_dir" "fs" "fs" (Some "filesystem.read");
+    entry "__list_dir" "fs" "fs" (Some "filesystem.read");
+    entry "__read_file_bytes" "fs" "fs" (Some "filesystem.read");
+    entry "__file_stat" "fs" "fs" (Some "filesystem.read");
+    entry "__write_file" "fs" "fs" (Some "filesystem.write");
+    entry "__make_dir" "fs" "fs" (Some "filesystem.write");
+    entry "__remove_path" "fs" "fs" (Some "filesystem.write");
+    entry "__rename_path" "fs" "fs" (Some "filesystem.write");
+    entry "__append_file" "fs" "fs" (Some "filesystem.write");
+    priv "__get_env" "env.read";
+    priv "__now" "time.read";
+    priv "__now_monotonic_ms" "time.read";
+    priv "__sleep_ms" "time.sleep";
+    priv "__random_int" "rng.int";
+    priv "__tcp_connect" "net.connect";
+    priv "__tcp_listen" "net.listen";
+    priv "__tcp_accept" "net.accept";
+    priv "__tcp_send" "net.send";
+    priv "__tcp_recv" "net.recv";
+    priv "__tcp_close" "net.close";
+    priv "__tcp_local_port" "net.local_port";
+    priv "__udp_bind" "net.udp";
+    priv "__udp_send_to" "net.udp";
+    priv "__udp_recv_from" "net.udp";
+    priv "__udp_close" "net.udp";
+    priv "__set_sock_timeout" "net.timeout";
+    priv "__poll_readable" "net.timeout";
+    priv "__tls_connect" "net.tls";
+    priv "__tls_connect_verified" "net.tls";
+    priv "__tls_send" "net.tls";
+    priv "__tls_recv" "net.tls";
+    priv "__tls_close" "net.tls";
+    priv "__tls_listen" "net.tls";
+    priv "__tls_accept" "net.tls";
+    priv "__sha256" "crypto.hash";
+    priv "__sha256_new" "crypto.hash";
+    priv "__sha256_update" "crypto.hash";
+    priv "__sha256_final" "crypto.hash";
+    priv "__hmac_sha256" "crypto.mac";
+    priv "__pbkdf2_sha256" "crypto.kdf";
+    priv "__argon2id" "crypto.kdf";
+    priv "__chacha20_poly1305_encrypt" "crypto.encrypt";
+    priv "__aead_enc_new" "crypto.encrypt";
+    priv "__aead_stream_update" "crypto.encrypt";
+    priv "__aead_enc_final" "crypto.encrypt";
+    priv "__chacha20_poly1305_decrypt" "crypto.decrypt";
+    priv "__aead_dec_new" "crypto.decrypt";
+    priv "__aead_dec_final" "crypto.decrypt";
+    priv "__ed25519_public" "crypto.sign";
+    priv "__ed25519_sign" "crypto.sign";
+    priv "__ed25519_verify" "crypto.verify";
+    priv "__x25519_public" "crypto.key_exchange";
+    priv "__x25519_shared" "crypto.key_exchange";
+    entry "__random_bytes" "rng" "rng" (Some "rng.bytes");
+    priv "__exec_argv" "process.exec";
+    priv "__exec_argv_ex" "process.exec";
+    priv "__exec_argv_capture" "process.exec";
+    priv "__sql_exec" "db.execute";
+    priv "__sql_exec_typed" "db.execute";
+    priv "__sql_query" "db.execute";
+    priv "__sql_query_typed" "db.execute";
+    entry "__secure_eq" "" "" None;
+  ]
+
+let primitive_info_of name =
+  List.assoc_opt name primitive_table
+
+let spawn_primitives =
+  [
+    "spawn"; "block_on"; "spawn_value"; "await"; "channel";
+    "channel_with_capacity"; "thread_pool"; "pool_submit"; "pool_shutdown";
+    "send"; "recv"; "recv_blocking"; "close"; "cancel";
+  ]
+
+let primitive_call_names =
+  List.map fst primitive_table @ spawn_primitives @ [ "panic"; "assert" ]
 
 (* A `with cap: Cap:` block grants the matching effect as well as the
    capability, so callers inside the block are checked against both. *)
@@ -129,129 +239,26 @@ let rec scan_expression requirements expression =
 and scan_call requirements callee =
   match callee with
   | Ast.Variable name | Ast.Constructor name -> (
-      match name with
-      | "__print" | "__secure_log" | "__eprint" ->
-          add_effect requirements "stdio" |> fun requirements ->
-          add_cap requirements "stdio" |> fun requirements ->
-          add_privilege requirements "stdio.print"
-      | "__read_line" | "__read_all" ->
-          add_effect requirements "stdio" |> fun requirements ->
-          add_cap requirements "stdio" |> fun requirements ->
-          add_privilege requirements "stdio.read"
-      | "__read_file" | "__read_file_chunks" | "__file_exists" | "__is_dir"
-      | "__list_dir" | "__read_file_bytes" | "__file_stat" ->
-          add_effect requirements "fs" |> fun requirements ->
-          add_cap requirements "fs" |> fun requirements ->
-          add_privilege requirements "filesystem.read"
-      | "__write_file" | "__make_dir" | "__remove_path" | "__rename_path"
-      | "__append_file" ->
-          add_effect requirements "fs" |> fun requirements ->
-          add_cap requirements "fs" |> fun requirements ->
-          add_privilege requirements "filesystem.write"
-      | "__get_env" ->
-          add_effect requirements "env" |> fun requirements ->
-          add_cap requirements "env" |> fun requirements ->
-          add_privilege requirements "env.read"
-      | "__now" | "__now_monotonic_ms" ->
-          add_effect requirements "time" |> fun requirements ->
-          add_cap requirements "time" |> fun requirements ->
-          add_privilege requirements "time.read"
-      | "__sleep_ms" ->
-          add_effect requirements "time" |> fun requirements ->
-          add_cap requirements "time" |> fun requirements ->
-          add_privilege requirements "time.sleep"
-      | "__random_int" ->
-          add_effect requirements "rng" |> fun requirements ->
-          add_cap requirements "rng" |> fun requirements ->
-          add_privilege requirements "rng.int"
-      | "__tcp_connect" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.connect"
-      | "__tcp_listen" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.listen"
-      | "__tcp_accept" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.accept"
-      | "__tcp_send" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.send"
-      | "__tcp_recv" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.recv"
-      | "__tcp_close" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.close"
-      | "__tcp_local_port" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.local_port"
-      | "__udp_bind" | "__udp_send_to" | "__udp_recv_from" | "__udp_close" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.udp"
-      | "__set_sock_timeout" | "__poll_readable" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.timeout"
-      | "__tls_connect" | "__tls_connect_verified" | "__tls_send" | "__tls_recv" | "__tls_close"
-      | "__tls_listen" | "__tls_accept" ->
-          add_effect requirements "net" |> fun requirements ->
-          add_cap requirements "net" |> fun requirements ->
-          add_privilege requirements "net.tls"
-      | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.hash"
-      | "__hmac_sha256" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.mac"
-      | "__pbkdf2_sha256" | "__argon2id" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.kdf"
-      | "__chacha20_poly1305_encrypt" | "__aead_enc_new"
-      | "__aead_stream_update" | "__aead_enc_final" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.encrypt"
-      | "__chacha20_poly1305_decrypt" | "__aead_dec_new" | "__aead_dec_final" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.decrypt"
-      | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
-      | "__x25519_public" | "__x25519_shared" ->
-          add_effect requirements "crypto" |> fun requirements ->
-          add_cap requirements "crypto" |> fun requirements ->
-          add_privilege requirements "crypto.sign"
-      | "__random_bytes" ->
-          add_effect requirements "rng" |> fun requirements ->
-          add_cap requirements "rng" |> fun requirements ->
-          add_privilege requirements "rng.bytes"
-      | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" ->
-          add_effect requirements "process" |> fun requirements ->
-          add_cap requirements "process" |> fun requirements ->
-          add_privilege requirements "process.exec"
-      | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" ->
-          add_effect requirements "db" |> fun requirements ->
-          add_cap requirements "db" |> fun requirements ->
-          add_privilege requirements "db.execute"
-      | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
-      | "thread_pool" | "pool_submit" | "pool_shutdown"
-      | "channel_with_capacity" | "send" | "recv" | "recv_blocking" | "close"
-      | "cancel" ->
-          add_effect requirements "spawn" |> fun requirements ->
-          add_cap requirements "spawn"
-      | "panic" -> add_effect requirements "fail"
-      | "assert" -> add_effect requirements "fail"
-      | _ -> if String.contains name ':' then requirements else requirements)
+      match primitive_info_of name with
+      | Some info ->
+          let requirements =
+            if info.prim_effect = "" then requirements
+            else add_effect requirements info.prim_effect
+          in
+          let requirements =
+            if info.prim_cap = "" then requirements
+            else add_cap requirements info.prim_cap
+          in
+          (match info.prim_priv with
+          | Some priv_name -> add_privilege requirements priv_name
+          | None -> requirements)
+      | None ->
+          if List.mem name spawn_primitives then
+            add_effect requirements "spawn" |> fun requirements ->
+            add_cap requirements "spawn"
+          else if name = "panic" || name = "assert" then
+            add_effect requirements "fail"
+          else requirements)
   | _ -> scan_expression requirements callee
 
 and scan_block requirements statements =
@@ -1378,36 +1385,40 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
         let called_requirements =
           List.fold_left
             (fun accumulated called ->
-              match Hashtbl.find_opt inferred called with
-              | Some requirements ->
-                  {
-                    caps = merge_unique accumulated.caps requirements.caps;
-                    effects =
-                      merge_unique accumulated.effects requirements.effects;
-                    privs =
-                      Check_attributes.merge_privileges accumulated.privs
-                        requirements.privs;
-                  }
-              | None -> (
-                  (* Extern declarations are not checked functions, so
-                     they never enter [inferred]; seed their declared
-                     privileges (the `ffi.native` default) so a safe
-                     wrapper propagates the requirement to its callers. *)
-                  match
-                    Hashtbl.find_opt registry.Check_registry.functions
-                      called
-                  with
-                  | Some info -> (
-                      match info.Check_registry.func_privileges with
-                      | Some declared ->
-                          {
-                            accumulated with
-                            privs =
-                              Check_attributes.merge_privileges
-                                accumulated.privs declared;
-                          }
-                      | None -> accumulated)
-                  | None -> accumulated))
+              (match Hashtbl.find_opt inferred called with
+               | Some requirements ->
+                   {
+                     caps = merge_unique accumulated.caps requirements.caps;
+                     effects =
+                       merge_unique accumulated.effects requirements.effects;
+                     privs =
+                       Check_attributes.merge_privilege_requirements
+                         accumulated.privs requirements.privs;
+                   }
+               | None -> accumulated)
+              (* Merge the callee's *declared* privileges (with their
+                 bounds) into the caller's requirements. Without this,
+                 a caller declaring `filesystem.write(max_bytes=10)`
+                 could call a helper declared at `max_bytes=4096` —
+                 or an undeclared helper routing to it — because
+                 inferred primitive requirements are parameterless.
+                 Extern declarations never enter [inferred], so this
+                 is also what propagates their `ffi.native` default. *)
+              |> fun accumulated ->
+              (match
+                 Hashtbl.find_opt registry.Check_registry.functions called
+               with
+               | Some info -> (
+                   match info.Check_registry.func_privileges with
+                   | Some declared ->
+                       {
+                         accumulated with
+                         privs =
+                           Check_attributes.merge_privilege_requirements
+                             accumulated.privs declared;
+                       }
+                   | None -> accumulated)
+               | None -> accumulated))
             empty called_names
         in
         (* Body-less declarations (functions reconstructed from a .piai
@@ -1444,8 +1455,9 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
               merge_unique (merge_unique own.effects declared.effects)
                 called_requirements.effects;
             privs =
-              Check_attributes.merge_privileges
-                (Check_attributes.merge_privileges own.privs declared.privs)
+              Check_attributes.merge_privilege_requirements
+                (Check_attributes.merge_privilege_requirements own.privs
+                   declared.privs)
                 called_requirements.privs;
           }
         in
@@ -1522,84 +1534,26 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | None -> empty
   in
   let builtin_privilege name =
-    let make priv_name =
-      { Check_attributes.priv_name = priv_name; priv_params = [] }
-    in
-    match name with
-    | "__print" | "__secure_log" | "__eprint" -> [ make "stdio.print" ]
-    | "__read_line" | "__read_all" -> [ make "stdio.read" ]
-    | "__read_file" | "__read_file_chunks" | "__file_exists" | "__is_dir"
-    | "__list_dir" | "__read_file_bytes" | "__file_stat" ->
-        [ make "filesystem.read" ]
-    | "__write_file" | "__make_dir" | "__remove_path" | "__rename_path"
-    | "__append_file" -> [ make "filesystem.write" ]
-    | "__get_env" -> [ make "env.read" ]
-    | "__now" | "__now_monotonic_ms" -> [ make "time.read" ]
-    | "__sleep_ms" -> [ make "time.sleep" ]
-    | "__random_int" -> [ make "rng.int" ]
-    | "__random_bytes" -> [ make "rng.bytes" ]
-    | "__tcp_connect" -> [ make "net.connect" ]
-    | "__tcp_listen" -> [ make "net.listen" ]
-    | "__tcp_accept" -> [ make "net.accept" ]
-    | "__tcp_send" -> [ make "net.send" ]
-    | "__tcp_recv" -> [ make "net.recv" ]
-    | "__tcp_close" -> [ make "net.close" ]
-    | "__tcp_local_port" -> [ make "net.local_port" ]
-    | "__udp_bind" | "__udp_send_to" | "__udp_recv_from" | "__udp_close" ->
-        [ make "net.udp" ]
-    | "__set_sock_timeout" | "__poll_readable" -> [ make "net.timeout" ]
-    | "__tls_connect" | "__tls_connect_verified" | "__tls_send" | "__tls_recv" | "__tls_close"
-    | "__tls_listen" | "__tls_accept" -> [ make "net.tls" ]
-    | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final" -> [ make "crypto.hash" ]
-    | "__hmac_sha256" -> [ make "crypto.mac" ]
-    | "__pbkdf2_sha256" | "__argon2id" -> [ make "crypto.kdf" ]
-    | "__chacha20_poly1305_encrypt" | "__aead_enc_new"
-    | "__aead_stream_update" | "__aead_enc_final" -> [ make "crypto.encrypt" ]
-    | "__chacha20_poly1305_decrypt" | "__aead_dec_new" | "__aead_dec_final" -> [ make "crypto.decrypt" ]
-    | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
-    | "__x25519_public" | "__x25519_shared" -> [ make "crypto.sign" ]
-    | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> [ make "process.exec" ]
-    | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" -> [ make "db.execute" ]
+    match primitive_info_of name with
+    | Some { prim_priv = Some priv_name; _ } ->
+        [ { Check_attributes.priv_name = priv_name; priv_params = [] } ]
     | _ -> []
   in
   let builtin_requirements name =
-    let privs = builtin_privilege name in
-    match name with
-    | "__print" | "__secure_log" | "__eprint" | "__read_line" | "__read_all" ->
-        { caps = [ "stdio" ]; effects = [ "stdio" ]; privs }
-    | "__read_file" | "__read_file_chunks" | "__write_file"
-    | "__file_exists" | "__is_dir" | "__list_dir" | "__make_dir"
-    | "__remove_path" | "__rename_path" | "__append_file"
-    | "__read_file_bytes" | "__file_stat" ->
-        { caps = [ "fs" ]; effects = [ "fs" ]; privs }
-    | "__get_env" -> { caps = [ "env" ]; effects = [ "env" ]; privs }
-    | "__now" | "__now_monotonic_ms" | "__sleep_ms" ->
-        { caps = [ "time" ]; effects = [ "time" ]; privs }
-    | "__random_int" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
-    | "__tcp_connect" | "__tcp_listen" | "__tcp_accept" | "__tcp_send"
-    | "__tcp_recv" | "__tcp_close" | "__tcp_local_port" | "__udp_bind"
-    | "__udp_send_to" | "__udp_recv_from" | "__udp_close"
-    | "__set_sock_timeout" | "__poll_readable" | "__tls_connect" | "__tls_connect_verified" | "__tls_send" | "__tls_recv"
-    | "__tls_close" | "__tls_listen" | "__tls_accept" ->
-        { caps = [ "net" ]; effects = [ "net" ]; privs }
-    | "__sha256" | "__sha256_new" | "__sha256_update" | "__sha256_final"
-    | "__hmac_sha256" | "__pbkdf2_sha256" | "__argon2id"
-    | "__chacha20_poly1305_encrypt" | "__chacha20_poly1305_decrypt"
-    | "__aead_enc_new" | "__aead_dec_new" | "__aead_stream_update"
-    | "__aead_enc_final" | "__aead_dec_final"
-    | "__ed25519_public" | "__ed25519_sign" | "__ed25519_verify"
-    | "__x25519_public" | "__x25519_shared" ->
-        { caps = [ "crypto" ]; effects = [ "crypto" ]; privs }
-    | "__random_bytes" -> { caps = [ "rng" ]; effects = [ "rng" ]; privs }
-    | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" -> { caps = [ "process" ]; effects = [ "process" ]; privs }
-    | "__sql_exec" | "__sql_exec_typed" | "__sql_query" | "__sql_query_typed" -> { caps = [ "db" ]; effects = [ "db" ]; privs }
-    | "spawn" | "block_on" | "spawn_value" | "await" | "channel"
-    | "thread_pool" | "pool_submit" | "pool_shutdown"
-    | "channel_with_capacity" | "send" | "recv" | "recv_blocking" | "close"
-    | "cancel" ->
-        { caps = [ "spawn" ]; effects = [ "spawn" ]; privs = [] }
-    | "panic" | "assert" -> { caps = []; effects = [ "fail" ]; privs = [] }
-    | _ -> empty
+    match primitive_info_of name with
+    | Some info ->
+        {
+          caps = (if info.prim_cap = "" then [] else [ info.prim_cap ]);
+          effects =
+            (if info.prim_effect = "" then [] else [ info.prim_effect ]);
+          privs = builtin_privilege name;
+        }
+    | None ->
+        if List.mem name spawn_primitives then
+          { caps = [ "spawn" ]; effects = [ "spawn" ]; privs = [] }
+        else if name = "panic" || name = "assert" then
+          { caps = []; effects = [ "fail" ]; privs = [] }
+        else empty
   in
   (* Module-chain helpers: a nested module (`outer::inner`) narrows its
      ancestors, and the file-level module is the library ceiling. *)
@@ -1935,6 +1889,10 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "std_fs::write_file_safe" ->
         check_size "filesystem.write" "content" 1
     | "__tcp_send" | "std_net::tcp_send" -> check_size "net.send" "data" 1
+    | "__tls_send" | "std_net::tls_send" -> check_size "net.tls" "data" 1
+    | "__udp_send_to" | "std_net::udp_send_to" ->
+        check_size "net.udp" "data" 3;
+        check_name_in_list "net.udp" "hosts" "host" 1
     | "__print" | "__secure_log" | "__eprint" | "std_io::print"
     | "std_io::secure_log" | "std_io::eprint" | "std_io::print_html" ->
         check_size "stdio.print" "value" 0
@@ -1942,6 +1900,11 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
         check_name_in_list "env.read" "names" "name" 0
     | "__tcp_connect" | "std_net::tcp_connect" ->
         check_name_in_list "net.connect" "hosts" "host" 0
+    | "__tls_connect" | "__tls_connect_verified" | "std_net::tls_connect"
+    | "std_net::tls_connect_verified" ->
+        check_name_in_list "net.connect" "hosts" "host" 0
+    | "__tls_listen" | "std_net::tls_listen" ->
+        check_int_in_list "net.listen" "ports" "port" 0
     | "__tcp_listen" | "std_net::tcp_listen" ->
         check_name_in_list "net.listen" "hosts" "host" 0;
         check_int_in_list "net.listen" "ports" "port" 1
@@ -1955,10 +1918,14 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__pbkdf2_sha256" | "std_crypto::pbkdf2_sha256"
     | "std_crypto::derive_key" ->
         check_int_bound "crypto.kdf" "max_iterations" "iterations" 2
+    | "std_crypto::hash_password" ->
+        check_int_bound "crypto.kdf" "max_iterations" "iterations" 1
     | "__chacha20_poly1305_encrypt" | "std_crypto::encrypt_with_nonce" ->
         check_size "crypto.encrypt" "plaintext" 2
+    | "std_crypto::encrypt" -> check_size "crypto.encrypt" "plaintext" 1
     | "__chacha20_poly1305_decrypt" | "std_crypto::decrypt_with_nonce" ->
         check_size "crypto.decrypt" "ciphertext" 2
+    | "std_crypto::decrypt" -> check_size "crypto.decrypt" "ciphertext" 1
     | _ -> ()
   in
   let check_call ~checked_module ~checked_function ~with_caps ~with_effects
@@ -1967,8 +1934,6 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
       let builtins = builtin_requirements called_name in
       if builtins <> empty then builtins else required called_name
     in
-    let called_info = func_info called_name in
-    let _ = called_info in
     (* Capabilities and effects are independent dimensions: a caller
        that declares only #[effect(...)] must still have its effects
        checked, and vice versa. *)
@@ -1976,8 +1941,6 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
       let allowed =
         merge_unique (caller_caps checked_module checked_function) with_caps
       in
-      let module_ceiling = checked_module.checked_module_caps in
-      let _ = module_ceiling in
       if not (subset called_requirements.caps allowed) then
         Check_error.fail ~code:"E_CAP_MISSING_CALLER"
           ~message:
@@ -2064,94 +2027,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
               ~with_effects ~called_name:name ~arguments ~span:None ()
         | Ast.Variable name
           when
-            List.mem name
-              [
-                "__print";
-                "__secure_log";
-                "__read_line";
-                "__read_all";
-                "__eprint";
-                "__read_file";
-                "__read_file_chunks";
-                "__write_file";
-                "__file_exists";
-                "__is_dir";
-                "__list_dir";
-                "__make_dir";
-                "__remove_path";
-                "__rename_path";
-                "__append_file";
-                "__read_file_bytes";
-                "__file_stat";
-                "__get_env";
-                "__now";
-                "__now_monotonic_ms";
-                "__sleep_ms";
-                "__random_int";
-                "__tcp_connect";
-                "__tcp_listen";
-                "__tcp_accept";
-                "__tcp_send";
-                "__tcp_recv";
-                "__tcp_close";
-                "__tcp_local_port";
-                "__udp_bind";
-                "__udp_send_to";
-                "__udp_recv_from";
-                "__udp_close";
-                "__set_sock_timeout";
-                "__poll_readable";
-                "__tls_connect";
-                "__tls_connect_verified";
-                "__tls_send";
-                "__tls_recv";
-                "__tls_close";
-                "__tls_listen";
-                "__tls_accept";
-                "__sha256";
-                "__sha256_new";
-                "__sha256_update";
-                "__sha256_final";
-                "__aead_enc_new";
-                "__aead_dec_new";
-                "__aead_stream_update";
-                "__aead_enc_final";
-                "__aead_dec_final";
-                "__hmac_sha256";
-                "__pbkdf2_sha256";
-                "__argon2id";
-                "__random_bytes";
-                "__chacha20_poly1305_encrypt";
-                "__chacha20_poly1305_decrypt";
-                "__ed25519_public";
-                "__ed25519_sign";
-                "__ed25519_verify";
-                "__x25519_public";
-                "__x25519_shared";
-                "__exec_argv";
-                "__exec_argv_ex";
-                "__exec_argv_capture";
-                "__sql_exec";
-                "__sql_exec_typed";
-                "__sql_query";
-                "__sql_query_typed";
-                "panic";
-                "assert";
-                "spawn";
-                "block_on";
-                "spawn_value";
-                "await";
-                "channel";
-                "channel_with_capacity";
-                "thread_pool";
-                "pool_submit";
-                "pool_shutdown";
-                "send";
-                "recv";
-                "recv_blocking";
-                "close";
-                "cancel";
-              ] ->
+            List.mem name primitive_call_names ->
             check_call ~checked_module ~checked_function ~with_caps
               ~with_effects ~called_name:name ~arguments ~span:None ()
         | Ast.Variable name -> (
@@ -2620,6 +2496,57 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
                   ^ "`")
                 ()
           | _ -> ());
+          (* Transitive bound check: the function's inferred
+             requirements — now carrying the bounds declared by
+             callees, merged during saturation — must fit inside its
+             effective declaration (its own, else the module ceiling).
+             This closes laundering a wide bound through a helper:
+             declaring `filesystem.write(max_bytes=10)` while calling
+             a helper declared at `max_bytes=4096` is rejected even
+             though the primitive requirement itself is parameterless. *)
+          let effective_declared_privileges =
+            match checked_function.checked_function_info.func_privileges with
+            | Some _ as declared -> declared
+            | None -> privilege_ceiling
+          in
+          (match effective_declared_privileges with
+          | Some declared ->
+              (* Only bound coverage is enforced here: a privilege
+                 absent from the declaration entirely is left to the
+                 per-call check, which knows about `with` grants and
+                 reports E_PRIVILEGE_MISSING_CALLER at the call site. *)
+              let missing =
+                List.filter
+                  (fun p ->
+                    List.exists
+                      (fun d -> d.Check_attributes.priv_name = p.Check_attributes.priv_name)
+                      declared)
+                  (Check_attributes.call_missing inferred_requirements.privs
+                     declared)
+              in
+              if missing <> [] then
+                Check_error.fail ~code:"E_PRIVILEGE_MISSING_CALLER"
+                  ~message:
+                    ("inferred privileges ["
+                    ^ String.concat ", "
+                        (List.map Check_attributes.privilege_string
+                           inferred_requirements.privs)
+                    ^ "] exceed declared privileges ["
+                    ^ String.concat ", "
+                        (List.map Check_attributes.privilege_string declared)
+                    ^ "] for `"
+                    ^ checked_function.checked_function_info.func_short_name
+                    ^ "` (uncovered bound: "
+                    ^ String.concat ", "
+                        (List.map Check_attributes.privilege_string missing)
+                    ^ ")")
+                  ~hints:
+                    [
+                      "widen the declared bound to cover callees, or call \
+                       a narrower helper";
+                    ]
+                  ()
+          | None -> ());
           ignore (check_block checked_module checked_function [] [] []
             checked_function.checked_function_body);
           check_function_flow registry checked_module checked_function)

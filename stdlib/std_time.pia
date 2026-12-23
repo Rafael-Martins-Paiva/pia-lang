@@ -11,12 +11,15 @@ record DateTime:
     minute: int
     second: int
 
+#[privileges(time.read)]
 def now_unix() -> int:
     __now()
 
+#[privileges(time.read)]
 def now_monotonic_ms() -> int:
     __now_monotonic_ms()
 
+#[privileges(time.sleep)]
 def sleep_ms(milliseconds: int) -> unit:
     __sleep_ms(milliseconds)
 

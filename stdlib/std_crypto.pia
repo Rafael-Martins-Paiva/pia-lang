@@ -1,5 +1,5 @@
 #[expose(sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, Sha256Ctx, sha256_new, sha256_update, sha256_final, AeadStream, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, argon2id)]
-#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.kdf, crypto.mac, crypto.sign, rng.bytes)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
 #[cap(crypto, rng)]
 #[effect(crypto, fail, rng)]
 
@@ -75,6 +75,7 @@ def _hex_digit(value: int) -> str:
         return _byte_at(48 + value)
     return _byte_at(87 + value)
 
+#[privileges()]
 def to_hex(data: str) -> str:
     let mut output = ""
     let mut index = 0
@@ -84,6 +85,7 @@ def to_hex(data: str) -> str:
         index = index + 1
     return output
 
+#[privileges()]
 def from_hex(text: str) -> result[str, str]:
     if len(text) % 2 == 1:
         return Err("odd-length hex string")
@@ -110,6 +112,7 @@ def _sextet(character: str) -> int:
         index = index + 1
     return -1
 
+#[privileges()]
 def to_base64(data: str) -> str:
     let alphabet = _base64_alphabet()
     let mut output = ""
@@ -129,6 +132,7 @@ def to_base64(data: str) -> str:
         index = index + 3
     return output
 
+#[privileges()]
 def from_base64(text: str) -> result[str, str]:
     let mut output = ""
     let mut index = 0
@@ -201,29 +205,37 @@ def _parse_uint(text: str) -> option[int]:
         index = index + 1
     return Some(value)
 
+#[privileges(crypto.hash)]
 def sha256(data: str) -> str:
     return __sha256(data)
 
+#[privileges(crypto.hash)]
 def sha256_hex(data: str) -> str:
     return to_hex(__sha256(data))
 
+#[privileges(crypto.mac)]
 def hmac_sha256(key: str, data: str) -> str:
     return __hmac_sha256(key, data)
 
+#[privileges(rng.bytes)]
 def random_bytes(count: int) -> result[str, str]:
     return __random_bytes(count)
 
+#[privileges(rng.bytes)]
 def new_key() -> result[str, str]:
     return __random_bytes(32)
 
+#[privileges(crypto.kdf)]
 def pbkdf2_sha256(password: str, salt: str, iterations: int, dklen: int) -> result[str, str]:
     return __pbkdf2_sha256(password, salt, iterations, dklen)
 
+#[privileges(crypto.kdf)]
 def derive_key(password: str, salt: str, iterations: int) -> result[str, str]:
     return __pbkdf2_sha256(password, salt, iterations, 32)
 
 -- HKDF (RFC 5869): extract with HMAC(salt, ikm), expand in
 -- 32-byte blocks T(i) = HMAC(PRK, T(i-1) || info || i).
+#[privileges(crypto.mac)]
 def hkdf(salt: str, ikm: str, info: str, length: int) -> result[str, str]:
     if length <= 0 or length > 8160:
         return Err("invalid hkdf length")
@@ -243,21 +255,27 @@ def hkdf(salt: str, ikm: str, info: str, length: int) -> result[str, str]:
 -- (call results) are wiped in place; literal lets may be
 -- substituted by the compiler at the use site, in which case the
 -- wipe applies to that temporary.
+#[privileges()]
 def wipe_text(value: str) -> unit:
     __wipe_buffer(value)
 
+#[privileges()]
 def wipe_bytes(value: bytes) -> unit:
     __wipe_buffer(value)
 
+#[privileges(crypto.sign)]
 def ed25519_public(secret: str) -> result[str, str]:
     __ed25519_public(secret)
 
+#[privileges(crypto.sign)]
 def ed25519_sign(secret: str, message: str) -> result[str, str]:
     __ed25519_sign(secret, message)
 
+#[privileges(crypto.verify)]
 def ed25519_verify(public: str, message: str, signature: str) -> bool:
     __ed25519_verify(public, message, signature)
 
+#[privileges(crypto.sign, rng.bytes)]
 def ed25519_new_keypair() -> result[(str, str), str]:
     match __random_bytes(32):
         case Err(error):
@@ -269,15 +287,18 @@ def ed25519_new_keypair() -> result[(str, str), str]:
                 case Ok(public):
                     return Ok((secret, public))
 
+#[privileges(crypto.key_exchange)]
 def x25519_public(secret: str) -> result[str, str]:
     __x25519_public(secret)
 
+#[privileges(crypto.key_exchange)]
 def x25519_shared(secret: str, peer_public: str) -> result[str, str]:
     __x25519_shared(secret, peer_public)
 
 record Sha256Ctx:
     handle: int
 
+#[privileges(crypto.hash)]
 def sha256_new() -> result[Sha256Ctx, str]:
     match __sha256_new():
         case Err(error):
@@ -285,15 +306,18 @@ def sha256_new() -> result[Sha256Ctx, str]:
         case Ok(handle):
             return Ok(Sha256Ctx(handle=handle))
 
+#[privileges(crypto.hash)]
 def sha256_update(ctx: Sha256Ctx, data: str) -> result[unit, str]:
     __sha256_update(ctx.handle, data)
 
+#[privileges(crypto.hash)]
 def sha256_final(ctx: Sha256Ctx) -> result[str, str]:
     __sha256_final(ctx.handle)
 
 record AeadStream:
     handle: int
 
+#[privileges(crypto.encrypt)]
 def aead_encrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, str]:
     match __aead_enc_new(key, nonce, aad):
         case Err(error):
@@ -301,6 +325,7 @@ def aead_encrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, str]:
         case Ok(handle):
             return Ok(AeadStream(handle=handle))
 
+#[privileges(crypto.decrypt)]
 def aead_decrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, str]:
     match __aead_dec_new(key, nonce, aad):
         case Err(error):
@@ -308,41 +333,38 @@ def aead_decrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, str]:
         case Ok(handle):
             return Ok(AeadStream(handle=handle))
 
+#[privileges(crypto.encrypt, crypto.decrypt)]
 def aead_update(stream: AeadStream, chunk: str) -> result[str, str]:
     __aead_stream_update(stream.handle, chunk)
 
+#[privileges(crypto.encrypt)]
 def aead_encrypt_final(stream: AeadStream) -> result[str, str]:
     __aead_enc_final(stream.handle)
 
+#[privileges(crypto.decrypt)]
 def aead_decrypt_final(stream: AeadStream, tag: str) -> result[unit, str]:
     __aead_dec_final(stream.handle, tag)
 
 -- Argon2id (via libsodium crypto_pwhash when available):
 -- salt must be 16 bytes; opslimit/memlimit are passed through to
 -- the library (typical interactive values: ops=2, mem=64MiB).
+#[privileges(crypto.kdf)]
 def argon2id(password: str, salt: str, out_len: int, opslimit: int, memlimit: int) -> result[str, str]:
     __argon2id(password, salt, out_len, opslimit, memlimit)
 
+#[privileges()]
 def secure_eq(left: str, right: str) -> bool:
-    let mut difference = 0
-    if len(left) != len(right):
-        difference = 1
-    let mut shortest = len(left)
-    if len(right) < shortest:
-        shortest = len(right)
-    let mut index = 0
-    while index < shortest:
-        if left[index] != right[index]:
-            difference = 1
-        index = index + 1
-    return difference == 0
+    return __secure_eq(left, right)
 
+#[privileges(crypto.encrypt)]
 def encrypt_with_nonce(key: str, nonce: str, plaintext: str, aad: str = "") -> result[str, str]:
     return __chacha20_poly1305_encrypt(key, nonce, plaintext, aad)
 
+#[privileges(crypto.decrypt)]
 def decrypt_with_nonce(key: str, nonce: str, ciphertext: str, aad: str = "") -> result[str, str]:
     return __chacha20_poly1305_decrypt(key, nonce, ciphertext, aad)
 
+#[privileges(crypto.encrypt, rng.bytes)]
 def encrypt(key: str, plaintext: str, aad: str = "") -> result[str, str]:
     match __random_bytes(12):
         case Err(error):
@@ -354,6 +376,7 @@ def encrypt(key: str, plaintext: str, aad: str = "") -> result[str, str]:
                 case Ok(ciphertext):
                     return Ok(nonce + ciphertext)
 
+#[privileges(crypto.decrypt)]
 def decrypt(key: str, data: str, aad: str = "") -> result[str, str]:
     if len(data) < 28:
         return Err("ciphertext too short")
@@ -361,8 +384,13 @@ def decrypt(key: str, data: str, aad: str = "") -> result[str, str]:
     let ciphertext = slice(data, 12, len(data))
     return __chacha20_poly1305_decrypt(key, nonce, ciphertext, aad)
 
+-- Iteration counts are capped well below the denial-of-service
+-- range: `verify_password` takes the count from the (possibly
+-- attacker-supplied) encoded string, so an unbounded value there
+-- is a CPU exhaustion vector at login endpoints.
+#[privileges(crypto.kdf, rng.bytes)]
 def hash_password(password: str, iterations: int = 600000) -> result[str, str]:
-    if iterations < 1 or iterations > 10000000:
+    if iterations < 1 or iterations > 2000000:
         return Err("invalid iteration count")
     match __random_bytes(16):
         case Err(error):
@@ -374,6 +402,7 @@ def hash_password(password: str, iterations: int = 600000) -> result[str, str]:
                 case Ok(derived):
                     return Ok("pbkdf2-sha256$" + to_str(iterations) + "$" + to_hex(salt) + "$" + to_hex(derived))
 
+#[privileges(crypto.kdf)]
 def verify_password(password: str, encoded: str) -> bool:
     match split(encoded, "$"):
         case [algorithm, iter_text, salt_hex, dk_hex, ...extra]:
@@ -383,7 +412,7 @@ def verify_password(password: str, encoded: str) -> bool:
                 case None:
                     return false
                 case Some(iterations):
-                    if iterations < 1 or iterations > 10000000:
+                    if iterations < 1 or iterations > 2000000:
                         return false
                     match from_hex(salt_hex):
                         case Err(_error):
@@ -393,7 +422,7 @@ def verify_password(password: str, encoded: str) -> bool:
                                 case Err(_error):
                                     return false
                                 case Ok(expected):
-                                    if len(expected) == 0 or len(expected) > 1024:
+                                    if len(expected) == 0 or len(expected) > 256:
                                         return false
                                     match __pbkdf2_sha256(password, salt, iterations, len(expected)):
                                         case Err(_error):

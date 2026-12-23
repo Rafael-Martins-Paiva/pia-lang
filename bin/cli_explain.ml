@@ -88,7 +88,7 @@ let diagnostic_explanation code =
       Some
         "A #[privileges(...)] entry is unknown or malformed. Use catalog \
          entries such as `filesystem.read`, `filesystem.write(max_bytes=N)`, \
-         `filesystem.max_open_files(N)`, `net.connect(hosts=[...])`, \
+         `crypto.verify`, `net.connect(hosts=[...])`, \
          `env.read(names=[...])`, or a domain wildcard `filesystem.*`."
   | "E_PRIVILEGE_MISSING" ->
       Some

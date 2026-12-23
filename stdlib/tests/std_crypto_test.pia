@@ -6,6 +6,13 @@ def main() -> unit:
     assert sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert sha256_hex(repeat("a", 1000)) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
     assert len(sha256("abc")) == 32
+    assert secure_eq("abc", "abc")
+    assert not secure_eq("abc", "abd")
+    assert not secure_eq("abc", "abcd")
+    assert not secure_eq("abcd", "abc")
+    assert secure_eq("", "")
+    assert not verify_password("pw", "pbkdf2-sha256$9999999$00$00")
+    assert not verify_password("pw", "pbkdf2-sha256$2000001$0011$2233")
     assert to_hex(hmac_sha256("key", "The quick brown fox jumps over the lazy dog")) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
     match from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"):
         case Err(error):

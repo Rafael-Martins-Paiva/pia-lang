@@ -1,5 +1,5 @@
 #[expose(main)]
-#[privileges(crypto.sign, stdio.print)]
+#[privileges(crypto.key_exchange, crypto.sign, crypto.verify, stdio.print)]
 #[cap(crypto, rng, stdio)]
 #[effect(crypto, fail, stdio)]
 

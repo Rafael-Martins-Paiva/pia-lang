@@ -483,11 +483,18 @@ let validate_dep_caps project_opt checked =
           (* Direct and transitive dependency roots both participate
              in grant validation; [permissions.<name>] is keyed by the
              resolved package name either way. *)
+          (* Normalize both sides before the prefix match: a dep root
+             spelled with `./`, `../` or duplicate separators must not
+             silently miss its module (which would skip grant
+             validation entirely). *)
           let dep_roots =
             List.map
-              (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
-              project.Project.dependencies
-            @ transitive_deps project
+              (fun (name, root) ->
+                (name, Project.normalize_absolute root))
+              (List.map
+                 (fun dep -> (dep.Project.dep_name, dep.Project.dep_root))
+                 project.Project.dependencies
+               @ transitive_deps project)
           in
           let dep_name =
             let dep_roots =
@@ -496,11 +503,14 @@ let validate_dep_caps project_opt checked =
                   compare (String.length right) (String.length left))
                 dep_roots
             in
+            let module_path =
+              Project.normalize_absolute
+                checked_module.Checker.checked_module_path
+            in
             match
               List.find_opt
                 (fun (_, root) ->
-                  String.starts_with ~prefix:(root ^ "/")
-                    checked_module.Checker.checked_module_path)
+                  String.starts_with ~prefix:(root ^ "/") module_path)
                 dep_roots
             with
             | Some (name, _) -> Some name

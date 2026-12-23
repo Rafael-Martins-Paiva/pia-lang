@@ -3,9 +3,11 @@
 
 from std_security import secret
 
+#[privileges(env.read)]
 def get_env(name: str) -> option[str]:
     __get_env(name)
 
+#[privileges(env.read)]
 def get_secret(name: str) -> option[Secret[str]]:
     match __get_env(name):
         case Some(value):

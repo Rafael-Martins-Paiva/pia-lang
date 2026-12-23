@@ -9,18 +9,23 @@ record CaptureResult:
     status: int
     stdout: str
 
+#[privileges(process.exec)]
 def command(program: str, args: list[str]) -> result[ShellCommand, str]:
     __shell_command(program, args)
 
+#[privileges(process.exec)]
 def command_with_cwd(program: str, args: list[str], cwd: str) -> result[ShellCommand, str]:
     __shell_command_with_cwd(program, args, cwd)
 
+#[privileges(process.exec)]
 def command_with_env(program: str, args: list[str], env: list[(str, str)]) -> result[ShellCommand, str]:
     __shell_command_with_env(program, args, env)
 
+#[privileges(process.exec)]
 def run(cmd: ShellCommand) -> result[int, str]:
     __exec_argv(cmd)
 
+#[privileges(process.exec)]
 def run_capture(cmd: ShellCommand) -> result[ProcessOutput, str]:
     match __exec_argv_capture(cmd):
         case Ok(pair):

@@ -681,8 +681,6 @@ let privilege_param_of_json param =
       match (get_string_opt value "kind", Json.get "value" value) with
       | Some "int", Some (Json.Int number) ->
           Some (param_name, Check_attributes.PInt number)
-      | Some "str", Some (Json.Str text) ->
-          Some (param_name, Check_attributes.PStr text)
       | Some "int_list", Some (Json.Arr items) ->
           let numbers = List.filter_map Json.as_int items in
           if List.length numbers = List.length items then
@@ -699,25 +697,38 @@ let privilege_param_of_json param =
 let privilege_of_json entry =
   match (get_string_opt entry "name", get_list_opt entry "params") with
   | Some name, Some params ->
-      Some
-        {
-          Check_attributes.priv_name = name;
-          priv_params = List.filter_map privilege_param_of_json params;
-        }
+      let decoded = List.map privilege_param_of_json params in
+      if List.for_all Option.is_some decoded then
+        Some
+          {
+            Check_attributes.priv_name = name;
+            priv_params = List.map Option.get decoded;
+          }
+      else None
   | _ -> None
 
 (* Present-but-empty is meaningful (`#[privileges()]` forbids every
    privilege), so presence in the JSON yields an attribute even when
-   the list is empty; an absent field yields none. *)
+   the list is empty; an absent field yields none. A malformed entry
+   or parameter rejects the whole contract (fail-closed): silently
+   dropping a bound would widen the privilege beyond what the
+   contract states. *)
 let privileges_attribute_of_json obj key =
   match Json.get key obj with
   | Some (Json.Arr entries) ->
+      let decoded = List.map privilege_of_json entries in
+      if not (List.for_all Option.is_some decoded) then
+        fail
+          ("malformed privilege entry in .piai contract (`" ^ key ^ "`)");
       [
         attribute ~name:"privileges"
           ~payload:
-            (List.filter_map privilege_of_json entries
+            (List.map Option.get decoded
             |> List.map Check_attributes.privilege_string);
       ]
+  | Some Json.Null -> []
+  | Some _ ->
+      fail ("malformed privileges in .piai contract (`" ^ key ^ "`)")
   | _ -> []
 
 let parse_constraints ~module_name obj =

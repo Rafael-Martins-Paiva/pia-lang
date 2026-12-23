@@ -8,6 +8,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- Privilege system hardening (breaking): removed the inert
+  `filesystem.max_open_files` privilege (no primitive ever produced
+  or enforced it) and the unreachable single-string privilege
+  parameter kind; split `crypto.sign` into `crypto.sign`,
+  `crypto.verify` and `crypto.key_exchange`; added bounds to
+  `net.tls`/`net.udp`. Transitive inference now propagates
+  callees' declared bounds to callers (closing bound laundering
+  through undeclared helpers), literal path arguments are
+  normalized before scope matching (`data/../secret` no longer
+  matches `data/**`, absolute literals match no relative scope),
+  and malformed privilege parameters in `.piai` contracts are
+  rejected instead of silently dropped. With a non-empty
+  `PIA_GRANTS`, gated runtime primitives now enforce host grants
+  (filesystem/env/net/process/db scopes); `std_crypto.secure_eq`
+  is a constant-time runtime primitive, and `hash_password` /
+  `verify_password` cap PBKDF2 iterations at 2,000,000. Internal
+  stdlib primitives now also require shipped-stdlib file
+  provenance (not merely a matching module name), and `std_net`
+  wrappers carry per-function narrowed privileges.
+
 - `pia pion *` subcommands removed from the `pia` binary: package
   management is an external tool (npm/pip-style), not part of the
   language/toolchain. `bin/cli_pion.ml` is deleted; the
