@@ -3,6 +3,12 @@
  (section share)
  (files
   pia_runtime.c
+  pia_runtime_io.c
+  pia_runtime_net.c
+  pia_runtime_tls.c
+  pia_runtime_crypto.c
+  pia_runtime_sql.c
+  pia_runtime_sec.c
   pia_runtime_gc.c
   pia_runtime_dict.c
   pia_runtime_values.c
