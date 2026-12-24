@@ -319,12 +319,6 @@ and render_dictionary_from_key (ctx : Cgen_context.t) key =
         (match matching with
         | None -> ()
         | Some (trait_key, impl) ->
-            let rendered_type_args =
-              Check_traits.rendered_type_args impl.Check_registry.impl_trait_type_args
-            in
-            emitf ctx.emitter "pia_dictionary_set_rendered_type_args(%s, %s);"
-              result
-              (c_string rendered_type_args);
             emitf ctx.emitter "pia_dictionary_set_key(%s, %s);" result
               (c_string impl.Check_registry.impl_type_key);
             let methods =
@@ -345,23 +339,11 @@ and render_dictionary_from_key (ctx : Cgen_context.t) key =
                 emitf ctx.emitter "pia_dictionary_add_target(%s, %s);" result
                   (c_string target))
               methods;
-            List.iter
-              (fun (name, _assoc_params, type_) ->
-                let rendered_type = Check_traits.trait_type_key type_ in
-                emitf ctx.emitter "pia_dictionary_add_associated_type(%s, %s, %s);"
-                  result (c_string name) (c_string rendered_type);
-                let nested = temp ctx.emitter "nested_dictionary" in
-                let nested_key = "Self::" ^ name in
-                emitf ctx.emitter
-                  "PValue %s = pia_dictionary_from_dispatch_name(%s);" nested
-                  (c_string nested_key);
-                emitf ctx.emitter "pia_dictionary_set_rendered_type_args(%s, %s);"
-                  nested
-                  (c_string rendered_type_args);
-                emitf ctx.emitter "pia_dictionary_add_associated_type(%s, %s, %s);"
-                  nested (c_string name) (c_string rendered_type);
-                emitf ctx.emitter "pia_dictionary_add_nested(%s, %s);" result nested)
-              impl.Check_registry.impl_associated_types);
+            (* Associated-type mappings and nested Self:: dictionaries
+               were recorded here but read nowhere (runtime or
+               generated code), so they are no longer emitted. *)
+            ()
+        );
         result
 
 
@@ -610,14 +592,6 @@ and emit_named_call_result (ctx : Cgen_context.t) name argument_names =
       result
   | "__exec_argv" ->
       emitf ctx.emitter "PValue %s = pia_exec_argv(%s);" result
-        (String.concat ", " argument_names);
-      result
-  | "__run_capture" ->
-      emitf ctx.emitter "PValue %s = pia_run_capture(%s);" result
-        (String.concat ", " argument_names);
-      result
-  | "__exec_argv_ex" ->
-      emitf ctx.emitter "PValue %s = pia_exec_argv_ex(%s);" result
         (String.concat ", " argument_names);
       result
   | "__exec_argv_capture" ->

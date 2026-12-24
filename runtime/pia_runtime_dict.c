@@ -1,13 +1,13 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <string.h>
 #include <pthread.h>
 
 static PiaDict *pia_dictionary_new(void) {
     PiaDict *dictionary = (PiaDict *)pia_xmalloc(sizeof(PiaDict));
     memset(dictionary, 0, sizeof(*dictionary));
     dictionary->key = pia_copy("");
-    dictionary->rendered_type_args = pia_copy("");
     return dictionary;
 }
 
@@ -66,7 +66,11 @@ PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
     if (pia_dict_cache_count < PIA_DICT_CACHE_MAX) {
         pia_dict_cache_names[pia_dict_cache_count] =
             pia_copy(dispatch_name);
+        pia_gc_write_barrier(&pia_dict_cache_names[pia_dict_cache_count],
+                             sizeof(char *));
         pia_dict_cache_values[pia_dict_cache_count] = value;
+        pia_gc_write_barrier(&pia_dict_cache_values[pia_dict_cache_count],
+                             sizeof(PValue));
         pia_dict_cache_count++;
         value = pia_dictionary_shallow_copy(value);
     }
@@ -74,71 +78,34 @@ PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
     return value;
 }
 
-int pia_dictionary_has_target(PValue dictionary, const char *target);
+static int pia_dictionary_valid(PValue dictionary) {
+    return dictionary.tag == P_DICTIONARY && dictionary.dictionary_value != NULL;
+}
 
 void pia_dictionary_set_key(PValue dictionary, const char *key) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || key == NULL) return;
+    if (!pia_dictionary_valid(dictionary) || key == NULL) return;
     dictionary.dictionary_value->key = pia_copy(key);
     pia_gc_write_barrier(&dictionary.dictionary_value->key, sizeof(char *));
 }
 
 void pia_dictionary_add_target(PValue dictionary, const char *target) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || target == NULL || pia_dictionary_has_target(dictionary, target))
+    if (!pia_dictionary_valid(dictionary) || target == NULL || pia_dictionary_has_target(dictionary, target))
         return;
     PiaDict *value = dictionary.dictionary_value;
     size_t next = value->concrete_dispatch_count;
     char **previous = value->concrete_dispatch_targets;
-    value->concrete_dispatch_targets = (char **)pia_xmalloc(pia_checked_size_mul(sizeof(char *), next + 1));
-    if (next != 0) memcpy(value->concrete_dispatch_targets, previous, pia_checked_size_mul(sizeof(char *), next));
+    size_t grown_bytes = pia_checked_size_mul(sizeof(char *),
+                                              pia_checked_size_add(next, 1));
+    value->concrete_dispatch_targets = (char **)pia_xmalloc(grown_bytes);
+    if (next != 0) memcpy(value->concrete_dispatch_targets, previous,
+                          pia_checked_size_mul(sizeof(char *), next));
     value->concrete_dispatch_targets[next] = pia_copy(target);
-    pia_gc_write_barrier(value->concrete_dispatch_targets,
-                         pia_checked_size_mul(sizeof(char *), next + 1));
+    pia_gc_write_barrier(value->concrete_dispatch_targets, grown_bytes);
     value->concrete_dispatch_count = next + 1;
 }
 
-void pia_dictionary_set_rendered_type_args(PValue dictionary, const char *rendered_type_args) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || rendered_type_args == NULL) return;
-    dictionary.dictionary_value->rendered_type_args = pia_copy(rendered_type_args);
-    pia_gc_write_barrier(&dictionary.dictionary_value->rendered_type_args, sizeof(char *));
-}
-
-void pia_dictionary_add_associated_type(PValue dictionary, const char *name, const char *type) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || name == NULL || type == NULL) return;
-    PiaDict *value = dictionary.dictionary_value;
-    size_t next = value->associated_type_count;
-    char **previous_names = value->associated_type_names;
-    char **previous_mappings = value->associated_type_mappings;
-    value->associated_type_names = (char **)pia_xmalloc(pia_checked_size_mul(sizeof(char *), next + 1));
-    value->associated_type_mappings = (char **)pia_xmalloc(pia_checked_size_mul(sizeof(char *), next + 1));
-    if (next != 0) {
-        memcpy(value->associated_type_names, previous_names, pia_checked_size_mul(sizeof(char *), next));
-        memcpy(value->associated_type_mappings, previous_mappings, pia_checked_size_mul(sizeof(char *), next));
-    }
-    value->associated_type_names[next] = pia_copy(name);
-    value->associated_type_mappings[next] = pia_copy(type);
-    pia_gc_write_barrier(value->associated_type_names,
-                         pia_checked_size_mul(sizeof(char *), next + 1));
-    pia_gc_write_barrier(value->associated_type_mappings,
-                         pia_checked_size_mul(sizeof(char *), next + 1));
-    value->associated_type_count = next + 1;
-}
-
-void pia_dictionary_add_nested(PValue dictionary, PValue nested) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || nested.tag != P_DICTIONARY || nested.dictionary_value == NULL)
-        return;
-    PiaDict *value = dictionary.dictionary_value;
-    size_t next = value->nested_count;
-    PiaDict **previous = value->nested;
-    value->nested = (PiaDict **)pia_xmalloc(pia_checked_size_mul(sizeof(PiaDict *), next + 1));
-    if (next != 0) memcpy(value->nested, previous, pia_checked_size_mul(sizeof(PiaDict *), next));
-    value->nested[next] = nested.dictionary_value;
-    pia_gc_write_barrier(value->nested,
-                         pia_checked_size_mul(sizeof(PiaDict *), next + 1));
-    value->nested_count = next + 1;
-}
-
 int pia_dictionary_has_target(PValue dictionary, const char *target) {
-    if (dictionary.tag != P_DICTIONARY || dictionary.dictionary_value == NULL || target == NULL) return 0;
+    if (!pia_dictionary_valid(dictionary) || target == NULL) return 0;
     for (size_t index = 0; index < dictionary.dictionary_value->concrete_dispatch_count; index++) {
         const char *candidate = dictionary.dictionary_value->concrete_dispatch_targets[index];
         if (candidate != NULL && strcmp(candidate, target) == 0) return 1;
@@ -147,12 +114,6 @@ int pia_dictionary_has_target(PValue dictionary, const char *target) {
 }
 
 int pia_dictionary_key_is(PValue dictionary, const char *key) {
-    return dictionary.tag == P_DICTIONARY && dictionary.dictionary_value != NULL && dictionary.dictionary_value->key != NULL
+    return pia_dictionary_valid(dictionary) && dictionary.dictionary_value->key != NULL
         && key != NULL && strcmp(dictionary.dictionary_value->key, key) == 0;
 }
-
-int pia_dictionary_rendered_type_args_is(PValue dictionary, const char *rendered_type_args) {
-    return dictionary.tag == P_DICTIONARY && dictionary.dictionary_value != NULL && dictionary.dictionary_value->rendered_type_args != NULL
-        && rendered_type_args != NULL && strcmp(dictionary.dictionary_value->rendered_type_args, rendered_type_args) == 0;
-}
-

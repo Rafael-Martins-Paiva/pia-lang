@@ -732,6 +732,17 @@ let runtime_cache_dir () =
                 (Filename.concat (Sys.getcwd ()) ".pia")
                 "cache"))
 
+(* Runtime sources by convention: every pia_runtime*.c file in the
+   runtime directory, sorted. Adding a runtime file needs no list
+   update in the compiler or scripts. *)
+let runtime_source_paths runtime_dir =
+  (try Array.to_list (Sys.readdir runtime_dir) with Sys_error _ -> [])
+  |> List.filter (fun name ->
+         String.starts_with ~prefix:"pia_runtime" name
+         && Filename.check_suffix name ".c")
+  |> List.sort String.compare
+  |> List.map (Filename.concat runtime_dir)
+
 let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
   if runtime_cache_flag "PIA_NO_CACHE" then None
   else
@@ -849,11 +860,7 @@ let build checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
              PIA_RUNTIME_DIR to the runtime directory"
           ()
   in
-  let runtime_c = Filename.concat runtime_dir "pia_runtime.c" in
-  let runtime_gc_c = Filename.concat runtime_dir "pia_runtime_gc.c" in
-  let runtime_dict_c = Filename.concat runtime_dir "pia_runtime_dict.c" in
-  let runtime_values_c = Filename.concat runtime_dir "pia_runtime_values.c" in
-  let runtime_strings_c = Filename.concat runtime_dir "pia_runtime_strings.c" in
+  let runtime_sources = runtime_source_paths runtime_dir in
   let extra_objects_text =
     String.concat " " (List.map shell_quote extra_objects)
   in
@@ -901,21 +908,12 @@ let build checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
       let runtime_link =
         match
           runtime_object_paths ~c_compiler ~runtime_dir
-            ~runtime_sources:
-              [ runtime_c; runtime_gc_c; runtime_dict_c; runtime_values_c;
-                runtime_strings_c ]
+            ~runtime_sources:runtime_sources
         with
         | Some objects ->
             String.concat " " (List.map shell_quote objects)
         | None ->
-            String.concat " "
-              [
-                shell_quote runtime_c;
-                shell_quote runtime_gc_c;
-                shell_quote runtime_dict_c;
-                shell_quote runtime_values_c;
-                shell_quote runtime_strings_c;
-              ]
+            String.concat " " (List.map shell_quote runtime_sources)
       in
       String.concat " "
         [

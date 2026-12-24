@@ -112,7 +112,6 @@ let primitive_table =
     priv "__x25519_shared" "crypto.key_exchange";
     entry "__random_bytes" "rng" "rng" (Some "rng.bytes");
     priv "__exec_argv" "process.exec";
-    priv "__exec_argv_ex" "process.exec";
     priv "__exec_argv_capture" "process.exec";
     priv "__sql_exec" "db.execute";
     priv "__sql_exec_typed" "db.execute";
@@ -1913,7 +1912,7 @@ let check ~registry ?(strict = false) (checked_modules : Checker.checked_module 
     | "__random_bytes" | "std_crypto::random_bytes" ->
         check_int_bound "rng.bytes" "max_bytes" "count" 0
     | "__random_int" | "std_rng::random_int" -> check_range ()
-    | "__exec_argv" | "__exec_argv_ex" | "__exec_argv_capture" | "__shell_command_with_cwd" | "__shell_command_with_env" | "std_process::command" ->
+    | "__exec_argv" | "__exec_argv_capture" | "__shell_command_with_cwd" | "__shell_command_with_env" | "std_process::command" ->
         check_name_in_list "process.exec" "commands" "program" 0
     | "__pbkdf2_sha256" | "std_crypto::pbkdf2_sha256"
     | "std_crypto::derive_key" ->

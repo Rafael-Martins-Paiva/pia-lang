@@ -1,9 +1,13 @@
 #define _GNU_SOURCE 1
-#define _POSIX_C_SOURCE 200809L
-#define _DEFAULT_SOURCE 1
 
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -72,6 +76,8 @@ static void pia_print_backtrace(void) {
 }
 #endif
 
+const int pia_runtime_abi_version = PIA_RUNTIME_ABI_VERSION;
+
 void pia_fail(const char *message) {
     fprintf(stderr, "pia runtime error: %s\n", message);
     pia_print_backtrace();
@@ -84,39 +90,46 @@ void pia_fail2(const char *message, const char *detail) {
     exit(1);
 }
 
+static void *pia_dlopen_fallback(const char *first, const char *second) {
+    void *handle = dlopen(first, RTLD_LAZY);
+    if (handle == NULL) handle = dlopen(second, RTLD_LAZY);
+    return handle;
+}
+
 /* Host-configured runtime grants (see the Dynamic privilege grants
    section near pia_has_grant). Defined below; gated primitives call
    this before performing the operation. */
 static void pia_require_grant(const char *verb, PValue scope);
 
-PValue pia_print(PValue value) {
-    if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stdout); }
-    else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stdout); }
-    putchar('\n');
+static PValue pia_print_to(FILE *stream, PValue value, int flush_first) {
+    if (flush_first) (void)fflush(stdout);
+    if (value.tag == P_STR || value.tag == P_BYTES) {
+        if (value.len) fwrite(value.data, 1, value.len, stream);
+    } else {
+        PValue rendered = pia_to_str(value);
+        if (rendered.len) fwrite(rendered.data, 1, rendered.len, stream);
+    }
+    fputc('\n', stream);
+    if (stream == stderr) (void)fflush(stderr);
     return pia_unit();
+}
+
+PValue pia_print(PValue value) {
+    return pia_print_to(stdout, value, 0);
 }
 
 /* The authorized secret sink writes to stderr, never to the stdout
    data plane: public output (`print`) stays separable from audit
    logs by stream, mirroring the sink distinction in the checker. */
 PValue pia_secure_log(PValue value) {
-    if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stderr); }
-    else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stderr); }
-    fputc('\n', stderr);
-    (void)fflush(stderr);
-    return pia_unit();
+    return pia_print_to(stderr, value, 0);
 }
 
 /* Public diagnostic output on stderr: same confidential-sink rules
    as `print` (enforced in the checker), separate stream so errors
    stay visible when stdout is redirected. */
 PValue pia_eprint(PValue value) {
-    (void)fflush(stdout);
-    if (value.tag == P_STR || value.tag == P_BYTES) { if (value.len) fwrite(value.data, 1, value.len, stderr); }
-    else { PValue rendered = pia_to_str(value); if (rendered.len) fwrite(rendered.data, 1, rendered.len, stderr); }
-    fputc('\n', stderr);
-    (void)fflush(stderr);
-    return pia_unit();
+    return pia_print_to(stderr, value, 1);
 }
 
 PValue pia_len_value(PValue value) { return pia_int((long long)pia_len(value)); }
@@ -152,29 +165,13 @@ static PValue pia_errno_error(int error_number) {
    memory before the allocation checks abort the process. */
 #define PIA_MAX_READ_FILE_BYTES ((size_t)64 * 1024 * 1024)
 
+/* Shared bounded reader for pia_read_file / pia_read_file_bytes
+   (the latter defined below with the other fs primitives, hence
+   the forward declaration). Invalid paths are Err, never a
+   truncated open. Staging buffer is released on error paths. */
+static PValue pia_read_file_impl(PValue path, int as_bytes);
 PValue pia_read_file(PValue path) {
-    pia_require_grant("filesystem.read", path);
-    pia_require_cstr(path, "read_file");
-    FILE *file = fopen(path.data, "rb");
-    if (file == NULL) return pia_errno_error(errno);
-    PiaBuf buffer;
-    pia_buf_init(&buffer);
-    char chunk[4096];
-    size_t count = 0;
-    while ((count = fread(chunk, 1, sizeof(chunk), file)) > 0) {
-        if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) {
-            (void)fclose(file);
-            return pia_err_value(pia_str("file too large"));
-        }
-        pia_buf_add_len(&buffer, chunk, count);
-    }
-    if (ferror(file)) {
-        int error_number = errno;
-        (void)fclose(file);
-        return pia_errno_error(error_number);
-    }
-    (void)fclose(file);
-    return pia_ok_value(pia_buf_to_str(&buffer));
+    return pia_read_file_impl(path, 0);
 }
 
 PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
@@ -184,18 +181,31 @@ PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
         pia_fail("read_chunks requires positive integer chunk size");
     }
     size_t size = (size_t)chunk_size.int_value;
+    if (size > PIA_MAX_READ_FILE_BYTES) {
+        return pia_err_value(pia_str("chunk size too large"));
+    }
     FILE *file = fopen(path.data, "rb");
     if (file == NULL) return pia_errno_error(errno);
     PValue *chunks = NULL;
     size_t count = 0;
     size_t capacity = 16;
-    chunks = (PValue *)pia_xmalloc(sizeof(PValue) * capacity);
+    size_t total = 0;
+    chunks = (PValue *)pia_xmalloc(
+        pia_checked_size_mul(sizeof(PValue), capacity));
     char *buf = (char *)pia_xmalloc(size);
     size_t n = 0;
     while ((n = fread(buf, 1, size, file)) > 0) {
+        total += n;
+        if (total > PIA_MAX_READ_FILE_BYTES) {
+            pia_gc_free(buf);
+            pia_gc_free(chunks);
+            (void)fclose(file);
+            return pia_err_value(pia_str("file too large"));
+        }
         if (count >= capacity) {
-            capacity *= 2;
-            chunks = (PValue *)pia_xrealloc(chunks, sizeof(PValue) * capacity);
+            capacity = pia_checked_size_add(capacity, capacity);
+            chunks = (PValue *)pia_xrealloc(
+                chunks, pia_checked_size_mul(sizeof(PValue), capacity));
         }
         chunks[count++] = pia_str_len(buf, n);
     }
@@ -211,19 +221,9 @@ PValue pia_read_file_chunks(PValue path, PValue chunk_size) {
     return pia_ok_value(list_val);
 }
 
+static PValue pia_write_file_impl(PValue path, PValue content, const char *mode);
 PValue pia_write_file(PValue path, PValue content) {
-    pia_require_grant("filesystem.write", path);
-    pia_require_cstr(path, "write_file");
-    if (content.tag != P_STR) pia_fail("write_file requires str content");
-    FILE *file = fopen(path.data, "wb");
-    if (file == NULL) return pia_errno_error(errno);
-    if (content.len != 0 && fwrite(content.data, 1, content.len, file) != content.len) {
-        int error_number = errno;
-        (void)fclose(file);
-        return pia_errno_error(error_number);
-    }
-    if (fclose(file) != 0) return pia_errno_error(errno);
-    return pia_ok_value(pia_unit());
+    return pia_write_file_impl(path, content, "wb");
 }
 
 /* Filesystem queries and mutations behind std_fs. Paths with an
@@ -257,21 +257,32 @@ PValue pia_list_dir(PValue path) {
     struct dirent *entry;
     errno = 0;
     while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
+            errno = 0;
+            continue;
+        }
         if (count == capacity) {
-            capacity = capacity == 0 ? 8 : capacity * 2;
+            capacity = capacity == 0 ? 8 : pia_checked_size_add(capacity, capacity);
             items = (PValue *)pia_xrealloc(items, pia_checked_size_mul(sizeof(PValue), capacity));
         }
         items[count++] = pia_str(entry->d_name);
+        errno = 0;
     }
     int read_error = errno;
     (void)closedir(dir);
-    if (read_error != 0) return pia_errno_error(read_error);
+    if (read_error != 0) {
+        if (items != NULL) pia_gc_free(items);
+        return pia_errno_error(read_error);
+    }
     if (items == NULL) items = (PValue *)pia_xmalloc(sizeof(PValue));
     /* No barrier here: pia_list copies into a fresh array and
        barriers that copy; the staging array is covered by the
        conservative stack scan while it is live. */
-    return pia_ok_value(pia_list(count, items));
+    {
+        PValue result = pia_list(count, items);
+        pia_gc_free(items);
+        return pia_ok_value(result);
+    }
 }
 
 PValue pia_make_dir(PValue path) {
@@ -297,11 +308,11 @@ PValue pia_rename_path(PValue from, PValue to) {
     return pia_ok_value(pia_unit());
 }
 
-PValue pia_append_file(PValue path, PValue content) {
+static PValue pia_write_file_impl(PValue path, PValue content, const char *mode) {
     pia_require_grant("filesystem.write", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
-    if (content.tag != P_STR) pia_fail("append_file requires str content");
-    FILE *file = fopen(path.data, "ab");
+    if (content.tag != P_STR) pia_fail("write_file requires str content");
+    FILE *file = fopen(path.data, mode);
     if (file == NULL) return pia_errno_error(errno);
     if (content.len != 0 && fwrite(content.data, 1, content.len, file) != content.len) {
         int error_number = errno;
@@ -312,7 +323,11 @@ PValue pia_append_file(PValue path, PValue content) {
     return pia_ok_value(pia_unit());
 }
 
-PValue pia_read_file_bytes(PValue path) {
+PValue pia_append_file(PValue path, PValue content) {
+    return pia_write_file_impl(path, content, "ab");
+}
+
+static PValue pia_read_file_impl(PValue path, int as_bytes) {
     pia_require_grant("filesystem.read", path);
     if (!pia_path_usable(path)) return pia_err_value(pia_str("invalid path"));
     FILE *file = fopen(path.data, "rb");
@@ -324,6 +339,7 @@ PValue pia_read_file_bytes(PValue path) {
     while ((count = fread(chunk, 1, sizeof(chunk), file)) > 0) {
         if (buffer.len + count > PIA_MAX_READ_FILE_BYTES) {
             (void)fclose(file);
+            if (buffer.data != NULL) pia_gc_free(buffer.data);
             return pia_err_value(pia_str("file too large"));
         }
         pia_buf_add_len(&buffer, chunk, count);
@@ -331,10 +347,16 @@ PValue pia_read_file_bytes(PValue path) {
     if (ferror(file)) {
         int error_number = errno;
         (void)fclose(file);
+        if (buffer.data != NULL) pia_gc_free(buffer.data);
         return pia_errno_error(error_number);
     }
     (void)fclose(file);
-    return pia_ok_value(pia_buf_to_bytes(&buffer));
+    return pia_ok_value(as_bytes ? pia_buf_to_bytes(&buffer)
+                                  : pia_buf_to_str(&buffer));
+}
+
+PValue pia_read_file_bytes(PValue path) {
+    return pia_read_file_impl(path, 1);
 }
 
 PValue pia_file_stat(PValue path) {
@@ -379,6 +401,22 @@ PValue pia_sleep_ms(PValue value) {
     return pia_unit();
 }
 
+static int pia_fill_random(unsigned char *out, size_t len) {
+    FILE *source = fopen("/dev/urandom", "rb");
+    size_t got = 0;
+    if (source == NULL) return 0;
+    while (got < len) {
+        size_t count = fread(out + got, 1, len - got, source);
+        if (count == 0) {
+            (void)fclose(source);
+            return 0;
+        }
+        got += count;
+    }
+    (void)fclose(source);
+    return 1;
+}
+
 static unsigned long long pia_random_u64(void) {
     /* Fail closed: when no operating-system randomness source is
        available the `rng` capability must not silently degrade to a
@@ -386,18 +424,8 @@ static unsigned long long pia_random_u64(void) {
        attacker who knows roughly when the process started can
        reconstruct. */
     unsigned char bytes[8];
-    FILE *source = fopen("/dev/urandom", "rb");
-    if (source == NULL) pia_fail("no OS randomness source available");
-    size_t got = 0;
-    while (got < sizeof(bytes)) {
-        size_t count = fread(bytes + got, 1, sizeof(bytes) - got, source);
-        if (count == 0) {
-            (void)fclose(source);
-            pia_fail("no OS randomness source available");
-        }
-        got += count;
-    }
-    (void)fclose(source);
+    if (!pia_fill_random(bytes, sizeof(bytes)))
+        pia_fail("no OS randomness source available");
     unsigned long long value = 0;
     size_t index = 0;
     for (index = 0; index < sizeof(bytes); index++)
@@ -431,7 +459,6 @@ PValue pia_random_int(PValue minimum_value, PValue maximum_value) {
 #define PIA_NET_MAX_FDS 1024
 #define PIA_NET_CONNECT_TIMEOUT_MS 10000
 #define PIA_NET_IO_TIMEOUT_SECONDS 30
-#define PIA_NET_RECV_CAP ((size_t)1024 * 1024)
 
 static int pia_net_fds[PIA_NET_MAX_FDS];
 static size_t pia_net_fd_count = 0;
@@ -463,8 +490,13 @@ static int pia_net_register(int fd) {
     return registered;
 }
 
-static void pia_net_unregister(int fd) {
+/* Remove and close while holding the table lock: a concurrent
+   connect/accept cannot reuse the fd number between unregister
+   and close and then have the closer kill the new socket. */
+static int pia_net_unregister_and_close(int fd) {
     size_t index = 0;
+    int result = 0;
+    int saved_errno = 0;
     pthread_mutex_lock(&pia_net_lock);
     for (index = 0; index < pia_net_fd_count; index++) {
         if (pia_net_fds[index] == fd) {
@@ -473,7 +505,11 @@ static void pia_net_unregister(int fd) {
             break;
         }
     }
+    result = close(fd);
+    saved_errno = errno;
     pthread_mutex_unlock(&pia_net_lock);
+    errno = saved_errno;
+    return result;
 }
 
 static PValue pia_invalid_socket(void) {
@@ -490,6 +526,8 @@ static void pia_net_set_timeouts(int fd) {
 
 static int pia_net_fd_of(PValue value, const char *operation) {
     if (value.tag != P_INT) pia_fail2(operation, "requires int socket");
+    if (value.int_value < 0 || value.int_value > INT_MAX)
+        pia_fail2(operation, "socket fd out of range");
     return (int)value.int_value;
 }
 
@@ -501,6 +539,26 @@ static int pia_net_port_of(PValue value, const char *operation,
     return (int)value.int_value;
 }
 
+static int pia_sockaddr_set_port(struct sockaddr *address, int port) {
+    if (address->sa_family == AF_INET) {
+        struct sockaddr_in *ipv4 = (struct sockaddr_in *)address;
+        ipv4->sin_port = htons((unsigned short)port);
+        return 1;
+    }
+    if (address->sa_family == AF_INET6) {
+        struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)address;
+        ipv6->sin6_port = htons((unsigned short)port);
+        return 1;
+    }
+    return 0;
+}
+
+static long long pia_net_now_ms(void) {
+    struct timespec now;
+    (void)clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
 /* Connect with a bounded wait: a blocking connect to a filtered host
    would otherwise hang for the kernel's SYN retransmit budget. */
 static int pia_net_connect_wait(int fd, struct sockaddr *address,
@@ -509,18 +567,30 @@ static int pia_net_connect_wait(int fd, struct sockaddr *address,
     if (flags < 0) return errno;
     if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return errno;
     if (connect(fd, address, address_len) == 0) {
+        if (fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) return errno;
         return 0;
     }
     if (errno != EINPROGRESS) return errno;
     {
+        /* Deadline-based wait: EINTR retries must not restart the
+           full timeout (repeated preemption signals would otherwise
+           extend the connect without bound). */
         struct pollfd waiting;
         int polled = 0;
+        long long deadline = pia_net_now_ms() + PIA_NET_CONNECT_TIMEOUT_MS;
         waiting.fd = fd;
         waiting.events = POLLOUT;
         waiting.revents = 0;
-        do {
-            polled = poll(&waiting, 1, PIA_NET_CONNECT_TIMEOUT_MS);
-        } while (polled < 0 && errno == EINTR);
+        for (;;) {
+            long long remaining = deadline - pia_net_now_ms();
+            if (remaining <= 0) return ETIMEDOUT;
+            polled = poll(&waiting, 1, (int)remaining);
+            if (polled < 0 && errno == EINTR) {
+                pia_task_check_cancel();
+                continue;
+            }
+            break;
+        }
         if (polled == 0) return ETIMEDOUT;
         if (polled < 0) return errno;
     }
@@ -532,6 +602,7 @@ static int pia_net_connect_wait(int fd, struct sockaddr *address,
             return errno;
         if (socket_error != 0) return socket_error;
     }
+    if (fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) return errno;
     return 0;
 }
 
@@ -558,15 +629,7 @@ static PValue pia_tcp_connect_inner(PValue host, PValue port_value,
             last_error = errno;
             continue;
         }
-        if (current->ai_family == AF_INET) {
-            struct sockaddr_in *address =
-                (struct sockaddr_in *)current->ai_addr;
-            address->sin_port = htons((unsigned short)port);
-        } else if (current->ai_family == AF_INET6) {
-            struct sockaddr_in6 *address =
-                (struct sockaddr_in6 *)current->ai_addr;
-            address->sin6_port = htons((unsigned short)port);
-        } else {
+        if (!pia_sockaddr_set_port(current->ai_addr, port)) {
             last_error = EAFNOSUPPORT;
             (void)close(fd);
             continue;
@@ -574,8 +637,6 @@ static PValue pia_tcp_connect_inner(PValue host, PValue port_value,
         last_error =
             pia_net_connect_wait(fd, current->ai_addr, current->ai_addrlen);
         if (last_error == 0) {
-            int flags = fcntl(fd, F_GETFL, 0);
-            if (flags >= 0) (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
             pia_net_set_timeouts(fd);
             if (!pia_net_register(fd)) {
                 (void)close(fd);
@@ -595,8 +656,9 @@ PValue pia_tcp_connect(PValue host, PValue port_value) {
     return pia_tcp_connect_inner(host, port_value, 1);
 }
 
-PValue pia_tcp_listen(PValue host, PValue port_value) {
-    pia_require_grant("net.listen", host);
+static PValue pia_tcp_listen_inner(PValue host, PValue port_value,
+                                   int enforce_grant) {
+    if (enforce_grant) pia_require_grant("net.listen", host);
     int port = pia_net_port_of(port_value, "tcp_listen", 1);
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
@@ -626,15 +688,7 @@ PValue pia_tcp_listen(PValue host, PValue port_value) {
         }
         (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enabled,
                          sizeof(enabled));
-        if (current->ai_family == AF_INET) {
-            struct sockaddr_in *address =
-                (struct sockaddr_in *)current->ai_addr;
-            address->sin_port = htons((unsigned short)port);
-        } else if (current->ai_family == AF_INET6) {
-            struct sockaddr_in6 *address =
-                (struct sockaddr_in6 *)current->ai_addr;
-            address->sin6_port = htons((unsigned short)port);
-        } else {
+        if (!pia_sockaddr_set_port(current->ai_addr, port)) {
             last_error = EAFNOSUPPORT;
             (void)close(fd);
             continue;
@@ -660,6 +714,10 @@ PValue pia_tcp_listen(PValue host, PValue port_value) {
     }
     freeaddrinfo(addresses);
     return pia_errno_error(last_error);
+}
+
+PValue pia_tcp_listen(PValue host, PValue port_value) {
+    return pia_tcp_listen_inner(host, port_value, 1);
 }
 
 PValue pia_tcp_accept(PValue fd_value) {
@@ -713,7 +771,6 @@ PValue pia_tcp_recv(PValue fd_value, PValue max_bytes_value) {
         return pia_err_value(pia_str("invalid recv size"));
     }
     requested = (size_t)max_bytes_value.int_value;
-    if (requested > PIA_NET_RECV_CAP) requested = PIA_NET_RECV_CAP;
     if (requested > sizeof(buffer)) requested = sizeof(buffer);
     do {
         count = recv(fd, buffer, requested, 0);
@@ -726,12 +783,12 @@ PValue pia_tcp_recv(PValue fd_value, PValue max_bytes_value) {
 PValue pia_tcp_close(PValue fd_value) {
     int fd = pia_net_fd_of(fd_value, "tcp_close");
     if (!pia_net_contains(fd)) return pia_invalid_socket();
-    pia_net_unregister(fd);
-    if (close(fd) < 0) return pia_errno_error(errno);
+    if (pia_net_unregister_and_close(fd) < 0) return pia_errno_error(errno);
     return pia_ok_value(pia_unit());
 }
 
 PValue pia_udp_bind(PValue port_value) {
+    pia_require_grant("net.udp", pia_str(""));
     int port = pia_net_port_of(port_value, "udp_bind", 1);
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
@@ -796,17 +853,7 @@ PValue pia_udp_send_to(PValue fd_value, PValue host, PValue port_value,
     }
     for (current = addresses; current != NULL && sent < 0;
          current = current->ai_next) {
-        if (current->ai_family == AF_INET) {
-            struct sockaddr_in *address =
-                (struct sockaddr_in *)current->ai_addr;
-            address->sin_port = htons((unsigned short)port);
-        } else if (current->ai_family == AF_INET6) {
-            struct sockaddr_in6 *address =
-                (struct sockaddr_in6 *)current->ai_addr;
-            address->sin6_port = htons((unsigned short)port);
-        } else {
-            continue;
-        }
+        if (!pia_sockaddr_set_port(current->ai_addr, port)) continue;
         do {
             sent = sendto(fd, data.data, data.len, 0, current->ai_addr,
                           current->ai_addrlen);
@@ -890,7 +937,7 @@ PValue pia_poll_readable(PValue fds_value, PValue timeout_value) {
     size_t ready_count = 0;
     if (fds_value.tag != P_LIST) pia_fail("poll_readable requires list[int] fds");
     if (timeout_value.tag != P_INT) pia_fail("poll_readable requires int timeout");
-    if (timeout_value.int_value < 0) {
+    if (timeout_value.int_value < 0 || timeout_value.int_value > INT_MAX) {
         return pia_err_value(pia_str("invalid timeout"));
     }
     count = (int)fds_value.item_count;
@@ -908,13 +955,19 @@ PValue pia_poll_readable(PValue fds_value, PValue timeout_value) {
         pollfds[index].events = POLLIN;
         pollfds[index].revents = 0;
     }
-    for (;;) {
-        ready = poll(pollfds, (nfds_t)count, (int)timeout_value.int_value);
-        if (ready < 0 && errno == EINTR) {
-            pia_task_check_cancel();
-            continue;
+    {
+        /* Deadline-based: EINTR retries share one timeout budget. */
+        long long deadline = pia_net_now_ms() + timeout_value.int_value;
+        for (;;) {
+            long long remaining = deadline - pia_net_now_ms();
+            if (remaining < 0) remaining = 0;
+            ready = poll(pollfds, (nfds_t)count, (int)remaining);
+            if (ready < 0 && errno == EINTR) {
+                pia_task_check_cancel();
+                continue;
+            }
+            break;
         }
-        break;
     }
     if (ready < 0) {
         PValue error = pia_errno_error(errno);
@@ -937,7 +990,11 @@ PValue pia_poll_readable(PValue fds_value, PValue timeout_value) {
     pia_gc_free(pollfds);
     if (ready_items == NULL)
         ready_items = (PValue *)pia_xmalloc(sizeof(PValue));
-    return pia_ok_value(pia_list(ready_count, ready_items));
+    {
+        PValue result = pia_list(ready_count, ready_items);
+        pia_gc_free(ready_items);
+        return pia_ok_value(result);
+    }
 }
 
 /* Single-socket readiness for generated select loops: poll one
@@ -949,7 +1006,8 @@ int pia_socket_readable(PValue socket_value, int timeout_ms) {
     struct pollfd pollfd;
     int ready = 0;
     if (fd_value.tag != P_INT) pia_fail("readable requires a Socket");
-    pollfd.fd = (int)fd_value.int_value;
+    pollfd.fd = pia_net_fd_of(fd_value, "readable");
+    if (!pia_net_contains(pollfd.fd)) return 0;
     pollfd.events = POLLIN;
     pollfd.revents = 0;
     for (;;) {
@@ -960,7 +1018,9 @@ int pia_socket_readable(PValue socket_value, int timeout_ms) {
         }
         break;
     }
-    return ready > 0 && pollfd.revents != 0;
+    /* POLLNVAL (closed fd) is not readability: reporting it ready
+       would make generated select loops spin on a dead socket. */
+    return ready > 0 && pollfd.revents != 0 && (pollfd.revents & POLLNVAL) == 0;
 }
 
 PValue pia_tcp_local_port(PValue fd_value) {
@@ -983,7 +1043,7 @@ PValue pia_tcp_local_port(PValue fd_value) {
 }
 
 /* TLS client connections via libssl, loaded lazily with dlopen
-   (same optional-dependency policy as the EVP block above).
+   (same optional-dependency policy as the EVP block below).
    Handles are small ints indexing a fixed table of SSL objects;
    the underlying TCP descriptor is registered in the net table by
    pia_tcp_connect and closed here after SSL_free. pia_tls_connect
@@ -1019,6 +1079,8 @@ typedef void (*PiaFnErrString)(unsigned long, char *, size_t);
 
 typedef struct {
     int available;
+    int client_available;
+    int server_available;
     PiaFnTlsMethod client_method;
     PiaFnSslCtxNew ctx_new;
     PiaFnSslNew ssl_new;
@@ -1056,9 +1118,7 @@ static pthread_once_t pia_tls_once = PTHREAD_ONCE_INIT;
     } while (0)
 
 static void pia_tls_load_once(void) {
-    void *pia_tls_handle = dlopen("libssl.so.3", RTLD_LAZY);
-    if (pia_tls_handle == NULL)
-        pia_tls_handle = dlopen("libssl.so", RTLD_LAZY);
+    void *pia_tls_handle = pia_dlopen_fallback("libssl.so.3", "libssl.so");
     if (pia_tls_handle == NULL) return;
     PIA_TLS_LOAD(client_method, "TLS_client_method");
     PIA_TLS_LOAD(ctx_new, "SSL_CTX_new");
@@ -1082,9 +1142,7 @@ static void pia_tls_load_once(void) {
     PIA_TLS_LOAD(set1_host, "SSL_set1_host");
     PIA_TLS_LOAD(ctrl, "SSL_ctrl");
     PIA_TLS_LOAD(get_verify_result, "SSL_get_verify_result");
-    void *pia_crypto_handle = dlopen("libcrypto.so.3", RTLD_LAZY);
-    if (pia_crypto_handle == NULL)
-        pia_crypto_handle = dlopen("libcrypto.so", RTLD_LAZY);
+    void *pia_crypto_handle = pia_dlopen_fallback("libcrypto.so.3", "libcrypto.so");
     if (pia_crypto_handle != NULL) {
         void *pia_sym = dlsym(pia_crypto_handle, "ERR_get_error");
         if (pia_sym != NULL)
@@ -1093,7 +1151,10 @@ static void pia_tls_load_once(void) {
         if (pia_sym != NULL)
             memcpy(&pia_tls_dl.err_string, &pia_sym, sizeof(pia_sym));
     }
-    pia_tls_dl.available =
+    /* Client and server availability are tracked separately: a
+       libssl build lacking server symbols must not disable plain
+       client connections (and vice versa). */
+    pia_tls_dl.client_available =
         pia_tls_dl.client_method != NULL
         && pia_tls_dl.ctx_new != NULL
         && pia_tls_dl.ssl_new != NULL
@@ -1104,12 +1165,15 @@ static void pia_tls_load_once(void) {
         && pia_tls_dl.shutdown != NULL
         && pia_tls_dl.ssl_free != NULL
         && pia_tls_dl.ctx_free != NULL
-        && pia_tls_dl.get_error != NULL
+        && pia_tls_dl.get_error != NULL;
+    pia_tls_dl.server_available =
+        pia_tls_dl.client_available
         && pia_tls_dl.server_method != NULL
         && pia_tls_dl.ctx_use_certificate_file != NULL
         && pia_tls_dl.ctx_use_private_key_file != NULL
         && pia_tls_dl.ctx_check_private_key != NULL
         && pia_tls_dl.accept != NULL;
+    pia_tls_dl.available = pia_tls_dl.client_available;
     if (pia_tls_dl.available) {
         pia_tls_ctx = pia_tls_dl.ctx_new(pia_tls_dl.client_method());
         if (pia_tls_ctx == NULL) pia_tls_dl.available = 0;
@@ -1123,13 +1187,20 @@ static int pia_tls_available(void) {
     return pia_tls_dl.available;
 }
 
+static int pia_tls_server_available(void) {
+    pthread_once(&pia_tls_once, pia_tls_load_once);
+    return pia_tls_dl.server_available;
+}
+
 static PiaSslCtx *pia_tls_verified_ctx = NULL;
 static pthread_once_t pia_tls_verified_once = PTHREAD_ONCE_INIT;
 
 static void pia_tls_verified_ctx_once(void) {
     if (!pia_tls_available()) return;
     if (pia_tls_dl.ctx_set_verify == NULL
-        || pia_tls_dl.ctx_set_default_verify_paths == NULL) return;
+        || pia_tls_dl.ctx_set_default_verify_paths == NULL
+        || pia_tls_dl.set1_host == NULL
+        || pia_tls_dl.get_verify_result == NULL) return;
     PiaSslCtx *ctx = pia_tls_dl.ctx_new(pia_tls_dl.client_method());
     if (ctx == NULL) return;
     if (pia_tls_dl.ctx_set_default_verify_paths(ctx) != 1) {
@@ -1147,10 +1218,44 @@ static PiaSslCtx *pia_tls_verified_context(void) {
 }
 
 #define PIA_TLS_MAX_HANDLES 256
-static PiaSsl *pia_tls_handles[PIA_TLS_MAX_HANDLES];
+/* Per-connection refcounted wrapper (plain malloc, never GC):
+   send/recv acquire a reference under pia_tls_lock and release
+   after use; close detaches and drops the table reference. The
+   SSL object is freed only when the last reference drops, so a
+   concurrent close cannot free an object an in-flight operation
+   is still using. */
+typedef struct PiaTlsConn {
+    PiaSsl *ssl;
+    int refs;
+    int dead;
+} PiaTlsConn;
+
+static PiaTlsConn *pia_tls_conns[PIA_TLS_MAX_HANDLES];
 static int pia_tls_handle_fds[PIA_TLS_MAX_HANDLES];
 static PiaSslCtx *pia_tls_listener_ctxs[PIA_TLS_MAX_HANDLES];
 static pthread_mutex_t pia_tls_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static PiaTlsConn *pia_tls_acquire(int slot) {
+    PiaTlsConn *conn = NULL;
+    pthread_mutex_lock(&pia_tls_lock);
+    conn = pia_tls_conns[slot];
+    if (conn != NULL) conn->refs++;
+    pthread_mutex_unlock(&pia_tls_lock);
+    return conn;
+}
+
+static void pia_tls_release_conn(PiaTlsConn *conn) {
+    int do_free = 0;
+    pthread_mutex_lock(&pia_tls_lock);
+    conn->refs--;
+    do_free = conn->dead && conn->refs <= 0;
+    pthread_mutex_unlock(&pia_tls_lock);
+    if (do_free) {
+        if (pia_tls_dl.shutdown != NULL) (void)pia_tls_dl.shutdown(conn->ssl);
+        pia_tls_dl.ssl_free(conn->ssl);
+        free(conn);
+    }
+}
 
 static int pia_tls_slot_of(PValue value, const char *operation) {
     long long handle = 0;
@@ -1177,23 +1282,31 @@ static PValue pia_tls_connect_impl(PValue host, PValue port_value,
     }
     if (connected.tag != P_ENUM || connected.item_count != 1
         || connected.items[0].tag != P_INT) {
+        if (connected.tag == P_ENUM && connected.item_count >= 1
+            && connected.items[0].tag == P_INT)
+            pia_net_unregister_and_close((int)connected.items[0].int_value);
         return pia_err_value(pia_str("TLS connect failed"));
     }
     fd = (int)connected.items[0].int_value;
     {
         PiaSslCtx *ctx = verify ? pia_tls_verified_context() : pia_tls_ctx;
         if (ctx == NULL) {
-            pia_net_unregister(fd);
-            (void)close(fd);
+            pia_net_unregister_and_close(fd);
             return pia_err_value(
                 pia_str("TLS verified client context unavailable"));
         }
         ssl = pia_tls_dl.ssl_new(ctx);
         if (ssl != NULL && verify) {
-            if (pia_tls_dl.set1_host != NULL && host.tag == P_STR)
-                (void)pia_tls_dl.set1_host(ssl, host.data);
+            /* Hostname verification is mandatory on the verified
+               path: never degrade to chain-only validation. */
+            if (host.tag != P_STR || pia_tls_dl.set1_host == NULL
+                || pia_tls_dl.set1_host(ssl, host.data) != 1) {
+                pia_tls_dl.ssl_free(ssl);
+                pia_net_unregister_and_close(fd);
+                return pia_err_value(pia_str("TLS hostname verification unavailable"));
+            }
             /* SSL_CTRL_SET_TLSEXT_HOSTNAME (55), TLSEXT_NAMETYPE_host_name (0) */
-            if (pia_tls_dl.ctrl != NULL && host.tag == P_STR)
+            if (pia_tls_dl.ctrl != NULL)
                 (void)pia_tls_dl.ctrl(ssl, 55, 0, (void *)host.data);
         }
     }
@@ -1207,37 +1320,43 @@ static PValue pia_tls_connect_impl(PValue host, PValue port_value,
                 pia_tls_dl.err_string(error_code, detail, sizeof(detail));
         }
         if (ssl != NULL) pia_tls_dl.ssl_free(ssl);
-        (void)pthread_mutex_lock(&pia_tls_lock);
-        pia_net_unregister(fd);
-        pthread_mutex_unlock(&pia_tls_lock);
-        (void)close(fd);
+        pia_net_unregister_and_close(fd);
         if (detail[0] != '\0') return pia_err_value(pia_str(detail));
         return pia_err_value(pia_str("TLS handshake failed"));
     }
-    if (verify && pia_tls_dl.get_verify_result != NULL
-        && pia_tls_dl.get_verify_result(ssl) != 0) {
+    if (verify && (pia_tls_dl.get_verify_result == NULL
+        || pia_tls_dl.get_verify_result(ssl) != 0)) {
         pia_tls_dl.ssl_free(ssl);
-        (void)pthread_mutex_lock(&pia_tls_lock);
-        pia_net_unregister(fd);
-        pthread_mutex_unlock(&pia_tls_lock);
-        (void)close(fd);
+        pia_net_unregister_and_close(fd);
         return pia_err_value(pia_str("TLS certificate verification failed"));
     }
-    pthread_mutex_lock(&pia_tls_lock);
-    for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
-        if (pia_tls_handles[index] == NULL) {
-            slot = index;
-            pia_tls_handles[index] = ssl;
-            pia_tls_handle_fds[index] = fd;
-            break;
+    {
+        PiaTlsConn *conn = (PiaTlsConn *)malloc(sizeof(PiaTlsConn));
+        if (conn == NULL) {
+            pia_tls_dl.ssl_free(ssl);
+            pia_net_unregister_and_close(fd);
+            return pia_err_value(pia_str("out of memory"));
         }
-    }
-    pthread_mutex_unlock(&pia_tls_lock);
-    if (slot < 0) {
-        pia_tls_dl.ssl_free(ssl);
-        pia_net_unregister(fd);
-        (void)close(fd);
-        return pia_err_value(pia_str("too many TLS connections"));
+        conn->ssl = ssl;
+        conn->refs = 1;
+        conn->dead = 0;
+        pthread_mutex_lock(&pia_tls_lock);
+        for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
+            if (pia_tls_conns[index] == NULL
+                && pia_tls_listener_ctxs[index] == NULL) {
+                slot = index;
+                pia_tls_conns[index] = conn;
+                pia_tls_handle_fds[index] = fd;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&pia_tls_lock);
+        if (slot < 0) {
+            free(conn);
+            pia_tls_dl.ssl_free(ssl);
+            pia_net_unregister_and_close(fd);
+            return pia_err_value(pia_str("too many TLS connections"));
+        }
     }
     return pia_ok_value(pia_int((long long)slot + 1));
 }
@@ -1252,48 +1371,60 @@ PValue pia_tls_connect_verified(PValue host, PValue port_value) {
 
 PValue pia_tls_send(PValue handle_value, PValue data) {
     int slot = pia_tls_slot_of(handle_value, "tls_send");
-    PiaSsl *ssl = NULL;
+    PiaTlsConn *conn = NULL;
     size_t sent = 0;
     if (slot < 0) return pia_invalid_socket();
     if (data.tag != P_STR) pia_fail("tls_send requires str data");
-    pthread_mutex_lock(&pia_tls_lock);
-    ssl = pia_tls_handles[slot];
-    pthread_mutex_unlock(&pia_tls_lock);
-    if (ssl == NULL) return pia_invalid_socket();
+    conn = pia_tls_acquire(slot);
+    if (conn == NULL) return pia_invalid_socket();
     while (sent < data.len) {
         int count = pia_tls_dl.write(
-            ssl, data.data + sent,
+            conn->ssl, data.data + sent,
             (int)(data.len - sent > 65536 ? 65536 : data.len - sent));
         if (count <= 0) {
-            int error_kind = pia_tls_dl.get_error(ssl, count);
+            int error_kind = pia_tls_dl.get_error(conn->ssl, count);
             if (error_kind == 2 || error_kind == 3) continue;
+            pia_tls_release_conn(conn);
             if (sent > 0) return pia_ok_value(pia_int((long long)sent));
             return pia_err_value(pia_str("TLS write failed"));
         }
         sent += (size_t)count;
     }
+    pia_tls_release_conn(conn);
     return pia_ok_value(pia_int((long long)sent));
 }
 
 PValue pia_tls_recv(PValue handle_value, PValue max_bytes_value) {
     int slot = pia_tls_slot_of(handle_value, "tls_recv");
-    PiaSsl *ssl = NULL;
+    PiaTlsConn *conn = NULL;
     char buffer[65536];
     size_t requested = 0;
     int count = 0;
     if (slot < 0) return pia_invalid_socket();
-    pthread_mutex_lock(&pia_tls_lock);
-    ssl = pia_tls_handles[slot];
-    pthread_mutex_unlock(&pia_tls_lock);
-    if (ssl == NULL) return pia_invalid_socket();
+    conn = pia_tls_acquire(slot);
+    if (conn == NULL) return pia_invalid_socket();
     if (max_bytes_value.tag != P_INT) pia_fail("tls_recv requires int size");
     if (max_bytes_value.int_value <= 0) {
+        pia_tls_release_conn(conn);
         return pia_err_value(pia_str("invalid recv size"));
     }
     requested = (size_t)max_bytes_value.int_value;
     if (requested > sizeof(buffer)) requested = sizeof(buffer);
-    count = pia_tls_dl.read(ssl, buffer, (int)requested);
-    if (count <= 0) return pia_ok_value(pia_str_len("", 0));
+    for (;;) {
+        count = pia_tls_dl.read(conn->ssl, buffer, (int)requested);
+        if (count > 0) break;
+        {
+            int error_kind = pia_tls_dl.get_error(conn->ssl, count);
+            /* SSL_ERROR_WANT_READ/WRITE: retry (blocking socket). */
+            if (error_kind == 2 || error_kind == 3) continue;
+            pia_tls_release_conn(conn);
+            /* SSL_ERROR_ZERO_RETURN (6): orderly shutdown is EOF,
+               every other failure is an error, never masked as EOF. */
+            if (error_kind == 6) return pia_ok_value(pia_str_len("", 0));
+            return pia_err_value(pia_str("TLS read failed"));
+        }
+    }
+    pia_tls_release_conn(conn);
     return pia_ok_value(pia_str_len(buffer, (size_t)count));
 }
 
@@ -1303,11 +1434,14 @@ PValue pia_tls_listen(PValue port_value, PValue cert_value,
     PValue listened;
     int fd = -1;
     int slot = -1;
-    if (!pia_tls_available()) {
+    if (!pia_tls_server_available()) {
         return pia_err_value(pia_str("TLS library unavailable (libssl)"));
     }
     pia_require_cstr(cert_value, "tls_listen");
     pia_require_cstr(key_value, "tls_listen");
+    pia_require_grant("filesystem.read", cert_value);
+    pia_require_grant("filesystem.read", key_value);
+    pia_require_grant("net.listen", pia_str(""));
     if (pia_net_port_of(port_value, "tls_listen", 1) < 0) {
         return pia_err_value(pia_str("invalid port"));
     }
@@ -1319,16 +1453,21 @@ PValue pia_tls_listen(PValue port_value, PValue cert_value,
         pia_tls_dl.ctx_free(ctx);
         return pia_err_value(pia_str("cannot load TLS certificate/key"));
     }
-    listened = pia_tcp_listen(pia_str_len("", 0), port_value);
+    listened = pia_tcp_listen_inner(pia_str_len("", 0), port_value, 0);
     if (listened.tag == P_ENUM && listened.name != NULL
         && strcmp(listened.name, "Err") == 0) {
         pia_tls_dl.ctx_free(ctx);
         return listened;
     }
+    if (listened.tag != P_ENUM || listened.item_count != 1
+        || listened.items[0].tag != P_INT) {
+        pia_tls_dl.ctx_free(ctx);
+        return pia_err_value(pia_str("TLS listen failed"));
+    }
     fd = (int)listened.items[0].int_value;
     pthread_mutex_lock(&pia_tls_lock);
     for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
-        if (pia_tls_handles[index] == NULL
+        if (pia_tls_conns[index] == NULL
             && pia_tls_listener_ctxs[index] == NULL) {
             slot = index;
             pia_tls_listener_ctxs[index] = ctx;
@@ -1339,8 +1478,7 @@ PValue pia_tls_listen(PValue port_value, PValue cert_value,
     pthread_mutex_unlock(&pia_tls_lock);
     if (slot < 0) {
         pia_tls_dl.ctx_free(ctx);
-        pia_net_unregister(fd);
-        (void)close(fd);
+        pia_net_unregister_and_close(fd);
         return pia_err_value(pia_str("too many TLS listeners"));
     }
     return pia_ok_value(pia_int((long long)slot + 1));
@@ -1355,7 +1493,7 @@ PValue pia_tls_accept(PValue handle_value) {
     int accepted_fd = -1;
     int conn_slot = -1;
     if (slot < 0) return pia_invalid_socket();
-    if (!pia_tls_available()) {
+    if (!pia_tls_server_available()) {
         return pia_err_value(pia_str("TLS library unavailable (libssl)"));
     }
     pthread_mutex_lock(&pia_tls_lock);
@@ -1368,57 +1506,70 @@ PValue pia_tls_accept(PValue handle_value) {
         && strcmp(accepted.name, "Err") == 0) {
         return accepted;
     }
+    if (accepted.tag != P_ENUM || accepted.item_count != 1
+        || accepted.items[0].tag != P_INT) {
+        return pia_err_value(pia_str("TLS accept failed"));
+    }
     accepted_fd = (int)accepted.items[0].int_value;
     ssl = pia_tls_dl.ssl_new(ctx);
     if (ssl == NULL || pia_tls_dl.set_fd(ssl, accepted_fd) != 1
         || pia_tls_dl.accept(ssl) != 1) {
         if (ssl != NULL) pia_tls_dl.ssl_free(ssl);
-        pia_net_unregister(accepted_fd);
-        (void)close(accepted_fd);
+        pia_net_unregister_and_close(accepted_fd);
         return pia_err_value(pia_str("TLS handshake failed"));
     }
-    pthread_mutex_lock(&pia_tls_lock);
-    for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
-        if (pia_tls_handles[index] == NULL
-            && pia_tls_listener_ctxs[index] == NULL) {
-            conn_slot = index;
-            pia_tls_handles[index] = ssl;
-            pia_tls_handle_fds[index] = accepted_fd;
-            break;
+    {
+        PiaTlsConn *conn = (PiaTlsConn *)malloc(sizeof(PiaTlsConn));
+        if (conn == NULL) {
+            pia_tls_dl.ssl_free(ssl);
+            pia_net_unregister_and_close(accepted_fd);
+            return pia_err_value(pia_str("out of memory"));
         }
-    }
-    pthread_mutex_unlock(&pia_tls_lock);
-    if (conn_slot < 0) {
-        pia_tls_dl.ssl_free(ssl);
-        pia_net_unregister(accepted_fd);
-        (void)close(accepted_fd);
-        return pia_err_value(pia_str("too many TLS connections"));
+        conn->ssl = ssl;
+        conn->refs = 1;
+        conn->dead = 0;
+        pthread_mutex_lock(&pia_tls_lock);
+        for (int index = 0; index < PIA_TLS_MAX_HANDLES; index++) {
+            if (pia_tls_conns[index] == NULL
+                && pia_tls_listener_ctxs[index] == NULL) {
+                conn_slot = index;
+                pia_tls_conns[index] = conn;
+                pia_tls_handle_fds[index] = accepted_fd;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&pia_tls_lock);
+        if (conn_slot < 0) {
+            free(conn);
+            pia_tls_dl.ssl_free(ssl);
+            pia_net_unregister_and_close(accepted_fd);
+            return pia_err_value(pia_str("too many TLS connections"));
+        }
     }
     return pia_ok_value(pia_int((long long)conn_slot + 1));
 }
 
 PValue pia_tls_close(PValue handle_value) {
     int slot = pia_tls_slot_of(handle_value, "tls_close");
-    PiaSsl *ssl = NULL;
+    PiaTlsConn *conn = NULL;
     PiaSslCtx *ctx = NULL;
     int fd = -1;
     if (slot < 0) return pia_invalid_socket();
     pthread_mutex_lock(&pia_tls_lock);
-    ssl = pia_tls_handles[slot];
+    conn = pia_tls_conns[slot];
     ctx = pia_tls_listener_ctxs[slot];
     fd = pia_tls_handle_fds[slot];
-    pia_tls_handles[slot] = NULL;
+    pia_tls_conns[slot] = NULL;
     pia_tls_listener_ctxs[slot] = NULL;
     pia_tls_handle_fds[slot] = -1;
+    if (conn != NULL) conn->dead = 1;
     pthread_mutex_unlock(&pia_tls_lock);
-    if (ssl == NULL && ctx == NULL) return pia_invalid_socket();
-    if (ssl != NULL) {
-        (void)pia_tls_dl.shutdown(ssl);
-        pia_tls_dl.ssl_free(ssl);
-    }
+    if (conn == NULL && ctx == NULL) return pia_invalid_socket();
+    if (fd >= 0) pia_net_unregister_and_close(fd);
     if (ctx != NULL) pia_tls_dl.ctx_free(ctx);
-    pia_net_unregister(fd);
-    (void)close(fd);
+    /* Drop the table reference: the SSL object is freed (with
+       shutdown) here or by the last in-flight release. */
+    if (conn != NULL) pia_tls_release_conn(conn);
     return pia_ok_value(pia_unit());
 }
 #else
@@ -1473,6 +1624,8 @@ typedef struct {
     uint64_t bit_length;
     unsigned char buffer[64];
     size_t buffer_len;
+    int refs;
+    int dead;
 } PiaSha256;
 
 static const uint32_t pia_sha256_k[64] = {
@@ -1661,22 +1814,21 @@ static void pia_hmac_sha256_parts(const unsigned char *key, size_t key_len,
     pia_sha256_final(&ctx, out);
 }
 
-static int pia_crypto_require_str(PValue value, const char *operation) {
+static void pia_require_str(PValue value, const char *operation) {
     if (value.tag != P_STR) pia_fail2(operation, "requires str");
-    return 1;
 }
 
 PValue pia_sha256(PValue data) {
     unsigned char digest[32];
-    pia_crypto_require_str(data, "sha256");
+    pia_require_str(data, "sha256");
     pia_sha256_digest((const unsigned char *)data.data, data.len, digest);
     return pia_str_len((const char *)digest, 32);
 }
 
 PValue pia_hmac_sha256(PValue key, PValue data) {
     unsigned char digest[32];
-    pia_crypto_require_str(key, "hmac_sha256");
-    pia_crypto_require_str(data, "hmac_sha256");
+    pia_require_str(key, "hmac_sha256");
+    pia_require_str(data, "hmac_sha256");
     pia_hmac_sha256_parts((const unsigned char *)key.data, key.len,
                           (const unsigned char *)data.data, data.len, NULL, 0,
                           digest);
@@ -1686,17 +1838,17 @@ PValue pia_hmac_sha256(PValue key, PValue data) {
 PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value,
                          PValue dklen_value) {
     PiaBuf output;
-    long long iterations = iterations_value.tag == P_INT
-                               ? iterations_value.int_value
-                               : 0;
-    long long dklen = dklen_value.tag == P_INT ? dklen_value.int_value : 0;
+    long long iterations = 0;
+    long long dklen = 0;
     long long produced = 0;
     uint32_t block_index = 1;
-    pia_crypto_require_str(password, "pbkdf2_sha256");
-    pia_crypto_require_str(salt, "pbkdf2_sha256");
     if (iterations_value.tag != P_INT || dklen_value.tag != P_INT) {
         pia_fail("pbkdf2_sha256 requires int iterations and length");
     }
+    iterations = iterations_value.int_value;
+    dklen = dklen_value.int_value;
+    pia_require_str(password, "pbkdf2_sha256");
+    pia_require_str(salt, "pbkdf2_sha256");
     if (iterations < 1 || iterations > PIA_PBKDF2_MAX_ITERATIONS) {
         return pia_err_value(pia_str("invalid iteration count"));
     }
@@ -1734,7 +1886,6 @@ PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value,
 
 PValue pia_crypto_random_bytes(PValue count_value) {
     PiaBuf buffer;
-    FILE *source = NULL;
     size_t wanted = 0;
     pia_buf_init(&buffer);
     if (count_value.tag != P_INT) pia_fail("random_bytes requires int count");
@@ -1744,24 +1895,13 @@ PValue pia_crypto_random_bytes(PValue count_value) {
     }
     wanted = (size_t)count_value.int_value;
     if (wanted == 0) return pia_ok_value(pia_str_len("", 0));
-    source = fopen("/dev/urandom", "rb");
-    if (source == NULL) {
+    pia_buf_grow(&buffer, wanted);
+    if (!pia_fill_random((unsigned char *)buffer.data, wanted)) {
+        if (buffer.data != NULL) pia_gc_free(buffer.data);
         return pia_err_value(pia_str("no OS randomness source available"));
     }
-    while (buffer.len < wanted) {
-        char chunk[4096];
-        size_t request = wanted - buffer.len;
-        size_t count = 0;
-        if (request > sizeof(chunk)) request = sizeof(chunk);
-        count = fread(chunk, 1, request, source);
-        if (count == 0) {
-            (void)fclose(source);
-            if (buffer.data != NULL) pia_gc_free(buffer.data);
-            return pia_err_value(pia_str("no OS randomness source available"));
-        }
-        pia_buf_add_len(&buffer, chunk, count);
-    }
-    (void)fclose(source);
+    buffer.len = wanted;
+    buffer.data[wanted] = '\0';
     return pia_ok_value(pia_buf_to_str(&buffer));
 }
 
@@ -2055,8 +2195,8 @@ static void pia_poly1305_aead_tag(const unsigned char key[32],
 
 static int pia_aead_check_key_nonce(PValue key, PValue nonce,
                                     const char *operation) {
-    pia_crypto_require_str(key, operation);
-    pia_crypto_require_str(nonce, operation);
+    pia_require_str(key, operation);
+    pia_require_str(nonce, operation);
     if (key.len != 32) return 0;
     if (nonce.len != 12) return 0;
     return 1;
@@ -2072,8 +2212,8 @@ PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce,
         }
         return pia_err_value(pia_str("nonce must be 12 bytes"));
     }
-    pia_crypto_require_str(plaintext, "chacha20_poly1305_encrypt");
-    pia_crypto_require_str(aad, "chacha20_poly1305_encrypt");
+    pia_require_str(plaintext, "chacha20_poly1305_encrypt");
+    pia_require_str(aad, "chacha20_poly1305_encrypt");
     pia_buf_init(&ciphertext);
     pia_chacha20_apply((const unsigned char *)key.data,
                        (const unsigned char *)nonce.data, 1,
@@ -2101,8 +2241,8 @@ PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
         }
         return pia_err_value(pia_str("nonce must be 12 bytes"));
     }
-    pia_crypto_require_str(ciphertext, "chacha20_poly1305_decrypt");
-    pia_crypto_require_str(aad, "chacha20_poly1305_decrypt");
+    pia_require_str(ciphertext, "chacha20_poly1305_decrypt");
+    pia_require_str(aad, "chacha20_poly1305_decrypt");
     if (ciphertext.len < 16) {
         return pia_err_value(pia_str("ciphertext too short"));
     }
@@ -2141,23 +2281,34 @@ static PiaSha256 *pia_sha256_handles[PIA_STREAM_MAX_HANDLES];
 static pthread_mutex_t pia_sha256_stream_lock = PTHREAD_MUTEX_INITIALIZER;
 
 PValue pia_sha256_stream_new(void) {
-    PiaSha256 *ctx = NULL;
+    PiaSha256 *ctx = (PiaSha256 *)pia_xmalloc(sizeof(PiaSha256));
     int handle = -1;
+    pia_sha256_init(ctx);
+    ctx->refs = 1;
+    ctx->dead = 0;
     pthread_mutex_lock(&pia_sha256_stream_lock);
     for (int index = 0; index < PIA_STREAM_MAX_HANDLES; index++) {
         if (pia_sha256_handles[index] == NULL) {
             handle = index;
+            pia_sha256_handles[index] = ctx;
             break;
         }
     }
     pthread_mutex_unlock(&pia_sha256_stream_lock);
-    if (handle < 0) return pia_err_value(pia_str("too many hash contexts"));
-    ctx = (PiaSha256 *)pia_xmalloc(sizeof(PiaSha256));
-    pia_sha256_init(ctx);
-    pthread_mutex_lock(&pia_sha256_stream_lock);
-    pia_sha256_handles[handle] = ctx;
-    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    if (handle < 0) {
+        pia_gc_free(ctx);
+        return pia_err_value(pia_str("too many hash contexts"));
+    }
     return pia_ok_value(pia_int((long long)handle + 1));
+}
+
+static void pia_sha256_stream_release(PiaSha256 *ctx) {
+    int do_free = 0;
+    pthread_mutex_lock(&pia_sha256_stream_lock);
+    ctx->refs--;
+    do_free = ctx->dead && ctx->refs <= 0;
+    pthread_mutex_unlock(&pia_sha256_stream_lock);
+    if (do_free) pia_gc_free(ctx);
 }
 
 static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value,
@@ -2169,6 +2320,7 @@ static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value,
     if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) return NULL;
     pthread_mutex_lock(&pia_sha256_stream_lock);
     ctx = pia_sha256_handles[handle - 1];
+    if (ctx != NULL) ctx->refs++;
     pthread_mutex_unlock(&pia_sha256_stream_lock);
     return ctx;
 }
@@ -2176,8 +2328,9 @@ static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value,
 PValue pia_sha256_stream_update(PValue handle_value, PValue data) {
     PiaSha256 *ctx = pia_sha256_stream_lookup(handle_value, "sha256_update");
     if (ctx == NULL) return pia_err_value(pia_str("invalid hash context"));
-    pia_crypto_require_str(data, "sha256_update");
+    pia_require_str(data, "sha256_update");
     pia_sha256_update(ctx, (const unsigned char *)data.data, data.len);
+    pia_sha256_stream_release(ctx);
     return pia_ok_value(pia_unit());
 }
 
@@ -2193,10 +2346,11 @@ PValue pia_sha256_stream_final(PValue handle_value) {
     pthread_mutex_lock(&pia_sha256_stream_lock);
     ctx = pia_sha256_handles[handle - 1];
     pia_sha256_handles[handle - 1] = NULL;
+    if (ctx != NULL) ctx->dead = 1;
     pthread_mutex_unlock(&pia_sha256_stream_lock);
     if (ctx == NULL) return pia_err_value(pia_str("invalid hash context"));
     pia_sha256_final(ctx, digest);
-    pia_gc_free(ctx);
+    pia_sha256_stream_release(ctx);
     return pia_ok_value(pia_str_len((const char *)digest, 32));
 }
 
@@ -2214,6 +2368,8 @@ typedef struct {
     uint64_t ct_len;
     int in_data_phase;
     int decrypt;
+    int refs;
+    int dead;
 } PiaAeadStream;
 
 static PiaAeadStream *pia_aead_handles[PIA_STREAM_MAX_HANDLES];
@@ -2271,6 +2427,24 @@ static void pia_aead_stream_finish_tag(PiaAeadStream *stream,
     pia_poly1305_finish(&stream->mac, stream->poly_pad, tag);
 }
 
+/* Drop one reference; on the last drop of a dead context, wipe
+   key material before freeing. Caller holds one reference. */
+static void pia_aead_stream_release(PiaAeadStream *stream) {
+    int do_free = 0;
+    pthread_mutex_lock(&pia_aead_stream_lock);
+    stream->refs--;
+    do_free = stream->dead && stream->refs <= 0;
+    if (do_free) {
+        memset(stream->key, 0, sizeof(stream->key));
+        memset(stream->nonce, 0, sizeof(stream->nonce));
+        memset(stream->keystream, 0, sizeof(stream->keystream));
+        memset(stream->pending, 0, sizeof(stream->pending));
+        memset(&stream->mac, 0, sizeof(stream->mac));
+    }
+    pthread_mutex_unlock(&pia_aead_stream_lock);
+    if (do_free) pia_gc_free(stream);
+}
+
 static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad,
                                   int decrypt, const char *operation) {
     PiaAeadStream *stream = NULL;
@@ -2280,16 +2454,7 @@ static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad,
     if (!pia_aead_check_key_nonce(key, nonce, operation)) {
         return pia_err_value(pia_str("key must be 32 bytes, nonce 12 bytes"));
     }
-    pia_crypto_require_str(aad, operation);
-    pthread_mutex_lock(&pia_aead_stream_lock);
-    for (int index = 0; index < PIA_STREAM_MAX_HANDLES; index++) {
-        if (pia_aead_handles[index] == NULL) {
-            handle = index;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&pia_aead_stream_lock);
-    if (handle < 0) return pia_err_value(pia_str("too many AEAD contexts"));
+    pia_require_str(aad, operation);
     stream = (PiaAeadStream *)pia_xmalloc(sizeof(PiaAeadStream));
     memset(stream, 0, sizeof(PiaAeadStream));
     memcpy(stream->key, key.data, 32);
@@ -2305,9 +2470,22 @@ static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad,
     if (aad.len > 0)
         pia_polystream_absorb(stream, (const unsigned char *)aad.data,
                               aad.len);
+    stream->refs = 1;
+    stream->dead = 0;
     pthread_mutex_lock(&pia_aead_stream_lock);
-    pia_aead_handles[handle] = stream;
+    for (int index = 0; index < PIA_STREAM_MAX_HANDLES; index++) {
+        if (pia_aead_handles[index] == NULL) {
+            handle = index;
+            pia_aead_handles[index] = stream;
+            break;
+        }
+    }
     pthread_mutex_unlock(&pia_aead_stream_lock);
+    if (handle < 0) {
+        stream->dead = 1;
+        pia_aead_stream_release(stream);
+        return pia_err_value(pia_str("too many AEAD contexts"));
+    }
     return pia_ok_value(pia_int((long long)handle + 1));
 }
 
@@ -2328,6 +2506,7 @@ static PiaAeadStream *pia_aead_stream_lookup(PValue handle_value,
     if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) return NULL;
     pthread_mutex_lock(&pia_aead_stream_lock);
     stream = pia_aead_handles[handle - 1];
+    if (stream != NULL) stream->refs++;
     pthread_mutex_unlock(&pia_aead_stream_lock);
     return stream;
 }
@@ -2342,6 +2521,7 @@ static PiaAeadStream *pia_aead_stream_take(PValue handle_value,
     pthread_mutex_lock(&pia_aead_stream_lock);
     stream = pia_aead_handles[handle - 1];
     pia_aead_handles[handle - 1] = NULL;
+    if (stream != NULL) stream->dead = 1;
     pthread_mutex_unlock(&pia_aead_stream_lock);
     return stream;
 }
@@ -2352,7 +2532,7 @@ PValue pia_aead_stream_update(PValue handle_value, PValue data) {
     PiaBuf output;
     size_t offset = 0;
     if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
-    pia_crypto_require_str(data, "aead_stream_update");
+    pia_require_str(data, "aead_stream_update");
     pia_aead_stream_begin_data(stream);
     pia_buf_init(&output);
     while (offset < (size_t)data.len) {
@@ -2384,7 +2564,11 @@ PValue pia_aead_stream_update(PValue handle_value, PValue data) {
         stream->keystream_pos += take;
         offset += take;
     }
-    return pia_ok_value(pia_buf_to_str(&output));
+    {
+        PValue result = pia_ok_value(pia_buf_to_str(&output));
+        pia_aead_stream_release(stream);
+        return result;
+    }
 }
 
 PValue pia_aead_enc_final(PValue handle_value) {
@@ -2393,30 +2577,30 @@ PValue pia_aead_enc_final(PValue handle_value) {
     unsigned char tag[16];
     if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
     if (stream->decrypt) {
-        pia_gc_free(stream);
+        pia_aead_stream_release(stream);
         return pia_err_value(pia_str("AEAD context is for decryption"));
     }
     pia_aead_stream_finish_tag(stream, tag);
-    pia_gc_free(stream);
+    pia_aead_stream_release(stream);
     return pia_ok_value(pia_str_len((const char *)tag, 16));
 }
 
 PValue pia_aead_dec_final(PValue handle_value, PValue tag_value) {
-    PiaAeadStream *stream =
-        pia_aead_stream_take(handle_value, "aead_dec_final");
+    PiaAeadStream *stream = NULL;
     unsigned char expected[16];
     unsigned char difference = 0;
-    if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
-    pia_crypto_require_str(tag_value, "aead_dec_final");
-    if (!stream->decrypt) {
-        pia_gc_free(stream);
-        return pia_err_value(pia_str("AEAD context is for encryption"));
-    }
-    pia_aead_stream_finish_tag(stream, expected);
-    pia_gc_free(stream);
+    if (tag_value.tag != P_STR) pia_fail("aead_dec_final requires str tag");
     if (tag_value.len != 16) {
         return pia_err_value(pia_str("tag must be 16 bytes"));
     }
+    stream = pia_aead_stream_take(handle_value, "aead_dec_final");
+    if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
+    if (!stream->decrypt) {
+        pia_aead_stream_release(stream);
+        return pia_err_value(pia_str("AEAD context is for encryption"));
+    }
+    pia_aead_stream_finish_tag(stream, expected);
+    pia_aead_stream_release(stream);
     for (int index = 0; index < 16; index++) {
         difference = (unsigned char)(
             difference
@@ -2429,10 +2613,13 @@ PValue pia_aead_dec_final(PValue handle_value, PValue tag_value) {
 }
 
 /* SQLite executor behind std_sql, loaded lazily with dlopen (same
-   optional-dependency policy as the EVP/TLS blocks). Parameters
-   are bound as TEXT (the SqlQuery API carries list[str]); cells
-   come back as TEXT via sqlite3_column_text, with SQL NULL mapped
-   to "" (lossy: NULL and empty string are indistinguishable). */
+   optional-dependency policy as the EVP/TLS blocks). Untyped
+   parameters are bound as TEXT (the SqlQuery API carries
+   list[str]); the typed API binds SqlText/SqlInt/SqlReal/SqlNull.
+   Cells come back as TEXT via sqlite3_column_text (length from
+   sqlite3_column_bytes when available, so embedded NULs survive),
+   with SQL NULL mapped to "" (lossy: NULL and empty string are
+   indistinguishable). */
 #if defined(__linux__)
 typedef struct PiaSqliteDb PiaSqliteDb;
 typedef struct PiaSqliteStmt PiaSqliteStmt;
@@ -2448,6 +2635,7 @@ typedef int (*PiaFnSqlBindNull)(PiaSqliteStmt *, int);
 typedef int (*PiaFnSqlBindCount)(PiaSqliteStmt *);
 typedef int (*PiaFnSqlStep)(PiaSqliteStmt *);
 typedef const unsigned char *(*PiaFnSqlColumnText)(PiaSqliteStmt *, int);
+typedef int (*PiaFnSqlColumnBytes)(PiaSqliteStmt *, int);
 typedef int (*PiaFnSqlColumnCount)(PiaSqliteStmt *);
 typedef int (*PiaFnSqlColumnType)(PiaSqliteStmt *, int);
 typedef int (*PiaFnSqlFinalize)(PiaSqliteStmt *);
@@ -2467,6 +2655,7 @@ typedef struct {
     PiaFnSqlBindCount bind_parameter_count;
     PiaFnSqlStep step;
     PiaFnSqlColumnText column_text;
+    PiaFnSqlColumnBytes column_bytes;
     PiaFnSqlColumnCount column_count;
     PiaFnSqlColumnType column_type;
     PiaFnSqlFinalize finalize;
@@ -2478,8 +2667,7 @@ static PiaSqliteDl pia_sqlite_dl;
 static pthread_once_t pia_sqlite_once = PTHREAD_ONCE_INIT;
 
 static void pia_sqlite_load_once(void) {
-    void *handle = dlopen("libsqlite3.so.3", RTLD_LAZY);
-    if (handle == NULL) handle = dlopen("libsqlite3.so", RTLD_LAZY);
+    void *handle = pia_dlopen_fallback("libsqlite3.so.3", "libsqlite3.so");
     if (handle == NULL) return;
 #define PIA_SQL_LOAD(field, name)                                          \
     do {                                                                   \
@@ -2498,6 +2686,7 @@ static void pia_sqlite_load_once(void) {
     PIA_SQL_LOAD(bind_parameter_count, "sqlite3_bind_parameter_count");
     PIA_SQL_LOAD(step, "sqlite3_step");
     PIA_SQL_LOAD(column_text, "sqlite3_column_text");
+    PIA_SQL_LOAD(column_bytes, "sqlite3_column_bytes");
     PIA_SQL_LOAD(column_count, "sqlite3_column_count");
     PIA_SQL_LOAD(column_type, "sqlite3_column_type");
     PIA_SQL_LOAD(finalize, "sqlite3_finalize");
@@ -2527,9 +2716,6 @@ static int pia_sqlite_available(void) {
 #define PIA_SQLITE_OK 0
 #define PIA_SQLITE_ROW 100
 #define PIA_SQLITE_DONE 101
-#define PIA_SQLITE_INTEGER 1
-#define PIA_SQLITE_FLOAT 2
-#define PIA_SQLITE_BLOB 4
 #define PIA_SQLITE_NULL 5
 
 static PValue pia_sqlite_error(PiaSqliteDb *db, const char *fallback) {
@@ -2539,6 +2725,12 @@ static PValue pia_sqlite_error(PiaSqliteDb *db, const char *fallback) {
 
 /* Open [db_path], prepare the single statement in [sql], bind
    [params] as TEXT. On error returns 0 and sets [*error]. */
+static void pia_sql_require_shapes(PValue db_path, PValue sql, PValue params) {
+    if (db_path.tag != P_STR || sql.tag != P_STR || params.tag != P_LIST) {
+        pia_fail("sql execution requires str path, sql and params");
+    }
+}
+
 static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
                                     PValue params, int typed,
                                     PiaSqliteDb **db_out,
@@ -2550,8 +2742,10 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
     int rc = 0;
     *db_out = NULL;
     *stmt_out = NULL;
-    if (db_path.tag != P_STR || sql.tag != P_STR || params.tag != P_LIST) {
-        pia_fail("sql execution requires str path, sql and params");
+    pia_sql_require_shapes(db_path, sql, params);
+    if (sql.len > (size_t)INT_MAX) {
+        *error = pia_err_value(pia_str("sql statement too large"));
+        return 0;
     }
     if (memchr(db_path.data, '\0', db_path.len) != NULL) {
         *error = pia_err_value(pia_str("invalid database path"));
@@ -2563,7 +2757,11 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
         if (db != NULL) pia_sqlite_dl.close(db);
         return 0;
     }
-    (void)pia_sqlite_dl.busy_timeout(db, 5000);
+    if (pia_sqlite_dl.busy_timeout(db, 5000) != PIA_SQLITE_OK) {
+        *error = pia_sqlite_error(db, "cannot set busy timeout");
+        pia_sqlite_dl.close(db);
+        return 0;
+    }
     rc = pia_sqlite_dl.prepare(db, sql.data, (int)sql.len, &stmt, &tail);
     if (rc != PIA_SQLITE_OK || stmt == NULL) {
         *error = pia_sqlite_error(db, "cannot prepare statement");
@@ -2577,17 +2775,13 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
         }
         if (*tail != '\0') {
             *error = pia_err_value(pia_str("multiple statements not allowed"));
-            pia_sqlite_dl.finalize(stmt);
-            pia_sqlite_dl.close(db);
-            return 0;
+            goto fail;
         }
     }
     if (pia_sqlite_dl.bind_parameter_count(stmt)
         != (int)params.item_count) {
         *error = pia_err_value(pia_str("parameter count mismatch"));
-        pia_sqlite_dl.finalize(stmt);
-        pia_sqlite_dl.close(db);
-        return 0;
+        goto fail;
     }
     for (size_t index = 0; index < params.item_count; index++) {
         PValue param = params.items[index];
@@ -2600,9 +2794,7 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
                    && strcmp(param.name, "SqlText") == 0) {
             if (param.item_count != 1 || param.items[0].tag != P_STR) {
                 *error = pia_err_value(pia_str("SqlText requires str value"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             rc = pia_sqlite_dl.bind_text(stmt, (int)index + 1,
                                          param.items[0].data,
@@ -2612,15 +2804,11 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
                    && strcmp(param.name, "SqlInt") == 0) {
             if (param.item_count != 1 || param.items[0].tag != P_INT) {
                 *error = pia_err_value(pia_str("SqlInt requires int value"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             if (pia_sqlite_dl.bind_int64 == NULL) {
                 *error = pia_err_value(pia_str("typed SQL unavailable (sqlite3_bind_int64)"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             rc = pia_sqlite_dl.bind_int64(stmt, (int)index + 1,
                                           param.items[0].int_value);
@@ -2628,15 +2816,11 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
                    && strcmp(param.name, "SqlReal") == 0) {
             if (param.item_count != 1 || param.items[0].tag != P_FLOAT) {
                 *error = pia_err_value(pia_str("SqlReal requires float value"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             if (pia_sqlite_dl.bind_double == NULL) {
                 *error = pia_err_value(pia_str("typed SQL unavailable (sqlite3_bind_double)"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             rc = pia_sqlite_dl.bind_double(stmt, (int)index + 1,
                                            param.items[0].float_value);
@@ -2644,27 +2828,26 @@ static int pia_sqlite_prepare_bound(PValue db_path, PValue sql,
                    && strcmp(param.name, "SqlNull") == 0) {
             if (pia_sqlite_dl.bind_null == NULL) {
                 *error = pia_err_value(pia_str("typed SQL unavailable (sqlite3_bind_null)"));
-                pia_sqlite_dl.finalize(stmt);
-                pia_sqlite_dl.close(db);
-                return 0;
+                goto fail;
             }
             rc = pia_sqlite_dl.bind_null(stmt, (int)index + 1);
         } else {
             *error = pia_err_value(pia_str("typed sql parameters must be SqlParam values"));
-            pia_sqlite_dl.finalize(stmt);
-            pia_sqlite_dl.close(db);
-            return 0;
+            goto fail;
         }
         if (rc != PIA_SQLITE_OK) {
             *error = pia_sqlite_error(db, "cannot bind parameter");
-            pia_sqlite_dl.finalize(stmt);
-            pia_sqlite_dl.close(db);
-            return 0;
+            goto fail;
         }
     }
     *db_out = db;
     *stmt_out = stmt;
     return 1;
+
+fail:
+    pia_sqlite_dl.finalize(stmt);
+    pia_sqlite_dl.close(db);
+    return 0;
 }
 
 static PValue pia_sql_exec_impl(PValue db_path, PValue sql, PValue params,
@@ -2675,6 +2858,7 @@ static PValue pia_sql_exec_impl(PValue db_path, PValue sql, PValue params,
     PValue error = pia_unit();
     int changes = 0;
     int rc = PIA_SQLITE_DONE;
+    pia_sql_require_shapes(db_path, sql, params);
     if (!pia_sqlite_available()) {
         return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
     }
@@ -2705,6 +2889,7 @@ static PValue pia_sql_query_impl(PValue db_path, PValue sql, PValue params,
     size_t row_count = 0;
     size_t capacity = 0;
     int rc = PIA_SQLITE_DONE;
+    pia_sql_require_shapes(db_path, sql, params);
     if (!pia_sqlite_available()) {
         return pia_err_value(pia_str("SQLite library unavailable (libsqlite3)"));
     }
@@ -2720,30 +2905,44 @@ static PValue pia_sql_query_impl(PValue db_path, PValue sql, PValue params,
             } else {
                 const unsigned char *text =
                     pia_sqlite_dl.column_text(stmt, column);
+                size_t text_len = 0;
+                if (text != NULL) {
+                    /* sqlite3_column_bytes preserves embedded NULs
+                       in BLOB/TEXT cells; strlen would truncate. */
+                    text_len = pia_sqlite_dl.column_bytes != NULL
+                        ? (size_t)pia_sqlite_dl.column_bytes(stmt, column)
+                        : strlen((const char *)text);
+                }
                 items[column] =
                     pia_str_len(text == NULL ? "" : (const char *)text,
-                                text == NULL ? 0 : strlen((const char *)text));
+                                text_len);
             }
         }
         if (row_count == capacity) {
-            capacity = capacity == 0 ? 8 : capacity * 2;
+            capacity = capacity == 0 ? 8 : pia_checked_size_add(capacity, capacity);
             rows = (PValue *)pia_xrealloc(
                 rows, pia_checked_size_mul(sizeof(PValue), capacity));
         }
         rows[row_count++] = pia_list((size_t)columns, items);
+        pia_gc_free(items);
         pia_gc_write_barrier(rows, pia_checked_size_mul(sizeof(PValue), row_count));
     }
     if (rc != PIA_SQLITE_DONE) {
         error = pia_sqlite_error(db, "statement execution failed");
         pia_sqlite_dl.finalize(stmt);
         pia_sqlite_dl.close(db);
+        if (rows != NULL) pia_gc_free(rows);
         return error;
     }
     if (rows == NULL)
         rows = (PValue *)pia_xmalloc(sizeof(PValue));
     pia_sqlite_dl.finalize(stmt);
     pia_sqlite_dl.close(db);
-    return pia_ok_value(pia_list(row_count, rows));
+    {
+        PValue result = pia_list(row_count, rows);
+        pia_gc_free(rows);
+        return pia_ok_value(result);
+    }
 }
 
 PValue pia_sql_exec(PValue db_path, PValue sql, PValue params) {
@@ -2795,9 +2994,6 @@ PValue pia_sql_query_typed(PValue db_path, PValue sql, PValue params) {
    obj_mac.h (NID_ED25519=1087, NID_X25519=1034); every other type
    is an opaque pointer to avoid depending on OpenSSL headers. */
 #if defined(__linux__)
-#include <dlfcn.h>
-#include <pthread.h>
-
 typedef void *PiaEvpPkey;
 typedef void *PiaEvpCtx;
 typedef PiaEvpPkey *(*PiaFnNewRaw)(int, void *, const unsigned char *, size_t);
@@ -2829,10 +3025,6 @@ typedef struct {
     PiaFnCtxFree ctx_free;
     PiaFnDigestInit sign_init;
     PiaFnDigestInit verify_init;
-    PiaFnDigestUpdate sign_update;
-    PiaFnDigestUpdate verify_update;
-    PiaFnDigestFinal sign_final;
-    PiaFnDigestVerifyFinal verify_final;
     PiaFnDigestSign sign_oneshot;
     PiaFnDigestVerify verify_oneshot;
     PiaFnPkeyFree pkey_free;
@@ -2853,9 +3045,7 @@ static pthread_once_t pia_crypto_once = PTHREAD_ONCE_INIT;
     } while (0)
 
 static void pia_crypto_load_once(void) {
-    void *pia_crypto_handle = dlopen("libcrypto.so.3", RTLD_LAZY);
-    if (pia_crypto_handle == NULL)
-        pia_crypto_handle = dlopen("libcrypto.so", RTLD_LAZY);
+    void *pia_crypto_handle = pia_dlopen_fallback("libcrypto.so.3", "libcrypto.so");
     if (pia_crypto_handle == NULL) return;
     PIA_CRYPTO_LOAD(new_private, "EVP_PKEY_new_raw_private_key");
     PIA_CRYPTO_LOAD(new_public, "EVP_PKEY_new_raw_public_key");
@@ -2864,10 +3054,6 @@ static void pia_crypto_load_once(void) {
     PIA_CRYPTO_LOAD(ctx_free, "EVP_MD_CTX_free");
     PIA_CRYPTO_LOAD(sign_init, "EVP_DigestSignInit");
     PIA_CRYPTO_LOAD(verify_init, "EVP_DigestVerifyInit");
-    PIA_CRYPTO_LOAD(sign_update, "EVP_DigestSignUpdate");
-    PIA_CRYPTO_LOAD(verify_update, "EVP_DigestVerifyUpdate");
-    PIA_CRYPTO_LOAD(sign_final, "EVP_DigestSignFinal");
-    PIA_CRYPTO_LOAD(verify_final, "EVP_DigestVerifyFinal");
     PIA_CRYPTO_LOAD(sign_oneshot, "EVP_DigestSign");
     PIA_CRYPTO_LOAD(verify_oneshot, "EVP_DigestVerify");
     PIA_CRYPTO_LOAD(pkey_free, "EVP_PKEY_free");
@@ -2883,10 +3069,6 @@ static void pia_crypto_load_once(void) {
         && pia_crypto_dl.ctx_free != NULL
         && pia_crypto_dl.sign_init != NULL
         && pia_crypto_dl.verify_init != NULL
-        && pia_crypto_dl.sign_update != NULL
-        && pia_crypto_dl.verify_update != NULL
-        && pia_crypto_dl.sign_final != NULL
-        && pia_crypto_dl.verify_final != NULL
         && pia_crypto_dl.sign_oneshot != NULL
         && pia_crypto_dl.verify_oneshot != NULL
         && pia_crypto_dl.pkey_free != NULL
@@ -2916,19 +3098,19 @@ typedef int (*PiaFnPwhash)(unsigned char *, unsigned long long,
                                size_t, int);
 
 static PiaFnPwhash pia_sodium_pwhash = NULL;
-static int pia_sodium_checked = 0;
+static pthread_once_t pia_sodium_once = PTHREAD_ONCE_INIT;
+
+static void pia_sodium_load_once(void) {
+    void *handle = pia_dlopen_fallback("libsodium.so.23", "libsodium.so");
+    if (handle != NULL) {
+        void *pia_sym = dlsym(handle, "crypto_pwhash");
+        if (pia_sym != NULL)
+            memcpy(&pia_sodium_pwhash, &pia_sym, sizeof(pia_sym));
+    }
+}
 
 static int pia_sodium_available(void) {
-    if (!pia_sodium_checked) {
-        void *handle = dlopen("libsodium.so.23", RTLD_LAZY);
-        if (handle == NULL) handle = dlopen("libsodium.so", RTLD_LAZY);
-        if (handle != NULL) {
-            void *pia_sym = dlsym(handle, "crypto_pwhash");
-            if (pia_sym != NULL)
-                memcpy(&pia_sodium_pwhash, &pia_sym, sizeof(pia_sym));
-        }
-        pia_sodium_checked = 1;
-    }
+    pthread_once(&pia_sodium_once, pia_sodium_load_once);
     return pia_sodium_pwhash != NULL;
 }
 
@@ -2939,8 +3121,8 @@ PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value,
     if (!pia_sodium_available()) {
         return pia_err_value(pia_str("crypto library unavailable (libsodium)"));
     }
-    pia_crypto_require_str(password, "argon2id");
-    pia_crypto_require_str(salt, "argon2id");
+    pia_require_str(password, "argon2id");
+    pia_require_str(salt, "argon2id");
     if (salt.len != 16) {
         return pia_err_value(pia_str("argon2id salt must be 16 bytes"));
     }
@@ -2948,12 +3130,12 @@ PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value,
         || mem_value.tag != P_INT) {
         pia_fail("argon2id requires int length and limits");
     }
-    if (out_len_value.int_value <= 0 || out_len_value.int_value > 1048576
-        || ops_value.int_value <= 0 || mem_value.int_value <= 0) {
+    if (out_len_value.int_value <= 0 || out_len_value.int_value > (long long)PIA_MAX_RANDOM_BYTES
+        || ops_value.int_value <= 0 || ops_value.int_value > 100000
+        || mem_value.int_value <= 0 || mem_value.int_value > 4294967296LL) {
         return pia_err_value(pia_str("invalid argon2id parameters"));
     }
-    derived = (unsigned char *)pia_xmalloc(
-        pia_checked_size_add((size_t)out_len_value.int_value, 1));
+    derived = (unsigned char *)pia_xmalloc((size_t)out_len_value.int_value);
     /* crypto_pwhash_ALG_ARGON2ID13 = 2 */
     ok = pia_sodium_pwhash(
              derived, (unsigned long long)out_len_value.int_value,
@@ -2963,31 +3145,52 @@ PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value,
              (size_t)mem_value.int_value, 2)
          == 0;
     if (!ok) {
+        memset(derived, 0, (size_t)out_len_value.int_value);
         pia_gc_free(derived);
         return pia_err_value(pia_str("argon2id derivation failed"));
     }
-    return pia_ok_value(pia_str_len((const char *)derived,
-                                    (size_t)out_len_value.int_value));
+    {
+        PValue result = pia_str_len((const char *)derived,
+                                    (size_t)out_len_value.int_value);
+        memset(derived, 0, (size_t)out_len_value.int_value);
+        pia_gc_free(derived);
+        return pia_ok_value(result);
+    }
 }
 
-PValue pia_ed25519_public(PValue secret) {
+
+static PValue pia_err_concat(const char *prefix, const char *suffix) {
+    PiaBuf buffer;
+    pia_buf_init(&buffer);
+    pia_buf_add(&buffer, prefix);
+    pia_buf_add(&buffer, suffix);
+    return pia_err_value(pia_buf_to_str(&buffer));
+}
+
+/* Shared raw-public-key derivation for Ed25519/X25519 (identical
+   bodies except NID and diagnostic strings). */
+static PValue pia_evp_raw_public(PValue secret, int nid,
+                                 const char *operation, const char *display) {
     PiaEvpPkey pkey = NULL;
     unsigned char pub[32];
     size_t pub_len = sizeof(pub);
     if (!pia_crypto_available()) return pia_crypto_unavailable();
-    pia_crypto_require_str(secret, "ed25519_public");
-    if (secret.len != 32) {
-        return pia_err_value(pia_str("ed25519 secret key must be 32 bytes"));
-    }
+    pia_require_str(secret, operation);
+    if (secret.len != 32)
+        return pia_err_concat(display, " secret key must be 32 bytes");
     pkey = pia_crypto_dl.new_private(
-        PIA_NID_ED25519, NULL, (const unsigned char *)secret.data, 32);
-    if (pkey == NULL) return pia_err_value(pia_str("ed25519 key rejected"));
+        nid, NULL, (const unsigned char *)secret.data, 32);
+    if (pkey == NULL) return pia_err_concat(display, " key rejected");
     if (pia_crypto_dl.get_public(pkey, pub, &pub_len) != 1 || pub_len != 32) {
         pia_crypto_dl.pkey_free(pkey);
-        return pia_err_value(pia_str("ed25519 public key derivation failed"));
+        return pia_err_concat(display, " public key derivation failed");
     }
     pia_crypto_dl.pkey_free(pkey);
     return pia_ok_value(pia_str_len((const char *)pub, 32));
+}
+
+PValue pia_ed25519_public(PValue secret) {
+    return pia_evp_raw_public(secret, PIA_NID_ED25519, "ed25519_public", "ed25519");
 }
 
 PValue pia_ed25519_sign(PValue secret, PValue message) {
@@ -2997,8 +3200,8 @@ PValue pia_ed25519_sign(PValue secret, PValue message) {
     size_t signature_len = sizeof(signature);
     int ok = 0;
     if (!pia_crypto_available()) return pia_crypto_unavailable();
-    pia_crypto_require_str(secret, "ed25519_sign");
-    pia_crypto_require_str(message, "ed25519_sign");
+    pia_require_str(secret, "ed25519_sign");
+    pia_require_str(message, "ed25519_sign");
     if (secret.len != 32) {
         return pia_err_value(pia_str("ed25519 secret key must be 32 bytes"));
     }
@@ -3027,9 +3230,9 @@ PValue pia_ed25519_verify(PValue public_key, PValue message,
     PiaEvpCtx *ctx = NULL;
     int verified = 0;
     if (!pia_crypto_available()) return pia_bool(0);
-    pia_crypto_require_str(public_key, "ed25519_verify");
-    pia_crypto_require_str(message, "ed25519_verify");
-    pia_crypto_require_str(signature, "ed25519_verify");
+    pia_require_str(public_key, "ed25519_verify");
+    pia_require_str(message, "ed25519_verify");
+    pia_require_str(signature, "ed25519_verify");
     if (public_key.len != 32 || signature.len != 64) return pia_bool(0);
     pkey = pia_crypto_dl.new_public(
         PIA_NID_ED25519, NULL, (const unsigned char *)public_key.data, 32);
@@ -3049,23 +3252,7 @@ PValue pia_ed25519_verify(PValue public_key, PValue message,
 }
 
 PValue pia_x25519_public(PValue secret) {
-    PiaEvpPkey pkey = NULL;
-    unsigned char pub[32];
-    size_t pub_len = sizeof(pub);
-    if (!pia_crypto_available()) return pia_crypto_unavailable();
-    pia_crypto_require_str(secret, "x25519_public");
-    if (secret.len != 32) {
-        return pia_err_value(pia_str("x25519 secret key must be 32 bytes"));
-    }
-    pkey = pia_crypto_dl.new_private(
-        PIA_NID_X25519, NULL, (const unsigned char *)secret.data, 32);
-    if (pkey == NULL) return pia_err_value(pia_str("x25519 key rejected"));
-    if (pia_crypto_dl.get_public(pkey, pub, &pub_len) != 1 || pub_len != 32) {
-        pia_crypto_dl.pkey_free(pkey);
-        return pia_err_value(pia_str("x25519 public key derivation failed"));
-    }
-    pia_crypto_dl.pkey_free(pkey);
-    return pia_ok_value(pia_str_len((const char *)pub, 32));
+    return pia_evp_raw_public(secret, PIA_NID_X25519, "x25519_public", "x25519");
 }
 
 PValue pia_x25519_shared(PValue secret, PValue peer_public) {
@@ -3076,8 +3263,8 @@ PValue pia_x25519_shared(PValue secret, PValue peer_public) {
     size_t shared_len = sizeof(shared);
     int ok = 0;
     if (!pia_crypto_available()) return pia_crypto_unavailable();
-    pia_crypto_require_str(secret, "x25519_shared");
-    pia_crypto_require_str(peer_public, "x25519_shared");
+    pia_require_str(secret, "x25519_shared");
+    pia_require_str(peer_public, "x25519_shared");
     if (secret.len != 32 || peer_public.len != 32) {
         return pia_err_value(pia_str("x25519 keys must be 32 bytes"));
     }
@@ -3352,7 +3539,7 @@ static int pia_contains_pair(const char *data, size_t len, char first,
 PValue pia_html_escape(PValue text) {
     PiaBuf output;
     size_t index = 0;
-    pia_crypto_require_str(text, "html_escape");
+    pia_require_str(text, "html_escape");
     pia_buf_init(&output);
     for (index = 0; index < text.len; index++) {
         char c = text.data[index];
@@ -3367,7 +3554,7 @@ PValue pia_html_escape(PValue text) {
 }
 
 PValue pia_sql_template(PValue template) {
-    pia_crypto_require_str(template, "sql_template");
+    pia_require_str(template, "sql_template");
     if (pia_contains_byte(template.data, template.len, '\0')) {
         return pia_err_value(pia_str("invalid sql template"));
     }
@@ -3384,7 +3571,7 @@ PValue pia_shell_command(PValue program, PValue args) {
     PValue *items = NULL;
     PValue result;
     size_t index = 0;
-    pia_crypto_require_str(program, "shell_command");
+    pia_require_str(program, "shell_command");
     if (args.tag != P_LIST) pia_fail("shell_command requires list arguments");
     if (program.len == 0 || pia_contains_byte(program.data, program.len, ' ') ||
         pia_contains_byte(program.data, program.len, '\t') ||
@@ -3423,15 +3610,70 @@ PValue pia_shell_command_with_env(PValue program, PValue args, PValue env) {
     return pia_ok_value(pia_list(3, items));
 }
 
-static void pia_apply_cwd_env(PValue cwd, PValue env) {
+/* Validate cwd/env shapes and embedded NULs in the parent,
+   before fork: the child must never be the place a malformed
+   command is discovered. Returns an error message or NULL. */
+static const char *pia_cwd_env_validate(PValue cwd, PValue env) {
+    static const char none_name[] = "None";
+    int cwd_none = cwd.tag == P_ENUM && cwd.name != NULL
+        && strcmp(cwd.name, none_name) == 0 && cwd.item_count == 0;
+    int cwd_some = cwd.tag == P_ENUM && cwd.name != NULL
+        && strcmp(cwd.name, "Some") == 0 && cwd.item_count == 1;
+    if (!cwd_none && !cwd_some) return "invalid cwd";
+    if (cwd_some) {
+        PValue path = cwd.items[0];
+        if (path.tag != P_STR) return "cwd must be str";
+        if (path.len == 0 || pia_contains_byte(path.data, path.len, '\0'))
+            return "invalid cwd";
+    }
+    {
+        int env_none = env.tag == P_ENUM && env.name != NULL
+            && strcmp(env.name, none_name) == 0 && env.item_count == 0;
+        int env_some = env.tag == P_ENUM && env.name != NULL
+            && strcmp(env.name, "Some") == 0 && env.item_count == 1;
+        if (!env_none && !env_some) return "invalid env";
+        if (env_some) {
+            PValue env_list = env.items[0];
+            if (env_list.tag != P_LIST) return "env must be a list of pairs";
+            for (size_t i = 0; i < env_list.item_count; i++) {
+                PValue pair = env_list.items[i];
+                if (pair.tag != P_TUPLE || pair.item_count != 2)
+                    return "env entries must be (str, str) pairs";
+                if (pair.items[0].tag != P_STR || pair.items[1].tag != P_STR)
+                    return "env entries must be (str, str) pairs";
+                if (pia_contains_byte(pair.items[0].data, pair.items[0].len, '\0')
+                    || pia_contains_byte(pair.items[1].data, pair.items[1].len, '\0')
+                    || pair.items[0].len == 0)
+                    return "invalid env entry";
+            }
+        }
+    }
+    return NULL;
+}
+
+/* Child-side: runs between fork and exec. Uses plain malloc/free
+   only — never the GC allocator, whose lock another thread may
+   hold at fork time (deadlock) and whose OOM path (pia_fail ->
+   exit) must not run in the child. Failures are reported on the
+   error pipe like exec failures. Shapes were validated pre-fork. */
+static void pia_apply_cwd_env(PValue cwd, PValue env, int err_fd) {
     if (cwd.tag == P_ENUM && cwd.name != NULL && strcmp(cwd.name, "Some") == 0 && cwd.item_count == 1) {
         PValue path = cwd.items[0];
         if (path.tag == P_STR) {
-            char *path_str = (char *)pia_xmalloc(path.len + 1);
+            char *path_str = (char *)malloc(path.len + 1);
+            if (path_str == NULL) {
+                int failure = ENOMEM;
+                (void)!write(err_fd, &failure, sizeof(failure));
+                _exit(127);
+            }
             memcpy(path_str, path.data, path.len);
             path_str[path.len] = '\0';
-            if (chdir(path_str) != 0) _exit(127);
-            pia_gc_free(path_str);
+            if (chdir(path_str) != 0) {
+                int failure = errno;
+                (void)!write(err_fd, &failure, sizeof(failure));
+                _exit(127);
+            }
+            free(path_str);
         }
     }
     if (env.tag == P_ENUM && env.name != NULL && strcmp(env.name, "Some") == 0 && env.item_count == 1) {
@@ -3443,19 +3685,41 @@ static void pia_apply_cwd_env(PValue cwd, PValue env) {
                     PValue k = pair.items[0];
                     PValue v = pair.items[1];
                     if (k.tag == P_STR && v.tag == P_STR) {
-                        char *k_str = (char *)pia_xmalloc(k.len + 1);
+                        char *k_str = (char *)malloc(k.len + 1);
+                        char *v_str = (char *)malloc(v.len + 1);
+                        if (k_str == NULL || v_str == NULL) {
+                            free(k_str);
+                            free(v_str);
+                            int failure = ENOMEM;
+                            (void)!write(err_fd, &failure, sizeof(failure));
+                            _exit(127);
+                        }
                         memcpy(k_str, k.data, k.len);
                         k_str[k.len] = '\0';
-                        char *v_str = (char *)pia_xmalloc(v.len + 1);
                         memcpy(v_str, v.data, v.len);
                         v_str[v.len] = '\0';
-                        (void)setenv(k_str, v_str, 1);
-                        pia_gc_free(k_str);
-                        pia_gc_free(v_str);
+                        if (setenv(k_str, v_str, 1) != 0) {
+                            int failure = errno;
+                            free(k_str);
+                            free(v_str);
+                            (void)!write(err_fd, &failure, sizeof(failure));
+                            _exit(127);
+                        }
+                        free(k_str);
+                        free(v_str);
                     }
                 }
             }
         }
+    }
+}
+
+static int pia_wait_child(pid_t pid, int *status) {
+    for (;;) {
+        pid_t done = waitpid(pid, status, 0);
+        if (done == pid) return 0;
+        if (errno == EINTR) continue;
+        return errno;
     }
 }
 
@@ -3472,12 +3736,23 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
     if (program.tag != P_STR || args.tag != P_LIST) {
         pia_fail("exec_argv requires str program and list args");
     }
+    if (program.len == 0 || pia_contains_byte(program.data, program.len, '\0')) {
+        return pia_err_value(pia_str("invalid program"));
+    }
     for (index = 0; index < args.item_count; index++) {
         if (args.items[index].tag != P_STR) {
             pia_fail("exec_argv requires str arguments");
         }
+        if (pia_contains_byte(args.items[index].data, args.items[index].len, '\0')) {
+            return pia_err_value(pia_str("invalid argument"));
+        }
     }
-    argv = (char **)pia_xmalloc(sizeof(char *) * (args.item_count + 2));
+    {
+        const char *cwd_env_error = pia_cwd_env_validate(cwd, env);
+        if (cwd_env_error != NULL) return pia_err_value(pia_str(cwd_env_error));
+    }
+    argv = (char **)pia_xmalloc(pia_checked_size_mul(
+        sizeof(char *), pia_checked_size_add(args.item_count, 2)));
     argv[0] = program.data;
     for (index = 0; index < args.item_count; index++) {
         argv[index + 1] = args.items[index].data;
@@ -3488,8 +3763,14 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
         pia_gc_free(argv);
         return pia_errno_error(errno);
     }
-    (void)fcntl(err_pipe[0], F_SETFD, FD_CLOEXEC);
-    (void)fcntl(err_pipe[1], F_SETFD, FD_CLOEXEC);
+    if (fcntl(err_pipe[0], F_SETFD, FD_CLOEXEC) < 0
+        || fcntl(err_pipe[1], F_SETFD, FD_CLOEXEC) < 0) {
+        int error_number = errno;
+        (void)close(err_pipe[0]);
+        (void)close(err_pipe[1]);
+        pia_gc_free(argv);
+        return pia_errno_error(error_number);
+    }
 
     if (capture) {
         if (pipe(pipe_fds) < 0) {
@@ -3498,8 +3779,16 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
             pia_gc_free(argv);
             return pia_errno_error(errno);
         }
-        (void)fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
-        (void)fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
+        if (fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC) < 0
+            || fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC) < 0) {
+            int error_number = errno;
+            (void)close(pipe_fds[0]);
+            (void)close(pipe_fds[1]);
+            (void)close(err_pipe[0]);
+            (void)close(err_pipe[1]);
+            pia_gc_free(argv);
+            return pia_errno_error(error_number);
+        }
     }
 
     pid = fork();
@@ -3517,7 +3806,7 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
     if (pid == 0) {
         int failure = 0;
         (void)close(err_pipe[0]);
-        pia_apply_cwd_env(cwd, env);
+        pia_apply_cwd_env(cwd, env, err_pipe[1]);
         if (capture) {
             (void)close(pipe_fds[0]);
             if (dup2(pipe_fds[1], STDOUT_FILENO) < 0) {
@@ -3561,18 +3850,43 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
         char chunk[4096];
         ssize_t n = 0;
         int too_large = 0;
-        while ((n = read(pipe_fds[0], chunk, sizeof(chunk))) > 0) {
-            if (output_buf.len + (size_t)n > PIA_MAX_READ_FILE_BYTES) {
-                too_large = 1;
-                break;
+        int read_error = 0;
+        for (;;) {
+            n = read(pipe_fds[0], chunk, sizeof(chunk));
+            if (n > 0) {
+                if (output_buf.len + (size_t)n > PIA_MAX_READ_FILE_BYTES) {
+                    too_large = 1;
+                    break;
+                }
+                pia_buf_add_len(&output_buf, chunk, (size_t)n);
+                continue;
             }
-            pia_buf_add_len(&output_buf, chunk, n);
+            if (n == 0) break;
+            if (errno == EINTR) {
+                pia_task_check_cancel();
+                continue;
+            }
+            read_error = errno;
+            break;
         }
         if (too_large) (void)kill(pid, SIGKILL);
         (void)close(pipe_fds[0]);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-        pia_gc_free(argv);
-        if (too_large) return pia_err_value(pia_str("capture output too large"));
+        {
+            int wait_error = pia_wait_child(pid, &status);
+            pia_gc_free(argv);
+            if (wait_error != 0) {
+                if (output_buf.data != NULL) pia_gc_free(output_buf.data);
+                return pia_errno_error(wait_error);
+            }
+        }
+        if (too_large) {
+            if (output_buf.data != NULL) pia_gc_free(output_buf.data);
+            return pia_err_value(pia_str("capture output too large"));
+        }
+        if (read_error != 0) {
+            if (output_buf.data != NULL) pia_gc_free(output_buf.data);
+            return pia_errno_error(read_error);
+        }
         if (read_count == (ssize_t)sizeof(exec_errno)) {
             return pia_errno_error(exec_errno);
         }
@@ -3588,8 +3902,9 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
         PValue tuple_items[2] = { pia_int(exit_code), stdout_str };
         return pia_ok_value(pia_tuple(2, tuple_items));
     } else {
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        int wait_error = pia_wait_child(pid, &status);
         pia_gc_free(argv);
+        if (wait_error != 0) return pia_errno_error(wait_error);
         if (read_count == (ssize_t)sizeof(exec_errno)) {
             return pia_errno_error(exec_errno);
         }
@@ -3599,104 +3914,58 @@ static PValue pia_exec_argv_common(PValue program, PValue args, PValue cwd, PVal
     }
 }
 
-PValue pia_exec_argv(PValue command) {
-    PValue program;
-    PValue args;
-    PValue cwd = pia_none_value();
-    PValue env = pia_none_value();
+
+/* Unpack a ShellCommand value: either a plain argv list, or the
+   extended [argv_list, cwd_option, env_option] shape built by
+   shell_command_with_cwd/env. Returns 1 on success; 0 with *error
+   set to the Err value to return. Non-list commands are fatal,
+   matching the previous per-function behaviour. */
+static int pia_command_unpack(PValue command, PValue *program, PValue *args,
+                              PValue *cwd, PValue *env, const char *operation,
+                              PValue *error) {
+    *cwd = pia_none_value();
+    *env = pia_none_value();
     if (command.tag == P_LIST && command.item_count == 3 && command.items[0].tag == P_LIST) {
         PValue argv_list = command.items[0];
         if (argv_list.item_count == 0) {
-            return pia_err_value(pia_str("empty command"));
+            *error = pia_err_value(pia_str("empty command"));
+            return 0;
         }
-        program = argv_list.items[0];
-        size_t args_count = argv_list.item_count - 1;
-        PValue *args_items = argv_list.item_count > 1 ? &argv_list.items[1] : NULL;
-        args = pia_list(args_count, args_items);
-        cwd = command.items[1];
-        env = command.items[2];
-    } else if (command.tag == P_LIST) {
-        if (command.item_count == 0) {
-            return pia_err_value(pia_str("empty command"));
-        }
-        program = command.items[0];
-        size_t args_count = command.item_count - 1;
-        PValue *args_items = command.item_count > 1 ? &command.items[1] : NULL;
-        args = pia_list(args_count, args_items);
-    } else {
-        pia_fail("exec_argv requires ShellCommand");
+        *program = argv_list.items[0];
+        *args = pia_list(argv_list.item_count - 1,
+                         argv_list.item_count > 1 ? &argv_list.items[1] : NULL);
+        *cwd = command.items[1];
+        *env = command.items[2];
+        return 1;
     }
-    return pia_exec_argv_common(program, args, cwd, env, 0);
+    if (command.tag == P_LIST) {
+        if (command.item_count == 0) {
+            *error = pia_err_value(pia_str("empty command"));
+            return 0;
+        }
+        *program = command.items[0];
+        *args = pia_list(command.item_count - 1,
+                         command.item_count > 1 ? &command.items[1] : NULL);
+        return 1;
+    }
+    pia_fail2(operation, "requires ShellCommand");
+    return 0;
 }
 
-PValue pia_exec_argv_ex(PValue program, PValue args, PValue cwd, PValue env) {
+PValue pia_exec_argv(PValue command) {
+    PValue program, args, cwd, env, error;
+    if (!pia_command_unpack(command, &program, &args, &cwd, &env,
+                            "exec_argv requires ShellCommand", &error))
+        return error;
     return pia_exec_argv_common(program, args, cwd, env, 0);
 }
 
 PValue pia_exec_argv_capture(PValue command) {
-    PValue program;
-    PValue args;
-    PValue cwd = pia_none_value();
-    PValue env = pia_none_value();
-    if (command.tag == P_LIST && command.item_count == 3 && command.items[0].tag == P_LIST) {
-        PValue argv_list = command.items[0];
-        if (argv_list.item_count == 0) {
-            return pia_err_value(pia_str("empty command"));
-        }
-        program = argv_list.items[0];
-        size_t args_count = argv_list.item_count - 1;
-        PValue *args_items = argv_list.item_count > 1 ? &argv_list.items[1] : NULL;
-        args = pia_list(args_count, args_items);
-        cwd = command.items[1];
-        env = command.items[2];
-    } else if (command.tag == P_LIST) {
-        if (command.item_count == 0) {
-            return pia_err_value(pia_str("empty command"));
-        }
-        program = command.items[0];
-        size_t args_count = command.item_count - 1;
-        PValue *args_items = command.item_count > 1 ? &command.items[1] : NULL;
-        args = pia_list(args_count, args_items);
-    } else {
-        pia_fail("exec_argv_capture requires ShellCommand");
-    }
+    PValue program, args, cwd, env, error;
+    if (!pia_command_unpack(command, &program, &args, &cwd, &env,
+                            "exec_argv_capture requires ShellCommand", &error))
+        return error;
     return pia_exec_argv_common(program, args, cwd, env, 1);
-}
-
-/* Like pia_exec_argv (which replaces the process), but captures
-   stdout instead: the child inherits stderr, stdout goes to a pipe
-   the parent drains (bounded, PIA_MAX_READ_FILE_BYTES), and an
-   exec failure is reported through a close-on-exec pipe so it is
-   an Err rather than a child exit code. The error pipe is read
-   first: it reaches EOF the moment exec succeeds, before the
-   child can fill the stdout pipe. */
-PValue pia_run_capture(PValue command) {
-    /* Thin wrapper over pia_exec_argv_common(capture=1): the
-       shared core owns fork/pipe/error-pipe ordering and the
-       output cap; this only reshapes the (status, stdout) tuple
-       into the CaptureResult record. */
-    PValue program;
-    PValue args;
-    PValue result;
-    if (command.tag != P_LIST) pia_fail("run_capture requires ShellCommand");
-    if (command.item_count == 0) {
-        return pia_err_value(pia_str("empty command"));
-    }
-    program = command.items[0];
-    args = pia_list(command.item_count - 1,
-                    command.item_count > 1 ? &command.items[1] : NULL);
-    result = pia_exec_argv_common(program, args, pia_none_value(),
-                                  pia_none_value(), 1);
-    if (result.tag == P_ENUM && result.name != NULL
-        && strcmp(result.name, "Ok") == 0 && result.item_count == 1
-        && result.items[0].tag == P_TUPLE) {
-        const char *field_names[2] = { "status", "stdout" };
-        PValue items[2] = { result.items[0].items[0],
-                            result.items[0].items[1] };
-        return pia_ok_value(pia_record_new("CaptureResult", 2, field_names,
-                                           items));
-    }
-    return result;
 }
 
 static int pia_lower_ascii(char c) {
@@ -3738,7 +4007,9 @@ static int pia_host_is_local_or_private(const char *host, size_t len) {
         int second = 0;
         int digits = 0;
         while (index < len && host[index] >= '0' && host[index] <= '9') {
-            second = second * 10 + (host[index] - '0');
+            /* Stop accumulating once out of the 16..31 window:
+               a long digit run must not overflow signed int. */
+            if (second <= 99) second = second * 10 + (host[index] - '0');
             digits++;
             index++;
         }
@@ -3776,14 +4047,14 @@ PValue pia_trust_url(PValue host, PValue port_value, PValue path,
                      PValue allowed) {
     PiaBuf output;
     int port = 0;
-    pia_crypto_require_str(host, "trust_url");
-    pia_crypto_require_str(path, "trust_url");
+    pia_require_str(host, "trust_url");
+    pia_require_str(path, "trust_url");
     if (allowed.tag != P_LIST) pia_fail("trust_url requires list allowlist");
     if (port_value.tag != P_INT) pia_fail("trust_url requires int port");
-    port = (int)port_value.int_value;
-    if (port < 1 || port > 65535) {
+    if (port_value.int_value < 1 || port_value.int_value > 65535) {
         return pia_err_value(pia_str("invalid port"));
     }
+    port = (int)port_value.int_value;
     if (host.len == 0 ||
         pia_contains_byte(host.data, host.len, '/') ||
         pia_contains_byte(host.data, host.len, '@') ||
@@ -3825,7 +4096,7 @@ PValue pia_trust_url(PValue host, PValue port_value, PValue path,
 }
 
 PValue pia_url_trusted_text(PValue url) {
-    pia_crypto_require_str(url, "url_trusted_text");
+    pia_require_str(url, "url_trusted_text");
     return url;
 }
 
@@ -3836,6 +4107,22 @@ PValue pia_url_trusted_text(PValue url) {
    so this yields the location the OS would actually open, for both
    existing and to-be-created files. Writes into [out] (PATH_MAX) and
    returns 1 on success. */
+static int pia_resolve_finish(const char *resolved, const char *suffix,
+                              size_t suffix_len, char *out, size_t out_size) {
+    size_t resolved_len = strlen(resolved);
+    size_t extra = suffix_len == 0 ? 0 : suffix_len + 1;
+    if (resolved_len + extra + 1 > out_size) return 0;
+    memcpy(out, resolved, resolved_len);
+    if (suffix_len > 0) {
+        out[resolved_len] = '/';
+        memcpy(out + resolved_len + 1, suffix, suffix_len);
+        out[resolved_len + 1 + suffix_len] = '\0';
+    } else {
+        out[resolved_len] = '\0';
+    }
+    return 1;
+}
+
 static int pia_resolve_path(const char *data, size_t len, char *out,
                             size_t out_size) {
     char work[PATH_MAX];
@@ -3847,28 +4134,36 @@ static int pia_resolve_path(const char *data, size_t len, char *out,
     }
     memcpy(work, data, len);
     work[len] = '\0';
+    if (strchr(work, '/') == NULL) {
+        /* Single-component relative path: resolve against the
+           current directory so the longest-existing-prefix logic
+           below always has a '/'-anchored candidate. */
+        if (len + 2 >= sizeof(work)) return 0;
+        memmove(work + 2, work, len + 1);
+        work[0] = '.';
+        work[1] = '/';
+        len += 2;
+    }
     suffix[0] = '\0';
     for (;;) {
         if (realpath(work, resolved) != NULL) {
-            size_t resolved_len = strlen(resolved);
-            size_t extra = suffix_len == 0 ? 0 : suffix_len + 1;
-            if (resolved_len + extra + 1 > out_size) {
-                return 0;
-            }
-            memcpy(out, resolved, resolved_len);
-            if (suffix_len > 0) {
-                out[resolved_len] = '/';
-                memcpy(out + resolved_len + 1, suffix, suffix_len);
-                out[resolved_len + 1 + suffix_len] = '\0';
-            } else {
-                out[resolved_len] = '\0';
-            }
-            return 1;
+            return pia_resolve_finish(resolved, suffix, suffix_len, out, out_size);
         }
         {
             char *slash = strrchr(work, '/');
             if (slash == NULL) {
-                return 0;
+                /* Remaining single component (reached after cuts):
+                   prepend it to the suffix and retry from ".". */
+                size_t component_len = strlen(work);
+                size_t needed = component_len + (suffix_len ? 1 : 0);
+                if (needed + 1 > sizeof(suffix)) return 0;
+                memmove(suffix + needed, suffix, suffix_len + 1);
+                if (suffix_len > 0) suffix[component_len] = '/';
+                memcpy(suffix, work, component_len);
+                suffix_len += needed;
+                work[0] = '.';
+                work[1] = '\0';
+                continue;
             }
             /* Prepend the cut component to the pending suffix. */
             {
@@ -3893,22 +4188,7 @@ static int pia_resolve_path(const char *data, size_t len, char *out,
                 if (realpath(work, resolved) == NULL) {
                     return 0;
                 }
-                {
-                    size_t resolved_len = strlen(resolved);
-                    size_t extra = suffix_len == 0 ? 0 : suffix_len + 1;
-                    if (resolved_len + extra + 1 > out_size) {
-                        return 0;
-                    }
-                    memcpy(out, resolved, resolved_len);
-                    if (suffix_len > 0) {
-                        out[resolved_len] = '/';
-                        memcpy(out + resolved_len + 1, suffix, suffix_len);
-                        out[resolved_len + 1 + suffix_len] = '\0';
-                    } else {
-                        out[resolved_len] = '\0';
-                    }
-                    return 1;
-                }
+                return pia_resolve_finish(resolved, suffix, suffix_len, out, out_size);
             }
             *slash = '\0';
         }
@@ -3920,8 +4200,8 @@ PValue pia_file_path_safe(PValue root, PValue text) {
     size_t segment_start = 0;
     char resolved_root[PATH_MAX];
     char resolved_text[PATH_MAX];
-    pia_crypto_require_str(root, "file_path_safe");
-    pia_crypto_require_str(text, "file_path_safe");
+    pia_require_str(root, "file_path_safe");
+    pia_require_str(text, "file_path_safe");
     if (text.len == 0 || pia_contains_byte(text.data, text.len, '\0') ||
         pia_contains_byte(root.data, root.len, '\0')) {
         return pia_err_value(pia_str("invalid path"));
@@ -3937,14 +4217,17 @@ PValue pia_file_path_safe(PValue root, PValue text) {
         }
     }
     /* Symlink-aware confinement: resolve both paths through the
-       filesystem and require the target to stay under the resolved
-       root. When neither exists yet this degrades to the lexical
-       check above, consistently resolved through any existing
-       symlinked ancestor. */
-    if (pia_resolve_path(root.data, root.len, resolved_root,
-                         sizeof(resolved_root)) &&
-        pia_resolve_path(text.data, text.len, resolved_text,
-                         sizeof(resolved_text))) {
+       filesystem (longest existing prefix, so not-yet-created
+       targets resolve through any existing symlinked ancestor)
+       and require the target to stay under the resolved root.
+       Unresolvable paths fail closed. */
+    if (!pia_resolve_path(root.data, root.len, resolved_root,
+                          sizeof(resolved_root))
+        || !pia_resolve_path(text.data, text.len, resolved_text,
+                             sizeof(resolved_text))) {
+        return pia_err_value(pia_str("cannot resolve path"));
+    }
+    {
         size_t root_len = strlen(resolved_root);
         int within =
             strcmp(resolved_text, resolved_root) == 0 ||
@@ -3958,7 +4241,7 @@ PValue pia_file_path_safe(PValue root, PValue text) {
 }
 
 PValue pia_file_path_text(PValue path) {
-    pia_crypto_require_str(path, "file_path_text");
+    pia_require_str(path, "file_path_text");
     return path;
 }
 
@@ -3971,6 +4254,9 @@ PValue pia_read_line(void) {
     while ((current = fgetc(stdin)) != EOF) {
         saw_any = 1;
         if (current == '\n') break;
+        if (buffer.len >= PIA_MAX_READ_FILE_BYTES) {
+            pia_runtime_error("input line too large");
+        }
         pia_buf_char(&buffer, (char)current);
     }
     if (!saw_any) return pia_none_value();
@@ -4007,7 +4293,7 @@ PValue pia_read_all(void) {
 
 PValue pia_panic(PValue message) {
     if (message.tag == P_STR) pia_fail2("panic", message.data);
-    pia_fail("panic"); return pia_unit();
+    pia_fail("panic");
 }
 
 PValue pia_assert(PValue condition, PValue message) {
@@ -4017,7 +4303,7 @@ PValue pia_assert(PValue condition, PValue message) {
 
 PValue pia_declassify(PValue value, PValue reason, PValue authority) { (void)reason; (void)authority; return value; }
 
-__thread PiaExnFrame *pia_exn_top = NULL;
+PIA_THREAD_LOCAL PiaExnFrame *pia_exn_top = NULL;
 
 PValue pia_raise(PValue value) {
     if (pia_exn_top != NULL) {
@@ -4026,5 +4312,5 @@ PValue pia_raise(PValue value) {
     }
     PValue rendered = pia_to_str(value);
     if (rendered.tag == P_STR) pia_fail2("raised", rendered.data);
-    pia_fail("raised"); return pia_unit();
+    pia_fail("raised");
 }

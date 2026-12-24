@@ -100,21 +100,6 @@ let synthetic_builtin_type name expected =
               TResult (TNamed ("ShellCommand", []), TStr)))
     | "__exec_argv" ->
         Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TInt, TStr)))
-    | "__run_capture" ->
-        Some
-          (TFun
-             ([ TNamed ("ShellCommand", []) ],
-              TResult (TNamed ("std_process::CaptureResult", []), TStr)))
-    | "__exec_argv_ex" ->
-        Some
-          (TFun
-             ([
-                TStr;
-                TList TStr;
-                TOption TStr;
-                TOption (TList (TTuple [ TStr; TStr ]));
-              ],
-              TResult (TInt, TStr)))
     | "__exec_argv_capture" ->
         Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TTuple [ TInt; TStr ], TStr)))
     | "__trust_url" ->

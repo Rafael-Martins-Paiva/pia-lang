@@ -46,7 +46,7 @@ done
 found=0
 total_lines=0
 total_hit=0
-for src in runtime/pia_runtime.c runtime/pia_runtime_gc.c runtime/pia_runtime_dict.c runtime/pia_runtime_values.c runtime/pia_runtime_strings.c; do
+for src in runtime/pia_runtime*.c; do
     pat="/$(basename "$src")'"
     summary=$(awk -v pat="$pat" '/^File /{f=$0} /^Lines executed/{if (index(f, pat)) {print; exit}}' "$tmp/gcov.out")
     if [ -z "$summary" ]; then

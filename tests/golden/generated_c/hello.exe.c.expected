@@ -1,4 +1,11 @@
 #include "pia_runtime.h"
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef char pia_runtime_abi_check_v1[(PIA_RUNTIME_ABI_VERSION == 1) ? 1 : -1];
 PValue pia_fn_hello__main(void);
 PValue pia_fnptr_hello__main(PValue *pia_args, void *pia_env);
 PValue pia_fn_std_io__eprint(PValue a0);

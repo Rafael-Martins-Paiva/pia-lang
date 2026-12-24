@@ -390,6 +390,20 @@ let generate_with_map checked ~object_mode ~debug_hooks =
   collect_monomorphization_clones emitter registry checked_modules;
   collect_inline_functions emitter checked_modules;
   emit emitter "#include \"pia_runtime.h\"";
+  (* Generated bodies use the standard library directly; the public
+     runtime header deliberately includes only <stddef.h>/<stdint.h>/
+     <setjmp.h>. Keep these in sync with generated-code needs. *)
+  emit emitter "#include <errno.h>";
+  emit emitter "#include <limits.h>";
+  emit emitter "#include <math.h>";
+  emit emitter "#include <stdio.h>";
+  emit emitter "#include <stdlib.h>";
+  emit emitter "#include <string.h>";
+  (* Compile-time ABI guard: keep the expected version in sync with
+     PIA_RUNTIME_ABI_VERSION in pia_runtime.h. A mismatched runtime
+     header fails here instead of linking silently. *)
+  emit emitter
+    "typedef char pia_runtime_abi_check_v1[(PIA_RUNTIME_ABI_VERSION == 1) ? 1 : -1];";
   emit_constructor_definitions emitter registry ~skip_prefixes:contract_prefixes;
   emit_function_prototypes emitter registry;
   (* Extern declarations: prototypes for C symbols linked externally

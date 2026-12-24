@@ -2652,15 +2652,6 @@ and check_builtin_call_regular (ctx : Check_context.t)
       unify type_ (TNamed ("ShellCommand", []));
       ( TResult (TInt, TStr),
         Ast.Call (Ast.Variable "__exec_argv", checked_arguments) )
-  | "__exec_argv_ex" ->
-      assert_primitive_module ~allowed:"std_process" name "run";
-      check_arity "__exec_argv_ex" 4 arguments;
-      unify (List.nth checked_types 0) TStr;
-      unify (List.nth checked_types 1) (TList TStr);
-      unify (List.nth checked_types 2) (TOption TStr);
-      unify (List.nth checked_types 3) (TOption (TList (TTuple [ TStr; TStr ])));
-      ( TResult (TInt, TStr),
-        Ast.Call (Ast.Variable "__exec_argv_ex", checked_arguments) )
   | "__exec_argv_capture" ->
       assert_primitive_module ~allowed:"std_process" name "run_capture";
       let type_ = one "__exec_argv_capture" in

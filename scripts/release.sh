@@ -36,9 +36,7 @@ fi
 cp _build/default/bin/main.exe "$stage/bin/pia"
 
 echo "release: building libpia_runtime.a (ABI v1)"
-for src in runtime/pia_runtime.c runtime/pia_runtime_gc.c \
-           runtime/pia_runtime_dict.c runtime/pia_runtime_values.c \
-           runtime/pia_runtime_strings.c; do
+for src in runtime/pia_runtime*.c; do
     obj="$tmp/obj/$(basename "$src" .c).o"
     ${CC:-cc} -std=c99 -Wall -Wextra -Werror -pedantic -O2 -I runtime -c "$src" -o "$obj"
 done

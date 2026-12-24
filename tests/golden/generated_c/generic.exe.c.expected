@@ -1,4 +1,11 @@
 #include "pia_runtime.h"
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef char pia_runtime_abi_check_v1[(PIA_RUNTIME_ABI_VERSION == 1) ? 1 : -1];
 PValue pia_ctor_generic__Box(PValue a0);
 PIA_WEAK PValue pia_ctor_generic__Box(PValue a0) {
 PValue items[1] = { a0 };

@@ -19,7 +19,7 @@ build_arch() {
         apt-get update -qq && apt-get install -y -qq ocaml-nox dune build-essential >/dev/null 2>&1
         dune build --profile=release bin/main.exe
         mkdir -p tmp_obj
-        for src in runtime/pia_runtime.c runtime/pia_runtime_gc.c runtime/pia_runtime_dict.c runtime/pia_runtime_values.c runtime/pia_runtime_strings.c; do
+        for src in runtime/pia_runtime*.c; do
             obj="tmp_obj/$(basename "$src" .c).o"
             gcc -std=c99 -Wall -Wextra -Werror -pedantic -O2 -I runtime -c "$src" -o "$obj"
         done

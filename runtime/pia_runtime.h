@@ -6,14 +6,30 @@
    not link-compatible. Bump on incompatible changes. */
 #define PIA_RUNTIME_ABI_VERSION 1
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+/* Link-time ABI stamp: generated code static-asserts this value
+   against its compile-time expectation, and the runtime exports
+   the matching symbol so a mismatched libpia_runtime.a cannot
+   link silently against a different header. */
+extern const int pia_runtime_abi_version;
+
+/* Minimal public includes: only what the declarations below need
+   (size_t, jmp_buf). Consumers that need stdio/stdlib/string/
+   math/limits/errno include them themselves (the compiler's
+   emitter and each runtime .c do). */
+#include <stddef.h>
 #include <stdint.h>
-#include <limits.h>
-#include <errno.h>
-#include <math.h>
 #include <setjmp.h>
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define PIA_NORETURN _Noreturn
+#define PIA_THREAD_LOCAL _Thread_local
+#elif defined(__GNUC__) || defined(__clang__)
+#define PIA_NORETURN __attribute__((noreturn))
+#define PIA_THREAD_LOCAL __thread
+#else
+#define PIA_NORETURN
+#define PIA_THREAD_LOCAL
+#endif
 
 /* Weak definitions let separately compiled modules share identical
   generated infrastructure (trait dispatch stubs, stdlib bodies, fnptr
@@ -33,14 +49,8 @@ typedef struct PiaDict PiaDict;
 
 struct PiaDict {
     char *key;
-    char *rendered_type_args;
     char **concrete_dispatch_targets;
     size_t concrete_dispatch_count;
-    char **associated_type_names;
-    char **associated_type_mappings;
-    size_t associated_type_count;
-    PiaDict **nested;
-    size_t nested_count;
 };
 
 struct PValue {
@@ -57,7 +67,10 @@ struct PValue {
     PFn function_value;
     void *function_env;
     PiaDict *dictionary_value;
-    /* Hash index for map/set collections (NULL = linear scan). */
+    /* Scratch slot with two runtime-defined meanings, by tag:
+       for map/set collections (name "map"/"set") a hash index
+       (NULL = linear scan); for "array" lists the spare capacity
+       as an integer. Not part of the stable ABI for FFI users. */
     void *aux_index;
 };
 
@@ -68,15 +81,12 @@ struct PiaExnFrame {
     volatile PValue value;
 };
 
-extern __thread PiaExnFrame *pia_exn_top;
+extern PIA_THREAD_LOCAL PiaExnFrame *pia_exn_top;
 
 void pia_gc_init(void);
 void pia_gc_register_root(void *slot, size_t size);
-void pia_gc_free(void *memory);
 void *pia_xmalloc(size_t size);
-void *pia_xrealloc(void *pointer, size_t size);
-void pia_fail(const char *message);
-void pia_fail2(const char *message, const char *detail);
+PIA_NORETURN void pia_fail(const char *message);
 PValue pia_function(PFn fn);
 PValue pia_closure(PFn fn, PValue **captures, size_t count);
 PValue pia_indirect_call(PValue fn, PValue *args);
@@ -100,7 +110,6 @@ int pia_channel_try_recv(PValue channel_id, PValue *out);
 int pia_future_ready(PValue future_id);
 PValue pia_future_result(PValue future_id);
 void pia_select_wait(void);
-PValue pia_ref(PValue value);
 PValue pia_ref_cell(PValue *cell);
 PValue pia_deref(PValue reference);
 PValue pia_set_field(PValue reference, PValue field_name, PValue value);
@@ -111,7 +120,6 @@ PValue *pia_alloc(void);
 PValue pia_bool(int value);
 PValue pia_int(long long value);
 PValue pia_float(double value);
-PValue pia_str_len(const char *data, size_t len);
 PValue pia_str(const char *data);
 PValue pia_str_lit(const char *data, size_t len);
 PValue pia_bytes_len(const char *data, size_t len);
@@ -127,9 +135,6 @@ PValue pia_list_to_array(PValue list);
 PValue pia_array_to_list(PValue array);
 PValue pia_set_new(size_t count, PValue *items);
 PValue pia_map_new(size_t pair_count, PValue *items);
-PValue pia_map_get(PValue collection, PValue key);
-int pia_map_contains(PValue collection, PValue key);
-int pia_set_contains_indexed(PValue collection, PValue key);
 PValue pia_iter_items(PValue collection);
 PValue pia_tuple(size_t count, PValue *items);
 PValue pia_record_new(const char *name, size_t count, const char **field_names, PValue *items);
@@ -140,6 +145,17 @@ PValue pia_clone(PValue value);
 int pia_truth(PValue value);
 PValue pia_neg(PValue value);
 PValue pia_add(PValue left, PValue right);
+/* Operation codes for pia_arith / pia_bitwise (emitted by the
+   C backend; addition goes through pia_add). */
+#define PIA_OP_SUB 2
+#define PIA_OP_MUL 3
+#define PIA_OP_MOD 4
+#define PIA_OP_DIV 5
+#define PIA_BIT_AND 0
+#define PIA_BIT_OR 1
+#define PIA_BIT_XOR 2
+#define PIA_BIT_SHL 3
+#define PIA_BIT_SHR 4
 PValue pia_arith(PValue left, PValue right, int operation);
 PValue pia_bitwise(PValue left, PValue right, int operation);
 PValue pia_bitnot(PValue value);
@@ -227,8 +243,6 @@ PValue pia_shell_command(PValue program, PValue args);
 PValue pia_shell_command_with_cwd(PValue program, PValue args, PValue cwd);
 PValue pia_shell_command_with_env(PValue program, PValue args, PValue env);
 PValue pia_exec_argv(PValue command);
-PValue pia_run_capture(PValue command);
-PValue pia_exec_argv_ex(PValue program, PValue args, PValue cwd, PValue env);
 PValue pia_exec_argv_capture(PValue command);
 PValue pia_trust_url(PValue host, PValue port, PValue path, PValue allowed);
 PValue pia_url_trusted_text(PValue url);
@@ -260,14 +274,6 @@ PValue pia_char_lower(PValue value);
 PValue pia_char_upper(PValue value);
 PValue pia_secure_log(PValue value);
 PValue pia_len_value(PValue value);
-PValue pia_trim(PValue value);
-PValue pia_lower(PValue value);
-PValue pia_upper(PValue value);
-PValue pia_ends_with(PValue value, PValue suffix);
-PValue pia_replace(PValue value, PValue before, PValue after);
-PValue pia_split(PValue value, PValue separator);
-PValue pia_join(PValue values, PValue separator);
-PValue pia_starts_with(PValue value, PValue prefix);
 PValue pia_in(PValue needle, PValue haystack);
 PValue pia_to_int(PValue value);
 PValue pia_try_parse_int(PValue value);
@@ -277,15 +283,10 @@ PValue pia_panic(PValue message);
 PValue pia_assert(PValue condition, PValue message);
 PValue pia_declassify(PValue value, PValue reason, PValue authority);
 PValue pia_raise(PValue value);
-PValue pia_runtime_error(const char *message);
 PValue pia_dictionary_from_dispatch_name(const char *dispatch_name);
 void pia_dictionary_set_key(PValue dictionary, const char *key);
 void pia_dictionary_add_target(PValue dictionary, const char *target);
-void pia_dictionary_set_rendered_type_args(PValue dictionary, const char *rendered_type_args);
-void pia_dictionary_add_associated_type(PValue dictionary, const char *name, const char *type);
-void pia_dictionary_add_nested(PValue dictionary, PValue nested);
 int pia_dictionary_has_target(PValue dictionary, const char *target);
 int pia_dictionary_key_is(PValue dictionary, const char *key);
-int pia_dictionary_rendered_type_args_is(PValue dictionary, const char *rendered_type_args);
 
 #endif

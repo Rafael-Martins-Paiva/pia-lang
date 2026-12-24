@@ -1194,41 +1194,16 @@ def main() -> unit:
       check "PiaDict dictionary records"
         (string_contains generated_and_runtime "typedef struct PiaDict PiaDict;"
         && string_contains generated_and_runtime "struct PiaDict {");
-      check "PiaDict key + rendered type args"
-        (string_contains generated_and_runtime "char *key;"
-        && string_contains generated_and_runtime "char *rendered_type_args;");
+      check "PiaDict key"
+        (string_contains generated_and_runtime "char *key;");
       check "PiaDict concrete dispatch targets"
         (string_contains generated_and_runtime
            "char **concrete_dispatch_targets;"
         && string_contains generated_and_runtime
              "size_t concrete_dispatch_count;");
-      check "PiaDict associated type mappings"
-        (string_contains generated_and_runtime "char **associated_type_names;"
-        && string_contains generated_and_runtime
-             "char **associated_type_mappings;");
-      check "PiaDict nested dictionaries"
-        (string_contains generated_and_runtime "PiaDict **nested;"
-        && string_contains generated_and_runtime "size_t nested_count;");
       check "PiaDict concrete dispatch matching keys"
         (string_contains generated_and_runtime "pia_dictionary_has_target"
         && string_contains generated_and_runtime "pia_dictionary_key_is");
-      check "PiaDict rendered type args matching key"
-        (string_contains generated_and_runtime
-           "pia_dictionary_rendered_type_args_is"
-        && string_contains generated_and_runtime
-             "pia_dictionary_set_rendered_type_args");
-      check "PiaDict rendered type args int"
-        (string_contains generated_c "\"[int]\"");
-      check "PiaDict rendered type args str"
-        (string_contains generated_c "\"[str]\"");
-      check "PiaDict associated type Item int"
-        (string_contains generated_c "pia_dictionary_add_associated_type"
-        && string_contains generated_c "\"Item\", \"int\"");
-      check "PiaDict associated type Item str"
-        (string_contains generated_c "\"Item\", \"str\"");
-      check "PiaDict nested Self::Item"
-        (string_contains generated_c "pia_dictionary_add_nested"
-        && string_contains generated_c "\"Self::Item\"");
       check "PiaDict X::Item caller dispatch"
         (string_contains generated_c "__trait_dispatch_Container__T__first");
       check "shared PiaDict per type param + trait"
@@ -1241,10 +1216,10 @@ def main() -> unit:
         (string_contains generated_c "pia_dictionary_add_target");
       check "shared PiaDict concrete target count"
         (string_contains generated_and_runtime "concrete_dispatch_count");
-      check "shared PiaDict rendered type args + assoc + nested + key"
-        (string_contains generated_and_runtime "rendered_type_args"
-        && string_contains generated_and_runtime "associated_type_mappings"
-        && string_contains generated_and_runtime "nested");
+      check "shared PiaDict key only (assoc/nested/rendered dropped)"
+        (string_contains generated_and_runtime "char *key;"
+        && not (string_contains generated_and_runtime
+                  "pia_dictionary_add_associated_type"));
       if status <> 0 then prerr_endline output
 
 let test_supertraits () =

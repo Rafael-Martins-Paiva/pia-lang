@@ -1,5 +1,11 @@
 #include "pia_runtime.h"
 #include "pia_runtime_internal.h"
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 void pia_buf_init(PiaBuf *buffer) { buffer->data = NULL; buffer->len = 0; buffer->capacity = 0; }
 
@@ -37,7 +43,8 @@ void pia_buf_float(PiaBuf *buffer, double value) {
     pia_buf_add(buffer, scratch);
 }
 
-static void pia_render(PiaBuf *buffer, PValue value) {
+static void pia_render_depth(PiaBuf *buffer, PValue value, size_t depth) {
+    if (depth > PIA_MAX_VALUE_DEPTH) pia_runtime_error("value nesting too deep");
     switch (value.tag) {
         case P_UNIT: pia_buf_add(buffer, "unit"); return;
         case P_DICTIONARY: pia_buf_add(buffer, "<dictionary>"); return;
@@ -53,42 +60,42 @@ static void pia_render(PiaBuf *buffer, PValue value) {
                 pia_buf_char(buffer, '{');
                 for (size_t index = 0; index < value.item_count; index++) {
                     if (index) pia_buf_add(buffer, ", ");
-                    pia_render(buffer, value.items[index].items[0]);
+                    pia_render_depth(buffer, value.items[index].item_count > 0 ? value.items[index].items[0] : pia_unit(), depth + 1);
                     pia_buf_add(buffer, ": ");
-                    pia_render(buffer, value.items[index].items[1]);
+                    pia_render_depth(buffer, value.items[index].item_count > 1 ? value.items[index].items[1] : pia_unit(), depth + 1);
                 }
                 pia_buf_char(buffer, '}');
                 return;
             }
             if (value.name != NULL && strcmp(value.name, "set") == 0) {
                 pia_buf_char(buffer, '{');
-                for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
+                for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render_depth(buffer, value.items[index], depth + 1); }
                 pia_buf_char(buffer, '}');
                 return;
             }
             pia_buf_char(buffer, '[');
-            for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
+            for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render_depth(buffer, value.items[index], depth + 1); }
             pia_buf_char(buffer, ']');
             return;
         case P_TUPLE:
             pia_buf_char(buffer, '(');
-            for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
+            for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render_depth(buffer, value.items[index], depth + 1); }
             pia_buf_char(buffer, ')');
             return;
         case P_RECORD:
-            pia_buf_add(buffer, value.name); pia_buf_char(buffer, '(');
+            pia_buf_add(buffer, value.name == NULL ? "" : value.name); pia_buf_char(buffer, '(');
             for (size_t index = 0; index < value.item_count; index++) {
                 if (index) pia_buf_add(buffer, ", ");
-                pia_buf_add(buffer, value.field_names[index]); pia_buf_char(buffer, '='); pia_render(buffer, value.items[index]);
+                pia_buf_add(buffer, (value.field_names != NULL && value.field_names[index] != NULL) ? value.field_names[index] : ""); pia_buf_char(buffer, '='); pia_render_depth(buffer, value.items[index], depth + 1);
             }
             pia_buf_char(buffer, ')');
             return;
         case P_ENUM:
         case P_EXCEPTION:
-            pia_buf_add(buffer, value.name);
+            pia_buf_add(buffer, value.name == NULL ? "" : value.name);
             if (value.item_count != 0) {
                 pia_buf_char(buffer, '(');
-                for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render(buffer, value.items[index]); }
+                for (size_t index = 0; index < value.item_count; index++) { if (index) pia_buf_add(buffer, ", "); pia_render_depth(buffer, value.items[index], depth + 1); }
                 pia_buf_char(buffer, ')');
             }
             return;
@@ -97,7 +104,7 @@ static void pia_render(PiaBuf *buffer, PValue value) {
 
 PValue pia_to_str(PValue value) {
     if (value.tag == P_STR) return value;
-    PiaBuf buffer; pia_buf_init(&buffer); pia_render(&buffer, value);
+    PiaBuf buffer; pia_buf_init(&buffer); pia_render_depth(&buffer, value, 0);
     PValue result = pia_make(P_STR);
     if (buffer.data == NULL) buffer.data = pia_copy("");
     result.data = buffer.data;
@@ -194,6 +201,23 @@ static size_t pia_utf8_decode_one(const unsigned char *data, size_t len,
     return needed + 1;
 }
 
+/* Maximal subpart of an ill-formed sequence (Unicode): leading
+   byte plus any following continuation bytes that could still
+   have completed it, consumed as one U+FFFD by pia_chars. */
+static size_t pia_utf8_invalid_consumed(const unsigned char *data, size_t len, size_t pos) {
+    unsigned char first = data[pos];
+    size_t needed = 0;
+    if (first >= 0xC2 && first <= 0xDF) needed = 1;
+    else if (first >= 0xE0 && first <= 0xEF) needed = 2;
+    else if (first >= 0xF0 && first <= 0xF4) needed = 3;
+    else return 1;
+    size_t consumed = 1;
+    while (consumed <= needed && pos + consumed < len
+           && data[pos + consumed] >= 0x80 && data[pos + consumed] <= 0xBF)
+        consumed++;
+    return consumed;
+}
+
 PValue pia_to_char(PValue value) {
     if (value.tag != P_INT) pia_fail("to_char requires int codepoint");
     if (!pia_char_scalar_ok(value.int_value)) return pia_enum_new("None", 0, NULL);
@@ -243,10 +267,10 @@ PValue pia_chars(PValue text) {
             (const unsigned char *)text.data, text.len, pos, &codepoint);
         if (size == 0) {
             codepoint = 0xFFFD;
-            size = 1;
+            size = pia_utf8_invalid_consumed((const unsigned char *)text.data, text.len, pos);
         }
         if (count == capacity) {
-            capacity = capacity == 0 ? 8 : capacity * 2;
+            capacity = capacity == 0 ? 8 : pia_checked_size_add(capacity, capacity);
             items = (PValue *)pia_xrealloc(
                 items, pia_checked_size_mul(sizeof(PValue), capacity));
         }
@@ -286,11 +310,13 @@ static long long pia_char_upper_codepoint(long long cp) {
 
 PValue pia_char_lower(PValue value) {
     if (value.tag != P_INT) pia_fail("char_lower requires char");
+    if (!pia_char_scalar_ok(value.int_value)) pia_fail("char_lower requires a valid character scalar");
     return pia_int(pia_char_lower_codepoint(value.int_value));
 }
 
 PValue pia_char_upper(PValue value) {
     if (value.tag != P_INT) pia_fail("char_upper requires char");
+    if (!pia_char_scalar_ok(value.int_value)) pia_fail("char_upper requires a valid character scalar");
     return pia_int(pia_char_upper_codepoint(value.int_value));
 }
 
@@ -306,126 +332,6 @@ PValue pia_buf_to_bytes(PiaBuf *buffer) {
     return result;
 }
 
-
-PValue pia_trim(PValue value) {
-    if (value.tag != P_STR) pia_fail("trim requires str");
-    size_t start = 0;
-    size_t end = value.len;
-    while (start < end) {
-        unsigned char c = (unsigned char)value.data[start];
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\v' && c != '\f') break;
-        start++;
-    }
-    while (end > start) {
-        unsigned char c = (unsigned char)value.data[end - 1];
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\v' && c != '\f') break;
-        end--;
-    }
-    return pia_str_len(value.data + start, end - start);
-}
-
-PValue pia_lower(PValue value) {
-    if (value.tag != P_STR) pia_fail("lower requires str");
-    if (value.len == SIZE_MAX) pia_fail("string too large");
-    char *output = (char *)pia_xmalloc(pia_checked_size_add(value.len, 1));
-    for (size_t index = 0; index < value.len; index++) {
-        unsigned char c = (unsigned char)value.data[index];
-        output[index] = (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
-    }
-    output[value.len] = '\0';
-    PValue result = pia_make(P_STR); result.data = output; result.len = value.len; return result;
-}
-
-PValue pia_upper(PValue value) {
-    if (value.tag != P_STR) pia_fail("upper requires str");
-    if (value.len == SIZE_MAX) pia_fail("string too large");
-    char *output = (char *)pia_xmalloc(pia_checked_size_add(value.len, 1));
-    for (size_t index = 0; index < value.len; index++) {
-        unsigned char c = (unsigned char)value.data[index];
-        output[index] = (char)(c >= 'a' && c <= 'z' ? c - ('a' - 'A') : c);
-    }
-    output[value.len] = '\0';
-    PValue result = pia_make(P_STR); result.data = output; result.len = value.len; return result;
-}
-
-PValue pia_ends_with(PValue value, PValue suffix) {
-    if (value.tag != P_STR || suffix.tag != P_STR) pia_fail("ends_with requires str");
-    return pia_bool(suffix.len <= value.len && (suffix.len == 0 || memcmp(value.data + value.len - suffix.len, suffix.data, suffix.len) == 0));
-}
-
-PValue pia_replace(PValue value, PValue before, PValue after) {
-    if (value.tag != P_STR || before.tag != P_STR || after.tag != P_STR) pia_fail("replace requires str");
-    if (before.len == 0) pia_fail("replace separator must not be empty");
-    PiaBuf output; pia_buf_init(&output);
-    size_t offset = 0;
-    while (offset < value.len) {
-        if (before.len <= value.len - offset && memcmp(value.data + offset, before.data, before.len) == 0) {
-            pia_buf_add_len(&output, after.data, after.len);
-            offset += before.len;
-        } else {
-            pia_buf_char(&output, value.data[offset]);
-            offset++;
-        }
-    }
-    return pia_buf_to_str(&output);
-}
-
-PValue pia_split(PValue value, PValue separator) {
-    if (value.tag != P_STR || separator.tag != P_STR) pia_fail("split requires str");
-    if (separator.len == 0) pia_fail("split separator must not be empty");
-    size_t count = 1;
-    size_t scan = 0;
-    while (separator.len <= value.len - scan) {
-        if (memcmp(value.data + scan, separator.data, separator.len) == 0) { count++; scan += separator.len; }
-        else scan++;
-    }
-    PValue *pieces = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
-    size_t start = 0;
-    size_t piece = 0;
-    scan = 0;
-    while (separator.len <= value.len - scan) {
-        if (memcmp(value.data + scan, separator.data, separator.len) == 0) {
-            pieces[piece++] = pia_str_len(value.data + start, scan - start);
-            scan += separator.len;
-            start = scan;
-        } else scan++;
-    }
-    pieces[piece] = pia_str_len(value.data + start, value.len - start);
-    return pia_list(count, pieces);
-}
-
-PValue pia_join(PValue values, PValue separator) {
-    if (values.tag != P_LIST || separator.tag != P_STR) pia_fail("join requires list[str], str");
-    size_t output_len = 0;
-    for (size_t index = 0; index < values.item_count; index++) {
-        if (values.items[index].tag != P_STR) pia_fail("join list items must be str");
-        size_t item_len = values.items[index].len;
-        if (item_len > SIZE_MAX - output_len) pia_fail("string too large");
-        output_len += item_len;
-    }
-    if (values.item_count > 1) {
-        size_t separator_total = separator.len;
-        if (separator_total > SIZE_MAX / (values.item_count - 1)) pia_fail("string too large");
-        separator_total *= values.item_count - 1;
-        if (separator_total > SIZE_MAX - output_len) pia_fail("string too large");
-        output_len += separator_total;
-    }
-    if (output_len == SIZE_MAX) pia_fail("string too large");
-    char *output = (char *)pia_xmalloc(pia_checked_size_add(output_len, 1));
-    size_t written = 0;
-    for (size_t index = 0; index < values.item_count; index++) {
-        if (index != 0 && separator.len != 0) { memcpy(output + written, separator.data, separator.len); written += separator.len; }
-        PValue item = values.items[index];
-        if (item.len != 0) { memcpy(output + written, item.data, item.len); written += item.len; }
-    }
-    output[written] = '\0';
-    PValue result = pia_make(P_STR); result.data = output; result.len = output_len; return result;
-}
-
-PValue pia_starts_with(PValue value, PValue prefix) {
-    if (value.tag != P_STR || prefix.tag != P_STR) pia_fail("starts_with requires str");
-    return pia_bool(prefix.len <= value.len && (prefix.len == 0 || memcmp(value.data, prefix.data, prefix.len) == 0));
-}
 
 PValue pia_in(PValue needle, PValue haystack) {
     if (haystack.tag == P_LIST && haystack.name != NULL && strcmp(haystack.name, "map") == 0)
@@ -443,7 +349,46 @@ PValue pia_in(PValue needle, PValue haystack) {
         return pia_bool(0);
     }
     pia_fail("`in` requires list or str");
-    return pia_bool(0);
+}
+
+/* Shared whole-string parsers behind pia_to_int/pia_to_float and
+   their try_parse counterparts: identical grammar (whole string
+   consumed, no leading whitespace, finite result). Returns 1 on
+   success; on failure *range_error distinguishes out-of-range
+   from malformed input, which the fatal variants report
+   differently and the fallible variants both map to None. */
+static int pia_parse_int_text(PValue value, long long *out, int *range_error) {
+    char *end = NULL;
+    long long parsed = 0;
+    *range_error = 0;
+    errno = 0;
+    parsed = strtoll(value.data, &end, 10);
+    if (errno == ERANGE) { *range_error = 1; return 0; }
+    if (value.len == 0 || value.data == NULL
+        || value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n'
+        || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f'
+        || end == value.data || end == NULL
+        || (size_t)(end - value.data) != value.len)
+        return 0;
+    *out = parsed;
+    return 1;
+}
+
+static int pia_parse_float_text(PValue value, double *out, int *range_error) {
+    char *end = NULL;
+    double parsed = 0;
+    *range_error = 0;
+    errno = 0;
+    parsed = strtod(value.data, &end);
+    if (errno == ERANGE || !isfinite(parsed)) { *range_error = 1; return 0; }
+    if (value.len == 0 || value.data == NULL
+        || value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n'
+        || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f'
+        || end == value.data || end == NULL
+        || (size_t)(end - value.data) != value.len)
+        return 0;
+    *out = parsed;
+    return 1;
 }
 
 PValue pia_to_int(PValue value) {
@@ -456,16 +401,13 @@ PValue pia_to_int(PValue value) {
     }
     if (value.tag == P_BOOL) return pia_int(value.bool_value ? 1 : 0);
     if (value.tag == P_STR) {
-        char *end = NULL;
-        errno = 0;
-        long long parsed = strtoll(value.data, &end, 10);
-        if (errno == ERANGE) pia_runtime_error("integer overflow");
-        if (value.len == 0) pia_runtime_error("invalid int");
-        if (value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f') pia_runtime_error("invalid int");
-        if (end == value.data || end == NULL || (size_t)(end - value.data) != value.len) pia_runtime_error("invalid int");
+        long long parsed = 0;
+        int range_error = 0;
+        if (!pia_parse_int_text(value, &parsed, &range_error))
+            pia_runtime_error(range_error ? "integer overflow" : "invalid int");
         return pia_int(parsed);
     }
-    pia_fail("to_int type mismatch"); return pia_unit();
+    pia_fail("to_int type mismatch");
 }
 
 /* Fallible counterparts of pia_to_int/pia_to_float for user input:
@@ -473,58 +415,55 @@ PValue pia_to_int(PValue value) {
    leading whitespace, finite result), but invalid input yields None
    instead of aborting the process via pia_fail. */
 PValue pia_try_parse_int(PValue value) {
+    long long parsed = 0;
+    int range_error = 0;
     if (value.tag != P_STR) pia_fail("try_parse_int requires str");
-    if (value.len == 0 || value.data[0] == ' ' || value.data[0] == '\t' ||
-        value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' ||
-        value.data[0] == '\f')
+    if (!pia_parse_int_text(value, &parsed, &range_error))
         return pia_enum_new("None", 0, NULL);
-    char *end = NULL;
-    errno = 0;
-    long long parsed = strtoll(value.data, &end, 10);
-    if (errno == ERANGE || end == value.data || end == NULL ||
-        (size_t)(end - value.data) != value.len)
-        return pia_enum_new("None", 0, NULL);
-    PValue result = pia_int(parsed);
-    return pia_enum_new("Some", 1, &result);
+    {
+        PValue result = pia_int(parsed);
+        return pia_enum_new("Some", 1, &result);
+    }
 }
 
 PValue pia_try_parse_float(PValue value) {
+    double parsed = 0;
+    int range_error = 0;
     if (value.tag != P_STR) pia_fail("try_parse_float requires str");
-    if (value.len == 0 || value.data[0] == ' ' || value.data[0] == '\t' ||
-        value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' ||
-        value.data[0] == '\f')
+    if (!pia_parse_float_text(value, &parsed, &range_error))
         return pia_enum_new("None", 0, NULL);
-    char *end = NULL;
-    errno = 0;
-    double parsed = strtod(value.data, &end);
-    if (errno == ERANGE || !isfinite(parsed) || end == value.data || end == NULL ||
-        (size_t)(end - value.data) != value.len)
-        return pia_enum_new("None", 0, NULL);
-    PValue result = pia_float(parsed);
-    return pia_enum_new("Some", 1, &result);
+    {
+        PValue result = pia_float(parsed);
+        return pia_enum_new("Some", 1, &result);
+    }
 }
 
 PValue pia_to_float(PValue value) {
     if (value.tag == P_FLOAT) return value;
     if (value.tag == P_INT) return pia_float((double)value.int_value);
     if (value.tag == P_STR) {
-        char *end = NULL;
-        errno = 0;
-        double parsed = strtod(value.data, &end);
-        if (errno == ERANGE) pia_fail("float out of range");
-        if (!isfinite(parsed)) pia_fail("float out of range");
-        if (value.len == 0) pia_fail("invalid float");
-        if (value.data[0] == ' ' || value.data[0] == '\t' || value.data[0] == '\n' || value.data[0] == '\r' || value.data[0] == '\v' || value.data[0] == '\f') pia_fail("invalid float");
-        if (end == value.data || end == NULL || (size_t)(end - value.data) != value.len) pia_fail("invalid float");
+        double parsed = 0;
+        int range_error = 0;
+        if (!pia_parse_float_text(value, &parsed, &range_error))
+            pia_runtime_error(range_error ? "float out of range" : "invalid float");
         return pia_float(parsed);
     }
-    pia_fail("to_float type mismatch"); return pia_unit();
+    pia_fail("to_float type mismatch");
 }
 
 
 /* ---- safe serialization (tagged format, schema-validated parse) ---- */
 
 static void pia_serialize_escape(PiaBuf *buffer, const char *data, size_t len) {
+    /* The tagged format is UTF-8 text: refuse strings that are not
+       valid UTF-8 instead of emitting bytes no parser can read
+       back as the same string. */
+    for (size_t pos = 0; pos < len;) {
+        long long ignored = 0;
+        size_t consumed = pia_utf8_decode_one((const unsigned char *)data, len, pos, &ignored);
+        if (consumed == 0) pia_fail("cannot serialize invalid UTF-8 string");
+        pos += consumed;
+    }
     pia_buf_char(buffer, '"');
     for (size_t index = 0; index < len; index++) {
         unsigned char c = (unsigned char)data[index];
@@ -549,7 +488,8 @@ static void pia_serialize_escape(PiaBuf *buffer, const char *data, size_t len) {
     pia_buf_char(buffer, '"');
 }
 
-static void pia_serialize_value(PiaBuf *buffer, PValue value) {
+static void pia_serialize_value_depth(PiaBuf *buffer, PValue value, size_t depth) {
+    if (depth > PIA_MAX_VALUE_DEPTH) pia_fail("value nesting too deep to serialize");
     switch (value.tag) {
         case P_UNIT: pia_buf_add(buffer, "u"); return;
         case P_BOOL: pia_buf_add(buffer, value.bool_value ? "b:true" : "b:false"); return;
@@ -585,9 +525,9 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
                 for (size_t index = 0; index < value.item_count; index++) {
                     if (index) pia_buf_char(buffer, ',');
                     pia_buf_char(buffer, '[');
-                    pia_serialize_value(buffer, value.items[index].items[0]);
+                    pia_serialize_value_depth(buffer, value.items[index].item_count > 0 ? value.items[index].items[0] : pia_unit(), depth + 1);
                     pia_buf_char(buffer, ',');
-                    pia_serialize_value(buffer, value.items[index].items[1]);
+                    pia_serialize_value_depth(buffer, value.items[index].item_count > 1 ? value.items[index].items[1] : pia_unit(), depth + 1);
                     pia_buf_char(buffer, ']');
                 }
                 pia_buf_add(buffer, "]}");
@@ -597,7 +537,7 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
                 pia_buf_add(buffer, "{\"$set\":[");
                 for (size_t index = 0; index < value.item_count; index++) {
                     if (index) pia_buf_char(buffer, ',');
-                    pia_serialize_value(buffer, value.items[index]);
+                    pia_serialize_value_depth(buffer, value.items[index], depth + 1);
                 }
                 pia_buf_add(buffer, "]}");
                 return;
@@ -605,7 +545,7 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
             pia_buf_char(buffer, '[');
             for (size_t index = 0; index < value.item_count; index++) {
                 if (index) pia_buf_char(buffer, ',');
-                pia_serialize_value(buffer, value.items[index]);
+                pia_serialize_value_depth(buffer, value.items[index], depth + 1);
             }
             pia_buf_char(buffer, ']');
             return;
@@ -614,7 +554,7 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
             pia_buf_add(buffer, "{\"$tuple\":[");
             for (size_t index = 0; index < value.item_count; index++) {
                 if (index) pia_buf_char(buffer, ',');
-                pia_serialize_value(buffer, value.items[index]);
+                pia_serialize_value_depth(buffer, value.items[index], depth + 1);
             }
             pia_buf_add(buffer, "]}");
             return;
@@ -623,9 +563,9 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
             pia_serialize_escape(buffer, value.name == NULL ? "" : value.name, strlen(value.name == NULL ? "" : value.name));
             for (size_t index = 0; index < value.item_count; index++) {
                 pia_buf_char(buffer, ',');
-                pia_serialize_escape(buffer, value.field_names[index], strlen(value.field_names[index]));
+                pia_serialize_escape(buffer, (value.field_names != NULL && value.field_names[index] != NULL) ? value.field_names[index] : "", strlen((value.field_names != NULL && value.field_names[index] != NULL) ? value.field_names[index] : ""));
                 pia_buf_char(buffer, ':');
-                pia_serialize_value(buffer, value.items[index]);
+                pia_serialize_value_depth(buffer, value.items[index], depth + 1);
             }
             pia_buf_char(buffer, '}');
             return;
@@ -640,7 +580,7 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
             pia_buf_add(buffer, ",\"args\":[");
             for (size_t index = 0; index < value.item_count; index++) {
                 if (index) pia_buf_char(buffer, ',');
-                pia_serialize_value(buffer, value.items[index]);
+                pia_serialize_value_depth(buffer, value.items[index], depth + 1);
             }
             pia_buf_add(buffer, "]}");
             return;
@@ -654,7 +594,7 @@ static void pia_serialize_value(PiaBuf *buffer, PValue value) {
 PValue pia_serialize(PValue value) {
     PiaBuf buffer;
     pia_buf_init(&buffer);
-    pia_serialize_value(&buffer, value);
+    pia_serialize_value_depth(&buffer, value, 0);
     return pia_str_len(buffer.data == NULL ? "" : buffer.data, buffer.len);
 }
 
@@ -680,7 +620,7 @@ typedef struct {
 
 static void pia_ser_items_push(PiaSerItems *list, PValue value) {
     if (list->count == list->capacity) {
-        size_t capacity = list->capacity == 0 ? 4 : list->capacity * 2;
+        size_t capacity = list->capacity == 0 ? 4 : pia_checked_size_add(list->capacity, list->capacity);
         list->items = (PValue *)pia_xrealloc(list->items, pia_checked_size_mul(sizeof(PValue), capacity));
         list->capacity = capacity;
     }
@@ -735,7 +675,7 @@ static int pia_ser_parse_hex4(PiaSerParser *parser, unsigned int *out) {
     if (parser->pos + 4 > parser->len) { parser->failed = 1; return 0; }
     unsigned int value = 0;
     for (int index = 0; index < 4; index++) {
-        int digit = pia_ser_hex_digit(parser->text[parser->pos + index]);
+        int digit = pia_ser_hex_digit(parser->text[parser->pos + (size_t)index]);
         if (digit < 0) { parser->failed = 1; return 0; }
         value = value * 16 + (unsigned int)digit;
     }
@@ -752,7 +692,15 @@ static void pia_ser_parse_json_string(PiaSerParser *parser, PiaBuf *out) {
     if (!pia_ser_expect_char(parser, '"')) return;
     while (parser->pos < parser->len) {
         char c = parser->text[parser->pos++];
-        if (c == '"') return;
+        if (c == '"') {
+            for (size_t pos = 0; pos < out->len;) {
+                long long ignored = 0;
+                size_t consumed = pia_utf8_decode_one((const unsigned char *)(out->data == NULL ? "" : out->data), out->len, pos, &ignored);
+                if (consumed == 0) { parser->failed = 1; return; }
+                pos += consumed;
+            }
+            return;
+        }
         if (c == '\\') {
             if (parser->pos >= parser->len) { parser->failed = 1; return; }
             char escape = parser->text[parser->pos++];
@@ -856,6 +804,26 @@ static int pia_ser_try_enum_form(PiaSerParser *parser, const char *case_name, PV
     return 1;
 }
 
+/* Parses the decimal integer token after an "i:" prefix already
+   consumed by the caller. Returns 0 (parser->failed set) on any
+   malformed or out-of-int64-range input. */
+static int pia_ser_parse_int_token(PiaSerParser *parser, long long *out) {
+    int negative = 0;
+    if (parser->pos < parser->len && parser->text[parser->pos] == '-') { negative = 1; parser->pos++; }
+    if (parser->pos >= parser->len || parser->text[parser->pos] < '0' || parser->text[parser->pos] > '9') { parser->failed = 1; return 0; }
+    unsigned long long magnitude = 0;
+    while (parser->pos < parser->len && parser->text[parser->pos] >= '0' && parser->text[parser->pos] <= '9') {
+        unsigned int digit = (unsigned int)(parser->text[parser->pos] - '0');
+        if (magnitude > (18446744073709551615ULL - digit) / 10ULL) { parser->failed = 1; return 0; }
+        magnitude = magnitude * 10ULL + digit;
+        parser->pos++;
+    }
+    unsigned long long limit = negative ? 9223372036854775808ULL : 9223372036854775807ULL;
+    if (magnitude > limit) { parser->failed = 1; return 0; }
+    *out = negative ? (long long)(0ULL - magnitude) : (long long)magnitude;
+    return 1;
+}
+
 static PValue pia_ser_parse_typed_inner(PiaSerParser *parser, PValue schema) {
     if (parser->failed) return pia_unit();
     if (schema.tag == P_STR) {
@@ -871,19 +839,18 @@ static PValue pia_ser_parse_typed_inner(PiaSerParser *parser, PValue schema) {
         }
         if (pia_ser_str_matches(schema, "int")) {
             if (!pia_ser_expect(parser, "i:")) return pia_unit();
-            int negative = 0;
-            if (parser->pos < parser->len && parser->text[parser->pos] == '-') { negative = 1; parser->pos++; }
-            if (parser->pos >= parser->len || parser->text[parser->pos] < '0' || parser->text[parser->pos] > '9') { parser->failed = 1; return pia_unit(); }
-            unsigned long long magnitude = 0;
-            while (parser->pos < parser->len && parser->text[parser->pos] >= '0' && parser->text[parser->pos] <= '9') {
-                unsigned int digit = (unsigned int)(parser->text[parser->pos] - '0');
-                if (magnitude > (18446744073709551615ULL - digit) / 10ULL) { parser->failed = 1; return pia_unit(); }
-                magnitude = magnitude * 10ULL + digit;
-                parser->pos++;
-            }
-            unsigned long long limit = negative ? 9223372036854775808ULL : 9223372036854775807ULL;
-            if (magnitude > limit) { parser->failed = 1; return pia_unit(); }
-            return pia_int(negative ? (long long)(0ULL - magnitude) : (long long)magnitude);
+            long long parsed = 0;
+            if (!pia_ser_parse_int_token(parser, &parsed)) return pia_unit();
+            return pia_int(parsed);
+        }
+        if (pia_ser_str_matches(schema, "char")) {
+            /* char is carried as a P_INT codepoint, like int, but
+               must be a valid Unicode scalar. */
+            if (!pia_ser_expect(parser, "i:")) return pia_unit();
+            long long parsed = 0;
+            if (!pia_ser_parse_int_token(parser, &parsed)) return pia_unit();
+            if (!pia_char_scalar_ok(parsed)) { parser->failed = 1; return pia_unit(); }
+            return pia_int(parsed);
         }
         if (pia_ser_str_matches(schema, "float")) {
             if (!pia_ser_expect(parser, "f:")) return pia_unit();
@@ -1128,6 +1095,7 @@ PValue pia_deserialize_with_schema(PValue text, PValue schema) {
     parser.failed = 0;
     parser.depth = 0;
     PValue value = pia_ser_parse_typed(&parser, schema);
+    while (parser.pos < parser.len && (parser.text[parser.pos] == ' ' || parser.text[parser.pos] == '\t' || parser.text[parser.pos] == '\n' || parser.text[parser.pos] == '\r')) parser.pos++;
     if (parser.failed || parser.pos != parser.len) return pia_enum_new("None", 0, NULL);
     return pia_enum_new("Some", 1, &value);
 }

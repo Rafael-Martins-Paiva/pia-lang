@@ -76,7 +76,6 @@ let call_instantiation_key callee arguments =
             "__shell_command_with_cwd";
             "__shell_command_with_env";
             "__exec_argv";
-            "__run_capture";
             "__try_parse_int";
             "__try_parse_float";
             "__builder_new";
@@ -102,7 +101,6 @@ let call_instantiation_key callee arguments =
             "__aead_stream_update";
             "__aead_enc_final";
             "__aead_dec_final";
-            "__exec_argv_ex";
             "__exec_argv_capture";
             "__trust_url";
             "__url_trusted_text";

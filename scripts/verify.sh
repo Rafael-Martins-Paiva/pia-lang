@@ -72,11 +72,9 @@ cmp "$tmp/repro-a/hello.exe" "$tmp/repro-b/hello.exe"
 cc_bin="${CC:-cc}"
 strict_flags="-std=c99 -Wall -Wextra -Werror -pedantic"
 # shellcheck disable=SC2086
-"$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime.c -o "$tmp/pia_runtime.o"
-"$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_gc.c -o "$tmp/pia_runtime_gc.o"
-"$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_dict.c -o "$tmp/pia_runtime_dict.o"
-"$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_values.c -o "$tmp/pia_runtime_values.o"
-"$cc_bin" $strict_flags -I runtime -c runtime/pia_runtime_strings.c -o "$tmp/pia_runtime_strings.o"
+for src in runtime/pia_runtime*.c; do
+  "$cc_bin" $strict_flags -I runtime -c "$src" -o "$tmp/$(basename "$src" .c).o"
+done
 for f in examples/*.pia; do
   echo "verify: strict C99 $f"
   generated_c="${f%.pia}.exe.c"

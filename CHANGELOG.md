@@ -27,6 +27,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed (breaking)
 
+- Runtime hardening and dead-API removal (breaking for FFI users of
+  the removed symbols): the C `pia_trim`/`pia_lower`/`pia_upper`/
+  `pia_starts_with`/`pia_ends_with`/`pia_replace`/`pia_split`/
+  `pia_join` functions and the legacy `pia_ref` were removed (the
+  stdlib implements the string operations in Pia and the compiler
+  emits `pia_ref_cell`); the never-called `__run_capture` and
+  `__exec_argv_ex` primitives (and their compiler plumbing) were
+  removed in favour of `__exec_argv_capture`; write-only
+  trait-dictionary state (rendered type args, associated types,
+  nested dictionaries) is no longer emitted or stored. Internal-only
+  helpers (`pia_gc_free`, `pia_xrealloc`, `pia_fail2`, `pia_str_len`,
+  `pia_map_get`, `pia_map_contains`, `pia_set_contains_indexed`,
+  `pia_runtime_error`) moved from `pia_runtime.h` to
+  `pia_runtime_internal.h`, and the public header now includes only
+  `<stddef.h>`/`<stdint.h>`/`<setjmp.h>` (the emitter adds the
+  standard headers generated code needs, plus a compile-time
+  `PIA_RUNTIME_ABI_VERSION` check). Behavior fixes: GC frees are
+  deferred during marking, channel tables hold stable per-channel
+  objects, map/set hashing is order-insensitive and `-0.0`-safe,
+  int/float equality and ordering are exact, keys are frozen on
+  insertion (NaN keys rejected), TLS/SHA/AEAD handles are
+  reference-counted, verified TLS requires hostname verification,
+  and exec/capture paths validate cwd/env/argv before fork.
 - Privilege system hardening (breaking): removed the inert
   `filesystem.max_open_files` privilege (no primitive ever produced
   or enforced it) and the unreachable single-string privilege

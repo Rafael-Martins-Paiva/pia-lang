@@ -219,14 +219,14 @@ let runtime_fingerprint () =
           Buffer.add_string buffer
             (Build_cache.file_hash (Filename.concat dir name));
           Buffer.add_char buffer '\n')
-        [
-          "pia_runtime.h";
-          "pia_runtime.c";
-          "pia_runtime_gc.c";
-          "pia_runtime_dict.c";
-          "pia_runtime_values.c";
-          "pia_runtime_strings.c";
-        ];
+        (try
+           Array.to_list (Sys.readdir dir)
+           |> List.filter (fun name ->
+                  String.starts_with ~prefix:"pia_runtime" name
+                  && (Filename.check_suffix name ".c"
+                      || Filename.check_suffix name ".h"))
+           |> List.sort String.compare
+         with Sys_error _ -> []);
       Some (dir ^ "\000" ^ Sha256.hex (Buffer.contents buffer))
 
 let compile_stage source (checked : Checker.result) warnings ~options :
