@@ -1,0 +1,17 @@
+-- EXPECTED: pia check examples/rejected/lifetime_escape.pia
+--   -> error[E_BORROW] closure capturing a borrowed value escapes its borrow region
+-- A closure capturing a variable borrowed under a typed lifetime ('a)
+-- may not escape the borrow region via return (also rejected via
+-- assignment, field/index writes, spawn, or send).
+#[expose(main)]
+
+#[linear]
+record Token:
+    raw: int
+
+def make_escape['a](token: Token) -> (int -> int):
+    borrow token as 'a:
+        return fn(x: int) -> int: x + token.raw
+
+def main() -> unit:
+    let _f = make_escape(Token(raw=1))

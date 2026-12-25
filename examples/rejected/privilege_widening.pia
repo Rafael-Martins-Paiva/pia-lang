@@ -1,0 +1,14 @@
+-- EXPECTED: pia check examples/rejected/privilege_widening.pia
+--   -> error[E_PRIVILEGE_OUTSIDE_MODULE] privileges exceed module ceiling
+-- Functions may only narrow the module privilege ceiling, never widen
+-- it: max_bytes=4096 exceeds the module's declared 1024 bound.
+#[expose(write_note)]
+#[privileges(filesystem.write(max_bytes=1024))]
+#[cap(fs)]
+#[effect(fs)]
+
+from std_fs import write_file, FsError
+
+#[privileges(filesystem.write(max_bytes=4096))]
+def write_note(path: str, content: str) -> result[unit, FsError]:
+    return write_file(path, content)

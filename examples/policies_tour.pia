@@ -1,0 +1,40 @@
+-- #[policy(...)] tour: project/module policies are checked, not inert.
+-- This module complies with all of them: no expose(all) (banned in dev
+-- and release), no ambient authority (every capability is declared and
+-- the FFI layer further requires `with unsafe: Unsafe:` under
+-- #[policy(explicit_unsafe)]), no dynamic evaluation, and typed
+-- deserialize only (#[policy(no_unchecked_deserialization)]).
+-- require_trusted_imports / explicit_migration live in trust_tour,
+-- where the import chain is signed and pure.
+#[expose(main)]
+#[policy(no_expose_all, no_expose_all_in_release, no_ambient_capabilities, no_dynamic_eval, no_unchecked_deserialization, explicit_unsafe)]
+#[privileges(ffi.native, stdio.print)]
+#[cap(unsafe, stdio)]
+#[effect(unsafe, stdio)]
+
+from std_io import print
+
+record Point:
+    x: int
+    label: str
+
+module UnsafeFFI:
+    #[expose(len_value)]
+    #[privileges(ffi.native)]
+    #[extern(pia_len_value)]
+    extern def c_len(values: list[int]) -> int
+
+    def len_value(values: list[int]) -> int:
+        with unsafe: Unsafe:
+            let count = c_len(values)
+            return count
+
+def main() -> unit:
+    print(UnsafeFFI.len_value([1, 2, 3]))
+    let point = Point(x=3, label="hi")
+    let restored: option[Point] = deserialize(serialize(point))
+    match restored:
+        case Some(_restored):
+            print("roundtrip")
+        case None:
+            print("rejected")

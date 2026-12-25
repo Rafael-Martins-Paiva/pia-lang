@@ -1,0 +1,14 @@
+-- EXPECTED: pia check examples/rejected/linear_serialize.pia
+--   -> error[E_SERIALIZE] #[linear] values are not serializable
+-- Serializing would duplicate a linear value (source + text), breaking
+-- the exactly-one-move rule, so #[linear] (like opaque, secret-labeled,
+-- function and exception values) is rejected by serialize/deserialize.
+#[expose(main)]
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let _text = serialize(t)

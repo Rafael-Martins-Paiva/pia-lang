@@ -1,0 +1,8 @@
+-- Facade: auth.pia sits next to auth/ and re-exports selected names
+-- from the auth.* folder modules. The item keeps its origin identity
+-- (auth.users.current_user); the origin must expose the name, and the
+-- facade lists it in its own #[expose]. Nothing else from auth.users
+-- crosses this boundary.
+#[expose(current_user)]
+
+from auth.users import current_user

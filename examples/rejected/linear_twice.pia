@@ -1,0 +1,16 @@
+-- EXPECTED: pia check examples/rejected/linear_twice.pia
+--   -> error[E_LINEAR] linear value `t` is used more than once
+-- A #[linear] value is moved exactly once; the second take(t) is rejected.
+#[expose(main)]
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let _first = take(t)
+    let _second = take(t)

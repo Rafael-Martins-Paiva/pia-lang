@@ -1,0 +1,18 @@
+-- Consumer for the separate-compilation tour. With dep.pia present this
+-- is an ordinary same-directory import. After the README steps
+-- (pia build dep.pia --object, signed pia contract > dep.pia[.piai],
+-- dep.pia moved away), the loader reconstructs module dep from the
+-- sibling dep.piai -- signatures, caps/effects/privileges with bounds
+-- and trust included -- and links dep.o. An unsigned dep.piai is
+-- rejected (E_TRUST_UNSIGNED_CONTRACT) because strict mode requires a
+-- verifiable signature: sign at contract time, configure the root at
+-- consumption time (--trust-root / PIA_TRUST_ROOTS).
+#[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from dep import answer
+
+def main() -> unit:
+    answer()

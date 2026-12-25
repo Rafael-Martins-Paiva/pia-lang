@@ -1,0 +1,11 @@
+-- Module auth.users (folder auth/ is the namespace). Own #[expose]
+-- list: only current_user is visible outside this module; the facade
+-- auth.pia re-exports exactly that name.
+#[expose(current_user)]
+#[effect(pure)]
+
+def current_user() -> str:
+    return "project-tour-user"
+
+def _internal_role() -> str:
+    return "admin"

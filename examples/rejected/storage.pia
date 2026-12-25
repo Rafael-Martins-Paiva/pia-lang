@@ -1,0 +1,14 @@
+-- Helper module for import_unexposed.pia: only the attenuated wrapper
+-- public_read crosses the boundary; _raw_read stays internal.
+#[expose(public_read)]
+#[privileges(filesystem.read)]
+#[cap(fs)]
+#[effect(fs)]
+
+from std_fs import read_file, FsError
+
+def public_read(path: str) -> result[str, FsError]:
+    return read_file(path)
+
+def _raw_read(path: str) -> result[str, FsError]:
+    return read_file(path)

@@ -1,0 +1,20 @@
+-- EXPECTED: pia check examples/rejected/linear_loop.pia
+--   -> error[E_LINEAR] linear value `t` cannot be used inside a loop
+-- A loop could move the value repeatedly, so any (non-borrowed) use of a
+-- linear variable inside a loop is rejected. Borrow it instead:
+-- `borrow t:` allows repeated observational reads inside loops.
+#[expose(main)]
+
+#[linear]
+record Token:
+    raw: int
+
+def take(token: Token) -> int:
+    return token.raw
+
+def main() -> unit:
+    let t = Token(raw=1)
+    let mut n = 0
+    while n < 1:
+        n = n + 1
+        let _x = take(t)

@@ -1,0 +1,42 @@
+-- #[data(...)] tour: classification labels flow through values and
+-- functions; sinks enforce them. Secret reaches only the authorized
+-- secure_log sink (or an explicit declassify with reason+authority,
+-- required here by #[policy(explicit_declassify)]). Tenant-labeled
+-- results must be declared #[data(tenant)] by their producer and are
+-- never printed (#[policy(no_tenant_leak)]); they may drive control
+-- flow that prints a constant, like the secret-condition assert rule.
+#[expose(main)]
+#[policy(no_public_secret, no_tenant_leak, explicit_declassify)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print, secure_log
+from std_security import tenant_id, tenant_scoped_for, tenant_same
+
+#[data(secret)]
+API_KEY = "demo-secret"
+
+#[data(public)]
+VERSION = "tour-1"
+
+#[data(tenant)]
+TENANT_NAME = "acme"
+
+#[data(secret)]
+def api_key() -> str:
+    return API_KEY
+
+#[data(tenant)]
+def tenant_name_len() -> int:
+    return len(TENANT_NAME)
+
+def main() -> unit:
+    secure_log(api_key())
+    print(declassify(api_key(), reason="tour", authority="owner"))
+    print(VERSION)
+    let tenant = tenant_id("acme")
+    let _note = tenant_scoped_for(tenant, "hello")
+    if tenant_name_len() > 0:
+        print("tenant present")
+    print(tenant_same(tenant, tenant))

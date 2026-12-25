@@ -1,0 +1,111 @@
+-- Granular privileges tour: every catalog domain with bounded parameters,
+-- a domain wildcard (net.*), an empty #[privileges()] on a pure helper,
+-- and function-level narrowing of the module ceiling. Bounds are checked
+-- against literal arguments at compile time (E_PRIVILEGE_LIMIT when a
+-- literal escapes them); dynamic values are the declaring scope's obligation.
+#[expose(main)]
+#[privileges(
+    filesystem.read(paths=["privileges_tour_data", "privileges_tour_data/**"], max_bytes=4096),
+    filesystem.write(paths=["privileges_tour_data", "privileges_tour_data/**"], max_bytes=4096),
+    stdio.print,
+    stdio.read(max_bytes=1024),
+    env.read(names=["PIA_TOUR_NAME"]),
+    rng.int(min=1, max=6),
+    rng.bytes(max_bytes=16),
+    crypto.kdf(max_iterations=4096),
+    process.exec(commands=["/bin/echo"]),
+    net.*
+)]
+#[cap(fs, stdio, env, rng, crypto, process, net)]
+#[effect(fs, stdio, env, rng, crypto, process, net, fail)]
+
+from std_io import print, read_line
+from std_fs import make_dir, write_file, read_file, remove, FsError, fs_error_text
+from std_env import get_env
+from std_rng import random_int
+from std_crypto import pbkdf2_sha256, new_key, crypto_error_text
+from std_process import command, run_capture, process_error_text
+from std_net import Other, tcp_connect, tcp_close, udp_bind, udp_send_to, udp_close, local_port, set_timeout, net_error_text
+
+-- Empty privileges: this helper may not touch any gated primitive.
+#[privileges()]
+def doubled(value: int) -> int:
+    return value * 2
+
+-- Narrowing: only loopback connects and closes, nothing else from net.*.
+#[privileges(net.connect(hosts=["127.0.0.1"]), net.close)]
+def connect_localhost() -> bool:
+    match tcp_connect("127.0.0.1", 45999):
+        case Ok(socket):
+            let _closed = tcp_close(socket)
+            return true
+        case Err(_error):
+            return false
+
+-- Bounded UDP loopback with a socket timeout (net.timeout via set_timeout).
+#[privileges(net.udp(hosts=["127.0.0.1"], max_bytes=64), net.local_port, net.timeout, net.close)]
+def udp_roundtrip() -> bool:
+    match udp_bind(0):
+        case Ok(socket):
+            let _timeout = set_timeout(socket, 1000)
+            match local_port(socket):
+                case Ok(port):
+                    match udp_send_to(socket, "127.0.0.1", port, "tour"):
+                        case Ok(count):
+                            let _closed = udp_close(socket)
+                            return count == 4
+                        case Err(_error):
+                            return false
+                case Err(_error):
+                    return false
+        case Err(_error):
+            return false
+
+def main() -> unit:
+    print(doubled(21))
+    match read_line():
+        case Some(line):
+            print(len(line) >= 0)
+        case None:
+            print("stdin eof")
+    let _made = make_dir("privileges_tour_data")
+    match write_file("privileges_tour_data/note.txt", "bounded"):
+        case Ok(_):
+            match read_file("privileges_tour_data/note.txt"):
+                case Ok(contents):
+                    print(contents)
+                case Err(error):
+                    print(fs_error_text(error))
+        case Err(error):
+            print(fs_error_text(error))
+    let _removed = remove("privileges_tour_data/note.txt")
+    let _removed_dir = remove("privileges_tour_data")
+    match get_env("PIA_TOUR_NAME"):
+        case Some(name):
+            print(name)
+        case None:
+            print("tour name unset")
+    let roll = random_int(1, 6)
+    print(roll >= 1 and roll <= 6)
+    match new_key():
+        case Ok(key):
+            print(len(key) == 32)
+        case Err(error):
+            print(crypto_error_text(error))
+    match pbkdf2_sha256("password", "salt", 1000, 32):
+        case Ok(derived):
+            print(len(derived))
+        case Err(error):
+            print(crypto_error_text(error))
+    match command("/bin/echo", ["privileges-tour"]):
+        case Ok(cmd):
+            match run_capture(cmd):
+                case Ok(output):
+                    print(output.stdout)
+                case Err(error):
+                    print(process_error_text(error))
+        case Err(error):
+            print(process_error_text(error))
+    print(connect_localhost())
+    print(udp_roundtrip())
+    print(net_error_text(Other("tour end")))

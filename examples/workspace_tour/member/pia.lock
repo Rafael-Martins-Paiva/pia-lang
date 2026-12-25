@@ -1,0 +1,1 @@
+{"version":1,"dependencies":[{"name":"leaf","version":"1.0.0","source":{"kind":"path","path":"../leaf"},"checksum":"sha256:bd8c3c99041b75ad0b56c272bffdf8573c7d447fbf02eff17b996aa3394f9bc1","contract_sha256":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]}

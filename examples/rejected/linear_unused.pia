@@ -1,0 +1,13 @@
+-- EXPECTED: pia check examples/rejected/linear_unused.pia
+--   -> error[E_LINEAR] linear value `t` is never used
+-- Linear values must be used exactly once: dropping one unused (here at
+-- block exit) is rejected just like using it twice.
+#[expose(main)]
+
+#[linear]
+record Token:
+    raw: int
+
+def main() -> unit:
+    let _t = Token(raw=1)
+    unit

@@ -1,0 +1,4 @@
+#[expose(value)]
+
+def value() -> int:
+    return 42

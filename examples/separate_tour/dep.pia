@@ -1,0 +1,12 @@
+-- Dependency for the separate-compilation tour: built to an object +
+-- signed contract below, then hidden; main.pia typechecks against
+-- dep.piai alone. See README.md for the exact commands.
+#[expose(answer)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print
+
+def answer() -> unit:
+    print(42)

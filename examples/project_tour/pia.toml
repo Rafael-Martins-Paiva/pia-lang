@@ -1,0 +1,14 @@
+[package]
+name = "project-tour"
+version = "0.1.0"
+
+[dependencies]
+greeter = { path = "deps/greeter" }
+
+# Library grants: the greeter dependency may only read under notes/**.
+# `fs.read` is the legacy alias of `filesystem.read`; string scopes fill
+# the dep's declared paths=[...] parameter (full modern verb and bounded
+# forms: "filesystem.read", "filesystem.write(max_bytes=4096)").
+# Without this grant the check fails with E_PRIVILEGE_NOT_GRANTED.
+[permissions.greeter]
+fs.read = ["notes/**"]

@@ -1,0 +1,20 @@
+-- #[expose(all)] tour (dev only): with a #[confirm(dev_only)] the whole
+-- module surface is exposed for this build, internal helpers included.
+-- #[policy(no_expose_all_in_release)] still bans it from release builds,
+-- and #[policy(no_expose_all)] would ban it everywhere. Prefer an
+-- explicit #[expose(...)] list in real code; --unseal also opens a
+-- module per build without editing the source.
+#[expose(all)]
+#[confirm(dev_only)]
+#[policy(no_expose_all_in_release)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print
+
+def _internal_helper() -> int:
+    return 42
+
+def main() -> unit:
+    print(_internal_helper())

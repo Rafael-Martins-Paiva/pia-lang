@@ -1,0 +1,14 @@
+-- EXPECTED: pia check examples/rejected/cap_outside_envelope.pia
+--   -> error[E_CAP_OUTSIDE_MODULE] capability outside the module envelope
+-- The module ceiling is #[cap(fs)]; no function in it may declare or
+-- require net. Move sync() to a module whose envelope includes net.
+#[expose(sync)]
+#[privileges(filesystem.read)]
+#[cap(fs)]
+#[effect(fs)]
+
+from std_fs import read_file, FsError
+
+#[cap(net)]
+def sync(path: str) -> result[str, FsError]:
+    return read_file(path)

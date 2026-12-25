@@ -1,0 +1,33 @@
+-- Direct submodule imports: the facades (std_crypto, std_net,
+-- std_json, std_string) re-export these submodules, but each
+-- submodule is also a module of its own and can be imported directly.
+-- Types keep the identity of their defining submodule either way.
+#[expose(main)]
+#[privileges(stdio.print, crypto.hash)]
+#[cap(stdio, crypto)]
+#[effect(stdio, crypto, fail)]
+
+from std_io import print
+from std_string_builder import new_builder, builder_push, builder_build
+from std_json_parse import parse
+from std_json_encode import dumps
+from std_net_url import parse_url
+from std_crypto_hash import sha256_hex
+
+def main() -> unit:
+    let builder = new_builder()
+    builder_push(builder, "built")
+    print(builder_build(builder))
+    match parse("{\"tour\": true}"):
+        case Ok(value):
+            print(dumps(value))
+        case Err(_error):
+            print("parse error")
+    match parse_url("http://example.com:8080/tour"):
+        case Ok(url):
+            print(url.host)
+            print(url.port)
+            print(url.path)
+        case Err(_error):
+            print("url error")
+    print(sha256_hex("tour") == sha256_hex("tour"))

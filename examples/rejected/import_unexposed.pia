@@ -1,0 +1,11 @@
+-- EXPECTED: pia check examples/rejected/import_unexposed.pia
+--   -> error[E_IMPORT_UNEXPOSED] `_raw_read` is not in #[expose] of storage
+-- Nothing crosses a module boundary without an explicit #[expose]:
+-- the leading underscore is not the mechanism, the expose list is.
+-- Use the attenuated public_read wrapper instead.
+#[expose(main)]
+
+from storage import _raw_read
+
+def main() -> unit:
+    let _contents = _raw_read("data/note.txt")

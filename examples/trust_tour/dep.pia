@@ -1,0 +1,12 @@
+-- Signed dependency (pure): claiming #[trust(signed ...)] makes the
+-- checker require every transitive callee to be signed by the same key.
+-- The stdlib is unsigned, so a signed module cannot call std_io.print
+-- (E_TRUST_UNSIGNED); signed chains stay pure or call only other
+-- modules signed by the same key. See README.md for the contract-level
+-- signing workflow.
+#[expose(greet)]
+#[trust(signed "release-key.pub")]
+#[effect(pure)]
+
+def greet(name: str) -> str:
+    return "hello " + name

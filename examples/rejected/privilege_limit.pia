@@ -1,0 +1,20 @@
+-- EXPECTED: pia check examples/rejected/privilege_limit.pia
+--   -> error[E_PRIVILEGE_LIMIT] literal exceeds max_bytes
+-- Literal arguments are bounds-checked against the declared privilege:
+-- "longer-than-four" is 16 bytes under a max_bytes=4 ceiling. Bounds on
+-- dynamic values are the declaring scope's obligation (see
+-- examples/privileges_tour.pia).
+#[expose(main)]
+#[privileges(filesystem.write(max_bytes=4), stdio.print)]
+#[cap(fs, stdio)]
+#[effect(fs, stdio)]
+
+from std_io import print
+from std_fs import write_file
+
+def main() -> unit:
+    match write_file("note.txt", "longer-than-four"):
+        case Ok(_):
+            print("written")
+        case Err(_error):
+            print("failed")

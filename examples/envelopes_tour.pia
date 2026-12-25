@@ -1,0 +1,34 @@
+-- Envelopes tour: the less common corners of #[cap]/#[effect].
+-- plugin and root_capability are declared envelope caps even though no
+-- function here exercises them; io is the generic effect (fs/net/stdio
+-- effects are the specific ones); async def lowers to a spawn wrapper,
+-- so its envelope carries both async and spawn; pure is exactly the
+-- empty effect set; panic contributes fail (inferred, never executed
+-- on the false branch below).
+#[expose(main, classify, explode, greet_len)]
+#[privileges(stdio.print)]
+#[cap(plugin, root_capability, spawn, stdio)]
+#[effect(io, async, spawn, stdio, fail)]
+
+from std_io import print
+
+#[effect(pure)]
+def classify(value: int) -> int:
+    return value + 1
+
+def explode(flag: bool) -> int:
+    if flag:
+        panic("boom")
+    return 0
+
+async def greet(name: str) -> str:
+    return "hello " + name
+
+def greet_len(name: str) -> int:
+    let greeting = await(greet(name))
+    return len(greeting)
+
+def main() -> unit:
+    print(classify(41))
+    print(explode(false))
+    print(greet_len("pia"))

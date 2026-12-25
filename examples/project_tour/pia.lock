@@ -1,0 +1,1 @@
+{"version":1,"dependencies":[{"name":"greeter","version":"0.1.0","source":{"kind":"path","path":"deps/greeter"},"checksum":"sha256:bd6129e1d1150000ccf5e09a9be03432765e380c51b156efe3925a82a5202d5a","contract_sha256":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]}

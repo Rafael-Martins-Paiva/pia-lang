@@ -1,0 +1,16 @@
+-- Hash-pinned module: #[trust(hash "sha256:...")] pins the module to
+-- an exact source hash (computed over the normalized source, i.e. with
+-- the pin itself zeroed). Any edit to this file invalidates the pin
+-- (E_TRUST_HASH_MISMATCH, and the diagnostic prints the expected hash
+-- to recompute it). This is the source-level pin; contract-level
+-- Ed25519 signing is demonstrated in separate_tour/README.md.
+#[expose(main)]
+#[trust(hash "sha256:2918aa4334a6e46f3c3d22f87bb80f4d2cd2b8d6ba3b3ae587e6af7f149b5e73")]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print
+
+def main() -> unit:
+    print("pinned")

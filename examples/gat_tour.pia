@@ -1,0 +1,36 @@
+-- Generic associated types (GATs): trait associated types can take
+-- their own type parameters (type Item[U]), implementations may give a
+-- concrete definition or a default (type Boxed[U] = list[U] in the
+-- trait), and projections Self::Item[U] / X::Item[str] resolve per
+-- implementation. Trait methods may also be generic (def get[U]).
+#[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print
+
+trait Container[T]:
+    type Item[U]
+    def get[U](value: Self, key: U) -> Self::Item[U]
+
+impl Container[int] for list[int]:
+    type Item[U] = list[U]
+    def get[U](value: list[int], key: U) -> list[U]:
+        return [key, key]
+
+trait Wrap[T]:
+    type Boxed[U] = list[U]
+    def wrap[U](value: Self, key: U) -> Self::Boxed[U]
+
+impl Wrap[int] for list[int]:
+    def wrap[U](value: list[int], key: U) -> list[U]:
+        return [key]
+
+def wrap_all[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
+    return get(input, key)
+
+def main() -> unit:
+    print(wrap_all([1, 2], "k"))
+    print(get([9], "z"))
+    print(wrap([1], 42))

@@ -1,0 +1,21 @@
+-- Caller side of the trust tour: #[trust(require signed by ...)]
+-- demands that every imported item come from a module signed by that
+-- key, and #[policy(require_trusted_imports)] extends the same demand
+-- to all imports (the only import here is the signed, pure dep).
+-- #[policy(explicit_migration)] records that this surface was migrated
+-- deliberately. Other clauses: #[trust(reject if unsigned)] rejects
+-- any unsigned dependency outright; #[trust(root "key")] and
+-- #[trust(allow "pattern")] are project-level roots/allowlists that
+-- must be configured at build time (--trust-root / PIA_TRUST_ROOTS),
+-- so they cannot be demonstrated by a plain `pia check` (E_TRUST_ROOT).
+-- A hash pin for a whole module is demonstrated in
+-- examples/trust_hash.pia.
+#[expose(main)]
+#[trust(require signed by "release-key.pub")]
+#[policy(require_trusted_imports, explicit_migration)]
+
+from dep import greet
+
+def main() -> unit:
+    let _greeting = greet("pia")
+    unit

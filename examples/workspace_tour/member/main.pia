@@ -1,0 +1,18 @@
+-- Workspace member entry point (run from the workspace root):
+--   pia run member/main.pia
+-- The member is its own package (own pia.toml) and depends on the
+-- sibling leaf package by path. There are two locks by design: the
+-- workspace-aggregated pia.lock at the root (leaf pinned with a path
+-- relative to the root, deps of every member included) and this
+-- member's own pia.lock (same entry, path relative to member/), which
+-- is what `pia check/run` verifies when this file is the entry point.
+#[expose(main)]
+#[privileges(stdio.print)]
+#[cap(stdio)]
+#[effect(stdio)]
+
+from std_io import print
+from leaf import value
+
+def main() -> unit:
+    print(value())

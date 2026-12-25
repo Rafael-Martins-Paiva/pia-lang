@@ -1,0 +1,23 @@
+-- Project tour entry point (run from this directory):
+--   pia run main.pia
+-- Imports the path dependency `greeter` (granted notes/** reads by
+-- [permissions.greeter] in pia.toml; pia.lock pins its tree checksum)
+-- and the folder facade `auth` (auth.pia re-exporting auth/users.pia).
+-- Folder = namespace: auth/users.pia is module auth.users, no __init__.
+#[expose(main)]
+#[privileges(filesystem.read(paths=["notes/**"], max_bytes=4096), stdio.print)]
+#[cap(fs, stdio)]
+#[effect(fs, stdio, fail)]
+
+from std_io import print
+from std_fs import fs_error_text
+from greeter import read_note
+from auth import current_user
+
+def main() -> unit:
+    print(current_user())
+    match read_note("notes/greeting.txt"):
+        case Ok(contents):
+            print(contents)
+        case Err(error):
+            print(fs_error_text(error))
