@@ -6,6 +6,9 @@ let synthetic_builtin_type name expected =
     match name with
     | "__print" | "__secure_log" | "__eprint" -> Some (TFun ([ TStr ], TUnit))
     | "__read_file" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__read_file_safe" ->
+        Some
+          (TFun ([ TNamed ("FilePathSafe", []) ], TResult (TStr, TStr)))
     | "__file_exists" -> Some (TFun ([ TStr ], TBool))
     | "__is_dir" -> Some (TFun ([ TStr ], TBool))
     | "__list_dir" -> Some (TFun ([ TStr ], TResult (TList TStr, TStr)))
@@ -15,46 +18,120 @@ let synthetic_builtin_type name expected =
     | "__append_file" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
     | "__read_file_bytes" -> Some (TFun ([ TStr ], TResult (TBytes, TStr)))
     | "__file_stat" ->
-        Some (TFun ([ TStr ], TResult (TNamed ("FileInfo", []), TStr)))
-    | "__read_file_chunks" -> Some (TFun ([ TStr; TInt ], TResult (TList TStr, TStr)))
+        Some (TFun ([ TStr ], TResult (TNamed ("std_fs::FileInfo", []), TStr)))
+    | "__read_file_chunks" ->
+        Some (TFun ([ TStr; TInt ], TResult (TList TStr, TStr)))
     | "__write_file" -> Some (TFun ([ TStr; TStr ], TResult (TUnit, TStr)))
+    | "__write_file_safe" ->
+        Some
+          (TFun
+             ([ TNamed ("FilePathSafe", []); TStr ], TResult (TUnit, TStr)))
     | "__get_env" -> Some (TFun ([ TStr ], TOption TStr))
     | "__now" -> Some (TFun ([], TInt))
     | "__now_monotonic_ms" -> Some (TFun ([], TInt))
     | "__sleep_ms" -> Some (TFun ([ TInt ], TUnit))
     | "__random_int" -> Some (TFun ([ TInt; TInt ], TInt))
-    | "__tcp_connect" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
-    | "__tcp_listen" -> Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
-    | "__tcp_accept" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
-    | "__tcp_send" -> Some (TFun ([ TInt; TStr ], TResult (TInt, TStr)))
-    | "__tcp_recv" -> Some (TFun ([ TInt; TInt ], TResult (TStr, TStr)))
-    | "__tcp_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
-    | "__tcp_local_port" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
-    | "__udp_bind" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
+    (* Socket handles are opaque: the gated primitives speak in the
+       nominal handle types, not raw ints, so user code cannot forge
+       a handle (ADR 0007 section 4). Runtime representation is the
+       same boxed int; only the checker types change. *)
+    | "__tcp_connect" ->
+        Some
+          (TFun
+             ( [ TStr; TInt ],
+               TResult (TNamed ("std_net_socket::Socket", []), TStr) ))
+    | "__tcp_connect_public" ->
+        Some
+          (TFun
+             ( [ TStr; TInt ],
+               TResult (TNamed ("std_net_socket::Socket", []), TStr) ))
+    | "__tcp_listen" ->
+        Some
+          (TFun
+             ( [ TStr; TInt ],
+               TResult (TNamed ("std_net_socket::Socket", []), TStr) ))
+    | "__tcp_accept" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_net_socket::Socket", []) ],
+               TResult (TNamed ("std_net_socket::Socket", []), TStr) ))
+    | "__tcp_send" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_net_socket::Socket", []); TStr ],
+               TResult (TInt, TStr) ))
+    | "__tcp_recv" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_net_socket::Socket", []); TInt ],
+               TResult (TStr, TStr) ))
+    | "__tcp_close" ->
+        Some
+          (TFun
+             ([ TNamed ("std_net_socket::Socket", []) ], TResult (TUnit, TStr)))
+    | "__tcp_local_port" ->
+        Some
+          (TFun ([ TNamed ("std_net_socket::Socket", []) ], TResult (TInt, TStr)))
+    | "__udp_bind" ->
+        Some
+          (TFun ([ TInt ], TResult (TNamed ("std_net_socket::Socket", []), TStr)))
     | "__udp_send_to" ->
-        Some (TFun ([ TInt; TStr; TInt; TStr ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_net_socket::Socket", []); TStr; TInt; TStr ],
+               TResult (TInt, TStr) ))
     | "__udp_recv_from" ->
         Some
           (TFun
-             ([ TInt; TInt ],
-              TResult (TTuple [ TStr; TStr; TInt ], TStr)))
-    | "__udp_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
+             ( [ TNamed ("std_net_socket::Socket", []); TInt ],
+               TResult (TTuple [ TStr; TStr; TInt ], TStr) ))
+    | "__udp_close" ->
+        Some
+          (TFun
+             ([ TNamed ("std_net_socket::Socket", []) ], TResult (TUnit, TStr)))
     | "__poll_readable" ->
-        Some (TFun ([ TList TInt; TInt ], TResult (TList TInt, TStr)))
+        Some
+          (TFun
+             ( [ TList (TNamed ("std_net_socket::Socket", [])); TInt ],
+               TResult (TList (TNamed ("std_net_socket::Socket", [])), TStr) ))
     | "__set_sock_timeout" ->
-        Some (TFun ([ TInt; TInt ], TResult (TUnit, TStr)))
-    | "__tls_connect" ->
-        Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_net_socket::Socket", []); TInt ],
+               TResult (TUnit, TStr) ))
     | "__tls_connect_verified" ->
-        Some (TFun ([ TStr; TInt ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TStr; TInt ],
+               TResult (TNamed ("std_net_tls::TlsSocket", []), TStr) ))
     | "__tls_send" ->
-        Some (TFun ([ TInt; TStr ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_net_tls::TlsSocket", []); TStr ],
+               TResult (TInt, TStr) ))
     | "__tls_recv" ->
-        Some (TFun ([ TInt; TInt ], TResult (TStr, TStr)))
-    | "__tls_close" -> Some (TFun ([ TInt ], TResult (TUnit, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_net_tls::TlsSocket", []); TInt ],
+               TResult (TStr, TStr) ))
+    | "__tls_close" ->
+        Some
+          (TFun
+             ([ TNamed ("std_net_tls::TlsSocket", []) ], TResult (TUnit, TStr)))
+    | "__tls_listener_close" ->
+        Some
+          (TFun
+             ([ TNamed ("std_net_tls::TlsListener", []) ], TResult (TUnit, TStr)))
     | "__tls_listen" ->
-        Some (TFun ([ TInt; TStr; TStr ], TResult (TInt, TStr)))
-    | "__tls_accept" -> Some (TFun ([ TInt ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TInt; TStr; TStr ],
+               TResult (TNamed ("std_net_tls::TlsListener", []), TStr) ))
+    | "__tls_accept" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_net_tls::TlsListener", []) ],
+               TResult (TNamed ("std_net_tls::TlsSocket", []), TStr) ))
     | "__sha256" -> Some (TFun ([ TStr ], TStr))
     | "__hmac_sha256" -> Some (TFun ([ TStr; TStr ], TStr))
     | "__pbkdf2_sha256" ->
@@ -86,31 +163,33 @@ let synthetic_builtin_type name expected =
     | "__shell_command" ->
         Some
           (TFun
-             ([ TStr; TList TStr ],
-              TResult (TNamed ("ShellCommand", []), TStr)))
+             ([ TStr; TList TStr ], TResult (TNamed ("ShellCommand", []), TStr)))
     | "__shell_command_with_cwd" ->
         Some
           (TFun
-             ([ TStr; TList TStr; TStr ],
-              TResult (TNamed ("ShellCommand", []), TStr)))
+             ( [ TStr; TList TStr; TStr ],
+               TResult (TNamed ("ShellCommand", []), TStr) ))
     | "__shell_command_with_env" ->
         Some
           (TFun
-             ([ TStr; TList TStr; TList (TTuple [ TStr; TStr ]) ],
-              TResult (TNamed ("ShellCommand", []), TStr)))
+             ( [ TStr; TList TStr; TList (TTuple [ TStr; TStr ]) ],
+               TResult (TNamed ("ShellCommand", []), TStr) ))
     | "__exec_argv" ->
         Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TInt, TStr)))
     | "__exec_argv_capture" ->
-        Some (TFun ([ TNamed ("ShellCommand", []) ], TResult (TTuple [ TInt; TStr ], TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("ShellCommand", []) ],
+               TResult (TTuple [ TInt; TStr ], TStr) ))
     | "__trust_url" ->
         Some
           (TFun
-             ([ TStr; TInt; TStr; TList TStr ],
-              TResult (TNamed ("UrlTrusted", []), TStr)))
-    | "__url_trusted_text" ->
-        Some (TFun ([ TNamed ("UrlTrusted", []) ], TStr))
+             ( [ TStr; TInt; TStr; TList TStr ],
+               TResult (TNamed ("UrlTrusted", []), TStr) ))
+    | "__url_trusted_text" -> Some (TFun ([ TNamed ("UrlTrusted", []) ], TStr))
     | "__file_path_safe" ->
-        Some (TFun ([ TStr; TStr ], TResult (TNamed ("FilePathSafe", []), TStr)))
+        Some
+          (TFun ([ TStr; TStr ], TResult (TNamed ("FilePathSafe", []), TStr)))
     | "__file_path_text" -> Some (TFun ([ TNamed ("FilePathSafe", []) ], TStr))
     | "__chacha20_poly1305_encrypt" ->
         Some (TFun ([ TStr; TStr; TStr; TStr ], TResult (TStr, TStr)))
@@ -120,65 +199,94 @@ let synthetic_builtin_type name expected =
     | "__read_all" -> Some (TFun ([], TStr))
     | "__try_parse_int" -> Some (TFun ([ TStr ], TOption TInt))
     | "__try_parse_float" -> Some (TFun ([ TStr ], TOption TFloat))
-    | "__builder_new" -> Some (TFun ([], TNamed ("std_string::StringBuilder", [])))
+    | "__builder_new" ->
+        Some (TFun ([], TNamed ("std_string_builder::StringBuilder", [])))
     | "__builder_push" ->
-        Some (TFun ([ TNamed ("std_string::StringBuilder", []); TStr ], TUnit))
-    | "__builder_build" ->
-        Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TStr))
-    | "__builder_len" -> Some (TFun ([ TNamed ("std_string::StringBuilder", []) ], TInt))
-    | "__wipe_buffer" -> Some (TFun ([ fresh_var () ], TUnit))
-    | "__ed25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
-    | "__ed25519_sign" ->
-        Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
-    | "__ed25519_verify" ->
-        Some (TFun ([ TStr; TStr; TStr ], TBool))
-    | "__x25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
-    | "__x25519_shared" ->
-        Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
-    | "__argon2id" ->
         Some
           (TFun
-             ([ TStr; TStr; TInt; TInt; TInt ], TResult (TStr, TStr)))
+             ([ TNamed ("std_string_builder::StringBuilder", []); TStr ], TUnit))
+    | "__builder_build" ->
+        Some (TFun ([ TNamed ("std_string_builder::StringBuilder", []) ], TStr))
+    | "__builder_len" ->
+        Some (TFun ([ TNamed ("std_string_builder::StringBuilder", []) ], TInt))
+    | "__wipe_buffer" -> Some (TFun ([ fresh_var () ], TUnit))
+    | "__ed25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__ed25519_sign" -> Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
+    | "__ed25519_verify" -> Some (TFun ([ TStr; TStr; TStr ], TBool))
+    | "__x25519_public" -> Some (TFun ([ TStr ], TResult (TStr, TStr)))
+    | "__x25519_shared" -> Some (TFun ([ TStr; TStr ], TResult (TStr, TStr)))
+    | "__argon2id" ->
+        Some (TFun ([ TStr; TStr; TInt; TInt; TInt ], TResult (TStr, TStr)))
     | "__sql_exec" ->
         Some
           (TFun
-             ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
-              TResult (TInt, TStr)))
+             ( [ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
+               TResult (TInt, TStr) ))
     | "__sql_exec_typed" ->
         Some
           (TFun
-             ([ TStr; TNamed ("TrustedSqlString", []);
-                TList (TNamed ("std_sql::SqlParam", [])) ],
-              TResult (TInt, TStr)))
-    | "__sha256_new" -> Some (TFun ([], TResult (TInt, TStr)))
+             ( [
+                 TStr;
+                 TNamed ("TrustedSqlString", []);
+                 TList (TNamed ("std_sql::SqlParam", []));
+               ],
+               TResult (TInt, TStr) ))
+    | "__sha256_new" ->
+        Some
+          (TFun ([], TResult (TNamed ("std_crypto_hash::Sha256Ctx", []), TStr)))
     | "__sha256_update" ->
-        Some (TFun ([ TInt; TStr ], TResult (TUnit, TStr)))
-    | "__sha256_final" -> Some (TFun ([ TInt ], TResult (TStr, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_crypto_hash::Sha256Ctx", []); TStr ],
+               TResult (TUnit, TStr) ))
+    | "__sha256_final" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_crypto_hash::Sha256Ctx", []) ],
+               TResult (TStr, TStr) ))
     | "__aead_enc_new" ->
-        Some (TFun ([ TStr; TStr; TStr ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TStr; TStr; TStr ],
+               TResult (TNamed ("std_crypto_aead::AeadStream", []), TStr) ))
     | "__aead_dec_new" ->
-        Some (TFun ([ TStr; TStr; TStr ], TResult (TInt, TStr)))
+        Some
+          (TFun
+             ( [ TStr; TStr; TStr ],
+               TResult (TNamed ("std_crypto_aead::AeadStream", []), TStr) ))
     | "__aead_stream_update" ->
-        Some (TFun ([ TInt; TStr ], TResult (TStr, TStr)))
-    | "__aead_enc_final" -> Some (TFun ([ TInt ], TResult (TStr, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_crypto_aead::AeadStream", []); TStr ],
+               TResult (TStr, TStr) ))
+    | "__aead_enc_final" ->
+        Some
+          (TFun
+             ( [ TNamed ("std_crypto_aead::AeadStream", []) ],
+               TResult (TStr, TStr) ))
     | "__aead_dec_final" ->
-        Some (TFun ([ TInt; TStr ], TResult (TUnit, TStr)))
+        Some
+          (TFun
+             ( [ TNamed ("std_crypto_aead::AeadStream", []); TStr ],
+               TResult (TUnit, TStr) ))
     | "__sql_query" ->
         Some
           (TFun
-             ([ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
-              TResult (TList (TList TStr), TStr)))
+             ( [ TStr; TNamed ("TrustedSqlString", []); TList TStr ],
+               TResult (TList (TList TStr), TStr) ))
     | "__sql_query_typed" ->
         Some
           (TFun
-             ([ TStr; TNamed ("TrustedSqlString", []);
-                TList (TNamed ("std_sql::SqlParam", [])) ],
-              TResult (TList (TList TStr), TStr)))
+             ( [
+                 TStr;
+                 TNamed ("TrustedSqlString", []);
+                 TList (TNamed ("std_sql::SqlParam", []));
+               ],
+               TResult (TList (TList TStr), TStr) ))
     | "len" -> Some (TFun ([ fresh_var () ], TInt))
     | "to_char" -> Some (TFun ([ TInt ], TOption (TNamed ("char", []))))
     | "char_code" -> Some (TFun ([ TNamed ("char", []) ], TInt))
-    | "char_at" ->
-        Some (TFun ([ TStr; TInt ], TOption (TNamed ("char", []))))
+    | "char_at" -> Some (TFun ([ TStr; TInt ], TOption (TNamed ("char", []))))
     | "chars" -> Some (TFun ([ TStr ], TList (TNamed ("char", []))))
     | "char_lower" -> Some (TFun ([ TNamed ("char", []) ], TNamed ("char", [])))
     | "char_upper" -> Some (TFun ([ TNamed ("char", []) ], TNamed ("char", [])))
@@ -200,14 +308,14 @@ let synthetic_builtin_type name expected =
         let element = fresh_var () in
         Some
           (TFun
-             ([ TNamed ("array", [ element ]); element ],
-              TNamed ("array", [ element ])))
+             ( [ TNamed ("array", [ element ]); element ],
+               TNamed ("array", [ element ]) ))
     | "array_reserve" ->
         let element = fresh_var () in
         Some
           (TFun
-             ([ TNamed ("array", [ element ]); TInt ],
-              TNamed ("array", [ element ])))
+             ( [ TNamed ("array", [ element ]); TInt ],
+               TNamed ("array", [ element ]) ))
     | "spawn_value" ->
         let element = fresh_var () in
         Some (TFun ([ TFun ([], element) ], TNamed ("future", [ element ])))
@@ -216,15 +324,13 @@ let synthetic_builtin_type name expected =
         let element = fresh_var () in
         Some
           (TFun
-             ([ TNamed ("thread_pool", []); TFun ([], element) ],
-              TNamed ("future", [ element ])))
-    | "pool_shutdown" ->
-        Some (TFun ([ TNamed ("thread_pool", []) ], TUnit))
+             ( [ TNamed ("thread_pool", []); TFun ([], element) ],
+               TNamed ("future", [ element ]) ))
+    | "pool_shutdown" -> Some (TFun ([ TNamed ("thread_pool", []) ], TUnit))
     | "await" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("future", [ element ]) ], element))
-    | "channel" ->
-        Some (TFun ([], TNamed ("channel", [ fresh_var () ])))
+    | "channel" -> Some (TFun ([], TNamed ("channel", [ fresh_var () ])))
     | "channel_with_capacity" ->
         Some (TFun ([ TInt ], TNamed ("channel", [ fresh_var () ])))
     | "send" ->
@@ -236,8 +342,7 @@ let synthetic_builtin_type name expected =
     | "recv_blocking" ->
         let element = fresh_var () in
         Some (TFun ([ TNamed ("channel", [ element ]) ], TOption element))
-    | "close" ->
-        Some (TFun ([ TNamed ("channel", [ fresh_var () ]) ], TUnit))
+    | "close" -> Some (TFun ([ TNamed ("channel", [ fresh_var () ]) ], TUnit))
     | "__ref" ->
         let element = fresh_var () in
         Some (TFun ([ element; TStr ], TNamed ("&'a", [ element ])))
@@ -360,8 +465,7 @@ let clone_scheme_type replacements type_ =
             generic with
             generic_constraint_args =
               List.map
-                (fun (param, name, tys) ->
-                  (param, name, List.map clone tys))
+                (fun (param, name, tys) -> (param, name, List.map clone tys))
                 generic.generic_constraint_args;
             generic_named_params =
               List.map
@@ -401,8 +505,7 @@ let rec resolve_expected expected derived =
   | TOption derived, TOption expected ->
       TOption (resolve_expected expected derived)
   | TResult (d_ok, d_err), TResult (e_ok, e_err) ->
-      TResult
-        (resolve_expected e_ok d_ok, resolve_expected e_err d_err)
+      TResult (resolve_expected e_ok d_ok, resolve_expected e_err d_err)
   | TTuple derived, TTuple expected
     when List.length derived = List.length expected ->
       TTuple (List.map2 resolve_expected expected derived)
@@ -454,8 +557,7 @@ and link_var (var : tyvar) other =
    fresh variable instead of aborting compilation. *)
 let resolve_declared_type current_module aliases registry type_env type_expr =
   try type_of_with_params current_module aliases registry type_env type_expr
-  with
-  | Check_error.Check_error _ | Check_error.Errors _ -> fresh_var ()
+  with Check_error.Check_error _ | Check_error.Errors _ -> fresh_var ()
 
 (* The instantiated type of a direct callee, derived structurally: locals
    from the threaded variable environment, registered functions via scheme
@@ -491,7 +593,9 @@ let instantiated_callee_type vars registry aliases current_module type_env
       match List.assoc_opt name vars with
       | Some (type_, _, _) -> Some type_
       | None -> (
-          match instantiated_function_type registry aliases current_module name with
+          match
+            instantiated_function_type registry aliases current_module name
+          with
           | Some _ as found -> found
           | None ->
               synthetic_variable_type registry aliases current_module name
@@ -499,7 +603,8 @@ let instantiated_callee_type vars registry aliases current_module type_env
   | Ast.Constructor name | Ast.ConstructorValue name ->
       synthetic_constructor_type registry aliases current_module name expected
   | Ast.Closure closure ->
-      Some (closure_signature_type current_module aliases registry type_env closure)
+      Some
+        (closure_signature_type current_module aliases registry type_env closure)
   | _ -> None
 
 (* Some constructs carry their type deterministically, independent of
@@ -512,8 +617,8 @@ let local_literal_type = function
   | Ast.FString _ -> Some TStr
   | Ast.Binary (operator, _, _) -> (
       match operator with
-      | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
-      | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual | Ast.In ->
+      | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less | Ast.LessEqual
+      | Ast.Greater | Ast.GreaterEqual | Ast.In ->
           Some TBool
       | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide | Ast.Modulo
       | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
@@ -556,8 +661,9 @@ let variable_type_of_name vars registry aliases current_module name expected =
       with
       | Some (TFunNamed (params, return_type)) ->
           Some
-            (TFun (List.map (fun (_, param_type, _) -> param_type) params,
-                   return_type))
+            (TFun
+               ( List.map (fun (_, param_type, _) -> param_type) params,
+                 return_type ))
       | Some _ as derived -> derived
       | None -> None)
 
@@ -578,7 +684,8 @@ let rec schema_hir registry type_ =
   | TStr -> schema_string_expr "str"
   | TBytes -> schema_string_expr "bytes"
   | TList element ->
-      schema_list_expr [ schema_string_expr "list"; schema_hir registry element ]
+      schema_list_expr
+        [ schema_string_expr "list"; schema_hir registry element ]
   | TOption element ->
       schema_list_expr
         [ schema_string_expr "option"; schema_hir registry element ]
@@ -701,7 +808,10 @@ let rec fixup_deserialize_expr registry (expression : Hir.expression) =
               List.map
                 (fun (argument : Hir.argument) ->
                   if argument.Hir.name = Some "__pia_schema" then
-                    { argument with Hir.value = schema_hir registry element_type }
+                    {
+                      argument with
+                      Hir.value = schema_hir registry element_type;
+                    }
                   else argument)
                 arguments
           | _ -> arguments
@@ -714,8 +824,7 @@ let rec fixup_deserialize_expr registry (expression : Hir.expression) =
               (fun (argument : Hir.argument) ->
                 {
                   argument with
-                  Hir.value =
-                    fixup_deserialize_expr registry argument.Hir.value;
+                  Hir.value = fixup_deserialize_expr registry argument.Hir.value;
                 })
               arguments )
     | Hir.Closure closure ->
@@ -730,7 +839,9 @@ let rec fixup_deserialize_expr registry (expression : Hir.expression) =
                     Option.map (fixup_deserialize_expr registry) default ))
                 closure.Hir.closure_params;
             Hir.closure_body =
-              List.map (fixup_deserialize_stmt registry) closure.Hir.closure_body;
+              List.map
+                (fixup_deserialize_stmt registry)
+                closure.Hir.closure_body;
           }
     | Hir.Field (record, field_name) ->
         Hir.Field (fixup_deserialize_expr registry record, field_name)
@@ -804,8 +915,7 @@ let rec fixup_deserialize_expr registry (expression : Hir.expression) =
 
 and fixup_deserialize_stmt registry (statement : Hir.statement) =
   match statement with
-  | Hir.Expr expression ->
-      Hir.Expr (fixup_deserialize_expr registry expression)
+  | Hir.Expr expression -> Hir.Expr (fixup_deserialize_expr registry expression)
   | Hir.Let let_decl ->
       Hir.Let
         {
@@ -876,20 +986,25 @@ and fixup_deserialize_stmt registry (statement : Hir.statement) =
               {
                 case with
                 Hir.select_expr =
-                  Option.map (fixup_deserialize_expr registry) case.Hir.select_expr;
+                  Option.map
+                    (fixup_deserialize_expr registry)
+                    case.Hir.select_expr;
                 Hir.select_body =
-                  List.map (fixup_deserialize_stmt registry) case.Hir.select_body;
+                  List.map
+                    (fixup_deserialize_stmt registry)
+                    case.Hir.select_body;
               })
             cases,
           span )
-  | Hir.Errdefer body -> Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
+  | Hir.Errdefer body ->
+      Hir.Errdefer (List.map (fixup_deserialize_stmt registry) body)
   | Hir.Break -> Hir.Break
   | Hir.Continue -> Hir.Continue
 
 let fixup_deserialize_statements registry statements =
-  (match statements with
+  match statements with
   | [] -> []
-  | _ -> List.map (fixup_deserialize_stmt registry) statements)
+  | _ -> List.map (fixup_deserialize_stmt registry) statements
 
 let rec typed_expression registry aliases current_module type_env vars
     (expected : ty) (expression : Ast.expression) : ty * Hir.expression =
@@ -915,23 +1030,23 @@ let rec typed_expression registry aliases current_module type_env vars
     match local_literal_type expression with
     | Some literal_type -> literal_type
     | None -> (
-    match variable_type () with
-    | Some derived_type -> derived_type
-    | None -> (
-    match constructor_type () with
-    | Some derived_type -> derived_type
-    | None -> (
-    match expression with
-    | Ast.List _ | Ast.MapLiteral _ | Ast.SetLiteral _ | Ast.ArrayLiteral _
-    | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
-    | Ast.Conditional _ | Ast.Index _ | Ast.Field _ | Ast.Call _
-    | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
-    | Ast.Try _ | Ast.TryFinally _ ->
-        (* Derived from already-typed children (callee instantiation for
-           calls, annotations and body for closures, case body types for
-           match/try) in the arms below. *)
-        fresh_var ()
-    | _ -> expected)))
+        match variable_type () with
+        | Some derived_type -> derived_type
+        | None -> (
+            match constructor_type () with
+            | Some derived_type -> derived_type
+            | None -> (
+                match expression with
+                | Ast.List _ | Ast.MapLiteral _ | Ast.SetLiteral _
+                | Ast.ArrayLiteral _ | Ast.Tuple _ | Ast.Binary _ | Ast.Unary _
+                | Ast.Conditional _ | Ast.Index _ | Ast.Field _ | Ast.Call _
+                | Ast.CallIndirect _ | Ast.Closure _ | Ast.Match _ | Ast.Raise _
+                | Ast.Try _ | Ast.TryFinally _ ->
+                    (* Derived from already-typed children (callee instantiation for
+                       calls, annotations and body for closures, case body types for
+                       match/try) in the arms below. *)
+                    fresh_var ()
+                | _ -> expected)))
   in
   let fill_child child_expected child =
     typed_expression registry aliases current_module type_env vars
@@ -940,17 +1055,14 @@ let rec typed_expression registry aliases current_module type_env vars
   let combine_types primary secondary =
     match prune primary with
     | TVar _ -> (
-        match prune secondary with
-        | TVar _ -> expected
-        | _ -> secondary)
+        match prune secondary with TVar _ -> expected | _ -> secondary)
     | _ -> primary
   in
   match expression with
   | Ast.Literal value -> (type_, hir type_ (Hir.Literal value))
   | Ast.Variable name -> (type_, hir type_ (Hir.Variable name))
   | Ast.Constructor name -> (type_, hir type_ (Hir.Constructor name))
-  | Ast.ConstructorValue name ->
-      (type_, hir type_ (Hir.ConstructorValue name))
+  | Ast.ConstructorValue name -> (type_, hir type_ (Hir.ConstructorValue name))
   | Ast.List items ->
       let element_expected =
         match prune expected with TList element -> element | _ -> fresh_var ()
@@ -969,7 +1081,9 @@ let rec typed_expression registry aliases current_module type_env vars
               | first :: _ -> resolve_expected element first)
         | _ ->
             TList
-              (match child_types with [] -> fresh_var () | first :: _ -> first)
+              (match child_types with
+              | [] -> fresh_var ()
+              | first :: _ -> first)
       in
       (list_type, hir list_type (Hir.List (List.map snd child_pairs)))
   | Ast.ArrayLiteral items ->
@@ -1049,7 +1163,8 @@ let rec typed_expression registry aliases current_module type_env vars
         | _ -> expected
       in
       let key_type =
-        resolve_component key_expected (List.map (fun ((kt, _), _) -> kt) child_pairs)
+        resolve_component key_expected
+          (List.map (fun ((kt, _), _) -> kt) child_pairs)
       in
       let value_type =
         resolve_component value_expected
@@ -1191,7 +1306,9 @@ let rec typed_expression registry aliases current_module type_env vars
         resolve_declared_type current_module aliases registry type_env type_expr
       in
       let param_types =
-        List.map (fun (_, type_expr, _) -> resolve type_expr) closure.closure_params
+        List.map
+          (fun (_, type_expr, _) -> resolve type_expr)
+          closure.closure_params
       in
       let return_expected =
         match closure.closure_return with
@@ -1230,8 +1347,7 @@ let rec typed_expression registry aliases current_module type_env vars
         | _ -> false
       in
       let derived_return =
-        if body_produces_value then
-          resolve_expected return_expected body_value
+        if body_produces_value then resolve_expected return_expected body_value
         else return_expected
       in
       safe_unify return_expected derived_return;
@@ -1264,8 +1380,7 @@ let rec typed_expression registry aliases current_module type_env vars
       in
       let named_param_types =
         List.map2
-          (fun (name, _, default) param_type ->
-            (name, param_type, default))
+          (fun (name, _, default) param_type -> (name, param_type, default))
           closure.closure_params param_types
       in
       let result_type =
@@ -1324,16 +1439,16 @@ let rec typed_expression registry aliases current_module type_env vars
       | _ -> ());
       let result_type =
         match operator with
-        | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less
-        | Ast.LessEqual | Ast.Greater | Ast.GreaterEqual | Ast.In ->
+        | Ast.And | Ast.Or | Ast.Equal | Ast.NotEqual | Ast.Less | Ast.LessEqual
+        | Ast.Greater | Ast.GreaterEqual | Ast.In ->
             TBool
-        | Ast.Modulo | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr ->
+        | Ast.Modulo | Ast.BitAnd | Ast.BitOr | Ast.BitXor | Ast.Shl | Ast.Shr
+          ->
             TInt
         | Ast.Add | Ast.Subtract | Ast.Multiply | Ast.Divide ->
             combine_types left_type right_type
       in
-      ( result_type,
-        hir result_type (Hir.Binary (operator, left_hir, right_hir)) )
+      (result_type, hir result_type (Hir.Binary (operator, left_hir, right_hir)))
   | Ast.Unary (operator, operand) ->
       let operand_expected =
         match operator with Ast.Not -> TBool | _ -> fresh_var ()
@@ -1352,8 +1467,7 @@ let rec typed_expression registry aliases current_module type_env vars
       let else_type, else_hir = fill_child expected else_value in
       let result_type = combine_types then_type else_type in
       ( result_type,
-        hir result_type
-          (Hir.Conditional (condition_hir, then_hir, else_hir)) )
+        hir result_type (Hir.Conditional (condition_hir, then_hir, else_hir)) )
   | Ast.Match (scrutinee, cases) ->
       let scrutinee_type, scrutinee_hir = fill_child (fresh_var ()) scrutinee in
       let result_var = fresh_var () in
@@ -1371,8 +1485,7 @@ let rec typed_expression registry aliases current_module type_env vars
       in
       safe_unify result_var result_type;
       ( result_type,
-        hir result_type
-          (Hir.Match (scrutinee_hir, List.map snd case_pairs)) )
+        hir result_type (Hir.Match (scrutinee_hir, List.map snd case_pairs)) )
   | Ast.Raise value ->
       let _, value_hir = fill_child (fresh_var ()) value in
       (expected, hir expected (Hir.Raise value_hir))
@@ -1388,7 +1501,8 @@ let rec typed_expression registry aliases current_module type_env vars
       let case_pairs =
         List.map
           (typed_case registry aliases current_module type_env vars
-             (TNamed ("exn", [])) result_var)
+             (TNamed ("exn", []))
+             result_var)
           cases
       in
       let case_types = List.map fst case_pairs in
@@ -1415,7 +1529,8 @@ let rec typed_expression registry aliases current_module type_env vars
       let case_pairs =
         List.map
           (typed_case registry aliases current_module type_env vars
-             (TNamed ("exn", [])) result_var)
+             (TNamed ("exn", []))
+             result_var)
           cases
       in
       let case_types = List.map fst case_pairs in
@@ -1434,8 +1549,7 @@ let rec typed_expression registry aliases current_module type_env vars
       in
       ( result_type,
         hir result_type
-          (Hir.TryFinally
-             (body_hir, List.map snd case_pairs, finalizer_hir)) )
+          (Hir.TryFinally (body_hir, List.map snd case_pairs, finalizer_hir)) )
   | Ast.FString parts ->
       let part_hirs =
         List.map
@@ -1466,8 +1580,7 @@ let rec typed_expression registry aliases current_module type_env vars
         | TBytes -> Check_types.wrap_labels collection_labels TInt
         | _ -> expected
       in
-      ( result_type,
-        hir result_type (Hir.Index (collection_hir, index_hir)) )
+      (result_type, hir result_type (Hir.Index (collection_hir, index_hir)))
 
 and typed_case registry aliases current_module type_env vars scrutinee_type
     return_type (case : Ast.case) : ty * Hir.case =
@@ -1476,8 +1589,7 @@ and typed_case registry aliases current_module type_env vars scrutinee_type
       fst
         (Patterns.check_pattern current_module aliases registry scrutinee_type
            case.pattern)
-    with
-    | Check_error.Check_error _ | Check_error.Errors _ -> []
+    with Check_error.Check_error _ | Check_error.Errors _ -> []
   in
   let case_vars = pattern_vars @ vars in
   let guard_hir =
@@ -1526,7 +1638,7 @@ and typed_statement registry aliases current_module type_env vars return_type
       let recursive_vars =
         if let_decl.let_recursive then
           ( let_decl.let_name,
-            ( Option.value ~default:(fresh_var ()) annotation, false, None ) )
+            (Option.value ~default:(fresh_var ()) annotation, false, None) )
           :: vars
         else vars
       in
@@ -1587,7 +1699,7 @@ and typed_statement registry aliases current_module type_env vars return_type
                 return_type body
             in
             (condition_hir, body_hir))
-        if_stmt.elifs
+          if_stmt.elifs
       in
       let else_hir =
         Option.map
@@ -1627,7 +1739,8 @@ and typed_statement registry aliases current_module type_env vars return_type
       in
       let _, body_hir =
         typed_statements registry aliases current_module type_env
-          ((name, (element_type, false, None)) :: vars) return_type body
+          ((name, (element_type, false, None)) :: vars)
+          return_type body
       in
       (TUnit, Hir.For (name, collection_hir, body_hir, span), vars)
   | Ast.With (capabilities, body, span) ->
@@ -1654,7 +1767,9 @@ and typed_statement registry aliases current_module type_env vars return_type
           (fun (case : Ast.select_case) ->
             let case_vars, checked_expr =
               match
-                (case.Ast.select_kind, case.Ast.select_name, case.Ast.select_expr)
+                ( case.Ast.select_kind,
+                  case.Ast.select_name,
+                  case.Ast.select_expr )
               with
               | Ast.DefaultCase, _, _ -> (vars, None)
               | Ast.RecvCase, Some binding, Some expr ->
@@ -1666,26 +1781,23 @@ and typed_statement registry aliases current_module type_env vars return_type
                     | TNamed ("channel", [ element ]) -> element
                     | _ -> fresh_var ()
                   in
-                  ( (binding, (element_type, false, None)) :: vars,
-                    Some hir_expr )
+                  ((binding, (element_type, false, None)) :: vars, Some hir_expr)
               | Ast.ReadableCase, Some binding, Some expr ->
                   let _expr_type, hir_expr =
                     fill_value_with vars (fresh_var ()) expr
                   in
-                  let socket_type = TNamed ("std_net::Socket", []) in
-                  ( (binding, (socket_type, false, None)) :: vars,
-                    Some hir_expr )
+                  let socket_type = TNamed ("std_net_socket::Socket", []) in
+                  ((binding, (socket_type, false, None)) :: vars, Some hir_expr)
               | Ast.AwaitCase, Some binding, Some expr ->
                   let expr_type, hir_expr =
                     fill_value_with vars (fresh_var ()) expr
                   in
                   let element_type =
                     match prune expr_type with
-                     | TNamed ("future", [ element ]) -> element
-                     | _ -> fresh_var ()
-                   in
-                   ( (binding, (element_type, false, None)) :: vars,
-                     Some hir_expr )
+                    | TNamed ("future", [ element ]) -> element
+                    | _ -> fresh_var ()
+                  in
+                  ((binding, (element_type, false, None)) :: vars, Some hir_expr)
               | _, _, _ -> (vars, None)
             in
             let _, body_hir =

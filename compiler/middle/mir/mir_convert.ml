@@ -24,8 +24,7 @@ and of_hir_node = function
            (fun (k, v) -> (of_hir_expression k, of_hir_expression v))
            entries)
   | Hir.SetLiteral items -> SetLiteral (List.map of_hir_expression items)
-  | Hir.ArrayLiteral items ->
-      ArrayLiteral (List.map of_hir_expression items)
+  | Hir.ArrayLiteral items -> ArrayLiteral (List.map of_hir_expression items)
   | Hir.Tuple items -> Tuple (List.map of_hir_expression items)
   | Hir.Call (callee, arguments) ->
       Call (of_hir_expression callee, List.map of_hir_argument arguments)
@@ -142,8 +141,7 @@ and of_hir_statement = function
               {
                 select_kind = case.Hir.select_kind;
                 select_name = case.Hir.select_name;
-                select_expr =
-                  Option.map of_hir_expression case.Hir.select_expr;
+                select_expr = Option.map of_hir_expression case.Hir.select_expr;
                 select_body = List.map of_hir_statement case.Hir.select_body;
                 select_span = case.Hir.select_span;
               })
@@ -165,8 +163,7 @@ and to_hir_mir_node = function
   | MapLiteral entries ->
       Hir.MapLiteral
         (List.map
-           (fun (k, v) ->
-             (to_hir_mir_expression k, to_hir_mir_expression v))
+           (fun (k, v) -> (to_hir_mir_expression k, to_hir_mir_expression v))
            entries)
   | SetLiteral items -> Hir.SetLiteral (List.map to_hir_mir_expression items)
   | ArrayLiteral items ->
@@ -288,7 +285,8 @@ and to_hir_mir_statement = function
   | With (capabilities, body, span) ->
       Hir.With (capabilities, List.map to_hir_mir_statement body, span)
   | Borrow (name, mutable_, region, body, span) ->
-      Hir.Borrow (name, mutable_, region, List.map to_hir_mir_statement body, span)
+      Hir.Borrow
+        (name, mutable_, region, List.map to_hir_mir_statement body, span)
   | SpawnScope (body, span) ->
       Hir.SpawnScope (List.map to_hir_mir_statement body, span)
   | Select (cases, span) ->
@@ -300,8 +298,7 @@ and to_hir_mir_statement = function
                 Hir.select_name = case.select_name;
                 Hir.select_expr =
                   Option.map to_hir_mir_expression case.select_expr;
-                Hir.select_body =
-                  List.map to_hir_mir_statement case.select_body;
+                Hir.select_body = List.map to_hir_mir_statement case.select_body;
                 Hir.select_span = case.select_span;
               })
             cases,
@@ -310,4 +307,3 @@ and to_hir_mir_statement = function
   | Errdefer body -> Hir.Errdefer (List.map to_hir_mir_statement body)
   | Break -> Hir.Break
   | Continue -> Hir.Continue
-

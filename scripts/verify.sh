@@ -14,6 +14,14 @@ trap 'rm -rf "$tmp"' EXIT
 
 dune build
 
+# Stdlib gate: format + strict check + committed-contract drift for
+# every shipped module (see scripts/check_stdlib.sh).
+./scripts/check_stdlib.sh
+
+# Format gate for every checked-in source in all languages
+# (see scripts/check_fmt.sh and docs/STYLE.md).
+./scripts/check_fmt.sh
+
 # Run each test suite under its own timeout, in its own session/
 # process group. A hang in one suite (this gate has spun forever
 # twice that way: an infinite loop in a test helper, then a

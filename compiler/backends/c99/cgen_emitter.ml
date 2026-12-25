@@ -70,8 +70,7 @@ let emitf emitter format = Printf.ksprintf (emit emitter) format
 let emit_aux emitter text =
   Buffer.add_string emitter.auxiliary text;
   Buffer.add_char emitter.auxiliary '\n';
-  emitter.auxiliary_lines <-
-    emitter.auxiliary_lines + 1 + count_newlines text
+  emitter.auxiliary_lines <- emitter.auxiliary_lines + 1 + count_newlines text
 
 let emitf_aux emitter format = Printf.ksprintf (emit_aux emitter) format
 
@@ -79,8 +78,7 @@ let record_span emitter span =
   let entry =
     match emitter.recording_segment with
     | None -> Main_line (emitter.output_lines + 1)
-    | Some segment_id ->
-        Aux_segment_line (segment_id, emitter.output_lines + 1)
+    | Some segment_id -> Aux_segment_line (segment_id, emitter.output_lines + 1)
   in
   emitter.source_map <- (entry, span) :: emitter.source_map
 
@@ -152,4 +150,3 @@ let constructor_key = Cgen_names.constructor_key
 let c_string = Cgen_names.c_string
 let c_bytes = Cgen_names.c_bytes
 let clean_number = Cgen_names.clean_number
-

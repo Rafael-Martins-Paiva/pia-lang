@@ -1,0 +1,20 @@
+-- There is no setter in the stdlib, so the present-variable case
+-- cannot be arranged from Pia itself; the contract verified here
+-- is the missing-variable one (None, never an abort), for both the
+-- plain and the secret-labeled lookup.
+from std_env import get_env, get_secret
+from std_io import print
+
+def main() -> unit:
+    let missing = "PIA_STD_ENV_TEST_MISSING_9F3B7D1"
+    match get_env(missing):
+        case Some(_value):
+            panic("unset variable must be None")
+        case None:
+            assert true
+    match get_secret(missing):
+        case Some(_value):
+            panic("unset secret variable must be None")
+        case None:
+            assert true
+    print("env ok")

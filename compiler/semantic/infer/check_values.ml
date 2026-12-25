@@ -57,8 +57,8 @@ let check_value registry module_name (value : Ast.value_decl) aliases =
           checked_value_expression = checked_expression;
           checked_value_hir =
             snd
-              (Check_synthetic.typed_expression registry aliases module_name
-                 [] [] value_info.value_type checked_expression);
+              (Check_synthetic.typed_expression registry aliases module_name []
+                 [] value_info.value_type checked_expression);
         }
 
 let check_values registry module_name (module_ : Ast.module_) aliases =

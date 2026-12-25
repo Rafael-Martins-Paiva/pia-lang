@@ -1,0 +1,202 @@
+#[expose(Socket, NetError, InvalidSocket, ConnectionRefused, ConnectionClosed, HostNotAllowed, InvalidUrl, InvalidRequest, MalformedHttp, TooLarge, TruncatedBody, Timeout, Other, net_error_text, tcp_connect, tcp_connect_public, tcp_listen, tcp_accept, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, poll_readable, _map_net_error, _net_error, _tcp_send_all)]
+#[privileges(net.accept, net.close, net.connect, net.listen, net.local_port, net.recv, net.send, net.timeout, net.udp)]
+#[cap(net)]
+#[effect(fail, net)]
+
+from std_string import slice, join
+
+-- Typed network errors (ADR 0007 section 2). Runtime primitives
+-- report stable messages (strerror / fixed strings); the
+-- classifier maps them to variants and keeps the rest in Other.
+#[derive(show, eq)]
+enum NetError:
+    InvalidSocket
+    ConnectionRefused
+    ConnectionClosed
+    HostNotAllowed
+    InvalidUrl
+    InvalidRequest
+    MalformedHttp
+    TooLarge
+    TruncatedBody
+    Timeout
+    Other(message: str)
+-- Canonical message for a NetError (Other passes the runtime message through).
+def net_error_text(error: NetError) -> str:
+    match error:
+        case InvalidSocket:
+            return "invalid socket"
+        case ConnectionRefused:
+            return "Connection refused"
+        case ConnectionClosed:
+            return "connection closed"
+        case HostNotAllowed:
+            return "host is not allowed"
+        case InvalidUrl:
+            return "invalid url"
+        case InvalidRequest:
+            return "invalid request"
+        case MalformedHttp:
+            return "malformed http message"
+        case TooLarge:
+            return "response too large"
+        case TruncatedBody:
+            return "truncated body"
+        case Timeout:
+            return "timed out"
+        case Other(message):
+            return message
+def _net_contains(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return true
+        index = index + 1
+    return false
+def _net_error(message: str) -> NetError:
+    if _net_contains(message, "invalid socket"):
+        return InvalidSocket
+    if _net_contains(message, "Connection refused"):
+        return ConnectionRefused
+    if _net_contains(message, "connection closed"):
+        return ConnectionClosed
+    if _net_contains(message, "host is not allowed"):
+        return HostNotAllowed
+    if _net_contains(message, "not in allowlist"):
+        return HostNotAllowed
+    if _net_contains(message, "timed out"):
+        return Timeout
+    if _net_contains(message, "too large"):
+        return TooLarge
+    if _net_contains(message, "truncated"):
+        return TruncatedBody
+    if _net_contains(message, "malformed"):
+        return MalformedHttp
+    return Other(message)
+def _map_net_error[T](value: result[T, str]) -> result[T, NetError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_net_error(message))
+-- Opaque handles: values come only from the gated primitives
+-- below (re-typed in the checker, ADR 0007 section 4); user code
+-- cannot forge a socket by naming a raw descriptor.
+-- Opaque TCP/UDP socket handle minted by the gated primitives.
+opaque Socket
+-- Connect a TCP socket to host:port (30s connect timeout).
+#[privileges(net.connect)]
+def tcp_connect(host: str, port: int) -> result[Socket, NetError]:
+    return _map_net_error(__tcp_connect(host, port))
+-- Connect like tcp_connect, but only to public (globally routable)
+-- resolved addresses: hosts resolving to loopback/private/link-local
+-- or documentation ranges are refused. This is the connect path for
+-- trust_url-validated URLs, closing DNS-rebinding escapes where an
+-- allowlisted hostname resolves to an internal address.
+#[privileges(net.connect)]
+def tcp_connect_public(host: str, port: int) -> result[Socket, NetError]:
+    return _map_net_error(__tcp_connect_public(host, port))
+-- Listen on host:port (port 0 picks an ephemeral port; see local_port).
+#[privileges(net.listen)]
+def tcp_listen(host: str, port: int) -> result[Socket, NetError]:
+    return _map_net_error(__tcp_listen(host, port))
+-- Accept one connection on a listening socket.
+#[privileges(net.accept)]
+def tcp_accept(listener: Socket) -> result[Socket, NetError]:
+    return _map_net_error(__tcp_accept(listener))
+-- Send all bytes (loops over partial sends); Ok(bytes sent).
+#[privileges(net.send)]
+def tcp_send(socket: Socket, data: str) -> result[int, NetError]:
+    let mut offset = 0
+    while offset < len(data):
+        match __tcp_send(socket, slice(data, offset, len(data))):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(sent):
+                if sent == 0:
+                    return Err(ConnectionClosed)
+                offset = offset + sent
+    return Ok(offset)
+-- Receive up to max_bytes; Ok("") means the peer closed.
+#[privileges(net.recv)]
+def tcp_recv(socket: Socket, max_bytes: int) -> result[str, NetError]:
+    return _map_net_error(__tcp_recv(socket, max_bytes))
+-- Receive until the peer closes (64 MiB cap).
+#[privileges(net.recv)]
+def tcp_recv_all(socket: Socket) -> result[str, NetError]:
+    -- Accumulate chunks and join once at the end: repeated string
+    -- concatenation is quadratic and a peer could stretch it into a
+    -- CPU denial of service with a large, slow response.
+    let mut chunks: list[str] = []
+    let mut total = 0
+    let mut done = false
+    while not done:
+        match __tcp_recv(socket, 8192):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(chunk):
+                if chunk == "":
+                    done = true
+                else:
+                    total = total + len(chunk)
+                    if total > 67108864:
+                        return Err(TooLarge)
+                    chunks = [chunk] + chunks
+    let mut ordered: list[str] = []
+    let mut index = 0
+    while index < len(chunks):
+        ordered = ordered + [chunks[len(chunks) - 1 - index]]
+        index = index + 1
+    return Ok(join(ordered, ""))
+-- Close a socket (closed/foreign handles are Err(InvalidSocket)).
+#[privileges(net.close)]
+def tcp_close(socket: Socket) -> result[unit, NetError]:
+    return _map_net_error(__tcp_close(socket))
+-- Bound local port of a socket (useful after listening on port 0).
+#[privileges(net.local_port)]
+def local_port(socket: Socket) -> result[int, NetError]:
+    return _map_net_error(__tcp_local_port(socket))
+-- Bind a UDP socket (port 0 picks an ephemeral port).
+#[privileges(net.udp)]
+def udp_bind(port: int) -> result[Socket, NetError]:
+    return _map_net_error(__udp_bind(port))
+-- Send one datagram; Ok(bytes sent).
+#[privileges(net.udp)]
+def udp_send_to(socket: Socket, host: str, port: int, data: str) -> result[int, NetError]:
+    return _map_net_error(__udp_send_to(socket, host, port, data))
+-- Receive one datagram as (data, host, port), truncated to max_bytes.
+#[privileges(net.udp)]
+def udp_recv_from(socket: Socket, max_bytes: int) -> result[(str, str, int), NetError]:
+    return _map_net_error(__udp_recv_from(socket, max_bytes))
+-- Close a UDP socket.
+#[privileges(net.udp)]
+def udp_close(socket: Socket) -> result[unit, NetError]:
+    return _map_net_error(__udp_close(socket))
+-- Set socket send/receive timeout in ms (0 disables the default timeout).
+#[privileges(net.timeout)]
+def set_timeout(socket: Socket, milliseconds: int) -> result[unit, NetError]:
+    return _map_net_error(__set_sock_timeout(socket, milliseconds))
+-- Wait until any of `sockets` is readable (or timeout_ms elapses;
+-- 0 = immediate check), returning the ready subset. This is the
+-- readiness primitive for hand-written nonblocking loops; the
+-- generated `select` statement itself covers channels/futures.
+-- Subset of sockets readable within timeout_ms (0 = immediate check), in input order.
+#[privileges(net.timeout)]
+def poll_readable(sockets: list[Socket], timeout_ms: int) -> result[list[Socket], NetError]:
+    return _map_net_error(__poll_readable(sockets, timeout_ms))
+-- Server-side request reading is transport-generic over a recv
+-- closure: http_serve passes a closure over __tcp_recv, https_serve
+-- over __tls_recv. The handles are opaque, so there is no shared
+-- raw-fd helper to unify them through any more.
+#[privileges(net.send)]
+def _tcp_send_all(socket: Socket, data: str) -> result[int, NetError]:
+    let mut offset = 0
+    while offset < len(data):
+        match __tcp_send(socket, slice(data, offset, len(data))):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(sent):
+                if sent == 0:
+                    return Err(ConnectionClosed)
+                offset = offset + sent
+    return Ok(offset)

@@ -4,9 +4,11 @@
 -- against a naive association-list model.
 
 from std_io import print
-from std_json import Json, Null, Bool, Int, Str, List, Object, parse, dumps
-from std_list import sort, is_sorted, sum
-from std_string import from_codepoints
+from std_json import Json, Null, Bool, Int, Str, List, Object, parse, dumps, json_error_text
+from std_list import sort, is_sorted, sum, contains
+from std_string import from_codepoints, join
+from std_path import normalize
+from std_cli import flag_value, has_flag, positionals
 
 record RngNext:
     value: int
@@ -149,7 +151,7 @@ def main() -> unit:
         let text = dumps(generated.json_value)
         match parse(text):
             case Err(error):
-                panic("json parse failed for " + text + ": " + error)
+                panic("json parse failed for " + text + ": " + json_error_text(error))
                 assert false
             case Ok(parsed):
                 assert dumps(parsed) == text
@@ -195,5 +197,24 @@ def main() -> unit:
                 case None:
                     let present_none = key in map_value
                     assert present_none == false
+        round = round + 1
+    -- Path normalization is idempotent, and CLI parsing round-trips
+    -- generated flag values (generated strings are [a-z], safe as
+    -- flag values and path segments).
+    seed = 555
+    round = 0
+    while round < 200:
+        let seg_part = _rand_below(seed, 4)
+        let segment = ["a", ".", "..", "bb"][seg_part.value]
+        seed = seg_part.seed
+        let text_part = _gen_string(seed, 6)
+        seed = text_part.seed
+        let raw = segment + "/" + text_part.text + "/./x"
+        let once = normalize(raw)
+        assert normalize(once) == once
+        let argv = ["--k=" + text_part.text, "pos"]
+        assert flag_value(argv, "k") == Some(text_part.text)
+        assert has_flag(argv, "k")
+        assert contains(positionals(argv), "pos")
         round = round + 1
     print("property ok")

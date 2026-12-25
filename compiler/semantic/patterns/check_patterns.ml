@@ -545,33 +545,29 @@ module Make (R : S) = struct
     | TNamed (type_name, type_args) -> (
         match R.find_type_opt registry type_name with
         | None -> []
-        | Some type_info ->
-            let substitution =
-              replacements type_info.type_params type_args
-            in
-            (match type_info.kind with
-             | RecordType fields ->
-                 [
-                   ( type_info.type_short_name,
-                     List.map
-                       (fun field ->
-                         substitute_type substitution field.field_type)
-                       fields );
-                 ]
-             | EnumType cases ->
-                 List.map
-                   (fun case ->
-                     ( case.enum_case_name,
-                       List.map
-                         (substitute_type substitution)
-                         case.enum_payload ))
-                   cases))
+        | Some type_info -> (
+            let substitution = replacements type_info.type_params type_args in
+            match type_info.kind with
+            | RecordType fields ->
+                [
+                  ( type_info.type_short_name,
+                    List.map
+                      (fun field ->
+                        substitute_type substitution field.field_type)
+                      fields );
+                ]
+            | EnumType cases ->
+                List.map
+                  (fun case ->
+                    ( case.enum_case_name,
+                      List.map (substitute_type substitution) case.enum_payload
+                    ))
+                  cases))
     | _ -> []
 
   and head_kind pattern =
     match pattern with
-    | Ast.AnyPattern | Ast.VariablePattern _ | Ast.RestPattern _ ->
-        `Wildcard
+    | Ast.AnyPattern | Ast.VariablePattern _ | Ast.RestPattern _ -> `Wildcard
     | Ast.ConstructorPattern (name, args) ->
         `Constructor (constructor_short name, args)
     | Ast.ConstructorNamedPattern (name, fields) ->
@@ -596,12 +592,11 @@ module Make (R : S) = struct
         | head :: rest -> (
             match head_kind head with
             | `Wildcard ->
-                Some
-                  (List.map (fun _ -> Ast.AnyPattern) payload_types @ rest)
+                Some (List.map (fun _ -> Ast.AnyPattern) payload_types @ rest)
             | `Constructor (name, args) when name = ctor_name ->
                 Some (args @ rest)
-            | `Literal literal
-              when literal_constructor literal = Some ctor_name ->
+            | `Literal literal when literal_constructor literal = Some ctor_name
+              ->
                 Some rest
             | `Tuple items when ctor_name = "tuple" -> Some (items @ rest)
             | _ -> None))
@@ -670,17 +665,19 @@ module Make (R : S) = struct
         | Ast.ConstructorPattern (name, args) ->
             let short_name = constructor_short name in
             let payload_types =
-              match List.assoc_opt short_name (signature_of_type registry type_) with
+              match
+                List.assoc_opt short_name (signature_of_type registry type_)
+              with
               | Some payload_types -> payload_types
               | None -> List.map (fun _ -> fresh_var ()) args
             in
             useful registry
               (specialize_rows rows short_name payload_types)
-              (payload_types @ rest_types) (args @ rest_vector)
+              (payload_types @ rest_types)
+              (args @ rest_vector)
         | Ast.ConstructorNamedPattern (name, fields) ->
             useful registry rows types
-              (Ast.ConstructorPattern (name, List.map snd fields)
-              :: rest_vector)
+              (Ast.ConstructorPattern (name, List.map snd fields) :: rest_vector)
         | Ast.TuplePattern items ->
             let payload_types =
               match prune type_ with
@@ -689,13 +686,15 @@ module Make (R : S) = struct
             in
             useful registry
               (specialize_rows rows "tuple" payload_types)
-              (payload_types @ rest_types) (items @ rest_vector)
+              (payload_types @ rest_types)
+              (items @ rest_vector)
         | Ast.ListPattern items ->
             useful registry rows types
               (Check_pattern_util.list_pattern_to_cons items :: rest_vector)
         | Ast.LiteralPattern literal ->
-            useful registry (specialize_literal_rows rows literal) rest_types
-              rest_vector)
+            useful registry
+              (specialize_literal_rows rows literal)
+              rest_types rest_vector)
 
   and vector_exhaustive registry types rows =
     match types with
@@ -826,16 +825,15 @@ module Make (R : S) = struct
           let redundant =
             List.for_all
               (fun root ->
-                not
-                  (useful registry earlier_rows [ scrutinee_type ]
-                     [ root ]))
+                not (useful registry earlier_rows [ scrutinee_type ] [ root ]))
               (Check_pattern_util.pattern_roots case.pattern)
           in
           if redundant && earlier_rows <> [] then
             Check_session.warnings :=
               Diagnostic.warning ~code:"E_MATCH_REDUNDANT_CASE"
                 ~message:
-                  "unreachable match case: an earlier case already matches these values"
+                  "unreachable match case: an earlier case already matches \
+                   these values"
                 ?span:case.span
                 ~hints:[ "remove this case or narrow the earlier pattern" ]
                 ()

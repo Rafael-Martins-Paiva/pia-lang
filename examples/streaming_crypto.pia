@@ -4,7 +4,7 @@
 #[effect(crypto, fail, stdio)]
 
 from std_io import print
-from std_crypto import sha256_hex, sha256_new, sha256_update, sha256_final, encrypt_with_nonce, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, hkdf, to_hex
+from std_crypto import sha256_hex, sha256_new, sha256_update, sha256_final, encrypt_with_nonce, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, hkdf, to_hex, crypto_error_text
 
 def main() -> unit:
     match sha256_new():
@@ -15,16 +15,16 @@ def main() -> unit:
                 case Ok(digest):
                     print(to_hex(digest) == sha256_hex("abcdef"))
                 case Err(error):
-                    print("final failed: " + error)
+                    print("final failed: " + crypto_error_text(error))
         case Err(error):
-            print("sha256_new failed: " + error)
+            print("sha256_new failed: " + crypto_error_text(error))
     match encrypt_with_nonce("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "hello streaming world, this is a longer message!", "aad"):
         case Err(error):
-            print("one-shot failed: " + error)
+            print("one-shot failed: " + crypto_error_text(error))
         case Ok(one_shot):
             match aead_encrypt_new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "aad"):
                 case Err(error):
-                    print("aead new failed: " + error)
+                    print("aead new failed: " + crypto_error_text(error))
                 case Ok(enc_stream):
                     match aead_update(enc_stream, "hello streaming "):
                         case Ok(chunk1):
@@ -41,19 +41,19 @@ def main() -> unit:
                                                                 case Ok(_):
                                                                     print(plain)
                                                                 case Err(error):
-                                                                    print("dec final failed: " + error)
+                                                                    print("dec final failed: " + crypto_error_text(error))
                                                         case Err(error):
-                                                            print("dec update failed: " + error)
+                                                            print("dec update failed: " + crypto_error_text(error))
                                                 case Err(error):
-                                                    print("dec new failed: " + error)
+                                                    print("dec new failed: " + crypto_error_text(error))
                                         case Err(error):
-                                            print("enc final failed: " + error)
+                                            print("enc final failed: " + crypto_error_text(error))
                                 case Err(error):
-                                    print("update failed: " + error)
+                                    print("update failed: " + crypto_error_text(error))
                         case Err(error):
-                            print("update failed: " + error)
+                            print("update failed: " + crypto_error_text(error))
     match hkdf("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c", "\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b\x0b", "\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9", 42):
         case Ok(okm):
             print(to_hex(okm))
         case Err(error):
-            print("hkdf failed: " + error)
+            print("hkdf failed: " + crypto_error_text(error))

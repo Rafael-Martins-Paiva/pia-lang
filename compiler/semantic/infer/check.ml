@@ -8,29 +8,29 @@ open Check_traits
    through a functor parameter). *)
 let check_expression_cell :
     (Check_context.t ->
-     Check_context.vars ->
-     Ast.expression ->
-     Check_types.ty * Ast.expression)
+    Check_context.vars ->
+    Ast.expression ->
+    Check_types.ty * Ast.expression)
     ref =
   ref (fun _ _ _ -> failwith "operators service not installed")
 
 let checked_kind_dispatch_cell :
     (Check_context.t ->
-     Check_types.ty ->
-     string ->
-     string ->
-     Ast.expression list ->
-     Check_types.ty ->
-     (Check_types.ty * Ast.expression) option)
+    Check_types.ty ->
+    string ->
+    string ->
+    Ast.expression list ->
+    Check_types.ty ->
+    (Check_types.ty * Ast.expression) option)
     ref =
   ref (fun _ _ _ _ _ _ -> None)
 
 let check_constructor_cell :
     (Check_context.t ->
-     Check_context.vars ->
-     Check_patterns.constructor_info ->
-     Ast.argument list ->
-     Check_types.ty * Ast.expression)
+    Check_context.vars ->
+    Check_patterns.constructor_info ->
+    Ast.argument list ->
+    Check_types.ty * Ast.expression)
     ref =
   ref (fun _ _ _ _ -> failwith "calls service not installed")
 
@@ -38,16 +38,17 @@ module Operators = Check_operators.Make (struct
   let check_expression ctx vars expression =
     !check_expression_cell ctx vars expression
 
-  let checked_kind_dispatch ctx type_ kind method_name checked_args result_type =
-    !checked_kind_dispatch_cell ctx type_ kind method_name checked_args
-      result_type
+  let checked_kind_dispatch ctx type_ kind method_name checked_args result_type
+      =
+    !checked_kind_dispatch_cell
+      ctx type_ kind method_name checked_args result_type
 end)
 
 let check_block_cell :
     (Check_context.t ->
-     Check_context.vars ->
-     Ast.statement list ->
-     Check_types.ty * Ast.statement list)
+    Check_context.vars ->
+    Ast.statement list ->
+    Check_types.ty * Ast.statement list)
     ref =
   ref (fun _ _ _ -> failwith "closures service not installed")
 
@@ -55,9 +56,10 @@ module Calls = Check_calls.Make (struct
   let check_expression ctx vars expression =
     !check_expression_cell ctx vars expression
 
-  let checked_kind_dispatch ctx type_ kind method_name checked_args result_type =
-    !checked_kind_dispatch_cell ctx type_ kind method_name checked_args
-      result_type
+  let checked_kind_dispatch ctx type_ kind method_name checked_args result_type
+      =
+    !checked_kind_dispatch_cell
+      ctx type_ kind method_name checked_args result_type
 
   let check_constructor ctx vars ctor arguments =
     !check_constructor_cell ctx vars ctor arguments
@@ -67,8 +69,7 @@ module Closures = Check_closures.Make (struct
   let check_expression ctx vars expression =
     !check_expression_cell ctx vars expression
 
-  let check_block ctx vars statements =
-    !check_block_cell ctx vars statements
+  let check_block ctx vars statements = !check_block_cell ctx vars statements
 end)
 
 module Constructors = Check_constructors.Make (struct
@@ -86,8 +87,7 @@ module Statements = Check_statements.Make (struct
   let check_constructor ctx vars ctor arguments =
     Constructors.check_constructor ctx vars ctor arguments
 
-  let instantiate_function func =
-    Calls.instantiate_function func
+  let instantiate_function func = Calls.instantiate_function func
 
   let check_recursive_closure ctx vars name closure =
     Closures.check_recursive_closure ctx vars name closure
@@ -105,53 +105,48 @@ let require_eq_able (ctx : Check_context.t) what type_ =
   match prune type_ with
   | TVar var when var.name = "_" -> ()
   | TVar var ->
-      check_type_satisfies_with_args ctx.registry ctx.function_info
-        var.name "Eq" [] type_
-  | _ ->
-      check_type_satisfies_with_args ctx.registry ctx.function_info what
+      check_type_satisfies_with_args ctx.registry ctx.function_info var.name
         "Eq" [] type_
+  | _ ->
+      check_type_satisfies_with_args ctx.registry ctx.function_info what "Eq" []
+        type_
 
-let rec check_expression (ctx : Check_context.t) vars
-    expression =
+let rec check_expression (ctx : Check_context.t) vars expression =
   (* Anchor diagnostics at this subexpression when the parser
      recorded a span for it (outermost-node spans registered by
-     statements are the fallback when lookup misses). *)
+     statements are the fallback when lookup misses). Restore the
+     previous anchor on return so a failure raised by the caller
+     (e.g. unifying operand types after both sides were checked)
+     reports at the enclosing expression, not at the last
+     subexpression visited in some earlier function or module. *)
+  let saved_span = !Check_session.current_span in
   (match Ast.span_of_expression expression with
-   | Some span -> Check_session.current_span := Some span
-   | None -> ());
-  let type_, checked_expression =
-    check_expression_raw ctx vars
-      expression
-  in
+  | Some span -> Check_session.current_span := Some span
+  | None -> ());
+  let type_, checked_expression = check_expression_raw ctx vars expression in
+  Check_session.current_span := saved_span;
   (* No expression-type table is recorded here: typed Hir for checked
      bodies is built structurally by Check_synthetic.typed_* after the
      whole function/value has been checked (see check_function.ml and
      check_values.ml), when all checker links are final. *)
   (type_, checked_expression)
 
-and check_expression_raw (ctx : Check_context.t) vars
-    expression =
+and check_expression_raw (ctx : Check_context.t) vars expression =
   match expression with
   | Ast.Literal literal -> Check_types.literal_type literal
   | Ast.Variable name ->
       check_no_dynamic_eval name;
       Statements.check_variable ctx vars name
-  | Ast.Constructor name ->
-      check_expression ctx vars
-        (Ast.Variable name)
+  | Ast.Constructor name -> check_expression ctx vars (Ast.Variable name)
   | Ast.ConstructorValue name when name = "None" ->
       Statements.check_variable ctx vars name
-  | Ast.ConstructorValue name ->
-      Constructors.check_constructor_value ctx name
+  | Ast.ConstructorValue name -> Constructors.check_constructor_value ctx name
   | Ast.List items ->
       let element_type = fresh_var () in
       let checked_items =
         List.map
           (fun item ->
-            let item_type, checked_item =
-              check_expression ctx
-                vars item
-            in
+            let item_type, checked_item = check_expression ctx vars item in
             unify element_type item_type;
             checked_item)
           items
@@ -162,23 +157,18 @@ and check_expression_raw (ctx : Check_context.t) vars
       let checked_items =
         List.map
           (fun item ->
-            let item_type, checked_item =
-              check_expression ctx vars item
-            in
+            let item_type, checked_item = check_expression ctx vars item in
             unify element_type item_type;
             checked_item)
           items
       in
-      ( TNamed ("array", [ prune element_type ]),
-        Ast.ArrayLiteral checked_items )
+      (TNamed ("array", [ prune element_type ]), Ast.ArrayLiteral checked_items)
   | Ast.SetLiteral items ->
       let element_type = fresh_var () in
       let checked_items =
         List.map
           (fun item ->
-            let item_type, checked_item =
-              check_expression ctx vars item
-            in
+            let item_type, checked_item = check_expression ctx vars item in
             unify element_type item_type;
             checked_item)
           items
@@ -191,13 +181,9 @@ and check_expression_raw (ctx : Check_context.t) vars
       let checked_entries =
         List.map
           (fun (key, value) ->
-            let key_actual, checked_key =
-              check_expression ctx vars key
-            in
+            let key_actual, checked_key = check_expression ctx vars key in
             unify key_type key_actual;
-            let value_actual, checked_value =
-              check_expression ctx vars value
-            in
+            let value_actual, checked_value = check_expression ctx vars value in
             unify value_type value_actual;
             (checked_key, checked_value))
           entries
@@ -206,70 +192,43 @@ and check_expression_raw (ctx : Check_context.t) vars
       ( TNamed ("map", [ prune key_type; prune value_type ]),
         Ast.MapLiteral checked_entries )
   | Ast.Tuple items ->
-      let checked =
-        List.map
-          (check_expression ctx
-             vars)
-          items
-      in
+      let checked = List.map (check_expression ctx vars) items in
       (TTuple (List.map fst checked), Ast.Tuple (List.map snd checked))
-  | Ast.Call (callee, arguments) ->
-      Calls.check_call ctx vars callee
-        arguments
+  | Ast.Call (callee, arguments) -> Calls.check_call ctx vars callee arguments
   | Ast.CallIndirect (callee, arguments) ->
-      Calls.check_call ctx vars callee
-        arguments
-  | Ast.Closure closure ->
-      Closures.check_closure ctx vars
-        closure
+      Calls.check_call ctx vars callee arguments
+  | Ast.Closure closure -> Closures.check_closure ctx vars closure
   | Ast.Field (record, field_name) -> (
-      match
-        Constructors.module_field_target ctx vars record field_name
-      with
-      | Some name ->
-          check_expression ctx vars
-            (Ast.Variable name)
+      match Constructors.module_field_target ctx vars record field_name with
+      | Some name -> check_expression ctx vars (Ast.Variable name)
       | None -> (
           match
-            Constructors.module_constructor_target ctx vars record
-              field_name
+            Constructors.module_constructor_target ctx vars record field_name
           with
-          | Some name ->
-              Calls.check_call ctx vars
-                (Ast.Variable name) []
+          | Some name -> Calls.check_call ctx vars (Ast.Variable name) []
           | None ->
               let record_type, checked_record =
                 check_expression ctx vars record
               in
               Operators.check_field ctx record_type checked_record field_name))
   | Ast.Binary (operator, left, right) ->
-      Operators.check_binary ctx vars
-        operator left right
+      Operators.check_binary ctx vars operator left right
   | Ast.Unary (operator, operand) ->
-      Operators.check_unary ctx vars operator
-        operand
+      Operators.check_unary ctx vars operator operand
   | Ast.Conditional (condition, then_value, else_value) ->
       let condition_type, checked_condition =
-        check_expression ctx vars
-          condition
+        check_expression ctx vars condition
       in
       let condition_labels, condition_base =
         Check_types.labels_of_type condition_type
       in
       unify TBool condition_base;
       let snapshot = Check_context.linear_snapshot ctx in
-      let then_type, checked_then =
-        check_expression ctx vars
-          then_value
-      in
+      let then_type, checked_then = check_expression ctx vars then_value in
       let then_frames = !(ctx.linear_frames) in
       Check_context.linear_restore ctx snapshot;
-      let else_type, checked_else =
-        check_expression ctx vars
-          else_value
-      in
-      Check_context.linear_join ctx
-        [ then_frames; !(ctx.linear_frames) ];
+      let else_type, checked_else = check_expression ctx vars else_value in
+      Check_context.linear_join ctx [ then_frames; !(ctx.linear_frames) ];
       unify then_type else_type;
       let result_labels, result_base =
         Check_types.labels_of_type (prune then_type)
@@ -290,9 +249,7 @@ and check_expression_raw (ctx : Check_context.t) vars
       let linear_snapshot = Check_context.linear_snapshot ctx in
       let pending_snapshot = !(ctx.pending_serializable) in
       let spawn_snapshot = !(ctx.spawn_scopes) in
-      let operand_type, _checked_operand =
-        check_expression ctx vars operand
-      in
+      let operand_type, _checked_operand = check_expression ctx vars operand in
       Check_context.linear_restore ctx linear_snapshot;
       ctx.pending_serializable := pending_snapshot;
       ctx.spawn_scopes := spawn_snapshot;
@@ -315,16 +272,14 @@ and check_expression_raw (ctx : Check_context.t) vars
             {
               Ast.pattern = Ast.ConstructorPattern ("None", []);
               guard = None;
-              body =
-                [ Ast.Return (Some (Ast.ConstructorValue "None"), None) ];
+              body = [ Ast.Return (Some (Ast.ConstructorValue "None"), None) ];
               span = None;
             }
         | TResult _ ->
             let error_var = "__propagate_error" in
             {
               Ast.pattern =
-                Ast.ConstructorPattern
-                  ("Err", [ Ast.VariablePattern error_var ]);
+                Ast.ConstructorPattern ("Err", [ Ast.VariablePattern error_var ]);
               guard = None;
               body =
                 [
@@ -346,7 +301,7 @@ and check_expression_raw (ctx : Check_context.t) vars
             fail ~code:"E_TYPE_MISMATCH"
               ~message:
                 ("`?` requires option or result operand, got "
-                 ^ type_name operand_base)
+               ^ type_name operand_base)
               ()
       in
       (* The Ok pattern constructor differs for result: rebuild the
@@ -357,19 +312,16 @@ and check_expression_raw (ctx : Check_context.t) vars
             {
               ok_case with
               Ast.pattern =
-                Ast.ConstructorPattern
-                  ("Ok", [ Ast.VariablePattern value_var ]);
+                Ast.ConstructorPattern ("Ok", [ Ast.VariablePattern value_var ]);
             }
         | _ -> ok_case
       in
       Statements.check_match ctx vars operand [ ok_case; fail_case ]
   | Ast.Match (scrutinee, cases) ->
-      Statements.check_match ctx vars
-        scrutinee cases
+      Statements.check_match ctx vars scrutinee cases
   | Ast.Raise raise_expression ->
       let exception_type, checked_exception =
-        check_expression ctx vars
-          raise_expression
+        check_expression ctx vars raise_expression
       in
       (match prune exception_type with
       | TNamed ("exn", _) | TVar _ | TError -> ()
@@ -382,9 +334,7 @@ and check_expression_raw (ctx : Check_context.t) vars
       let result_type = fresh_var () in
       let exception_type = TNamed ("exn", []) in
       let snapshot = Check_context.linear_snapshot ctx in
-      let body_type, checked_body =
-        check_block ctx vars body
-      in
+      let body_type, checked_body = check_block ctx vars body in
       let body_frames = !(ctx.linear_frames) in
       let body_produces_value =
         match List.rev body with Ast.Expr _ :: _ -> true | _ -> false
@@ -422,8 +372,7 @@ and check_expression_raw (ctx : Check_context.t) vars
                   Some checked_guard
             in
             let body_type, checked_case_body =
-              check_block ctx
-                case_vars case.body
+              check_block ctx case_vars case.body
             in
             Check_context.linear_pop_frame ctx;
             paths := !(ctx.linear_frames) :: !paths;
@@ -441,18 +390,14 @@ and check_expression_raw (ctx : Check_context.t) vars
   | Ast.TryFinally (body, cases, finalizer) ->
       let no_break_ctx = { ctx with in_loop = false } in
       let result_type, checked_try =
-        check_expression no_break_ctx vars
-          (Ast.Try (body, cases))
+        check_expression no_break_ctx vars (Ast.Try (body, cases))
       in
       let checked_body, checked_cases =
         match checked_try with
         | Ast.Try (checked_body, checked_cases) -> (checked_body, checked_cases)
         | _ -> assert false
       in
-      let _, checked_finalizer =
-        check_block no_break_ctx vars
-          finalizer
-      in
+      let _, checked_finalizer = check_block no_break_ctx vars finalizer in
       ( prune result_type,
         Ast.TryFinally (checked_body, checked_cases, checked_finalizer) )
   | Ast.FString parts ->
@@ -466,9 +411,7 @@ and check_expression_raw (ctx : Check_context.t) vars
                 let part_type, checked_expression =
                   check_expression ctx vars expression
                 in
-                let part_labels, _ =
-                  Check_types.labels_of_type part_type
-                in
+                let part_labels, _ = Check_types.labels_of_type part_type in
                 fstring_labels :=
                   Check_types.join_label_sets !fstring_labels part_labels;
                 Ast.FExpression checked_expression)
@@ -476,8 +419,7 @@ and check_expression_raw (ctx : Check_context.t) vars
       in
       (Check_types.wrap_labels !fstring_labels TStr, Ast.FString checked_parts)
   | Ast.Index (collection, index) ->
-      Operators.check_index ctx vars
-        collection index
+      Operators.check_index ctx vars collection index
 
 and checked_kind_scheme_var (ctx : Check_context.t) type_ kind =
   match prune type_ with
@@ -491,8 +433,8 @@ and checked_kind_scheme_var (ctx : Check_context.t) type_ kind =
       else None
   | _ -> None
 
-and checked_kind_dispatch (ctx : Check_context.t) type_ kind method_name checked_args
-    result_type =
+and checked_kind_dispatch (ctx : Check_context.t) type_ kind method_name
+    checked_args result_type =
   match checked_kind_scheme_var ctx type_ kind with
   | None -> None
   | Some var ->
@@ -510,10 +452,9 @@ and checked_kind_dispatch (ctx : Check_context.t) type_ kind method_name checked
             (Ast.Variable dispatch_name, checked_arguments @ [ dictionary_arg ])
         )
 
-
 let () =
-  check_expression_cell :=
-    (fun ctx vars expression -> check_expression ctx vars expression);
+  (check_expression_cell :=
+     fun ctx vars expression -> check_expression ctx vars expression);
   checked_kind_dispatch_cell := checked_kind_dispatch;
   check_constructor_cell := Constructors.check_constructor;
   check_block_cell := check_block

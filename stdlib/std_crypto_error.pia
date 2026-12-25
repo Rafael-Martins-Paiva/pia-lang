@@ -1,0 +1,106 @@
+#[expose(CryptoError, InvalidKeySize, InvalidNonceSize, InvalidTagSize, AuthenticationFailed, CiphertextTooShort, InvalidLength, InvalidHex, InvalidBase64, InvalidBase64Padding, InvalidContext, TooManyContexts, LibraryUnavailable, RandomUnavailable, Other, crypto_error_text, _map_crypto_error, _classify_crypto_error)]
+#[effect(fail)]
+
+from std_string import slice
+
+-- Typed crypto errors (ADR 0007 section 2). Runtime primitives
+-- report stable English messages; the classifier maps them to
+-- variants and keeps anything else verbatim in Other.
+#[derive(show, eq)]
+enum CryptoError:
+    InvalidKeySize
+    InvalidNonceSize
+    InvalidTagSize
+    AuthenticationFailed
+    CiphertextTooShort
+    InvalidLength
+    InvalidHex
+    InvalidBase64
+    InvalidBase64Padding
+    InvalidContext
+    TooManyContexts
+    LibraryUnavailable
+    RandomUnavailable
+    Other(message: str)
+-- Canonical message for a CryptoError (Other passes the runtime message through).
+def crypto_error_text(error: CryptoError) -> str:
+    match error:
+        case InvalidKeySize:
+            return "key must be 32 bytes"
+        case InvalidNonceSize:
+            return "nonce must be 12 bytes"
+        case InvalidTagSize:
+            return "tag must be 16 bytes"
+        case AuthenticationFailed:
+            return "authentication failed"
+        case CiphertextTooShort:
+            return "ciphertext too short"
+        case InvalidLength:
+            return "invalid length"
+        case InvalidHex:
+            return "invalid hex"
+        case InvalidBase64:
+            return "invalid base64"
+        case InvalidBase64Padding:
+            return "invalid base64 padding"
+        case InvalidContext:
+            return "invalid context"
+        case TooManyContexts:
+            return "too many contexts"
+        case LibraryUnavailable:
+            return "crypto library unavailable"
+        case RandomUnavailable:
+            return "no OS randomness source available"
+        case Other(message):
+            return message
+def _message_contains(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return true
+        index = index + 1
+    return false
+def _classify_crypto_error(text: str) -> CryptoError:
+    if _message_contains(text, "authentication failed"):
+        return AuthenticationFailed
+    if _message_contains(text, "ciphertext too short"):
+        return CiphertextTooShort
+    if _message_contains(text, "nonce must be 12 bytes"):
+        return InvalidNonceSize
+    if _message_contains(text, "must be 32 bytes"):
+        return InvalidKeySize
+    if _message_contains(text, "tag must be 16 bytes"):
+        return InvalidTagSize
+    if _message_contains(text, "too many hash contexts") or _message_contains(text, "too many AEAD contexts"):
+        return TooManyContexts
+    if _message_contains(text, "invalid hash context") or _message_contains(text, "invalid AEAD context") or _message_contains(text, "context is for"):
+        return InvalidContext
+    if _message_contains(text, "crypto library unavailable"):
+        return LibraryUnavailable
+    if _message_contains(text, "no OS randomness"):
+        return RandomUnavailable
+    if _message_contains(text, "invalid iteration count"):
+        return InvalidLength
+    if _message_contains(text, "invalid derived key length"):
+        return InvalidLength
+    if _message_contains(text, "invalid random byte count"):
+        return InvalidLength
+    if _message_contains(text, "invalid hkdf length"):
+        return InvalidLength
+    if _message_contains(text, "invalid argon2id parameters"):
+        return InvalidLength
+    if _message_contains(text, "salt must be 16 bytes"):
+        return InvalidLength
+    if _message_contains(text, "base64 padding"):
+        return InvalidBase64Padding
+    if _message_contains(text, "base64"):
+        return InvalidBase64
+    if _message_contains(text, "hex"):
+        return InvalidHex
+    return Other(text)
+def _map_crypto_error[T](value: result[T, str]) -> result[T, CryptoError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_classify_crypto_error(message))

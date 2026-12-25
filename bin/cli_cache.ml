@@ -1,5 +1,4 @@
 module Diagnostic = Pia.Diagnostic
-
 open Cli_common
 
 let run_cache action dir =
@@ -20,6 +19,5 @@ let run_cache action dir =
           Printf.printf "cache cleared: %d entr%s removed\n" removed
             (if removed = 1 then "y" else "ies");
           Ok ()
-      | Error message ->
-          Error [ Diagnostic.error ~code:"E_CACHE" ~message () ])
+      | Error message -> Error [ Diagnostic.error ~code:"E_CACHE" ~message () ])
   | _ -> Error [ usage_diagnostic "`pia cache` expects `info` or `clear`" ]

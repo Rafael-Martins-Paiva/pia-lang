@@ -2,7 +2,7 @@
 #[cap(net, spawn, stdio, time)]
 #[effect(fail, net, spawn, stdio, time)]
 
-from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, poll_readable, parse_url, header_value, http_get, http_post, http_serve, tls_connect, HttpRequest, HttpResponse, trust_url_text, trust_url
+from std_net import Socket, Url, tcp_listen, tcp_accept, tcp_connect, tcp_connect_public, tcp_send, tcp_recv, tcp_recv_all, tcp_close, local_port, udp_bind, udp_send_to, udp_recv_from, udp_close, set_timeout, poll_readable, parse_url, header_value, http_get, http_post, http_serve, tls_connect_verified, HttpRequest, HttpResponse, trust_url_text, trust_url, net_error_text, HostNotAllowed
 from std_string import split
 from std_time import sleep_ms
 
@@ -11,7 +11,7 @@ def _must_port(socket: Socket) -> int:
         case Ok(port):
             return port
         case Err(error):
-            panic("local_port failed: " + error)
+            panic("local_port failed: " + net_error_text(error))
             return 0
 
 def _send_response(connection: Socket, response: str) -> int:
@@ -99,7 +99,7 @@ def _echo_handler(request: HttpRequest) -> HttpResponse:
 def _free_port() -> int:
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("tcp_listen failed: " + error)
+            panic("tcp_listen failed: " + net_error_text(error))
             return 0
         case Ok(listener):
             let port = _must_port(listener)
@@ -123,7 +123,7 @@ def _serve_forever(port: int) -> unit:
 def main() -> unit:
     match parse_url("http://example.com/path?q=1"):
         case Err(error):
-            panic("parse_url failed: " + error)
+            panic("parse_url failed: " + net_error_text(error))
             assert false
         case Ok(url):
             assert url.host == "example.com"
@@ -131,7 +131,7 @@ def main() -> unit:
             assert url.path == "/path?q=1"
     match parse_url("http://127.0.0.1:8080"):
         case Err(error):
-            panic("parse_url failed: " + error)
+            panic("parse_url failed: " + net_error_text(error))
             assert false
         case Ok(url):
             assert url.host == "127.0.0.1"
@@ -139,7 +139,7 @@ def main() -> unit:
             assert url.path == "/"
     match parse_url("http://[::1]:9000/x"):
         case Err(error):
-            panic("parse_url failed: " + error)
+            panic("parse_url failed: " + net_error_text(error))
             assert false
         case Ok(url):
             assert url.host == "::1"
@@ -159,34 +159,34 @@ def main() -> unit:
             assert true
     assert header_value([("Content-Type", "text/plain")], "content-type") == Some("text/plain")
     assert header_value([("Content-Type", "text/plain")], "x-missing") == None
-    assert trust_url_text("http://127.0.0.1:8000/data", ["127.0.0.1"]) == Err("host is not allowed")
-    assert trust_url_text("http://localhost/data", ["localhost"]) == Err("host is not allowed")
-    assert trust_url_text("http://[::1]/data", ["::1"]) == Err("host is not allowed")
-    assert trust_url_text("http://10.0.0.5/data", ["10.0.0.5"]) == Err("host is not allowed")
-    assert trust_url_text("http://169.254.169.254/latest", ["169.254.169.254"]) == Err("host is not allowed")
-    assert trust_url_text("http://evil.com/", ["example.com"]) == Err("host not in allowlist")
+    assert trust_url_text("http://127.0.0.1:8000/data", ["127.0.0.1"]) == Err(HostNotAllowed)
+    assert trust_url_text("http://localhost/data", ["localhost"]) == Err(HostNotAllowed)
+    assert trust_url_text("http://[::1]/data", ["::1"]) == Err(HostNotAllowed)
+    assert trust_url_text("http://10.0.0.5/data", ["10.0.0.5"]) == Err(HostNotAllowed)
+    assert trust_url_text("http://169.254.169.254/latest", ["169.254.169.254"]) == Err(HostNotAllowed)
+    assert trust_url_text("http://evil.com/", ["example.com"]) == Err(HostNotAllowed)
     match trust_url_text("http://api.example.com/v1/data", ["*.example.com"]):
         case Err(error):
-            panic("wildcard trust failed: " + error)
+            panic("wildcard trust failed: " + net_error_text(error))
             assert false
         case Ok(trusted_url):
             assert to_str(trusted_url) == "http://api.example.com/v1/data"
     match trust_url_text("http://EXAMPLE.com:8080/x", ["example.com"]):
         case Err(error):
-            panic("case-insensitive trust failed: " + error)
+            panic("case-insensitive trust failed: " + net_error_text(error))
             assert false
         case Ok(trusted_url):
             assert to_str(trusted_url) == "http://EXAMPLE.com:8080/x"
     match parse_url("http://service.internal:9000/health"):
         case Err(error):
-            panic("parse_url failed: " + error)
+            panic("parse_url failed: " + net_error_text(error))
             assert false
         case Ok(parsed_url):
-            assert trust_url(parsed_url, ["other.com"]) == Err("host not in allowlist")
+            assert trust_url(parsed_url, ["other.com"]) == Err(HostNotAllowed)
 
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("tcp_listen failed: " + error)
+            panic("tcp_listen failed: " + net_error_text(error))
             assert false
         case Ok(listener):
             let port = _must_port(listener)
@@ -195,7 +195,7 @@ def main() -> unit:
             let text_server = spawn_value(fn() -> int: _serve_text(listener))
             match http_get("127.0.0.1", port, "/hello"):
                 case Err(error):
-                    panic("http_get failed: " + error)
+                    panic("http_get failed: " + net_error_text(error))
                     assert false
                 case Ok(response):
                     assert response.status == 200
@@ -206,7 +206,7 @@ def main() -> unit:
             let chunked_server = spawn_value(fn() -> int: _serve_chunked(listener))
             match http_get("127.0.0.1", port, "/chunked"):
                 case Err(error):
-                    panic("chunked http_get failed: " + error)
+                    panic("chunked http_get failed: " + net_error_text(error))
                     assert false
                 case Ok(response):
                     assert response.status == 200
@@ -216,7 +216,7 @@ def main() -> unit:
             let echo_server = spawn_value(fn() -> int: _serve_echo(listener))
             match http_post("127.0.0.1", port, "/echo", "{\"a\":1}"):
                 case Err(error):
-                    panic("http_post failed: " + error)
+                    panic("http_post failed: " + net_error_text(error))
                     assert false
                 case Ok(response):
                     assert response.status == 200
@@ -226,17 +226,17 @@ def main() -> unit:
             let raw_server = spawn_value(fn() -> int: _serve_raw(listener))
             match tcp_connect("127.0.0.1", port):
                 case Err(error):
-                    panic("tcp_connect failed: " + error)
+                    panic("tcp_connect failed: " + net_error_text(error))
                     assert false
                 case Ok(connection):
                     match tcp_send(connection, "ping"):
                         case Err(error):
-                            panic("tcp_send failed: " + error)
+                            panic("tcp_send failed: " + net_error_text(error))
                             assert false
                         case Ok(_sent):
                             match tcp_recv_all(connection):
                                 case Err(error):
-                                    panic("tcp_recv_all failed: " + error)
+                                    panic("tcp_recv_all failed: " + net_error_text(error))
                                     assert false
                                 case Ok(data):
                                     assert data == "pong"
@@ -246,20 +246,20 @@ def main() -> unit:
 
             match tcp_close(listener):
                 case Err(error):
-                    panic("tcp_close failed: " + error)
+                    panic("tcp_close failed: " + net_error_text(error))
                     assert false
                 case Ok(_unit):
                     assert true
 
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("tcp_listen failed: " + error)
+            panic("tcp_listen failed: " + net_error_text(error))
             assert false
         case Ok(ephemeral):
             let dead_port = _must_port(ephemeral)
             match tcp_close(ephemeral):
                 case Err(error):
-                    panic("tcp_close failed: " + error)
+                    panic("tcp_close failed: " + net_error_text(error))
                     assert false
                 case Ok(_unit):
                     match http_get("127.0.0.1", dead_port, "/"):
@@ -267,24 +267,24 @@ def main() -> unit:
                             panic("connecting to a closed port must fail")
                             assert false
                         case Err(error):
-                            assert len(error) > 0
+                            assert len(net_error_text(error)) > 0
 
     match udp_bind(0):
         case Err(error):
-            panic("udp_bind failed: " + error)
+            panic("udp_bind failed: " + net_error_text(error))
             assert false
         case Ok(sock):
             let udp_port = _must_port(sock)
             assert udp_port > 0
             match udp_send_to(sock, "127.0.0.1", udp_port, "ping"):
                 case Err(error):
-                    panic("udp_send_to failed: " + error)
+                    panic("udp_send_to failed: " + net_error_text(error))
                     assert false
                 case Ok(sent):
                     assert sent == 4
             match udp_recv_from(sock, 64):
                 case Err(error):
-                    panic("udp_recv_from failed: " + error)
+                    panic("udp_recv_from failed: " + net_error_text(error))
                     assert false
                 case Ok(msg):
                     match msg:
@@ -294,7 +294,7 @@ def main() -> unit:
                             assert from_port == udp_port
             match set_timeout(sock, 50):
                 case Err(error):
-                    panic("set_timeout failed: " + error)
+                    panic("set_timeout failed: " + net_error_text(error))
                     assert false
                 case Ok(_):
                     match udp_recv_from(sock, 64):
@@ -305,7 +305,7 @@ def main() -> unit:
                             assert true
             match udp_close(sock):
                 case Err(error):
-                    panic("udp_close failed: " + error)
+                    panic("udp_close failed: " + net_error_text(error))
                     assert false
                 case Ok(_):
                     assert true
@@ -322,27 +322,37 @@ def main() -> unit:
                 tcp_close(probe)
                 probe_ok = true
     assert probe_ok
+    -- Public-only connect refuses loopback even though it is listening.
+    match tcp_connect_public("127.0.0.1", server_port):
+        case Ok(_sock):
+            panic("tcp_connect_public must refuse loopback addresses")
+            assert false
+        case Err(HostNotAllowed):
+            assert true
+        case Err(error):
+            panic("tcp_connect_public loopback error must be HostNotAllowed: " + net_error_text(error))
+            assert false
     match http_get("127.0.0.1", server_port, "/hello"):
         case Err(error):
-            panic("http_serve get failed: " + error)
+            panic("http_serve get failed: " + net_error_text(error))
             assert false
         case Ok(response):
             assert response.status == 200
             assert response.body == "echo:GET /hello "
     match http_post("127.0.0.1", server_port, "/submit", "payload"):
         case Err(error):
-            panic("http_serve post failed: " + error)
+            panic("http_serve post failed: " + net_error_text(error))
             assert false
         case Ok(response):
             assert response.body == "echo:POST /submit payload"
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("plain listener failed: " + error)
+            panic("plain listener failed: " + net_error_text(error))
             assert false
         case Ok(plain_listener):
             let plain_port = _must_port(plain_listener)
             let closer = spawn(fn() -> unit: _accept_and_close(plain_listener))
-            match tls_connect("127.0.0.1", plain_port):
+            match tls_connect_verified("127.0.0.1", plain_port):
                 case Ok(_sock):
                     panic("TLS handshake against plain TCP server must fail")
                     assert false
@@ -350,7 +360,7 @@ def main() -> unit:
                     assert true
             block_on(closer)
             let _closed_listener = tcp_close(plain_listener)
-    match tls_connect("127.0.0.1", 19997):
+    match tls_connect_verified("127.0.0.1", 19997):
         case Ok(_sock):
             panic("TLS connect to a closed port must fail")
             assert false
@@ -358,31 +368,31 @@ def main() -> unit:
             assert true
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("poll listener failed: " + error)
+            panic("poll listener failed: " + net_error_text(error))
             assert false
         case Ok(listener):
             match local_port(listener):
                 case Ok(port):
                     match tcp_connect("127.0.0.1", port):
                         case Err(error):
-                            panic("poll connect failed: " + error)
+                            panic("poll connect failed: " + net_error_text(error))
                             assert false
                         case Ok(client):
                             match poll_readable([listener], 1000):
                                 case Err(error):
-                                    panic("poll_readable failed: " + error)
+                                    panic("poll_readable failed: " + net_error_text(error))
                                     assert false
                                 case Ok(ready):
                                     assert len(ready) == 1
-                                    assert ready[0].fd == listener.fd
+                                    assert ready[0] == listener
                             match poll_readable([client], 0):
                                 case Err(error):
-                                    panic("poll_readable(client) failed: " + error)
+                                    panic("poll_readable(client) failed: " + net_error_text(error))
                                     assert false
                                 case Ok(ready):
                                     assert len(ready) == 0
                             let _closed_client = tcp_close(client)
                 case Err(error):
-                    panic("poll local_port failed: " + error)
+                    panic("poll local_port failed: " + net_error_text(error))
                     assert false
             let _closed_listener = tcp_close(listener)

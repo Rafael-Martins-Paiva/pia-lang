@@ -9,7 +9,21 @@ type state = {
   mutable position : int;
   file : string;
   mutable elided_counter : int;
+  mutable pending_spans : (Ast.expression * Span.t) list;
+  (* Nesting depth guard: expression/pattern/block recursion is
+     unbounded in the grammar, so a hostile file with 100k nested
+     parentheses (or `not not not …`, or deep block indentation)
+     would overflow the OCaml stack — a crash in check/LSP/watch
+     instead of a diagnostic. *)
+  mutable expr_depth : int;
 }
+
+(* Expression spans are registered only after the whole file is
+   parsed and its AST is promoted to the major heap (see [parse]):
+   physical addresses of young minor-heap nodes move on collection,
+   which would silently invalidate or collide span table keys. *)
+let register_span state expression span =
+  state.pending_spans <- (expression, span) :: state.pending_spans
 
 (* Fresh synthetic lifetime for elided references (&T, &mut T,
    &x): unique per occurrence file-wide so each elided position
@@ -25,6 +39,16 @@ let current state =
 
 let current_span state = (current state).span
 
+let max_expr_depth = 512
+
+let enter_expr state =
+  if state.expr_depth >= max_expr_depth then
+    fail ~code:"E_PARSE_TOO_DEEP"
+      ~message:"nesting too deep (maximum 512 levels)"
+      (current_span state);
+  state.expr_depth <- state.expr_depth + 1
+
+let leave_expr state = state.expr_depth <- state.expr_depth - 1
 
 let peek state offset =
   let index = min (state.position + offset) (Array.length state.tokens - 1) in
@@ -173,10 +197,14 @@ module Types = Parser_types.Make (struct
 end)
 
 let rec parse_expression state =
-  let span = current_span state in
-  let expression = parse_expression_inner state in
-  Ast.register_expression_span expression span;
-  expression
+  enter_expr state;
+  Fun.protect
+    ~finally:(fun () -> leave_expr state)
+    (fun () ->
+      let span = current_span state in
+      let expression = parse_expression_inner state in
+      register_span state expression span;
+      expression)
 
 and parse_expression_inner state = parse_conditional state
 
@@ -206,8 +234,13 @@ and parse_and state =
   loop (parse_not state)
 
 and parse_not state =
-  if match_keyword state "not" then Ast.Unary (Ast.Not, parse_not state)
-  else parse_comparison state
+  enter_expr state;
+  let result =
+    if match_keyword state "not" then Ast.Unary (Ast.Not, parse_not state)
+    else parse_comparison state
+  in
+  leave_expr state;
+  result
 
 and parse_comparison state =
   let rec loop left =
@@ -287,14 +320,19 @@ and parse_multiplicative state =
   loop (parse_unary state)
 
 and parse_unary state =
-  if match_op state "-" then Ast.Unary (Ast.Negate, parse_unary state)
-  else if match_op state "~" then Ast.Unary (Ast.BitNot, parse_unary state)
-  else if match_keyword state "not" then Ast.Unary (Ast.Not, parse_unary state)
-  else if match_op state "*" then
-    Ast.Call
-      ( Ast.Variable "__deref",
-        [ { Ast.name = None; Ast.value = parse_unary state } ] )
-  else parse_postfix state
+  enter_expr state;
+  let result =
+    if match_op state "-" then Ast.Unary (Ast.Negate, parse_unary state)
+    else if match_op state "~" then Ast.Unary (Ast.BitNot, parse_unary state)
+    else if match_keyword state "not" then Ast.Unary (Ast.Not, parse_unary state)
+    else if match_op state "*" then
+      Ast.Call
+        ( Ast.Variable "__deref",
+          [ { Ast.name = None; Ast.value = parse_unary state } ] )
+    else parse_postfix state
+  in
+  leave_expr state;
+  result
 
 and parse_postfix state =
   let rec loop expression =
@@ -307,8 +345,10 @@ and parse_postfix state =
         match expression with
         | Ast.Variable receiver
           when receiver <> "" && name <> ""
-               && receiver.[0] >= 'A' && receiver.[0] <= 'Z'
-               && name.[0] >= 'A' && name.[0] <= 'Z'
+               && receiver.[0] >= 'A'
+               && receiver.[0] <= 'Z'
+               && name.[0] >= 'A'
+               && name.[0] <= 'Z'
                && not (check_op state ".") ->
             Some (receiver ^ "::" ^ name)
         | _ -> None
@@ -376,7 +416,7 @@ and parse_primary state =
       Ast.Literal (Ast.CharLiteral codepoint)
   | Token.FStringLit parts ->
       ignore (advance state);
-      Ast.FString (parse_fstring_parts parts)
+      Ast.FString (parse_fstring_parts state parts)
   | Token.Ident name ->
       ignore (advance state);
       (* `array[...]` / `set[...]` literals: the identifiers are
@@ -402,8 +442,7 @@ and parse_primary state =
             in
             loop []
         in
-        if name = "array" then Ast.ArrayLiteral items
-        else Ast.SetLiteral items)
+        if name = "array" then Ast.ArrayLiteral items else Ast.SetLiteral items)
       else Ast.Variable name
   | Token.Keyword "true" ->
       ignore (advance state);
@@ -449,11 +488,11 @@ and parse_primary state =
   | Token.Op "&" ->
       ignore (advance state);
       let lifetime, mutable_ =
-        if match_op state "'" then begin
+        if match_op state "'" then
           let name = "'" ^ expect_ident state "lifetime name" in
           let mutable_ = match_keyword state "mut" in
           (name, mutable_)
-        end else if match_keyword state "mut" then
+        else if match_keyword state "mut" then
           (fresh_elided_lifetime state, true)
         else (fresh_elided_lifetime state, false)
       in
@@ -495,19 +534,28 @@ and parse_primary state =
         ~message:("expected expression, found " ^ Token.kind_name token.kind)
         token.span
 
-and parse_fstring_parts raw_parts =
+and parse_fstring_parts state raw_parts =
   List.map
     (fun (is_expression, chunk) ->
-      if is_expression then Ast.FExpression (parse_expression_string chunk)
+      if is_expression then
+        Ast.FExpression (parse_expression_string state chunk)
       else Ast.FLiteral chunk)
     raw_parts
 
-and parse_expression_string source =
+and parse_expression_string state source =
   let tokens = Lexer.lex ~file:"" source in
   let parser =
-    { tokens = Array.of_list tokens; position = 0; file = ""; elided_counter = 0 }
+    {
+      tokens = Array.of_list tokens;
+      position = 0;
+      file = "";
+      elided_counter = 0;
+      pending_spans = [];
+      expr_depth = 0;
+    }
   in
   let expression = parse_expression parser in
+  state.pending_spans <- parser.pending_spans @ state.pending_spans;
   (match (current parser).kind with
   | Token.Eof | Token.Newline -> ()
   | _ ->
@@ -531,8 +579,7 @@ and parse_list_literal state =
       expect_keyword state "in";
       let collection = parse_or state in
       let condition =
-        if match_keyword state "if" then Some (parse_expression state)
-        else None
+        if match_keyword state "if" then Some (parse_expression state) else None
       in
       expect_op state "]";
       let acc_name =
@@ -541,8 +588,7 @@ and parse_list_literal state =
       let append_statement =
         Ast.Assign
           ( acc_name,
-            Ast.Binary
-              (Ast.Add, Ast.Variable acc_name, Ast.List [ first ]),
+            Ast.Binary (Ast.Add, Ast.Variable acc_name, Ast.List [ first ]),
             None )
       in
       let loop_body =
@@ -604,9 +650,7 @@ and parse_closure state =
   let type_params_with_constraints =
     Types.parse_type_params_with_constraints state
   in
-  let closure_type_params =
-    List.map fst type_params_with_constraints
-  in
+  let closure_type_params = List.map fst type_params_with_constraints in
   let nonempty_constraints =
     List.filter
       (fun (_, constraints) -> constraints <> [])
@@ -616,8 +660,7 @@ and parse_closure state =
     List.map
       (fun (name, constraints) ->
         ( name,
-          List.map (fun (constraint_name, _) -> constraint_name) constraints
-        ))
+          List.map (fun (constraint_name, _) -> constraint_name) constraints ))
       nonempty_constraints
   in
   let closure_type_param_constraint_args =
@@ -740,7 +783,7 @@ and parse_match_after_keyword state =
     skip_newlines state;
     if match_dedent state then List.rev accumulated
     else if check_eof state then List.rev accumulated
-    else (
+    else
       let case_span = current_span state in
       expect_keyword state "case";
       let pattern = parse_pattern state in
@@ -749,13 +792,15 @@ and parse_match_after_keyword state =
       in
       expect_op state ":";
       let body = parse_block state in
-      cases ({ Ast.pattern; guard; body; span = Some case_span } :: accumulated))
+      cases ({ Ast.pattern; guard; body; span = Some case_span } :: accumulated)
   in
   Ast.Match (scrutinee, cases [])
 
 and parse_block state =
+  enter_expr state;
   if check_newline state then ignore (advance state);
-  if check_indent state then (
+  let result =
+    if check_indent state then (
     ignore (advance state);
     let rec statements accumulated =
       skip_newlines state;
@@ -767,10 +812,13 @@ and parse_block state =
         statements (statement :: accumulated)
     in
     statements [])
-  else
-    let statement = parse_statement state in
-    if check_newline state then ignore (advance state);
-    [ statement ]
+    else
+      let statement = parse_statement state in
+      if check_newline state then ignore (advance state);
+      [ statement ]
+  in
+  leave_expr state;
+  result
 
 and parse_statement state =
   let span = current_span state in
@@ -781,7 +829,7 @@ and parse_statement state =
       | _ ->
           let value_span = current_span state in
           let expr = parse_expression state in
-          Ast.register_expression_span expr value_span;
+          register_span state expr value_span;
           Some expr
     in
     Ast.Return (value, Some span)
@@ -805,7 +853,7 @@ and parse_statement state =
       | _ ->
           let value_span = current_span state in
           let expr = parse_expression state in
-          Ast.register_expression_span expr value_span;
+          register_span state expr value_span;
           expr
     in
     Ast.Let
@@ -825,7 +873,7 @@ and parse_statement state =
     expect_op state "=";
     let value_span = current_span state in
     let value = parse_expression state in
-    Ast.register_expression_span value value_span;
+    register_span state value value_span;
     Ast.Let
       {
         let_name = name;
@@ -839,7 +887,7 @@ and parse_statement state =
   else if match_keyword state "while" then (
     let condition_span = current_span state in
     let condition = parse_expression state in
-    Ast.register_expression_span condition condition_span;
+    register_span state condition condition_span;
     expect_op state ":";
     let body = parse_block state in
     Ast.While (condition, body, Some span))
@@ -848,7 +896,7 @@ and parse_statement state =
     expect_keyword state "in";
     let iterable_span = current_span state in
     let iterable = parse_expression state in
-    Ast.register_expression_span iterable iterable_span;
+    register_span state iterable iterable_span;
     expect_op state ":";
     let body = parse_block state in
     Ast.For (name, iterable, body, Some span))
@@ -901,9 +949,10 @@ and parse_statement state =
         let kind, name, expr =
           if
             check_keyword state "default"
-            || (match (current state).kind with
-                | Token.Ident "default" -> true
-                | _ -> false)
+            ||
+            match (current state).kind with
+            | Token.Ident "default" -> true
+            | _ -> false
           then (
             ignore (advance state);
             (Ast.DefaultCase, None, None))
@@ -931,12 +980,14 @@ and parse_statement state =
         expect_op state ":";
         let body = parse_block state in
         cases
-          ({ Ast.select_kind = kind;
+          ({
+             Ast.select_kind = kind;
              select_name = name;
              select_expr = expr;
              select_body = body;
-             select_span = Some case_span }
-           :: accumulated))
+             select_span = Some case_span;
+           }
+          :: accumulated))
     in
     let cases = cases [] in
     if cases = [] then
@@ -956,10 +1007,13 @@ and parse_statement state =
   else if match_keyword state "try" then
     Ast.Expr (parse_try_after_keyword state)
   else if
-    (match (current state).kind with Token.Ident "assert" -> true | _ -> false)
-    && (match (peek state 1).kind with
-        | Token.Op "(" | Token.Newline | Token.Dedent | Token.Eof -> false
-        | _ -> true)
+    (match (current state).kind with
+    | Token.Ident "assert" -> true
+    | _ -> false)
+    &&
+    match (peek state 1).kind with
+    | Token.Op "(" | Token.Newline | Token.Dedent | Token.Eof -> false
+    | _ -> true
   then (
     (* Bare assert statement: `assert <condition>` (optionally followed by
        `, <message>`) desugars to the assert builtin call. A parenthesized
@@ -968,11 +1022,14 @@ and parse_statement state =
     let condition = parse_expression state in
     let arguments =
       { Ast.name = None; value = condition }
-      :: (if match_op state "," then
-            [ { name = None; value = parse_expression state } ]
-          else [])
+      ::
+      (if match_op state "," then
+         [ { name = None; value = parse_expression state } ]
+       else [])
     in
-    Ast.Expr (Ast.Call (Ast.Variable "assert", arguments)))
+    let call = Ast.Call (Ast.Variable "assert", arguments) in
+    register_span state call span;
+    Ast.Expr call)
   else if match_op state "*" then (
     (* Deref assignment: *r = v desugars to __set_deref(r, v);
        *r += v desugars to __set_deref(r, __deref(r) + v). *)
@@ -1008,9 +1065,11 @@ and parse_statement state =
            [
              { Ast.name = None; Ast.value = Ast.Variable name };
              { Ast.name = None; Ast.value };
-           ])))
+           ] )))
   else
+    let expression_span = current_span state in
     let expression = parse_expression state in
+    register_span state expression expression_span;
     (* Compound assignment (`x += v` and family) desugars to
        `x = x <op> v` over the same targets as plain assignment.
        For index targets the index expression is evaluated twice
@@ -1030,7 +1089,7 @@ and parse_statement state =
       else None
     in
     let is_assignment = compound_op <> None || match_op state "=" in
-    if is_assignment then begin
+    if is_assignment then
       let value () =
         let value_span = current_span state in
         let result =
@@ -1039,7 +1098,7 @@ and parse_statement state =
           | Some operator ->
               Ast.Binary (operator, expression, parse_expression state)
         in
-        Ast.register_expression_span result value_span;
+        register_span state result value_span;
         result
       in
       match expression with
@@ -1068,7 +1127,6 @@ and parse_statement state =
               "assignment target must be a mutable variable, record field, or \
                list element"
             span
-    end
     else Ast.Expr expression
 
 and parse_if state span =
@@ -1101,12 +1159,15 @@ and parse_if state span =
     }
 
 and parse_pattern state =
+  enter_expr state;
   let rec alternatives left =
     if match_op state "|" then
       alternatives (Ast.OrPattern (left, parse_pattern_single state))
     else left
   in
-  alternatives (parse_pattern_single state)
+  let result = alternatives (parse_pattern_single state) in
+  leave_expr state;
+  result
 
 and parse_pattern_single state =
   let token = current state in
@@ -1279,8 +1340,7 @@ let parse_trait_method state =
     List.map
       (fun (name, constraints) ->
         ( name,
-          List.map (fun (constraint_name, _) -> constraint_name) constraints
-        ))
+          List.map (fun (constraint_name, _) -> constraint_name) constraints ))
       nonempty_constraints
   in
   let type_param_constraint_args =
@@ -1363,12 +1423,9 @@ let parse_trait_item state attributes span =
           assoc_params_with_constraints
       then
         fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
-          ~message:
-            "associated type parameters cannot have constraints"
+          ~message:"associated type parameters cannot have constraints"
           (current_span state);
-      let associated_params =
-        List.map fst assoc_params_with_constraints
-      in
+      let associated_params = List.map fst assoc_params_with_constraints in
       let associated_default =
         if match_op state "=" then (
           let default_type = Types.parse_type state in
@@ -1379,11 +1436,13 @@ let parse_trait_item state attributes span =
           None)
       in
       members
-        ( ({ Ast.name = associated_name;
-             type_params = associated_params;
-             default = associated_default }
+        (({
+            Ast.name = associated_name;
+            type_params = associated_params;
+            default = associated_default;
+          }
            : Ast.associated_type_decl)
-          :: associated_types )
+        :: associated_types)
         accumulated)
     else members associated_types (parse_trait_method state :: accumulated)
   in
@@ -1403,8 +1462,7 @@ let rec parse_item state attributes =
   let span = current_span state in
   let async_ = match_keyword state "async" in
   if async_ && not (check_keyword state "def") then
-    fail ~code:"E_PARSE_EXPECTED_DEF"
-      ~message:"expected `def` after `async`"
+    fail ~code:"E_PARSE_EXPECTED_DEF" ~message:"expected `def` after `async`"
       (current_span state);
   if match_keyword state "opaque" then
     let name = expect_type_ident state "opaque type name" in
@@ -1423,8 +1481,7 @@ let rec parse_item state attributes =
     parse_trait_item state attributes span
   else if match_keyword state "impl" then (
     let impl_type_params_with_constraints =
-      if check_op state "[" then
-        Types.parse_type_params_with_constraints state
+      if check_op state "[" then Types.parse_type_params_with_constraints state
       else []
     in
     let impl_type_params = List.map fst impl_type_params_with_constraints in
@@ -1480,14 +1537,14 @@ let rec parse_item state attributes =
             assoc_params_with_constraints
         then
           fail ~code:"E_PARSE_UNEXPECTED_TOKEN"
-            ~message:
-              "associated type parameters cannot have constraints"
+            ~message:"associated type parameters cannot have constraints"
             (current_span state);
         let assoc_params = List.map fst assoc_params_with_constraints in
         expect_op state "=";
         let type_expr = Types.parse_type state in
         expect_newline state;
-        members ((name, assoc_params, type_expr) :: associated_types)
+        members
+          ((name, assoc_params, type_expr) :: associated_types)
           accumulated)
       else
         let item = parse_item state [] in
@@ -1521,8 +1578,7 @@ let rec parse_item state attributes =
     expect_keyword state "def";
     let name = expect_ident state "extern function name" in
     if check_op state "[" then
-      fail ~code:"E_FFI"
-        ~message:"extern functions cannot have type parameters"
+      fail ~code:"E_FFI" ~message:"extern functions cannot have type parameters"
         (current_span state);
     expect_op state "(";
     let params = parse_params state in
@@ -1600,8 +1656,7 @@ let rec parse_item state attributes =
         return_type;
         attributes =
           (if async_ then
-             attributes
-             @ [ { Ast.name = "async"; payload = []; span = None } ]
+             attributes @ [ { Ast.name = "async"; payload = []; span = None } ]
            else attributes);
         body;
         span = Some span;
@@ -1880,7 +1935,12 @@ let rec parse_items state module_attributes items seen_item =
               (fun (attribute : Ast.attribute) ->
                 List.mem attribute.Ast.name
                   [
-                    "expose"; "cap"; "effect"; "privileges"; "trust"; "policy";
+                    "expose";
+                    "cap";
+                    "effect";
+                    "privileges";
+                    "trust";
+                    "policy";
                     "confirm";
                   ])
               attributes
@@ -1913,7 +1973,9 @@ let rec parse_items state module_attributes items seen_item =
       parse_items state module_attributes (nested :: items) true)
     else
       let module_attr_names =
-        [ "expose"; "cap"; "effect"; "privileges"; "trust"; "policy"; "confirm" ]
+        [
+          "expose"; "cap"; "effect"; "privileges"; "trust"; "policy"; "confirm";
+        ]
       in
       let module_attributes, attributes =
         if (not seen_item) && items = [] then
@@ -1931,10 +1993,28 @@ let rec parse_items state module_attributes items seen_item =
 
 let parse ~file tokens =
   let parser =
-    { tokens = Array.of_list tokens; position = 0; file; elided_counter = 0 }
+    {
+      tokens = Array.of_list tokens;
+      position = 0;
+      file;
+      elided_counter = 0;
+      pending_spans = [];
+      expr_depth = 0;
+    }
   in
   let module_attributes, items = parse_items parser [] [] false in
-  { Ast.name = None; attributes = module_attributes; items; span = None }
+  let module_ =
+    { Ast.name = None; attributes = module_attributes; items; span = None }
+  in
+  (* Promote the finished AST (and everything it references) to the
+     major heap before taking physical addresses for the span table:
+     major-heap objects do not move, so keys stay valid for the
+     whole checking phase. *)
+  Gc.major ();
+  List.iter
+    (fun (expression, span) -> Ast.register_expression_span expression span)
+    (List.rev parser.pending_spans);
+  module_
 
 let parse_source ~file contents =
   let tokens = Lexer.lex ~file contents in

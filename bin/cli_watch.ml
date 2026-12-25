@@ -81,15 +81,14 @@ let watched_files entry =
   let visited = ref [] in
   let rec visit path =
     if List.mem path !visited then ()
-    else begin
+    else (
       visited := path :: !visited;
       List.iter
         (fun dotted ->
           match resolve_import path dotted with
           | Some dependency -> visit dependency
           | None -> ())
-        (imports_of_file path)
-    end
+        (imports_of_file path))
   in
   visit entry;
   List.sort_uniq String.compare !visited

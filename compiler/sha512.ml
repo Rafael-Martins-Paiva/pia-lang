@@ -79,7 +79,7 @@ let k : int64 array =
     0x4cc5d4becb3e42b6L;
     0x597f299cfc657e2aL;
     0x5fcb6fab3ad6faecL;
-    0x6c44198c4a475817L
+    0x6c44198c4a475817L;
   |]
 
 let rotate_right value bits =
@@ -91,25 +91,31 @@ let load64 bytes offset =
   let byte index =
     Int64.of_int (Char.code (Bytes.get bytes (offset + index)))
   in
-  Int64.logor (Int64.shift_left (byte 0) 56)
-    (Int64.logor (Int64.shift_left (byte 1) 48)
-       (Int64.logor (Int64.shift_left (byte 2) 40)
-          (Int64.logor (Int64.shift_left (byte 3) 32)
-             (Int64.logor (Int64.shift_left (byte 4) 24)
-                (Int64.logor (Int64.shift_left (byte 5) 16)
+  Int64.logor
+    (Int64.shift_left (byte 0) 56)
+    (Int64.logor
+       (Int64.shift_left (byte 1) 48)
+       (Int64.logor
+          (Int64.shift_left (byte 2) 40)
+          (Int64.logor
+             (Int64.shift_left (byte 3) 32)
+             (Int64.logor
+                (Int64.shift_left (byte 4) 24)
+                (Int64.logor
+                   (Int64.shift_left (byte 5) 16)
                    (Int64.logor (Int64.shift_left (byte 6) 8) (byte 7)))))))
 
 let digest data =
   let h : int64 array =
     [|
       0x6a09e667f3bcc908L;
-    0xbb67ae8584caa73bL;
-    0x3c6ef372fe94f82bL;
-    0xa54ff53a5f1d36f1L;
-    0x510e527fade682d1L;
-    0x9b05688c2b3e6c1fL;
-    0x1f83d9abfb41bd6bL;
-    0x5be0cd19137e2179L
+      0xbb67ae8584caa73bL;
+      0x3c6ef372fe94f82bL;
+      0xa54ff53a5f1d36f1L;
+      0x510e527fade682d1L;
+      0x9b05688c2b3e6c1fL;
+      0x1f83d9abfb41bd6bL;
+      0x5be0cd19137e2179L;
     |]
   in
   let original_length = String.length data in

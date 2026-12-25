@@ -11,17 +11,21 @@
 #include <string.h>
 
 /* Cryptographic primitives (SHA-256/HMAC/PBKDF2, ChaCha20-Poly1305
-   and streaming variants, Argon2id via libsodium, Ed25519/X25519
-   via libcrypto EVP), split from pia_runtime.c. */
+   and streaming variants via libcrypto EVP, Argon2id via libsodium,
+   Ed25519/X25519 via libcrypto EVP), split from pia_runtime.c. */
 
 /* Cryptographic primitives behind `std_crypto`: SHA-256 (FIPS 180-4),
    HMAC (RFC 2104), PBKDF2 (RFC 2898), OS randomness, and ChaCha20-Poly1305
-   AEAD (RFC 8439). Keys, digests, and ciphertexts travel as
-   length-preserved binary strings; only validated parameter shapes are
-   `Err`, never aborts, and authentication failure is an `Err` that
-   releases no plaintext. */
+   AEAD via libcrypto EVP (RFC 8439; no hand-rolled fallback — without
+   libcrypto the AEAD primitives report LibraryUnavailable). Keys,
+   digests, and ciphertexts travel as length-preserved binary strings;
+   only validated parameter shapes are `Err`, never aborts, and
+   authentication failure is an `Err` that releases no plaintext. */
 #define PIA_MAX_RANDOM_BYTES ((size_t)1024 * 1024)
-#define PIA_PBKDF2_MAX_ITERATIONS 10000000LL
+/* Aligned with the 2,000,000 cap hash_password/verify_password enforce
+   in Pia: a caller-supplied iteration count (e.g. from an encoded
+   string at a login endpoint) must not be a CPU-exhaustion dial. */
+#define PIA_PBKDF2_MAX_ITERATIONS 2000000LL
 #define PIA_PBKDF2_MAX_DKLEN 1024LL
 
 typedef struct {
@@ -34,32 +38,19 @@ typedef struct {
 } PiaSha256;
 
 static const uint32_t pia_sha256_k[64] = {
-    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
-    0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U,
-    0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U,
-    0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
-    0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU, 0x983e5152U,
-    0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
-    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU,
-    0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
-    0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U,
-    0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U, 0x1e376c08U,
-    0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU,
-    0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
-    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+    0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+    0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+    0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+    0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+    0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
 
-static uint32_t pia_rotr32(uint32_t value, unsigned bits) {
-    return (value >> bits) | (value << (32U - bits));
-}
+static uint32_t pia_rotr32(uint32_t value, unsigned bits) { return (value >> bits) | (value << (32U - bits)); }
 
 static uint32_t pia_load32_be(const unsigned char *bytes) {
-    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
-           ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
-}
-
-static uint32_t pia_load32_le(const unsigned char *bytes) {
-    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
-           ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) | ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
 }
 
 static void pia_store32_be(unsigned char *bytes, uint32_t value) {
@@ -69,26 +60,14 @@ static void pia_store32_be(unsigned char *bytes, uint32_t value) {
     bytes[3] = (unsigned char)value;
 }
 
-static void pia_store32_le(unsigned char *bytes, uint32_t value) {
-    bytes[0] = (unsigned char)value;
-    bytes[1] = (unsigned char)(value >> 8);
-    bytes[2] = (unsigned char)(value >> 16);
-    bytes[3] = (unsigned char)(value >> 24);
-}
-
-static void pia_sha256_transform(PiaSha256 *ctx,
-                                 const unsigned char block[64]) {
+static void pia_sha256_transform(PiaSha256 *ctx, const unsigned char block[64]) {
     uint32_t w[64];
     uint32_t a, b, c, d, e, f, g, h;
     int index = 0;
-    for (index = 0; index < 16; index++) {
-        w[index] = pia_load32_be(block + index * 4);
-    }
+    for (index = 0; index < 16; index++) { w[index] = pia_load32_be(block + index * 4); }
     for (index = 16; index < 64; index++) {
-        uint32_t s0 = pia_rotr32(w[index - 15], 7) ^
-                      pia_rotr32(w[index - 15], 18) ^ (w[index - 15] >> 3);
-        uint32_t s1 = pia_rotr32(w[index - 2], 17) ^
-                      pia_rotr32(w[index - 2], 19) ^ (w[index - 2] >> 10);
+        uint32_t s0 = pia_rotr32(w[index - 15], 7) ^ pia_rotr32(w[index - 15], 18) ^ (w[index - 15] >> 3);
+        uint32_t s1 = pia_rotr32(w[index - 2], 17) ^ pia_rotr32(w[index - 2], 19) ^ (w[index - 2] >> 10);
         w[index] = w[index - 16] + s0 + w[index - 7] + s1;
     }
     a = ctx->state[0];
@@ -100,12 +79,10 @@ static void pia_sha256_transform(PiaSha256 *ctx,
     g = ctx->state[6];
     h = ctx->state[7];
     for (index = 0; index < 64; index++) {
-        uint32_t big_s1 = pia_rotr32(e, 6) ^ pia_rotr32(e, 11) ^
-                          pia_rotr32(e, 25);
+        uint32_t big_s1 = pia_rotr32(e, 6) ^ pia_rotr32(e, 11) ^ pia_rotr32(e, 25);
         uint32_t ch = (e & f) ^ (~e & g);
         uint32_t temp1 = h + big_s1 + ch + pia_sha256_k[index] + w[index];
-        uint32_t big_s0 = pia_rotr32(a, 2) ^ pia_rotr32(a, 13) ^
-                          pia_rotr32(a, 22);
+        uint32_t big_s0 = pia_rotr32(a, 2) ^ pia_rotr32(a, 13) ^ pia_rotr32(a, 22);
         uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
         uint32_t temp2 = big_s0 + maj;
         h = g;
@@ -140,8 +117,7 @@ static void pia_sha256_init(PiaSha256 *ctx) {
     ctx->buffer_len = 0;
 }
 
-static void pia_sha256_update(PiaSha256 *ctx, const unsigned char *data,
-                              size_t len) {
+static void pia_sha256_update(PiaSha256 *ctx, const unsigned char *data, size_t len) {
     if (len == 0) return;
     ctx->bit_length += (uint64_t)len * 8ULL;
     while (len > 0) {
@@ -168,26 +144,22 @@ static void pia_sha256_final(PiaSha256 *ctx, unsigned char out[32]) {
         ctx->buffer_len = 0;
     }
     while (ctx->buffer_len < 56) ctx->buffer[ctx->buffer_len++] = 0;
-    for (index = 0; index < 8; index++) {
-        ctx->buffer[56 + index] =
-            (unsigned char)(bits >> (56 - index * 8));
-    }
+    for (index = 0; index < 8; index++) { ctx->buffer[56 + index] = (unsigned char)(bits >> (56 - index * 8)); }
     pia_sha256_transform(ctx, ctx->buffer);
-    for (index = 0; index < 8; index++) {
-        pia_store32_be(out + index * 4, ctx->state[index]);
-    }
+    for (index = 0; index < 8; index++) { pia_store32_be(out + index * 4, ctx->state[index]); }
 }
 
-static void pia_sha256_digest(const unsigned char *data, size_t len,
-                              unsigned char out[32]) {
+static void pia_sha256_digest(const unsigned char *data, size_t len, unsigned char out[32]) {
     PiaSha256 ctx;
     pia_sha256_init(&ctx);
     pia_sha256_update(&ctx, data, len);
     pia_sha256_final(&ctx, out);
 }
 
-static void pia_hmac_sha256_parts(const unsigned char *key, size_t key_len,
-                                  const unsigned char *first, size_t first_len,
+static void pia_hmac_sha256_parts(const unsigned char *key,
+                                  size_t key_len,
+                                  const unsigned char *first,
+                                  size_t first_len,
                                   const unsigned char *second,
                                   size_t second_len,
                                   unsigned char out[32]) {
@@ -202,17 +174,13 @@ static void pia_hmac_sha256_parts(const unsigned char *key, size_t key_len,
     } else if (key_len > 0) {
         memcpy(key_block, key, key_len);
     }
-    for (index = 0; index < 64; index++) {
-        pads[index] = (unsigned char)(key_block[index] ^ 0x36);
-    }
+    for (index = 0; index < 64; index++) { pads[index] = (unsigned char)(key_block[index] ^ 0x36); }
     pia_sha256_init(&ctx);
     pia_sha256_update(&ctx, pads, 64);
     pia_sha256_update(&ctx, first, first_len);
     pia_sha256_update(&ctx, second, second_len);
     pia_sha256_final(&ctx, inner);
-    for (index = 0; index < 64; index++) {
-        pads[index] = (unsigned char)(key_block[index] ^ 0x5c);
-    }
+    for (index = 0; index < 64; index++) { pads[index] = (unsigned char)(key_block[index] ^ 0x5c); }
     pia_sha256_init(&ctx);
     pia_sha256_update(&ctx, pads, 64);
     pia_sha256_update(&ctx, inner, 32);
@@ -234,14 +202,12 @@ PValue pia_hmac_sha256(PValue key, PValue data) {
     unsigned char digest[32];
     pia_require_str(key, "hmac_sha256");
     pia_require_str(data, "hmac_sha256");
-    pia_hmac_sha256_parts((const unsigned char *)key.data, key.len,
-                          (const unsigned char *)data.data, data.len, NULL, 0,
-                          digest);
+    pia_hmac_sha256_parts(
+        (const unsigned char *)key.data, key.len, (const unsigned char *)data.data, data.len, NULL, 0, digest);
     return pia_str_len((const char *)digest, 32);
 }
 
-PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value,
-                         PValue dklen_value) {
+PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value, PValue dklen_value) {
     PiaBuf output;
     long long iterations = 0;
     long long dklen = 0;
@@ -257,9 +223,7 @@ PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value,
     if (iterations < 1 || iterations > PIA_PBKDF2_MAX_ITERATIONS) {
         return pia_err_value(pia_str("invalid iteration count"));
     }
-    if (dklen < 1 || dklen > PIA_PBKDF2_MAX_DKLEN) {
-        return pia_err_value(pia_str("invalid derived key length"));
-    }
+    if (dklen < 1 || dklen > PIA_PBKDF2_MAX_DKLEN) { return pia_err_value(pia_str("invalid derived key length")); }
     pia_buf_init(&output);
     while (produced < dklen) {
         unsigned char counter_be[4];
@@ -271,15 +235,15 @@ PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations_value,
         pia_store32_be(counter_be, block_index);
         pia_hmac_sha256_parts((const unsigned char *)password.data,
                               password.len,
-                              (const unsigned char *)salt.data, salt.len,
-                              counter_be, 4, u);
+                              (const unsigned char *)salt.data,
+                              salt.len,
+                              counter_be,
+                              4,
+                              u);
         memcpy(t, u, 32);
         for (round = 1; round < iterations; round++) {
-            pia_hmac_sha256_parts((const unsigned char *)password.data,
-                                  password.len, u, 32, NULL, 0, u);
-            for (index = 0; index < 32; index++) {
-                t[index] = (unsigned char)(t[index] ^ u[index]);
-            }
+            pia_hmac_sha256_parts((const unsigned char *)password.data, password.len, u, 32, NULL, 0, u);
+            for (index = 0; index < 32; index++) { t[index] = (unsigned char)(t[index] ^ u[index]); }
         }
         take = (size_t)((dklen - produced) < 32 ? (dklen - produced) : 32);
         pia_buf_add_len(&output, (const char *)t, take);
@@ -305,14 +269,12 @@ int pia_fill_random(unsigned char *out, size_t len) {
     return 1;
 }
 
-
 PValue pia_crypto_random_bytes(PValue count_value) {
     PiaBuf buffer;
     size_t wanted = 0;
     pia_buf_init(&buffer);
     if (count_value.tag != P_INT) pia_fail("random_bytes requires int count");
-    if (count_value.int_value < 0 ||
-        count_value.int_value > (long long)PIA_MAX_RANDOM_BYTES) {
+    if (count_value.int_value < 0 || count_value.int_value > (long long)PIA_MAX_RANDOM_BYTES) {
         return pia_err_value(pia_str("invalid random byte count"));
     }
     wanted = (size_t)count_value.int_value;
@@ -327,296 +289,21 @@ PValue pia_crypto_random_bytes(PValue count_value) {
     return pia_ok_value(pia_buf_to_str(&buffer));
 }
 
-static uint32_t pia_rotl32(uint32_t value, unsigned bits) {
-    return (value << bits) | (value >> (32U - bits));
-}
+/* ChaCha20-Poly1305 now runs through libcrypto EVP (loaded in the
+   EVP section below); these helpers are its only implementation.
+   There is deliberately no hand-rolled fallback: unaudited local
+   crypto was the risk being removed. */
+static int pia_evp_aead_available(void);
+static void *pia_evp_aead_ctx_new(const unsigned char *key, const unsigned char *nonce, const unsigned char *aad, size_t aad_len, int decrypt);
+static int pia_evp_aead_update(void *ctx, int decrypt, const unsigned char *in, size_t len, unsigned char *out, size_t *out_len);
+static int pia_evp_aead_enc_final(void *ctx, unsigned char tag[16]);
+static int pia_evp_aead_dec_final(void *ctx, const unsigned char tag[16]);
+static void pia_evp_aead_ctx_free(void *ctx);
+static PValue pia_crypto_unavailable(void);
+static PValue pia_evp_aead_encrypt_oneshot(PValue key, PValue nonce, PValue plaintext, PValue aad);
+static PValue pia_evp_aead_decrypt_oneshot(PValue key, PValue nonce, PValue ciphertext, PValue aad);
 
-static void pia_quarter_round(uint32_t state[16], int a, int b, int c,
-                              int d) {
-    state[a] += state[b];
-    state[d] ^= state[a];
-    state[d] = pia_rotl32(state[d], 16);
-    state[c] += state[d];
-    state[b] ^= state[c];
-    state[b] = pia_rotl32(state[b], 12);
-    state[a] += state[b];
-    state[d] ^= state[a];
-    state[d] = pia_rotl32(state[d], 8);
-    state[c] += state[d];
-    state[b] ^= state[c];
-    state[b] = pia_rotl32(state[b], 7);
-}
-
-static void pia_chacha20_block(const unsigned char key[32],
-                               const unsigned char nonce[12],
-                               uint32_t counter, unsigned char out[64]) {
-    uint32_t state[16];
-    uint32_t working[16];
-    int index = 0;
-    int round = 0;
-    state[0] = 0x61707865U;
-    state[1] = 0x3320646eU;
-    state[2] = 0x79622d32U;
-    state[3] = 0x6b206574U;
-    for (index = 0; index < 8; index++) {
-        state[4 + index] = pia_load32_le(key + index * 4);
-    }
-    state[12] = counter;
-    state[13] = pia_load32_le(nonce);
-    state[14] = pia_load32_le(nonce + 4);
-    state[15] = pia_load32_le(nonce + 8);
-    memcpy(working, state, sizeof(state));
-    for (round = 0; round < 10; round++) {
-        pia_quarter_round(working, 0, 4, 8, 12);
-        pia_quarter_round(working, 1, 5, 9, 13);
-        pia_quarter_round(working, 2, 6, 10, 14);
-        pia_quarter_round(working, 3, 7, 11, 15);
-        pia_quarter_round(working, 0, 5, 10, 15);
-        pia_quarter_round(working, 1, 6, 11, 12);
-        pia_quarter_round(working, 2, 7, 8, 13);
-        pia_quarter_round(working, 3, 4, 9, 14);
-    }
-    for (index = 0; index < 16; index++) {
-        pia_store32_le(out + index * 4, working[index] + state[index]);
-    }
-}
-
-static void pia_chacha20_apply(const unsigned char key[32],
-                               const unsigned char nonce[12],
-                               uint32_t counter,
-                               const unsigned char *input, size_t len,
-                               PiaBuf *output) {
-    size_t offset = 0;
-    while (offset < len) {
-        unsigned char keystream[64];
-        unsigned char block[64];
-        size_t take = len - offset;
-        size_t index = 0;
-        if (take > 64) take = 64;
-        pia_chacha20_block(key, nonce, counter, keystream);
-        for (index = 0; index < take; index++) {
-            block[index] =
-                (unsigned char)(input[offset + index] ^ keystream[index]);
-        }
-        pia_buf_add_len(output, (const char *)block, take);
-        offset += take;
-        counter++;
-    }
-}
-
-#define PIA_POLY_MASK 0x3ffffffULL
-
-typedef struct {
-    uint64_t h[5];
-    uint64_t r[5];
-    uint64_t s[5];
-} PiaPoly1305;
-
-static void pia_poly1305_load_limb(const unsigned char *bytes,
-                                   uint64_t limbs[5]) {
-    uint32_t t0 = pia_load32_le(bytes);
-    uint32_t t1 = pia_load32_le(bytes + 4);
-    uint32_t t2 = pia_load32_le(bytes + 8);
-    uint32_t t3 = pia_load32_le(bytes + 12);
-    limbs[0] = (uint64_t)(t0 & 0x3ffffffU);
-    limbs[1] = (uint64_t)(((t0 >> 26) | (t1 << 6)) & 0x3ffffffU);
-    limbs[2] = (uint64_t)(((t1 >> 20) | (t2 << 12)) & 0x3ffffffU);
-    limbs[3] = (uint64_t)(((t2 >> 14) | (t3 << 18)) & 0x3ffffffU);
-    limbs[4] = (uint64_t)((t3 >> 8) & 0x3ffffffU);
-}
-
-static void pia_poly1305_init(PiaPoly1305 *ctx, const unsigned char key[32]) {
-    uint64_t *r = ctx->r;
-    int index = 0;
-    for (index = 0; index < 5; index++) {
-        ctx->h[index] = 0;
-    }
-    pia_poly1305_load_limb(key, r);
-    /* Clamp r per RFC 8439 section 2.5.2. */
-    r[1] &= 0x3ffff03ULL;
-    r[2] &= 0x3ffc0ffULL;
-    r[3] &= 0x3f03fffULL;
-    r[4] &= 0x00fffffULL;
-    /* s holds 5*r for the multiplication; s[0] is never used there. The
-       second key half (pad) is loaded separately at finalization. */
-    ctx->s[0] = 0;
-    for (index = 1; index < 5; index++) {
-        ctx->s[index] = r[index] * 5ULL;
-    }
-}
-
-static void pia_poly1305_block(PiaPoly1305 *ctx, const unsigned char block[16],
-                               int hibit) {
-    uint64_t *h = ctx->h;
-    uint64_t *r = ctx->r;
-    uint64_t *s = ctx->s;
-    uint64_t t[5];
-    uint64_t d[5];
-    uint64_t carry = 0;
-    pia_poly1305_load_limb(block, t);
-    h[0] += t[0];
-    h[1] += t[1];
-    h[2] += t[2];
-    h[3] += t[3];
-    h[4] += t[4] | (hibit ? (1ULL << 24) : 0ULL);
-    d[0] = h[0] * r[0] + h[1] * s[4] + h[2] * s[3] + h[3] * s[2] + h[4] * s[1];
-    d[1] = h[0] * r[1] + h[1] * r[0] + h[2] * s[4] + h[3] * s[3] + h[4] * s[2];
-    d[2] = h[0] * r[2] + h[1] * r[1] + h[2] * r[0] + h[3] * s[4] + h[4] * s[3];
-    d[3] = h[0] * r[3] + h[1] * r[2] + h[2] * r[1] + h[3] * r[0] + h[4] * s[4];
-    d[4] = h[0] * r[4] + h[1] * r[3] + h[2] * r[2] + h[3] * r[1] + h[4] * r[0];
-    carry = d[0] >> 26;
-    h[0] = d[0] & PIA_POLY_MASK;
-    d[1] += carry;
-    carry = d[1] >> 26;
-    h[1] = d[1] & PIA_POLY_MASK;
-    d[2] += carry;
-    carry = d[2] >> 26;
-    h[2] = d[2] & PIA_POLY_MASK;
-    d[3] += carry;
-    carry = d[3] >> 26;
-    h[3] = d[3] & PIA_POLY_MASK;
-    d[4] += carry;
-    carry = d[4] >> 26;
-    h[4] = d[4] & PIA_POLY_MASK;
-    h[0] += carry * 5ULL;
-    carry = h[0] >> 26;
-    h[0] &= PIA_POLY_MASK;
-    h[1] += carry;
-}
-
-static void pia_poly1305_carry(uint64_t h[5]) {
-    uint64_t carry = 0;
-    carry = h[1] >> 26;
-    h[1] &= PIA_POLY_MASK;
-    h[2] += carry;
-    carry = h[2] >> 26;
-    h[2] &= PIA_POLY_MASK;
-    h[3] += carry;
-    carry = h[3] >> 26;
-    h[3] &= PIA_POLY_MASK;
-    h[4] += carry;
-    carry = h[4] >> 26;
-    h[4] &= PIA_POLY_MASK;
-    h[0] += carry * 5ULL;
-    carry = h[0] >> 26;
-    h[0] &= PIA_POLY_MASK;
-    h[1] += carry;
-}
-
-static void pia_poly1305_finish(PiaPoly1305 *ctx, const uint64_t pad[5],
-                                unsigned char tag[16]) {
-    uint64_t prime[5];
-    int compare = 0;
-    int index = 0;
-    pia_poly1305_carry(ctx->h);
-    pia_poly1305_carry(ctx->h);
-    prime[0] = PIA_POLY_MASK - 4ULL;
-    prime[1] = PIA_POLY_MASK;
-    prime[2] = PIA_POLY_MASK;
-    prime[3] = PIA_POLY_MASK;
-    prime[4] = PIA_POLY_MASK;
-    for (index = 4; index >= 0; index--) {
-        if (ctx->h[index] > prime[index]) {
-            compare = 1;
-            break;
-        }
-        if (ctx->h[index] < prime[index]) {
-            compare = -1;
-            break;
-        }
-    }
-    if (compare >= 0) {
-        uint64_t borrow = 0;
-        for (index = 0; index < 5; index++) {
-            uint64_t subtrahend = prime[index] + borrow;
-            borrow = ctx->h[index] < subtrahend ? 1 : 0;
-            ctx->h[index] -= subtrahend;
-        }
-    }
-    for (index = 0; index < 5; index++) {
-        ctx->h[index] += pad[index];
-    }
-    pia_poly1305_carry(ctx->h);
-    {
-        uint64_t bits = 0;
-        unsigned int bits_in = 0;
-        unsigned int out_index = 0;
-        for (index = 0; index < 5 && out_index < 16; index++) {
-            bits |= ctx->h[index] << bits_in;
-            bits_in += 26;
-            while (bits_in >= 8 && out_index < 16) {
-                tag[out_index] = (unsigned char)(bits & 0xffULL);
-                bits >>= 8;
-                bits_in -= 8;
-                out_index++;
-            }
-        }
-        while (out_index < 16) {
-            tag[out_index] = 0;
-            out_index++;
-        }
-    }
-}
-
-static void pia_poly1305_mac(const unsigned char *data, size_t len,
-                             const unsigned char key[32],
-                             unsigned char tag[16]) {
-    PiaPoly1305 ctx;
-    uint64_t pad[5];
-    pia_poly1305_init(&ctx, key);
-    pia_poly1305_load_limb(key + 16, pad);
-    while (len >= 16) {
-        pia_poly1305_block(&ctx, data, 1);
-        data += 16;
-        len -= 16;
-    }
-    if (len > 0) {
-        unsigned char block[16];
-        memset(block, 0, sizeof(block));
-        memcpy(block, data, len);
-        block[len] = 1;
-        pia_poly1305_block(&ctx, block, 0);
-    }
-    pia_poly1305_finish(&ctx, pad, tag);
-
-}
-
-static void pia_poly1305_aead_tag(const unsigned char key[32],
-                                  const unsigned char nonce[12],
-                                  const unsigned char *aad, size_t aad_len,
-                                  const unsigned char *ciphertext,
-                                  size_t ciphertext_len,
-                                  unsigned char tag[16]) {
-    unsigned char first_block[64];
-    unsigned char poly_key[32];
-    PiaBuf mac_data;
-    size_t padding = 0;
-    size_t index = 0;
-    unsigned char lengths[16];
-    pia_chacha20_block(key, nonce, 0, first_block);
-    memcpy(poly_key, first_block, 32);
-    pia_buf_init(&mac_data);
-    if (aad_len > 0) pia_buf_add_len(&mac_data, (const char *)aad, aad_len);
-    padding = (16 - (aad_len % 16)) % 16;
-    for (index = 0; index < padding; index++) pia_buf_char(&mac_data, '\0');
-    if (ciphertext_len > 0) {
-        pia_buf_add_len(&mac_data, (const char *)ciphertext, ciphertext_len);
-    }
-    padding = (16 - (ciphertext_len % 16)) % 16;
-    for (index = 0; index < padding; index++) pia_buf_char(&mac_data, '\0');
-    for (index = 0; index < 8; index++) {
-        lengths[index] = (unsigned char)(((uint64_t)aad_len) >> (index * 8));
-        lengths[8 + index] =
-            (unsigned char)(((uint64_t)ciphertext_len) >> (index * 8));
-    }
-    pia_buf_add_len(&mac_data, (const char *)lengths, 16);
-    pia_poly1305_mac((const unsigned char *)mac_data.data, mac_data.len,
-                     poly_key, tag);
-    if (mac_data.data != NULL) pia_gc_free(mac_data.data);
-}
-
-static int pia_aead_check_key_nonce(PValue key, PValue nonce,
-                                    const char *operation) {
+static int pia_aead_check_key_nonce(PValue key, PValue nonce, const char *operation) {
     pia_require_str(key, operation);
     pia_require_str(nonce, operation);
     if (key.len != 32) return 0;
@@ -624,77 +311,32 @@ static int pia_aead_check_key_nonce(PValue key, PValue nonce,
     return 1;
 }
 
-PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce,
-                                     PValue plaintext, PValue aad) {
-    PiaBuf ciphertext;
-    unsigned char tag[16];
+PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce, PValue plaintext, PValue aad) {
     if (!pia_aead_check_key_nonce(key, nonce, "chacha20_poly1305_encrypt")) {
-        if (key.len != 32) {
-            return pia_err_value(pia_str("key must be 32 bytes"));
-        }
+        if (key.len != 32) { return pia_err_value(pia_str("key must be 32 bytes")); }
         return pia_err_value(pia_str("nonce must be 12 bytes"));
     }
     pia_require_str(plaintext, "chacha20_poly1305_encrypt");
     pia_require_str(aad, "chacha20_poly1305_encrypt");
-    pia_buf_init(&ciphertext);
-    pia_chacha20_apply((const unsigned char *)key.data,
-                       (const unsigned char *)nonce.data, 1,
-                       (const unsigned char *)plaintext.data, plaintext.len,
-                       &ciphertext);
-    pia_poly1305_aead_tag((const unsigned char *)key.data,
-                          (const unsigned char *)nonce.data,
-                          (const unsigned char *)aad.data, aad.len,
-                          (const unsigned char *)ciphertext.data,
-                          ciphertext.len, tag);
-    pia_buf_add_len(&ciphertext, (const char *)tag, 16);
-    return pia_ok_value(pia_buf_to_str(&ciphertext));
+    return pia_evp_aead_encrypt_oneshot(key, nonce, plaintext, aad);
 }
 
-PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
-                                     PValue ciphertext, PValue aad) {
-    unsigned char expected[16];
-    size_t ciphertext_len = 0;
-    unsigned char difference = 0;
-    PiaBuf plaintext;
-    size_t index = 0;
+PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce, PValue ciphertext, PValue aad) {
     if (!pia_aead_check_key_nonce(key, nonce, "chacha20_poly1305_decrypt")) {
-        if (key.len != 32) {
-            return pia_err_value(pia_str("key must be 32 bytes"));
-        }
+        if (key.len != 32) { return pia_err_value(pia_str("key must be 32 bytes")); }
         return pia_err_value(pia_str("nonce must be 12 bytes"));
     }
     pia_require_str(ciphertext, "chacha20_poly1305_decrypt");
     pia_require_str(aad, "chacha20_poly1305_decrypt");
-    if (ciphertext.len < 16) {
-        return pia_err_value(pia_str("ciphertext too short"));
-    }
-    ciphertext_len = ciphertext.len - 16;
-    pia_poly1305_aead_tag((const unsigned char *)key.data,
-                          (const unsigned char *)nonce.data,
-                          (const unsigned char *)aad.data, aad.len,
-                          (const unsigned char *)ciphertext.data,
-                          ciphertext_len, expected);
-    for (index = 0; index < 16; index++) {
-        difference = (unsigned char)(
-            difference |
-            (expected[index] ^ ciphertext.data[ciphertext_len + index]));
-    }
-    if (difference != 0) {
-        return pia_err_value(pia_str("authentication failed"));
-    }
-    pia_buf_init(&plaintext);
-    pia_chacha20_apply((const unsigned char *)key.data,
-                       (const unsigned char *)nonce.data, 1,
-                       (const unsigned char *)ciphertext.data, ciphertext_len,
-                       &plaintext);
-    return pia_ok_value(pia_buf_to_str(&plaintext));
+    if (ciphertext.len < 16) { return pia_err_value(pia_str("ciphertext too short")); }
+    return pia_evp_aead_decrypt_oneshot(key, nonce, ciphertext, aad);
 }
 
+
 /* Streaming hashes/AEAD: fixed handle tables of heap contexts.
-   SHA-256 contexts wrap the one-shot streaming state directly;
-   ChaCha20-Poly1305 streams absorb AAD, then ciphertext, then the
-   length block through a re-filtered Poly1305 (see
-   pia_poly1305_finish). Decrypt streams release plaintext before
+   SHA-256 contexts wrap the incremental state directly;
+   ChaCha20-Poly1305 streams wrap a libcrypto EVP cipher context
+   (AAD fed at creation). Decrypt streams release plaintext before
    the tag is checked at finalization — verify the tag before
    trusting streamed plaintext. */
 #define PIA_STREAM_MAX_HANDLES 64
@@ -733,8 +375,7 @@ static void pia_sha256_stream_release(PiaSha256 *ctx) {
     if (do_free) pia_gc_free(ctx);
 }
 
-static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value,
-                                           const char *operation) {
+static PiaSha256 *pia_sha256_stream_lookup(PValue handle_value, const char *operation) {
     long long handle = 0;
     PiaSha256 *ctx = NULL;
     if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
@@ -762,9 +403,7 @@ PValue pia_sha256_stream_final(PValue handle_value) {
     unsigned char digest[32];
     if (handle_value.tag != P_INT) pia_fail("sha256_final requires int handle");
     handle = handle_value.int_value;
-    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) {
-        return pia_err_value(pia_str("invalid hash context"));
-    }
+    if (handle < 1 || handle > PIA_STREAM_MAX_HANDLES) { return pia_err_value(pia_str("invalid hash context")); }
     pthread_mutex_lock(&pia_sha256_stream_lock);
     ctx = pia_sha256_handles[handle - 1];
     pia_sha256_handles[handle - 1] = NULL;
@@ -777,18 +416,7 @@ PValue pia_sha256_stream_final(PValue handle_value) {
 }
 
 typedef struct {
-    unsigned char key[32];
-    unsigned char nonce[12];
-    uint32_t counter;
-    unsigned char keystream[64];
-    size_t keystream_pos;
-    PiaPoly1305 mac;
-    uint64_t poly_pad[5];
-    unsigned char pending[16];
-    size_t pending_len;
-    uint64_t aad_len;
-    uint64_t ct_len;
-    int in_data_phase;
+    void *cipher_ctx;
     int decrypt;
     int refs;
     int dead;
@@ -797,101 +425,41 @@ typedef struct {
 static PiaAeadStream *pia_aead_handles[PIA_STREAM_MAX_HANDLES];
 static pthread_mutex_t pia_aead_stream_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static void pia_polystream_absorb(PiaAeadStream *stream,
-                                  const unsigned char *data, size_t len) {
-    while (len > 0) {
-        size_t take = 16 - stream->pending_len;
-        if (take > len) take = len;
-        memcpy(stream->pending + stream->pending_len, data, take);
-        stream->pending_len += take;
-        data += take;
-        len -= take;
-        if (stream->pending_len == 16) {
-            pia_poly1305_block(&stream->mac, stream->pending, 1);
-            stream->pending_len = 0;
-        }
-    }
-}
-
-static void pia_polystream_pad16(PiaAeadStream *stream) {
-    static const unsigned char zeros[16] = {0};
-    if (stream->pending_len != 0)
-        pia_polystream_absorb(stream, zeros, 16 - stream->pending_len);
-}
-
-static void pia_aead_stream_begin_data(PiaAeadStream *stream) {
-    if (!stream->in_data_phase) {
-        pia_polystream_pad16(stream);
-        stream->in_data_phase = 1;
-    }
-}
-
-static void pia_aead_stream_finish_tag(PiaAeadStream *stream,
-                                       unsigned char tag[16]) {
-    unsigned char lengths[16];
-    pia_aead_stream_begin_data(stream);
-    pia_polystream_pad16(stream);
-    for (int index = 0; index < 8; index++) {
-        lengths[index] =
-            (unsigned char)((stream->aad_len >> (index * 8)) & 0xff);
-        lengths[8 + index] =
-            (unsigned char)((stream->ct_len >> (index * 8)) & 0xff);
-    }
-    pia_polystream_absorb(stream, lengths, 16);
-    if (stream->pending_len > 0) {
-        unsigned char block[16];
-        memset(block, 0, sizeof(block));
-        memcpy(block, stream->pending, stream->pending_len);
-        block[stream->pending_len] = 1;
-        pia_poly1305_block(&stream->mac, block, 0);
-        stream->pending_len = 0;
-    }
-    pia_poly1305_finish(&stream->mac, stream->poly_pad, tag);
-}
-
-/* Drop one reference; on the last drop of a dead context, wipe
-   key material before freeing. Caller holds one reference. */
+/* Drop one reference; on the last drop of a dead context, free the
+   EVP context. Caller holds one reference. */
 static void pia_aead_stream_release(PiaAeadStream *stream) {
     int do_free = 0;
     pthread_mutex_lock(&pia_aead_stream_lock);
     stream->refs--;
     do_free = stream->dead && stream->refs <= 0;
-    if (do_free) {
-        memset(stream->key, 0, sizeof(stream->key));
-        memset(stream->nonce, 0, sizeof(stream->nonce));
-        memset(stream->keystream, 0, sizeof(stream->keystream));
-        memset(stream->pending, 0, sizeof(stream->pending));
-        memset(&stream->mac, 0, sizeof(stream->mac));
-    }
     pthread_mutex_unlock(&pia_aead_stream_lock);
-    if (do_free) pia_gc_free(stream);
+    if (do_free) {
+        pia_evp_aead_ctx_free(stream->cipher_ctx);
+        memset(stream, 0, sizeof(*stream));
+        pia_gc_free(stream);
+    }
 }
 
-static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad,
-                                  int decrypt, const char *operation) {
+static PValue pia_aead_stream_new(PValue key, PValue nonce, PValue aad, int decrypt, const char *operation) {
     PiaAeadStream *stream = NULL;
-    unsigned char first_block[64];
-    unsigned char poly_key[32];
     int handle = -1;
     if (!pia_aead_check_key_nonce(key, nonce, operation)) {
         return pia_err_value(pia_str("key must be 32 bytes, nonce 12 bytes"));
     }
     pia_require_str(aad, operation);
+    if (!pia_evp_aead_available()) return pia_crypto_unavailable();
     stream = (PiaAeadStream *)pia_xmalloc(sizeof(PiaAeadStream));
     memset(stream, 0, sizeof(PiaAeadStream));
-    memcpy(stream->key, key.data, 32);
-    memcpy(stream->nonce, nonce.data, 12);
-    stream->counter = 1;
-    stream->keystream_pos = 64;
-    stream->aad_len = aad.len;
     stream->decrypt = decrypt;
-    pia_chacha20_block(stream->key, stream->nonce, 0, first_block);
-    memcpy(poly_key, first_block, 32);
-    pia_poly1305_init(&stream->mac, poly_key);
-    pia_poly1305_load_limb(poly_key + 16, stream->poly_pad);
-    if (aad.len > 0)
-        pia_polystream_absorb(stream, (const unsigned char *)aad.data,
-                              aad.len);
+    stream->cipher_ctx = pia_evp_aead_ctx_new((const unsigned char *)key.data,
+                                              (const unsigned char *)nonce.data,
+                                              (const unsigned char *)aad.data,
+                                              aad.len,
+                                              decrypt);
+    if (stream->cipher_ctx == NULL) {
+        pia_gc_free(stream);
+        return pia_crypto_unavailable();
+    }
     stream->refs = 1;
     stream->dead = 0;
     pthread_mutex_lock(&pia_aead_stream_lock);
@@ -919,8 +487,7 @@ PValue pia_aead_dec_new(PValue key, PValue nonce, PValue aad) {
     return pia_aead_stream_new(key, nonce, aad, 1, "aead_dec_new");
 }
 
-static PiaAeadStream *pia_aead_stream_lookup(PValue handle_value,
-                                             const char *operation) {
+static PiaAeadStream *pia_aead_stream_lookup(PValue handle_value, const char *operation) {
     long long handle = 0;
     PiaAeadStream *stream = NULL;
     if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
@@ -933,8 +500,7 @@ static PiaAeadStream *pia_aead_stream_lookup(PValue handle_value,
     return stream;
 }
 
-static PiaAeadStream *pia_aead_stream_take(PValue handle_value,
-                                           const char *operation) {
+static PiaAeadStream *pia_aead_stream_take(PValue handle_value, const char *operation) {
     long long handle = 0;
     PiaAeadStream *stream = NULL;
     if (handle_value.tag != P_INT) pia_fail2(operation, "requires int handle");
@@ -949,88 +515,63 @@ static PiaAeadStream *pia_aead_stream_take(PValue handle_value,
 }
 
 PValue pia_aead_stream_update(PValue handle_value, PValue data) {
-    PiaAeadStream *stream =
-        pia_aead_stream_lookup(handle_value, "aead_stream_update");
-    PiaBuf output;
-    size_t offset = 0;
+    PiaAeadStream *stream = pia_aead_stream_lookup(handle_value, "aead_stream_update");
+    unsigned char *out = NULL;
+    size_t out_len = 0;
+    int ok = 0;
     if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
     pia_require_str(data, "aead_stream_update");
-    pia_aead_stream_begin_data(stream);
-    pia_buf_init(&output);
-    while (offset < (size_t)data.len) {
-        unsigned char chunk[64];
-        size_t take = 0;
-        size_t index = 0;
-        if (stream->keystream_pos >= 64) {
-            pia_chacha20_block(stream->key, stream->nonce, stream->counter,
-                               stream->keystream);
-            stream->counter++;
-            stream->keystream_pos = 0;
-        }
-        take = 64 - stream->keystream_pos;
-        if (take > (size_t)data.len - offset)
-            take = (size_t)data.len - offset;
-        for (index = 0; index < take; index++) {
-            chunk[index] = (unsigned char)(
-                (unsigned char)data.data[offset + index]
-                ^ stream->keystream[stream->keystream_pos + index]);
-        }
-        if (stream->decrypt) {
-            pia_polystream_absorb(
-                stream, (const unsigned char *)data.data + offset, take);
-        } else {
-            pia_polystream_absorb(stream, chunk, take);
-        }
-        pia_buf_add_len(&output, (const char *)chunk, take);
-        stream->ct_len += take;
-        stream->keystream_pos += take;
-        offset += take;
+    out = (unsigned char *)pia_xmalloc(data.len > 0 ? data.len : 1);
+    ok = pia_evp_aead_update(stream->cipher_ctx,
+                              stream->decrypt,
+                              (const unsigned char *)data.data,
+                              data.len,
+                              out,
+                              &out_len);
+    if (!ok) {
+        pia_gc_free(out);
+        pia_aead_stream_release(stream);
+        return pia_err_value(pia_str("AEAD update failed"));
     }
     {
-        PValue result = pia_ok_value(pia_buf_to_str(&output));
+        PValue result = pia_ok_value(pia_str_len((const char *)out, out_len));
+        pia_gc_free(out);
         pia_aead_stream_release(stream);
         return result;
     }
 }
 
 PValue pia_aead_enc_final(PValue handle_value) {
-    PiaAeadStream *stream =
-        pia_aead_stream_take(handle_value, "aead_enc_final");
+    PiaAeadStream *stream = pia_aead_stream_take(handle_value, "aead_enc_final");
     unsigned char tag[16];
     if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
     if (stream->decrypt) {
         pia_aead_stream_release(stream);
         return pia_err_value(pia_str("AEAD context is for decryption"));
     }
-    pia_aead_stream_finish_tag(stream, tag);
+    if (!pia_evp_aead_enc_final(stream->cipher_ctx, tag)) {
+        pia_aead_stream_release(stream);
+        return pia_err_value(pia_str("AEAD finalization failed"));
+    }
     pia_aead_stream_release(stream);
     return pia_ok_value(pia_str_len((const char *)tag, 16));
 }
 
 PValue pia_aead_dec_final(PValue handle_value, PValue tag_value) {
     PiaAeadStream *stream = NULL;
-    unsigned char expected[16];
-    unsigned char difference = 0;
     if (tag_value.tag != P_STR) pia_fail("aead_dec_final requires str tag");
-    if (tag_value.len != 16) {
-        return pia_err_value(pia_str("tag must be 16 bytes"));
-    }
+    if (tag_value.len != 16) { return pia_err_value(pia_str("tag must be 16 bytes")); }
     stream = pia_aead_stream_take(handle_value, "aead_dec_final");
     if (stream == NULL) return pia_err_value(pia_str("invalid AEAD context"));
     if (!stream->decrypt) {
         pia_aead_stream_release(stream);
         return pia_err_value(pia_str("AEAD context is for encryption"));
     }
-    pia_aead_stream_finish_tag(stream, expected);
-    pia_aead_stream_release(stream);
-    for (int index = 0; index < 16; index++) {
-        difference = (unsigned char)(
-            difference
-            | (expected[index] ^ (unsigned char)tag_value.data[index]));
-    }
-    if (difference != 0) {
+    if (!pia_evp_aead_dec_final(stream->cipher_ctx, (const unsigned char *)tag_value.data)) {
+        pia_aead_stream_release(stream);
         return pia_err_value(pia_str("authentication failed"));
     }
+    pia_aead_stream_release(stream);
     return pia_ok_value(pia_unit());
 }
 
@@ -1047,21 +588,23 @@ typedef PiaEvpPkey *(*PiaFnNewRaw)(int, void *, const unsigned char *, size_t);
 typedef int (*PiaFnGetRawPublic)(const PiaEvpPkey *, unsigned char *, size_t *);
 typedef PiaEvpCtx *(*PiaFnCtxNew)(void);
 typedef void (*PiaFnCtxFree)(PiaEvpCtx *);
-typedef int (*PiaFnDigestInit)(PiaEvpCtx *, void **, const void *, void *,
-                               PiaEvpPkey *);
+typedef int (*PiaFnDigestInit)(PiaEvpCtx *, void **, const void *, void *, PiaEvpPkey *);
 typedef int (*PiaFnDigestUpdate)(PiaEvpCtx *, const void *, size_t);
 typedef int (*PiaFnDigestFinal)(PiaEvpCtx *, unsigned char *, size_t *);
-typedef int (*PiaFnDigestVerifyFinal)(PiaEvpCtx *, const unsigned char *,
-                                       size_t);
-typedef int (*PiaFnDigestSign)(PiaEvpCtx *, unsigned char *, size_t *,
-                                const unsigned char *, size_t);
-typedef int (*PiaFnDigestVerify)(PiaEvpCtx *, const unsigned char *, size_t,
-                                  const unsigned char *, size_t);
+typedef int (*PiaFnDigestVerifyFinal)(PiaEvpCtx *, const unsigned char *, size_t);
+typedef int (*PiaFnDigestSign)(PiaEvpCtx *, unsigned char *, size_t *, const unsigned char *, size_t);
+typedef int (*PiaFnDigestVerify)(PiaEvpCtx *, const unsigned char *, size_t, const unsigned char *, size_t);
 typedef void (*PiaFnPkeyFree)(PiaEvpPkey *);
 typedef PiaEvpCtx *(*PiaFnPkeyCtxNew)(PiaEvpPkey *, void *);
 typedef int (*PiaFnDeriveInit)(PiaEvpCtx *);
 typedef int (*PiaFnDeriveSetPeer)(PiaEvpCtx *, PiaEvpPkey *);
 typedef int (*PiaFnDerive)(PiaEvpCtx *, unsigned char *, size_t *);
+typedef void *PiaEvpCipher;
+typedef PiaEvpCipher *(*PiaFnCipherFetch)(void *, const char *, const char *);
+typedef int (*PiaFnCipherInit)(PiaEvpCtx *, PiaEvpCipher *, void *, const unsigned char *, const unsigned char *);
+typedef int (*PiaFnCipherUpdate)(PiaEvpCtx *, unsigned char *, int *, const unsigned char *, int);
+typedef int (*PiaFnCipherFinal)(PiaEvpCtx *, unsigned char *, int *);
+typedef long (*PiaFnCipherCtrl)(PiaEvpCtx *, int, long, void *);
 
 typedef struct {
     int available;
@@ -1079,16 +622,27 @@ typedef struct {
     PiaFnDeriveInit derive_init;
     PiaFnDeriveSetPeer derive_set_peer;
     PiaFnDerive derive;
+    PiaFnCipherFetch cipher_fetch;
+    PiaFnCtxNew cipher_ctx_new;
+    PiaFnCtxFree cipher_ctx_free;
+    PiaFnCipherInit enc_init;
+    PiaFnCipherInit dec_init;
+    PiaFnCipherUpdate enc_update;
+    PiaFnCipherUpdate dec_update;
+    PiaFnCipherFinal enc_final;
+    PiaFnCipherFinal dec_final;
+    PiaFnCipherCtrl cipher_ctrl;
+    PiaEvpCipher *cipher;
+    int aead_available;
 } PiaCryptoDl;
 
 static PiaCryptoDl pia_crypto_dl;
 static pthread_once_t pia_crypto_once = PTHREAD_ONCE_INIT;
 
-#define PIA_CRYPTO_LOAD(field, name)                                       \
-    do {                                                                   \
-        void *pia_sym = dlsym(pia_crypto_handle, name);                    \
-        if (pia_sym != NULL)                                               \
-            memcpy(&pia_crypto_dl.field, &pia_sym, sizeof(pia_sym));       \
+#define PIA_CRYPTO_LOAD(field, name)                                                                                   \
+    do {                                                                                                               \
+        void *pia_sym = dlsym(pia_crypto_handle, name);                                                                \
+        if (pia_sym != NULL) memcpy(&pia_crypto_dl.field, &pia_sym, sizeof(pia_sym));                                  \
     } while (0)
 
 static void pia_crypto_load_once(void) {
@@ -1108,21 +662,31 @@ static void pia_crypto_load_once(void) {
     PIA_CRYPTO_LOAD(derive_init, "EVP_PKEY_derive_init");
     PIA_CRYPTO_LOAD(derive_set_peer, "EVP_PKEY_derive_set_peer");
     PIA_CRYPTO_LOAD(derive, "EVP_PKEY_derive");
+    PIA_CRYPTO_LOAD(cipher_fetch, "EVP_CIPHER_fetch");
+    PIA_CRYPTO_LOAD(cipher_ctx_new, "EVP_CIPHER_CTX_new");
+    PIA_CRYPTO_LOAD(cipher_ctx_free, "EVP_CIPHER_CTX_free");
+    PIA_CRYPTO_LOAD(enc_init, "EVP_EncryptInit_ex");
+    PIA_CRYPTO_LOAD(dec_init, "EVP_DecryptInit_ex");
+    PIA_CRYPTO_LOAD(enc_update, "EVP_EncryptUpdate");
+    PIA_CRYPTO_LOAD(dec_update, "EVP_DecryptUpdate");
+    PIA_CRYPTO_LOAD(enc_final, "EVP_EncryptFinal_ex");
+    PIA_CRYPTO_LOAD(dec_final, "EVP_DecryptFinal_ex");
+    PIA_CRYPTO_LOAD(cipher_ctrl, "EVP_CIPHER_CTX_ctrl");
     pia_crypto_dl.available =
-        pia_crypto_dl.new_private != NULL
-        && pia_crypto_dl.new_public != NULL
-        && pia_crypto_dl.get_public != NULL
-        && pia_crypto_dl.ctx_new != NULL
-        && pia_crypto_dl.ctx_free != NULL
-        && pia_crypto_dl.sign_init != NULL
-        && pia_crypto_dl.verify_init != NULL
-        && pia_crypto_dl.sign_oneshot != NULL
-        && pia_crypto_dl.verify_oneshot != NULL
-        && pia_crypto_dl.pkey_free != NULL
-        && pia_crypto_dl.pkey_ctx_new != NULL
-        && pia_crypto_dl.derive_init != NULL
-        && pia_crypto_dl.derive_set_peer != NULL
-        && pia_crypto_dl.derive != NULL;
+        pia_crypto_dl.new_private != NULL && pia_crypto_dl.new_public != NULL && pia_crypto_dl.get_public != NULL &&
+        pia_crypto_dl.ctx_new != NULL && pia_crypto_dl.ctx_free != NULL && pia_crypto_dl.sign_init != NULL &&
+        pia_crypto_dl.verify_init != NULL && pia_crypto_dl.sign_oneshot != NULL &&
+        pia_crypto_dl.verify_oneshot != NULL && pia_crypto_dl.pkey_free != NULL && pia_crypto_dl.pkey_ctx_new != NULL &&
+        pia_crypto_dl.derive_init != NULL && pia_crypto_dl.derive_set_peer != NULL && pia_crypto_dl.derive != NULL;
+    pia_crypto_dl.aead_available =
+        pia_crypto_dl.cipher_fetch != NULL && pia_crypto_dl.cipher_ctx_new != NULL &&
+        pia_crypto_dl.cipher_ctx_free != NULL && pia_crypto_dl.enc_init != NULL && pia_crypto_dl.dec_init != NULL &&
+        pia_crypto_dl.enc_update != NULL && pia_crypto_dl.dec_update != NULL && pia_crypto_dl.enc_final != NULL &&
+        pia_crypto_dl.dec_final != NULL && pia_crypto_dl.cipher_ctrl != NULL;
+    if (pia_crypto_dl.aead_available) {
+        pia_crypto_dl.cipher = pia_crypto_dl.cipher_fetch(NULL, "CHACHA20-POLY1305", NULL);
+        if (pia_crypto_dl.cipher == NULL) pia_crypto_dl.aead_available = 0;
+    }
 }
 
 #undef PIA_CRYPTO_LOAD
@@ -1132,17 +696,139 @@ static int pia_crypto_available(void) {
     return pia_crypto_dl.available;
 }
 
-static PValue pia_crypto_unavailable(void) {
-    return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
+static PValue pia_crypto_unavailable(void) { return pia_err_value(pia_str("crypto library unavailable (libcrypto)")); }
+
+/* EVP_CTRL_AEAD_* codes (stable OpenSSL ABI, evp.h). */
+#define PIA_EVP_CTRL_AEAD_SET_IVLEN 0x9
+#define PIA_EVP_CTRL_AEAD_GET_TAG 0x10
+#define PIA_EVP_CTRL_AEAD_SET_TAG 0x11
+
+static int pia_evp_aead_available(void) {
+    pthread_once(&pia_crypto_once, pia_crypto_load_once);
+    return pia_crypto_dl.aead_available;
+}
+
+static void *pia_evp_aead_ctx_new(const unsigned char *key, const unsigned char *nonce, const unsigned char *aad, size_t aad_len, int decrypt) {
+    PiaEvpCtx *ctx = NULL;
+    int aad_out_len = 0;
+    if (!pia_evp_aead_available()) return NULL;
+    ctx = pia_crypto_dl.cipher_ctx_new();
+    if (ctx == NULL) return NULL;
+    if (decrypt) {
+        if (pia_crypto_dl.dec_init(ctx, pia_crypto_dl.cipher, NULL, NULL, NULL) != 1) goto fail;
+        if (pia_crypto_dl.cipher_ctrl(ctx, PIA_EVP_CTRL_AEAD_SET_IVLEN, 12, NULL) < 1) goto fail;
+        if (pia_crypto_dl.dec_init(ctx, NULL, NULL, key, nonce) != 1) goto fail;
+        if (aad_len > 0 && pia_crypto_dl.dec_update(ctx, NULL, &aad_out_len, aad, (int)aad_len) != 1) goto fail;
+    } else {
+        if (pia_crypto_dl.enc_init(ctx, pia_crypto_dl.cipher, NULL, NULL, NULL) != 1) goto fail;
+        if (pia_crypto_dl.cipher_ctrl(ctx, PIA_EVP_CTRL_AEAD_SET_IVLEN, 12, NULL) < 1) goto fail;
+        if (pia_crypto_dl.enc_init(ctx, NULL, NULL, key, nonce) != 1) goto fail;
+        if (aad_len > 0 && pia_crypto_dl.enc_update(ctx, NULL, &aad_out_len, aad, (int)aad_len) != 1) goto fail;
+    }
+    return ctx;
+fail:
+    pia_crypto_dl.cipher_ctx_free(ctx);
+    return NULL;
+}
+
+static int pia_evp_aead_update(void *ctx, int decrypt, const unsigned char *in, size_t len, unsigned char *out, size_t *out_len) {
+    int produced = 0;
+    int ok = decrypt ? pia_crypto_dl.dec_update((PiaEvpCtx *)ctx, out, &produced, in, (int)len)
+                     : pia_crypto_dl.enc_update((PiaEvpCtx *)ctx, out, &produced, in, (int)len);
+    if (ok != 1) return 0;
+    *out_len = (size_t)produced;
+    return 1;
+}
+
+static int pia_evp_aead_enc_final(void *ctx, unsigned char tag[16]) {
+    unsigned char scratch[1];
+    int final_len = 0;
+    if (pia_crypto_dl.enc_final((PiaEvpCtx *)ctx, scratch, &final_len) != 1) return 0;
+    if (pia_crypto_dl.cipher_ctrl((PiaEvpCtx *)ctx, PIA_EVP_CTRL_AEAD_GET_TAG, 16, tag) < 1) return 0;
+    return 1;
+}
+
+static int pia_evp_aead_dec_final(void *ctx, const unsigned char tag[16]) {
+    unsigned char scratch[1];
+    int final_len = 0;
+    if (pia_crypto_dl.cipher_ctrl((PiaEvpCtx *)ctx, PIA_EVP_CTRL_AEAD_SET_TAG, 16, (void *)tag) < 1) return 0;
+    return pia_crypto_dl.dec_final((PiaEvpCtx *)ctx, scratch, &final_len) == 1;
+}
+
+static void pia_evp_aead_ctx_free(void *ctx) {
+    if (ctx != NULL) pia_crypto_dl.cipher_ctx_free((PiaEvpCtx *)ctx);
+}
+
+static PValue pia_evp_aead_encrypt_oneshot(PValue key, PValue nonce, PValue plaintext, PValue aad) {
+    void *ctx = NULL;
+    unsigned char *out = NULL;
+    unsigned char tag[16];
+    size_t out_len = 0;
+    PiaBuf result;
+    if (!pia_evp_aead_available()) return pia_crypto_unavailable();
+    ctx = pia_evp_aead_ctx_new((const unsigned char *)key.data,
+                               (const unsigned char *)nonce.data,
+                               (const unsigned char *)aad.data,
+                               aad.len,
+                               0);
+    if (ctx == NULL) return pia_crypto_unavailable();
+    out = (unsigned char *)pia_xmalloc(plaintext.len > 0 ? plaintext.len : 1);
+    if (!pia_evp_aead_update(ctx, 0, (const unsigned char *)plaintext.data, plaintext.len, out, &out_len)
+        || !pia_evp_aead_enc_final(ctx, tag)) {
+        pia_gc_free(out);
+        pia_evp_aead_ctx_free(ctx);
+        return pia_err_value(pia_str("chacha20-poly1305 encryption failed"));
+    }
+    pia_evp_aead_ctx_free(ctx);
+    pia_buf_init(&result);
+    pia_buf_add_len(&result, (const char *)out, out_len);
+    pia_buf_add_len(&result, (const char *)tag, 16);
+    pia_gc_free(out);
+    return pia_ok_value(pia_buf_to_str(&result));
+}
+
+static PValue pia_evp_aead_decrypt_oneshot(PValue key, PValue nonce, PValue ciphertext, PValue aad) {
+    void *ctx = NULL;
+    unsigned char *out = NULL;
+    size_t ciphertext_len = ciphertext.len - 16;
+    size_t out_len = 0;
+    PValue result;
+    if (!pia_evp_aead_available()) return pia_crypto_unavailable();
+    ctx = pia_evp_aead_ctx_new((const unsigned char *)key.data,
+                               (const unsigned char *)nonce.data,
+                               (const unsigned char *)aad.data,
+                               aad.len,
+                               1);
+    if (ctx == NULL) return pia_crypto_unavailable();
+    out = (unsigned char *)pia_xmalloc(ciphertext_len > 0 ? ciphertext_len : 1);
+    if (!pia_evp_aead_update(ctx,
+                              1,
+                              (const unsigned char *)ciphertext.data,
+                              ciphertext_len,
+                              out,
+                              &out_len)
+        || !pia_evp_aead_dec_final(ctx, (const unsigned char *)ciphertext.data + ciphertext_len)) {
+        pia_gc_free(out);
+        pia_evp_aead_ctx_free(ctx);
+        return pia_err_value(pia_str("authentication failed"));
+    }
+    pia_evp_aead_ctx_free(ctx);
+    result = pia_ok_value(pia_str_len((const char *)out, out_len));
+    pia_gc_free(out);
+    return result;
 }
 
 #define PIA_NID_X25519 1034
 #define PIA_NID_ED25519 1087
 
-typedef int (*PiaFnPwhash)(unsigned char *, unsigned long long,
-                               const char *, unsigned long long,
-                               const unsigned char *, unsigned long long,
-                               size_t, int);
+typedef int (*PiaFnPwhash)(unsigned char *,
+                           unsigned long long,
+                           const char *,
+                           unsigned long long,
+                           const unsigned char *,
+                           unsigned long long,
+                           size_t,
+                           int);
 
 static PiaFnPwhash pia_sodium_pwhash = NULL;
 static pthread_once_t pia_sodium_once = PTHREAD_ONCE_INIT;
@@ -1151,8 +837,7 @@ static void pia_sodium_load_once(void) {
     void *handle = pia_dlopen_fallback("libsodium.so.23", "libsodium.so");
     if (handle != NULL) {
         void *pia_sym = dlsym(handle, "crypto_pwhash");
-        if (pia_sym != NULL)
-            memcpy(&pia_sodium_pwhash, &pia_sym, sizeof(pia_sym));
+        if (pia_sym != NULL) memcpy(&pia_sodium_pwhash, &pia_sym, sizeof(pia_sym));
     }
 }
 
@@ -1161,50 +846,46 @@ static int pia_sodium_available(void) {
     return pia_sodium_pwhash != NULL;
 }
 
-PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value,
-                    PValue ops_value, PValue mem_value) {
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len_value, PValue ops_value, PValue mem_value) {
     unsigned char *derived = NULL;
     int ok = 0;
-    if (!pia_sodium_available()) {
-        return pia_err_value(pia_str("crypto library unavailable (libsodium)"));
-    }
+    if (!pia_sodium_available()) { return pia_err_value(pia_str("crypto library unavailable (libsodium)")); }
     pia_require_str(password, "argon2id");
     pia_require_str(salt, "argon2id");
-    if (salt.len != 16) {
-        return pia_err_value(pia_str("argon2id salt must be 16 bytes"));
-    }
-    if (out_len_value.tag != P_INT || ops_value.tag != P_INT
-        || mem_value.tag != P_INT) {
+    if (salt.len != 16) { return pia_err_value(pia_str("argon2id salt must be 16 bytes")); }
+    if (out_len_value.tag != P_INT || ops_value.tag != P_INT || mem_value.tag != P_INT) {
         pia_fail("argon2id requires int length and limits");
     }
-    if (out_len_value.int_value <= 0 || out_len_value.int_value > (long long)PIA_MAX_RANDOM_BYTES
-        || ops_value.int_value <= 0 || ops_value.int_value > 100000
-        || mem_value.int_value <= 0 || mem_value.int_value > 4294967296LL) {
+    /* Memory cap lowered from 4 GiB to 512 MiB: ops/mem are
+       caller-chosen work factors, and an unbounded memlimit is a
+       one-call OOM. Interactive Argon2id needs far less. */
+    if (out_len_value.int_value <= 0 || out_len_value.int_value > (long long)PIA_MAX_RANDOM_BYTES ||
+        ops_value.int_value <= 0 || ops_value.int_value > 100000 || mem_value.int_value <= 0 ||
+        mem_value.int_value > 536870912LL) {
         return pia_err_value(pia_str("invalid argon2id parameters"));
     }
     derived = (unsigned char *)pia_xmalloc((size_t)out_len_value.int_value);
     /* crypto_pwhash_ALG_ARGON2ID13 = 2 */
-    ok = pia_sodium_pwhash(
-             derived, (unsigned long long)out_len_value.int_value,
-             password.data, (unsigned long long)password.len,
-             (const unsigned char *)salt.data,
-             (unsigned long long)ops_value.int_value,
-             (size_t)mem_value.int_value, 2)
-         == 0;
+    ok = pia_sodium_pwhash(derived,
+                           (unsigned long long)out_len_value.int_value,
+                           password.data,
+                           (unsigned long long)password.len,
+                           (const unsigned char *)salt.data,
+                           (unsigned long long)ops_value.int_value,
+                           (size_t)mem_value.int_value,
+                           2) == 0;
     if (!ok) {
         memset(derived, 0, (size_t)out_len_value.int_value);
         pia_gc_free(derived);
         return pia_err_value(pia_str("argon2id derivation failed"));
     }
     {
-        PValue result = pia_str_len((const char *)derived,
-                                    (size_t)out_len_value.int_value);
+        PValue result = pia_str_len((const char *)derived, (size_t)out_len_value.int_value);
         memset(derived, 0, (size_t)out_len_value.int_value);
         pia_gc_free(derived);
         return pia_ok_value(result);
     }
 }
-
 
 static PValue pia_err_concat(const char *prefix, const char *suffix) {
     PiaBuf buffer;
@@ -1216,17 +897,14 @@ static PValue pia_err_concat(const char *prefix, const char *suffix) {
 
 /* Shared raw-public-key derivation for Ed25519/X25519 (identical
    bodies except NID and diagnostic strings). */
-static PValue pia_evp_raw_public(PValue secret, int nid,
-                                 const char *operation, const char *display) {
+static PValue pia_evp_raw_public(PValue secret, int nid, const char *operation, const char *display) {
     PiaEvpPkey pkey = NULL;
     unsigned char pub[32];
     size_t pub_len = sizeof(pub);
     if (!pia_crypto_available()) return pia_crypto_unavailable();
     pia_require_str(secret, operation);
-    if (secret.len != 32)
-        return pia_err_concat(display, " secret key must be 32 bytes");
-    pkey = pia_crypto_dl.new_private(
-        nid, NULL, (const unsigned char *)secret.data, 32);
+    if (secret.len != 32) return pia_err_concat(display, " secret key must be 32 bytes");
+    pkey = pia_crypto_dl.new_private(nid, NULL, (const unsigned char *)secret.data, 32);
     if (pkey == NULL) return pia_err_concat(display, " key rejected");
     if (pia_crypto_dl.get_public(pkey, pub, &pub_len) != 1 || pub_len != 32) {
         pia_crypto_dl.pkey_free(pkey);
@@ -1249,20 +927,14 @@ PValue pia_ed25519_sign(PValue secret, PValue message) {
     if (!pia_crypto_available()) return pia_crypto_unavailable();
     pia_require_str(secret, "ed25519_sign");
     pia_require_str(message, "ed25519_sign");
-    if (secret.len != 32) {
-        return pia_err_value(pia_str("ed25519 secret key must be 32 bytes"));
-    }
-    pkey = pia_crypto_dl.new_private(
-        PIA_NID_ED25519, NULL, (const unsigned char *)secret.data, 32);
+    if (secret.len != 32) { return pia_err_value(pia_str("ed25519 secret key must be 32 bytes")); }
+    pkey = pia_crypto_dl.new_private(PIA_NID_ED25519, NULL, (const unsigned char *)secret.data, 32);
     if (pkey == NULL) return pia_err_value(pia_str("ed25519 key rejected"));
     ctx = pia_crypto_dl.ctx_new();
-    if (ctx != NULL
-        && pia_crypto_dl.sign_init(ctx, NULL, NULL, NULL, pkey) == 1
-        && pia_crypto_dl.sign_oneshot(
-               ctx, signature, &signature_len,
-               (const unsigned char *)message.data, message.len)
-               == 1
-        && signature_len == 64) {
+    if (ctx != NULL && pia_crypto_dl.sign_init(ctx, NULL, NULL, NULL, pkey) == 1 &&
+        pia_crypto_dl.sign_oneshot(ctx, signature, &signature_len, (const unsigned char *)message.data, message.len) ==
+            1 &&
+        signature_len == 64) {
         ok = 1;
     }
     if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
@@ -1271,8 +943,7 @@ PValue pia_ed25519_sign(PValue secret, PValue message) {
     return pia_ok_value(pia_str_len((const char *)signature, 64));
 }
 
-PValue pia_ed25519_verify(PValue public_key, PValue message,
-                          PValue signature) {
+PValue pia_ed25519_verify(PValue public_key, PValue message, PValue signature) {
     PiaEvpPkey pkey = NULL;
     PiaEvpCtx *ctx = NULL;
     int verified = 0;
@@ -1281,16 +952,12 @@ PValue pia_ed25519_verify(PValue public_key, PValue message,
     pia_require_str(message, "ed25519_verify");
     pia_require_str(signature, "ed25519_verify");
     if (public_key.len != 32 || signature.len != 64) return pia_bool(0);
-    pkey = pia_crypto_dl.new_public(
-        PIA_NID_ED25519, NULL, (const unsigned char *)public_key.data, 32);
+    pkey = pia_crypto_dl.new_public(PIA_NID_ED25519, NULL, (const unsigned char *)public_key.data, 32);
     if (pkey == NULL) return pia_bool(0);
     ctx = pia_crypto_dl.ctx_new();
-    if (ctx != NULL
-        && pia_crypto_dl.verify_init(ctx, NULL, NULL, NULL, pkey) == 1
-        && pia_crypto_dl.verify_oneshot(
-               ctx, (const unsigned char *)signature.data, 64,
-               (const unsigned char *)message.data, message.len)
-               == 1) {
+    if (ctx != NULL && pia_crypto_dl.verify_init(ctx, NULL, NULL, NULL, pkey) == 1 &&
+        pia_crypto_dl.verify_oneshot(
+            ctx, (const unsigned char *)signature.data, 64, (const unsigned char *)message.data, message.len) == 1) {
         verified = 1;
     }
     if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
@@ -1312,21 +979,24 @@ PValue pia_x25519_shared(PValue secret, PValue peer_public) {
     if (!pia_crypto_available()) return pia_crypto_unavailable();
     pia_require_str(secret, "x25519_shared");
     pia_require_str(peer_public, "x25519_shared");
-    if (secret.len != 32 || peer_public.len != 32) {
-        return pia_err_value(pia_str("x25519 keys must be 32 bytes"));
-    }
-    priv = pia_crypto_dl.new_private(
-        PIA_NID_X25519, NULL, (const unsigned char *)secret.data, 32);
-    peer = pia_crypto_dl.new_public(
-        PIA_NID_X25519, NULL, (const unsigned char *)peer_public.data, 32);
+    if (secret.len != 32 || peer_public.len != 32) { return pia_err_value(pia_str("x25519 keys must be 32 bytes")); }
+    priv = pia_crypto_dl.new_private(PIA_NID_X25519, NULL, (const unsigned char *)secret.data, 32);
+    peer = pia_crypto_dl.new_public(PIA_NID_X25519, NULL, (const unsigned char *)peer_public.data, 32);
     if (priv != NULL && peer != NULL) {
         ctx = pia_crypto_dl.pkey_ctx_new(priv, NULL);
-        if (ctx != NULL
-            && pia_crypto_dl.derive_init(ctx) == 1
-            && pia_crypto_dl.derive_set_peer(ctx, peer) == 1
-            && pia_crypto_dl.derive(ctx, shared, &shared_len) == 1
-            && shared_len == 32) {
-            ok = 1;
+        if (ctx != NULL && pia_crypto_dl.derive_init(ctx) == 1 && pia_crypto_dl.derive_set_peer(ctx, peer) == 1 &&
+            pia_crypto_dl.derive(ctx, shared, &shared_len) == 1 && shared_len == 32) {
+            /* Reject low-order peer keys explicitly: an all-zero shared
+               secret is a known constant, not a secret. (Whether the
+               EVP layer rejects it is version-dependent; do not rely
+               on it — this is the classic X25519 invalid-curve check,
+               cf. libsodium's crypto_scalarmult.) */
+            unsigned char any_nonzero = 0;
+            int byte_index = 0;
+            for (byte_index = 0; byte_index < 32; byte_index++) {
+                any_nonzero = (unsigned char)(any_nonzero | shared[byte_index]);
+            }
+            ok = any_nonzero != 0;
         }
     }
     if (ctx != NULL) pia_crypto_dl.ctx_free(ctx);
@@ -1336,8 +1006,7 @@ PValue pia_x25519_shared(PValue secret, PValue peer_public) {
     return pia_ok_value(pia_str_len((const char *)shared, 32));
 }
 #else
-PValue pia_argon2id(PValue password, PValue salt, PValue out_len,
-                    PValue opslimit, PValue memlimit) {
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len, PValue opslimit, PValue memlimit) {
     (void)password;
     (void)salt;
     (void)out_len;
@@ -1369,5 +1038,48 @@ PValue pia_x25519_shared(PValue secret, PValue peer_public) {
     (void)peer_public;
     return pia_err_value(pia_str("crypto library unavailable (libcrypto)"));
 }
+static PValue pia_crypto_unavailable(void) { return pia_err_value(pia_str("crypto library unavailable (libcrypto)")); }
+static int pia_evp_aead_available(void) { return 0; }
+static void *pia_evp_aead_ctx_new(const unsigned char *key, const unsigned char *nonce, const unsigned char *aad, size_t aad_len, int decrypt) {
+    (void)key;
+    (void)nonce;
+    (void)aad;
+    (void)aad_len;
+    (void)decrypt;
+    return NULL;
+}
+static int pia_evp_aead_update(void *ctx, int decrypt, const unsigned char *in, size_t len, unsigned char *out, size_t *out_len) {
+    (void)ctx;
+    (void)decrypt;
+    (void)in;
+    (void)len;
+    (void)out;
+    (void)out_len;
+    return 0;
+}
+static int pia_evp_aead_enc_final(void *ctx, unsigned char tag[16]) {
+    (void)ctx;
+    (void)tag;
+    return 0;
+}
+static int pia_evp_aead_dec_final(void *ctx, const unsigned char tag[16]) {
+    (void)ctx;
+    (void)tag;
+    return 0;
+}
+static void pia_evp_aead_ctx_free(void *ctx) { (void)ctx; }
+static PValue pia_evp_aead_encrypt_oneshot(PValue key, PValue nonce, PValue plaintext, PValue aad) {
+    (void)key;
+    (void)nonce;
+    (void)plaintext;
+    (void)aad;
+    return pia_crypto_unavailable();
+}
+static PValue pia_evp_aead_decrypt_oneshot(PValue key, PValue nonce, PValue ciphertext, PValue aad) {
+    (void)key;
+    (void)nonce;
+    (void)ciphertext;
+    (void)aad;
+    return pia_crypto_unavailable();
+}
 #endif
-

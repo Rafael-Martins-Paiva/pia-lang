@@ -31,6 +31,7 @@ val load_config :
 
 val without_provenance : Json.t -> Json.t
 val with_provenance : Json.t -> Json.t -> Json.t
+
 val verify_contents :
   config -> path:string -> contents:string -> (unit, trust_error) result
 (** Verifies one contract's provenance signature (when trust roots are

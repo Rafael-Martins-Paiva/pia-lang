@@ -1,3 +1,4 @@
+#[policy(allow_spawn_shared_mut)]
 #[expose(main)]
 #[privileges(stdio.print, time.sleep)]
 #[cap(spawn, stdio, time)]

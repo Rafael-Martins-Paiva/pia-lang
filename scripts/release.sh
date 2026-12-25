@@ -28,11 +28,8 @@ stage="$tmp/$TARGET"
 mkdir -p "$stage/bin" "$stage/lib" "$stage/include" "$stage/stdlib" "$tmp/obj"
 
 echo "release: building compiler (release profile if available)"
-if dune build --profile=release bin/main.exe 2>/dev/null; then
-    BINARY_PATH=$(dune build --profile=release --print-path 2>/dev/null || true)
-else
+dune build --profile=release bin/main.exe 2>/dev/null ||
     dune build bin/main.exe
-fi
 cp _build/default/bin/main.exe "$stage/bin/pia"
 
 echo "release: building libpia_runtime.a (ABI v1)"

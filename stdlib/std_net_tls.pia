@@ -1,0 +1,92 @@
+#[expose(TlsSocket, TlsListener, tls_connect_verified, tls_send, tls_recv, tls_recv_all, tls_close, tls_listen, tls_accept, tls_listener_close, _tls_send_all)]
+#[privileges(net.tls)]
+#[cap(net)]
+#[effect(fail, net)]
+
+from std_net_socket import NetError, ConnectionClosed, TooLarge, _map_net_error, _net_error
+from std_string import slice, join
+
+-- Opaque TLS connection handle.
+opaque TlsSocket
+-- Opaque TLS listening socket handle.
+opaque TlsListener
+-- No unauthenticated TLS client is exposed: the only client connect
+-- verifies the peer against the system default CA store (chain +
+-- hostname). (The former `tls_connect`, which skipped verification,
+-- was removed — unauthenticated encryption to a named host is a
+-- silent MITM.)
+-- TLS connect verifying the peer against the system CA store and hostname.
+#[privileges(net.tls)]
+def tls_connect_verified(host: str, port: int) -> result[TlsSocket, NetError]:
+    return _map_net_error(__tls_connect_verified(host, port))
+-- Send all bytes over TLS (loops over partial sends).
+#[privileges(net.tls)]
+def tls_send(socket: TlsSocket, data: str) -> result[int, NetError]:
+    let mut offset = 0
+    while offset < len(data):
+        match __tls_send(socket, slice(data, offset, len(data))):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(sent):
+                if sent == 0:
+                    return Err(ConnectionClosed)
+                offset = offset + sent
+    return Ok(offset)
+-- Receive up to max_bytes over TLS; Ok("") means EOF.
+#[privileges(net.tls)]
+def tls_recv(socket: TlsSocket, max_bytes: int) -> result[str, NetError]:
+    return _map_net_error(__tls_recv(socket, max_bytes))
+-- Receive over TLS until EOF (64 MiB cap).
+#[privileges(net.tls)]
+def tls_recv_all(socket: TlsSocket) -> result[str, NetError]:
+    -- Accumulate chunks and join once at the end (see tcp_recv_all:
+    -- repeated string concatenation is a quadratic CPU DoS).
+    let mut chunks: list[str] = []
+    let mut total = 0
+    let mut done = false
+    while not done:
+        match __tls_recv(socket, 8192):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(chunk):
+                if chunk == "":
+                    done = true
+                else:
+                    total = total + len(chunk)
+                    if total > 67108864:
+                        return Err(TooLarge)
+                    chunks = [chunk] + chunks
+    let mut ordered: list[str] = []
+    let mut index = 0
+    while index < len(chunks):
+        ordered = ordered + [chunks[len(chunks) - 1 - index]]
+        index = index + 1
+    return Ok(join(ordered, ""))
+-- Close a TLS connection.
+#[privileges(net.tls)]
+def tls_close(socket: TlsSocket) -> result[unit, NetError]:
+    return _map_net_error(__tls_close(socket))
+-- TLS listener on port with PEM cert/key file paths.
+#[privileges(net.tls)]
+def tls_listen(port: int, cert_path: str, key_path: str) -> result[TlsListener, NetError]:
+    return _map_net_error(__tls_listen(port, cert_path, key_path))
+-- Accept one TLS connection (handshake included).
+#[privileges(net.tls)]
+def tls_accept(listener: TlsListener) -> result[TlsSocket, NetError]:
+    return _map_net_error(__tls_accept(listener))
+-- Close a TLS listener.
+#[privileges(net.tls)]
+def tls_listener_close(listener: TlsListener) -> result[unit, NetError]:
+    return _map_net_error(__tls_listener_close(listener))
+#[privileges(net.tls)]
+def _tls_send_all(socket: TlsSocket, data: str) -> result[int, NetError]:
+    let mut offset = 0
+    while offset < len(data):
+        match __tls_send(socket, slice(data, offset, len(data))):
+            case Err(error):
+                return Err(_net_error(error))
+            case Ok(sent):
+                if sent == 0:
+                    return Err(ConnectionClosed)
+                offset = offset + sent
+    return Ok(offset)

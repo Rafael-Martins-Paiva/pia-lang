@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -129,8 +128,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "first class constructors builtins generated C builds" false;
@@ -198,8 +196,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "named fn calls generated C builds" false;
@@ -226,7 +223,8 @@ def main() -> unit:
 
 let test_named_fn_calls_rejections () =
   let prefix =
-    "from std_io import print\n\ndef main() -> unit:\n\
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
     \    let add = fn(a: int, b: int, c: int): a + b + c\n\
     \    print("
   in
@@ -264,7 +262,10 @@ def make():
       prerr_endline (Diagnostic.render_all diagnostics);
       let checked =
         Pia__Check_types.TFunNamed
-          ( [ ("a", Pia__Check_types.TInt, None); ("b", Pia__Check_types.TInt, None) ],
+          ( [
+              ("a", Pia__Check_types.TInt, None);
+              ("b", Pia__Check_types.TInt, None);
+            ],
             Pia__Check_types.TInt )
       in
       let _ = checked in
@@ -273,7 +274,9 @@ def make():
 let test_named_fn_type_rendering () =
   let checked =
     Pia__Check_types.TFunNamed
-      ( [ ("a", Pia__Check_types.TInt, None); ("b", Pia__Check_types.TInt, None) ],
+      ( [
+          ("a", Pia__Check_types.TInt, None); ("b", Pia__Check_types.TInt, None);
+        ],
         Pia__Check_types.TInt )
   in
   check_string "named fn type rendering" "(a: int, b: int) -> int"
@@ -323,8 +326,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "optional fn generated C builds" false;
@@ -363,7 +365,8 @@ let test_optional_fn_rejections () =
   expect_error "optional fn checked default duplicate" "E_TYPE_PARAM"
     "def main() -> unit:\n    let f = fn(a: int, a: int = 1): a\n    unit";
   expect_error "optional fn checked default unknown field" "E_TYPE_ARITY"
-    "from std_io import print\n\ndef main() -> unit:\n\
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
     \    let f = fn(a: int, b: int = 1): a + b\n\
     \    print(f(1, other=2))\n\
     \    unit";
@@ -373,7 +376,8 @@ let test_optional_fn_rejections () =
     \    let x: int = f(b=1)\n\
     \    unit";
   expect_error "optional fn checked default conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef main() -> unit:\n\
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
     \    let f = fn(a: int, b: int = 1): a + b\n\
     \    print(f(1, b=\"x\"))\n\
     \    unit"
@@ -433,8 +437,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "partial application generated C builds" false;
@@ -515,8 +518,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "closure C backend builds" false;
@@ -683,16 +685,21 @@ module Inner:
   let checked =
     match
       Pia__Loader.check_source_stage ~source_name ~contents
-      ~options:
-        {
-          Pia__Check_session.release = false; strict = false;
-          unseal = [];
-                    no_expose_all = false;
-          emit_object = false;
-          trust_roots = [];
-          trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
-        }
+        ~options:
+          {
+            Pia__Check_session.release = false;
+            strict = false;
+            unseal = [];
+            no_expose_all = false;
+            emit_object = false;
+            trust_roots = [];
+            trust_revocations = [];
+            sign_key_path = None;
+            cache_enabled = false;
+            cache_dir = None;
+            debug_hooks = false;
+            extra_c_files = [];
+          }
     with
     | Ok checked -> checked
     | Error _ -> failwith "check_source_stage failed"
@@ -799,8 +806,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "nested module C backend builds" false;
@@ -840,9 +846,11 @@ let test_module_folders () =
   mkdir_at directory "src";
   mkdir_at src "auth";
   mkdir_at src "billing";
-  write_file (Filename.concat directory "pia.toml")
+  write_file
+    (Filename.concat directory "pia.toml")
     "[package]\nname = \"folders\"\nversion = \"0.1.0\"\nsrc = \"src\"\n";
-  write_file (Filename.concat directory "pia.lock")
+  write_file
+    (Filename.concat directory "pia.lock")
     "{\"version\":1,\"dependencies\":[]}\n";
   write_file
     (Filename.concat (Filename.concat src "billing") "invoice.pia")
@@ -905,8 +913,8 @@ def main() -> unit:
      is the one file-relative fallback and must warn once, at the
      importing file. *)
   (match
-     Pia.check_source_with_warnings ~source_name:main_path
-       ~contents:main_source ~options:snippet_options ()
+     Pia.check_source_with_warnings ~source_name:main_path ~contents:main_source
+       ~options:snippet_options ()
    with
   | Ok warnings ->
       check "folder modules: check through facade passes" true;
@@ -918,11 +926,12 @@ def main() -> unit:
            (fun diagnostic ->
              diagnostic.Diagnostic.code = "W_IMPORT_FILE_RELATIVE"
              && (match diagnostic.Diagnostic.severity with
-                 | Diagnostic.Warning -> true
-                 | Diagnostic.Error -> false)
-             && (match diagnostic.Diagnostic.span with
-                | Some span -> span.Span.file = users_path
-                | None -> false))
+                | Diagnostic.Warning -> true
+                | Diagnostic.Error -> false)
+             &&
+             match diagnostic.Diagnostic.span with
+             | Some span -> span.Span.file = users_path
+             | None -> false)
            warnings)
   | Error diagnostics ->
       check "folder modules: check through facade passes" false;
@@ -963,12 +972,10 @@ def main() -> unit:
   (* A facade cannot re-export what the origin does not expose. *)
   (match
      Pia.check_source ~source_name:facade_path
-       ~contents:
-         "#[expose(secret)]\n\nfrom auth.users import secret\n"
+       ~contents:"#[expose(secret)]\n\nfrom auth.users import secret\n"
        ~options:snippet_options ()
    with
-  | Ok () ->
-      check "folder modules: facade cannot re-export private name" false
+  | Ok () -> check "folder modules: facade cannot re-export private name" false
   | Error diagnostics ->
       check "folder modules: facade cannot re-export private name"
         (has_code "E_IMPORT_UNEXPOSED" diagnostics));
@@ -977,9 +984,11 @@ def main() -> unit:
   let plain = Filename.concat directory "plain" in
   mkdir_at directory "plain";
   mkdir_at plain "auth";
-  write_file (Filename.concat plain "pia.toml")
+  write_file
+    (Filename.concat plain "pia.toml")
     "[package]\nname = \"plain\"\nversion = \"0.1.0\"\n";
-  write_file (Filename.concat plain "pia.lock")
+  write_file
+    (Filename.concat plain "pia.lock")
     "{\"version\":1,\"dependencies\":[]}\n";
   write_file
     (Filename.concat (Filename.concat plain "auth") "users.pia")
@@ -992,12 +1001,13 @@ def make(x: int) -> int:
      Pia.check_source
        ~source_name:(Filename.concat plain "main.pia")
        ~contents:
-         "from auth.users import make\n\ndef main() -> unit:\n    \
-          let _x = make(1)\n    unit\n"
+         "from auth.users import make\n\n\
+          def main() -> unit:\n\
+         \    let _x = make(1)\n\
+         \    unit\n"
        ~options:snippet_options ()
    with
-  | Ok () ->
-      check "folder modules: convention default import root" true
+  | Ok () -> check "folder modules: convention default import root" true
   | Error diagnostics ->
       check "folder modules: convention default import root" false;
       prerr_endline (Diagnostic.render_all diagnostics));
@@ -1031,9 +1041,12 @@ def add(left: int, right: int) -> int:
      Pia.check_source
        ~source_name:(Filename.concat dup "main.pia")
        ~contents:
-         "from auth import root_fn\nfrom auth.Users import add\n\n\
-          def main() -> unit:\n    let _x = root_fn(1)\n    \
-          let _y = add(1, 2)\n    unit\n"
+         "from auth import root_fn\n\
+          from auth.Users import add\n\n\
+          def main() -> unit:\n\
+         \    let _x = root_fn(1)\n\
+         \    let _y = add(1, 2)\n\
+         \    unit\n"
        ~options:snippet_options ()
    with
   | Ok () -> check "folder modules: duplicate logical module rejected" false
@@ -1043,39 +1056,41 @@ def add(left: int, right: int) -> int:
   (* [package] src escaping the package directory is rejected. *)
   let bad = Filename.concat directory "bad" in
   mkdir_at directory "bad";
-  write_file (Filename.concat bad "pia.toml")
+  write_file
+    (Filename.concat bad "pia.toml")
     "[package]\nname = \"bad\"\nversion = \"0.1.0\"\nsrc = \"../outside\"\n";
-  write_file (Filename.concat bad "pia.lock")
+  write_file
+    (Filename.concat bad "pia.lock")
     "{\"version\":1,\"dependencies\":[]}\n";
-  (match
-     Pia.check_source
-       ~source_name:(Filename.concat bad "main.pia")
-       ~contents:"def main() -> unit:\n    unit\n"
-       ~options:snippet_options ()
-   with
+  match
+    Pia.check_source
+      ~source_name:(Filename.concat bad "main.pia")
+      ~contents:"def main() -> unit:\n    unit\n" ~options:snippet_options ()
+  with
   | Ok () -> check "folder modules: escaping src rejected" false
   | Error diagnostics ->
       check "folder modules: escaping src rejected"
-        (has_code "E_LOCK" diagnostics))
+        (has_code "E_LOCK" diagnostics)
 
 let () =
-  Harness.finish [
-    test_closures;
-    test_named_fn_calls;
-    test_named_fn_calls_rejections;
-    test_named_fn_contract;
-    test_named_fn_type_rendering;
-    test_optional_fn_params;
-    test_optional_fn_rejections;
-    test_optional_fn_contract;
-    test_first_class_constructors_builtins;
-    test_partial_application;
-    test_closure_c_backend;
-    test_closures_in_generic_functions;
-    test_closure_environment_equality;
-    test_nested_modules;
-    test_nested_module_exposure_rejection;
-    test_nested_module_contract;
-    test_nested_module_c_backend;
-    test_module_folders;
-  ]
+  Harness.finish
+    [
+      test_closures;
+      test_named_fn_calls;
+      test_named_fn_calls_rejections;
+      test_named_fn_contract;
+      test_named_fn_type_rendering;
+      test_optional_fn_params;
+      test_optional_fn_rejections;
+      test_optional_fn_contract;
+      test_first_class_constructors_builtins;
+      test_partial_application;
+      test_closure_c_backend;
+      test_closures_in_generic_functions;
+      test_closure_environment_equality;
+      test_nested_modules;
+      test_nested_module_exposure_rejection;
+      test_nested_module_contract;
+      test_nested_module_c_backend;
+      test_module_folders;
+    ]

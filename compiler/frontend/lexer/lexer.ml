@@ -242,12 +242,8 @@ let scan_string ~file ~line ~column ~start_index ~source ~bytes_mode ~fstring =
 let scan_char_literal ~file ~line ~column ~source ~start_index =
   let length = String.length source in
   let error_span = span ~file ~line ~column ~offset:0 ~width:1 in
-  let bad message =
-    fail ~code:"E_LEX_BAD_CHAR" ~message error_span
-  in
-  let at index =
-    if index < length then Some source.[index] else None
-  in
+  let bad message = fail ~code:"E_LEX_BAD_CHAR" ~message error_span in
+  let at index = if index < length then Some source.[index] else None in
   let hex_value c =
     match c with
     | '0' .. '9' -> Char.code c - 48
@@ -256,8 +252,7 @@ let scan_char_literal ~file ~line ~column ~source ~start_index =
     | _ -> -1
   in
   let scalar_ok codepoint =
-    codepoint >= 0
-    && codepoint <= 0x10FFFF
+    codepoint >= 0 && codepoint <= 0x10FFFF
     && not (codepoint >= 0xD800 && codepoint <= 0xDFFF)
   in
   match at (start_index + 1) with
@@ -276,31 +271,29 @@ let scan_char_literal ~file ~line ~column ~source ~start_index =
         | Some '"' -> (34, escape_at + 1)
         | Some 'x' -> (
             match (at (escape_at + 1), at (escape_at + 2)) with
-            | Some h1, Some h2
-              when hex_value h1 >= 0 && hex_value h2 >= 0 ->
-                (hex_value h1 * 16 + hex_value h2, escape_at + 3)
+            | Some h1, Some h2 when hex_value h1 >= 0 && hex_value h2 >= 0 ->
+                ((hex_value h1 * 16) + hex_value h2, escape_at + 3)
             | _ -> bad "invalid \\x escape in char literal")
-        | Some 'u' -> (
+        | Some 'u' ->
             if at (escape_at + 1) <> Some '{' then
               bad "invalid \\u escape in char literal"
-            else begin
+            else
               let rec digits index acc count =
                 match at index with
                 | Some '}' when count > 0 ->
                     if scalar_ok acc then (acc, index + 1)
                     else bad "char literal codepoint is not a scalar value"
                 | Some c when hex_value c >= 0 ->
-                    digits (index + 1) (acc * 16 + hex_value c) (count + 1)
+                    digits (index + 1) ((acc * 16) + hex_value c) (count + 1)
                 | _ -> bad "invalid \\u escape in char literal"
               in
               digits (escape_at + 2) 0 0
-            end)
         | _ -> bad "invalid escape in char literal"
       in
       match at after with
       | Some '\'' -> Some (after + 1 - start_index, Token.CharLit codepoint)
       | _ -> bad "unterminated char literal")
-  | Some first -> (
+  | Some first ->
       let lead = Char.code first in
       let size =
         if lead < 0x80 then 1
@@ -314,28 +307,23 @@ let scan_char_literal ~file ~line ~column ~source ~start_index =
         start_index + 1 + size >= length
         || source.[start_index + 1 + size] <> '\''
       then None
-      else begin
+      else
         let mask =
-          match size with
-          | 1 -> 0x7F
-          | 2 -> 0x1F
-          | 3 -> 0x0F
-          | _ -> 0x07
+          match size with 1 -> 0x7F | 2 -> 0x1F | 3 -> 0x0F | _ -> 0x07
         in
         let codepoint = ref (lead land mask) in
         let valid = ref true in
         for offset = 1 to size - 1 do
           let byte = Char.code source.[start_index + 1 + offset] in
           if byte < 0x80 || byte > 0xBF then valid := false
-          else codepoint := !codepoint * 64 + (byte - 0x80)
+          else codepoint := (!codepoint * 64) + (byte - 0x80)
         done;
         let minimum =
           match size with 1 -> 0 | 2 -> 0x80 | 3 -> 0x800 | _ -> 0x10000
         in
-        if not !valid || !codepoint < minimum || not (scalar_ok !codepoint)
+        if (not !valid) || !codepoint < minimum || not (scalar_ok !codepoint)
         then bad "invalid char literal encoding"
         else Some (size + 2, Token.CharLit !codepoint)
-      end)
 
 let is_ident_start = function
   | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
@@ -373,15 +361,16 @@ let scan_number ~file ~line ~column ~source ~start_index =
   if
     start_index + 1 < length
     && source.[start_index] = '0'
-    && match source.[start_index + 1] with
-       | 'x' | 'X' | 'b' | 'B' -> true
-       | _ -> false
-  then begin
+    &&
+    match source.[start_index + 1] with
+    | 'x' | 'X' | 'b' | 'B' -> true
+    | _ -> false
+  then (
     let binary =
       match source.[start_index + 1] with 'b' | 'B' -> true | _ -> false
     in
     let digit_ok c =
-      if binary then (c = '0' || c = '1' || c = '_')
+      if binary then c = '0' || c = '1' || c = '_'
       else
         match c with
         | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' | '_' -> true
@@ -396,13 +385,12 @@ let scan_number ~file ~line ~column ~source ~start_index =
       fail ~code:"E_LEX_BAD_NUMBER"
         ~message:
           ("malformed "
-           ^ (if binary then "binary" else "hexadecimal")
-           ^ " integer literal")
+          ^ (if binary then "binary" else "hexadecimal")
+          ^ " integer literal")
         error_span;
     let raw = String.sub source start_index (stop - start_index) in
-    (stop - start_index, Token.IntLit raw)
-  end
-  else begin
+    (stop - start_index, Token.IntLit raw))
+  else
     let integer_end = digits start_index in
     let has_dot =
       integer_end + 1 < length
@@ -448,7 +436,6 @@ let scan_number ~file ~line ~column ~source ~start_index =
     else
       let raw = String.sub source start_index (integer_end - start_index) in
       (integer_end - start_index, Token.IntLit raw)
-  end
 
 let find_attribute_close ~line ~start_index =
   let length = String.length line in
@@ -466,9 +453,11 @@ let find_attribute_close ~line ~start_index =
       else if current = '"' then scan (index + 1) true false depth
       else if current = '[' || current = '(' then
         scan (index + 1) false false (depth + 1)
-      else if current = ')' then scan (index + 1) false false (max 0 (depth - 1))
+      else if current = ')' then
+        scan (index + 1) false false (max 0 (depth - 1))
       else if current = ']' then
-        if depth = 0 then Some index else scan (index + 1) false false (depth - 1)
+        if depth = 0 then Some index
+        else scan (index + 1) false false (depth - 1)
       else scan (index + 1) false false depth
   in
   scan start_index false false 0
@@ -508,7 +497,8 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
       match find_attribute_close ~line:contents ~start_index:0 with
       | None ->
           attribute_pending :=
-            Some (buffer ^ " " ^ contents, start_line, start_column, start_offset);
+            Some
+              (buffer ^ " " ^ contents, start_line, start_column, start_offset);
           index := length
       | Some close ->
           let raw = buffer ^ " " ^ String.sub contents 0 close in
@@ -519,7 +509,11 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
               span =
                 Span.make ~file
                   ~start_pos:
-                    { offset = start_offset; line = start_line; column = start_column }
+                    {
+                      offset = start_offset;
+                      line = start_line;
+                      column = start_column;
+                    }
                   ~end_pos:
                     {
                       offset = abs_offset + close + 1;
@@ -534,15 +528,15 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
      here: consume up to its closing delimiter, then lex the rest of the
      closing line normally. *)
   (match !comment_pending with
-   | None -> ()
-   | Some _ when !index >= length -> ()
-   | Some _ -> (
-       match find_block_comment_close ~line:contents ~start_index:0 with
-       | None -> index := length
-       | Some close ->
-           comment_pending := None;
-           index := close + 2;
-           column := column_offset + 1 + close + 2));
+  | None -> ()
+  | Some _ when !index >= length -> ()
+  | Some _ -> (
+      match find_block_comment_close ~line:contents ~start_index:0 with
+      | None -> index := length
+      | Some close ->
+          comment_pending := None;
+          index := close + 2;
+          column := column_offset + 1 + close + 2));
   while !index < length do
     let current = contents.[!index] in
     let start_column = !column in
@@ -550,8 +544,8 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
     | ' ' | '\t' ->
         incr index;
         incr column
-    | '#' when !index + 1 < length && contents.[!index + 1] = '[' ->
-        (match find_attribute_close ~line:contents ~start_index:(!index + 2) with
+    | '#' when !index + 1 < length && contents.[!index + 1] = '[' -> (
+        match find_attribute_close ~line:contents ~start_index:(!index + 2) with
         | Some close ->
             let raw = String.sub contents (!index + 2) (close - (!index + 2)) in
             let consumed = close + 1 - !index in
@@ -588,7 +582,9 @@ let lex_line ~file ~line_no ~abs_offset ~contents ~bracket_depth ~column_offset
         let start_offset =
           abs_offset + max 0 (start_column - column_offset - 1)
         in
-        match find_block_comment_close ~line:contents ~start_index:(!index + 2) with
+        match
+          find_block_comment_close ~line:contents ~start_index:(!index + 2)
+        with
         | Some close ->
             let consumed = close + 2 - !index in
             index := !index + consumed;
@@ -690,12 +686,10 @@ let line_indentation ~line_no ~file line =
           Some column
       | '-' when column + 1 < String.length line && line.[column + 1] = '-' ->
           None
-      | '*' when column + 1 < String.length line && line.[column + 1] = '-' ->
-          (match
-             find_block_comment_close ~line ~start_index:(column + 2)
-           with
-           | Some _ -> Some column
-           | None -> None)
+      | '*' when column + 1 < String.length line && line.[column + 1] = '-' -> (
+          match find_block_comment_close ~line ~start_index:(column + 2) with
+          | Some _ -> Some column
+          | None -> None)
       | _ -> Some column
   in
   match scan 0 with
@@ -747,8 +741,7 @@ let lex ~file contents =
            if
              was_in_comment
              && Option.is_none !comment_pending
-             && new_depth = 0
-             && line_tokens <> []
+             && new_depth = 0 && line_tokens <> []
            then
              push Token.Newline line_no
                (String.length line + 1)
@@ -810,18 +803,18 @@ let lex ~file contents =
   in
   process_lines 1 lines;
   (match !comment_pending with
-   | Some (start_line, start_column, start_offset) ->
-       fail ~code:"E_LEX_UNTERMINATED_COMMENT"
-         ~message:"unterminated `*-` comment"
-         (span ~file ~line:start_line ~column:start_column
-            ~offset:start_offset ~width:2)
-   | None -> ());
+  | Some (start_line, start_column, start_offset) ->
+      fail ~code:"E_LEX_UNTERMINATED_COMMENT"
+        ~message:"unterminated `*-` comment"
+        (span ~file ~line:start_line ~column:start_column ~offset:start_offset
+           ~width:2)
+  | None -> ());
   (match !attribute_pending with
   | Some (_, start_line, start_column, start_offset) ->
       fail ~code:"E_PARSE_BAD_ATTRIBUTE"
         ~message:"unterminated `#[...]` attribute"
-        (span ~file ~line:start_line ~column:start_column
-           ~offset:start_offset ~width:1)
+        (span ~file ~line:start_line ~column:start_column ~offset:start_offset
+           ~width:1)
   | None -> ());
   if !bracket_depth > 0 then
     fail ~code:"E_PARSE_UNEXPECTED_TOKEN"

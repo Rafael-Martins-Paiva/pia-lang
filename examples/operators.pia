@@ -96,5 +96,5 @@ def main() -> unit:
     print(double("21"))
     print(double("x"))
 
-    -- Type safety check demo (uncommenting below causes a compile-time E_TYPE error):
-    -- let invalid_type: int = "not an int"
+-- Type safety check demo (uncommenting below causes a compile-time E_TYPE error):
+-- let invalid_type: int = "not an int"

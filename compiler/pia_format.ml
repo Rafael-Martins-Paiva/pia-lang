@@ -52,9 +52,7 @@ let finish lines =
 
 let lstrip line =
   let rec advance index =
-    if
-      index < String.length line
-      && (line.[index] = ' ' || line.[index] = '\t')
+    if index < String.length line && (line.[index] = ' ' || line.[index] = '\t')
     then advance (index + 1)
     else index
   in
@@ -90,12 +88,11 @@ let indent_of_line tokens line_count =
             done
         | _ -> ());
         let line_index = token.Token.span.start_pos.line - 1 in
-        if line_index >= 0 && line_index < line_count then
-          (match depths.(line_index) with
-          | Some _ -> ()
-          | None ->
-              depths.(line_index) <-
-                Some (depth + if bracket > 0 then 1 else 0));
+        (if line_index >= 0 && line_index < line_count then
+           match depths.(line_index) with
+           | Some _ -> ()
+           | None ->
+               depths.(line_index) <- Some (depth + if bracket > 0 then 1 else 0));
         (depth, bracket)
   in
   ignore (List.fold_left (fun state token -> apply token state) (0, 0) tokens);
@@ -126,7 +123,6 @@ let reindent lines =
           lines
       in
       Some formatted
-
 
 let format_source source =
   let lines = String.split_on_char '\n' source in

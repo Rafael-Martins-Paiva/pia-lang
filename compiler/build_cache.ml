@@ -19,10 +19,7 @@
 
 let schema = 1
 
-type config = {
-  enabled : bool;
-  dir : string option;
-}
+type config = { enabled : bool; dir : string option }
 
 let env_flag name =
   match Sys.getenv_opt name with
@@ -35,13 +32,15 @@ let config ~enabled ~dir =
   { enabled = enabled && not (env_flag "PIA_NO_CACHE"); dir }
 
 let debug message =
-  if env_flag "PIA_CACHE_DEBUG" then
-    Printf.eprintf "pia cache: %s\n%!" message
+  if env_flag "PIA_CACHE_DEBUG" then Printf.eprintf "pia cache: %s\n%!" message
 
 let resolve_dir config ~source_name =
   if not config.enabled then None
   else
-    let non_empty = function Some value when value <> "" -> Some value | _ -> None in
+    let non_empty = function
+      | Some value when value <> "" -> Some value
+      | _ -> None
+    in
     let from_xdg =
       Option.map
         (fun base -> Filename.concat base "pia")
@@ -52,14 +51,13 @@ let resolve_dir config ~source_name =
         (fun home -> Filename.concat (Filename.concat home ".cache") "pia")
         (non_empty (Sys.getenv_opt "HOME"))
     in
-    let from_source =
-      let directory =
-        if source_name = "" then Filename.current_dir_name
-        else Filename.dirname source_name
-      in
-      Filename.concat (Filename.concat directory ".pia") "cache"
-    in
-    (match non_empty config.dir with
+    (* SECURITY: no <source>/.pia/cache fallback. A cache shipped
+       inside a cloned project would be attacker-controlled: its
+       manifest only proves self-consistency, so a poisoned entry
+       would be restored as the build artifact. Without a user-level
+       cache dir the build cache is simply disabled. *)
+    let _ = source_name in
+    match non_empty config.dir with
     | Some dir -> Some dir
     | None -> (
         match non_empty (Sys.getenv_opt "PIA_CACHE_DIR") with
@@ -67,10 +65,7 @@ let resolve_dir config ~source_name =
         | None -> (
             match from_xdg with
             | Some dir -> Some dir
-            | None -> (
-                match from_home with
-                | Some dir -> Some dir
-                | None -> Some from_source))))
+            | None -> from_home))
 
 let read_file path =
   try
@@ -99,9 +94,7 @@ let copy_file source dest =
         (fun () ->
           let buffer = Bytes.make 65536 ' ' in
           let rec loop () =
-            let read =
-              input source_ch buffer 0 (Bytes.length buffer)
-            in
+            let read = input source_ch buffer 0 (Bytes.length buffer) in
             if read > 0 then (
               output_string output (Bytes.sub_string buffer 0 read);
               loop ())
@@ -111,10 +104,10 @@ let copy_file source dest =
 let rec mkdir_p path =
   if path = "" || path = Filename.current_dir_name then ()
   else if Sys.file_exists path then ()
-  else (
+  else
     let parent = Filename.dirname path in
     if parent <> path then mkdir_p parent;
-    (try Sys.mkdir path 0o755 with Sys_error _ -> ()))
+    try Sys.mkdir path 0o700 with Sys_error _ -> ()
 
 let remove_tree path =
   let rec remove path =
@@ -123,8 +116,8 @@ let remove_tree path =
         Array.iter
           (fun name -> remove (Filename.concat path name))
           (Sys.readdir path);
-        (try Unix.rmdir path with Unix.Unix_error _ -> ()))
-      else (try Sys.remove path with Sys_error _ -> ())
+        try Unix.rmdir path with Unix.Unix_error _ -> ())
+      else try Sys.remove path with Sys_error _ -> ()
   in
   try remove path with Unix.Unix_error _ -> ()
 
@@ -144,8 +137,7 @@ let options_fingerprint (options : Check_session.options) =
       Printf.sprintf "debug_hooks=%b\n" options.Check_session.debug_hooks;
       "unseal=" ^ String.concat "," (sorted options.Check_session.unseal) ^ "\n";
       paths_fingerprint "trust_root" options.Check_session.trust_roots;
-      paths_fingerprint "trust_revoke"
-        options.Check_session.trust_revocations;
+      paths_fingerprint "trust_revoke" options.Check_session.trust_revocations;
     ]
 
 let fingerprint ~version ~options ~modules ~object_mode ~extra_objects
@@ -158,15 +150,14 @@ let fingerprint ~version ~options ~modules ~object_mode ~extra_objects
   in
   let extra_lines =
     (extra_objects
-     |> List.map (fun path -> path ^ ":" ^ file_hash path)
-     |> List.sort_uniq String.compare)
+    |> List.map (fun path -> path ^ ":" ^ file_hash path)
+    |> List.sort_uniq String.compare)
     @ []
   in
   let buffer = Buffer.create 1024 in
   Buffer.add_string buffer (Printf.sprintf "pia-build-cache-v%d\n" schema);
   Buffer.add_string buffer ("version=" ^ version ^ "\n");
-  Buffer.add_string buffer
-    (Printf.sprintf "object_mode=%b\n" object_mode);
+  Buffer.add_string buffer (Printf.sprintf "object_mode=%b\n" object_mode);
   Buffer.add_string buffer (options_fingerprint options);
   Buffer.add_string buffer ("runtime=" ^ runtime_fingerprint ^ "\n");
   (match Sys.getenv_opt "CC" with
@@ -189,7 +180,6 @@ type entry = {
 }
 
 let mode_name object_mode = if object_mode then "object" else "execute"
-
 let manifest_path entry_dir = Filename.concat entry_dir "manifest.json"
 
 let write_string path contents =
@@ -209,9 +199,8 @@ let lookup_entry config ~source_name key ~object_mode =
       let manifest = manifest_path entry_dir in
       if
         not
-          (Sys.file_exists artifact
-           && Sys.file_exists generated
-           && Sys.file_exists manifest)
+          (Sys.file_exists artifact && Sys.file_exists generated
+         && Sys.file_exists manifest)
       then None
       else
         match read_file manifest with
@@ -225,13 +214,15 @@ let lookup_entry config ~source_name key ~object_mode =
               let valid =
                 get_string "key" = Some key
                 && get_string "mode" = Some (mode_name object_mode)
-                && Option.bind (Json.get "schema" json) Json.as_int = Some schema
+                && Option.bind (Json.get "schema" json) Json.as_int
+                   = Some schema
                 && get_string "artifact_sha256" = Some (file_hash artifact)
                 && get_string "generated_c_sha256" = Some (file_hash generated)
-                && (match get_string "map_sha256" with
-                    | None -> true
-                    | Some recorded ->
-                        not (Sys.file_exists map) || file_hash map = recorded)
+                &&
+                match get_string "map_sha256" with
+                | None -> true
+                | Some recorded ->
+                    (not (Sys.file_exists map)) || file_hash map = recorded
               in
               if valid then (
                 debug ("hit " ^ key);
@@ -251,7 +242,12 @@ let restore entry ~object_mode ~output_path =
   let generated_c = output_path ^ ".c" in
   let map_path = generated_c ^ ".map.json" in
   let copy_to source dest executable =
-    let tmp = dest ^ ".pia-cache-tmp" in
+    (* Unique O_EXCL temp file: a predictable "<dest>.pia-cache-tmp"
+       name in a project-writable directory is a symlink-planting
+       vector for the restore write. *)
+    let tmp =
+      Filename.temp_file ~temp_dir:(Filename.dirname dest) "pia-cache-" ".tmp"
+    in
     copy_file source tmp;
     (try Sys.remove dest with Sys_error _ -> ());
     Sys.rename tmp dest;
@@ -267,11 +263,11 @@ let unique_tmp_dir parent key =
       Filename.concat parent (key ^ ".tmp." ^ string_of_int index)
     in
     if Sys.file_exists candidate then attempt (index + 1)
-    else (
+    else
       try
-        Sys.mkdir candidate 0o755;
+        Sys.mkdir candidate 0o700;
         candidate
-      with Sys_error _ -> attempt (index + 1))
+      with Sys_error _ -> attempt (index + 1)
   in
   attempt 0
 
@@ -285,7 +281,7 @@ let store config ~source_name key ~object_mode ~artifact ~generated_c
         let entry_dir = Filename.concat dir key in
         match lookup_entry config ~source_name key ~object_mode with
         | Some _ -> true
-        | None ->
+        | None -> (
             if Sys.file_exists entry_dir then remove_tree entry_dir;
             let tmp = unique_tmp_dir dir key in
             let cleanup () = remove_tree tmp in
@@ -306,10 +302,8 @@ let store config ~source_name key ~object_mode ~artifact ~generated_c
                        ("schema", Json.Int schema);
                        ("key", Json.Str key);
                        ("mode", Json.Str (mode_name object_mode));
-                       ( "artifact_sha256",
-                         Json.Str (file_hash artifact) );
-                       ( "generated_c_sha256",
-                         Json.Str (file_hash generated_c) );
+                       ("artifact_sha256", Json.Str (file_hash artifact));
+                       ("generated_c_sha256", Json.Str (file_hash generated_c));
                        ("map_sha256", Json.Str map_sha256);
                      ])
               in
@@ -319,7 +313,7 @@ let store config ~source_name key ~object_mode ~artifact ~generated_c
               true
             with Sys_error _ | Unix.Unix_error _ ->
               cleanup ();
-              false
+              false)
       with Sys_error _ | Unix.Unix_error _ -> false)
 
 let entry_dirs dir =
@@ -328,8 +322,8 @@ let entry_dirs dir =
     Array.fold_left
       (fun accumulated name ->
         let path = Filename.concat dir name in
-        if (try (Unix.stat path).Unix.st_kind = Unix.S_DIR with _ -> false)
-        then path :: accumulated
+        if try (Unix.stat path).Unix.st_kind = Unix.S_DIR with _ -> false then
+          path :: accumulated
         else accumulated)
       [] (Sys.readdir dir)
 

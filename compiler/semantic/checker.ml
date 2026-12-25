@@ -37,6 +37,7 @@ let attr = Check_registration.attr
 let payload = Check_registration.payload
 let expose_spec = Check_registration.expose_spec
 let collect_defined_names = Check_resolve.collect_defined_names
+
 let type_of registry current_module aliases type_expr =
   Check_resolve.type_of current_module aliases registry type_expr
 
@@ -51,11 +52,12 @@ let scheme_env = Check_registration.scheme_env
 
 let check_known_with_params registry current_module aliases type_params
     type_expr =
-  Check_resolve.check_type_known_with_params current_module aliases registry type_params
-    type_expr
+  Check_resolve.check_type_known_with_params current_module aliases registry
+    type_params type_expr
 
 let type_of_with_params registry current_module aliases type_env type_expr =
-  Check_resolve.type_of_with_params current_module aliases registry type_env type_expr
+  Check_resolve.type_of_with_params current_module aliases registry type_env
+    type_expr
 
 (* Derive semantics beyond payload validation: derive(show) must not
    leak secret-typed data, and derive(eq) requires Eq-able field types
@@ -72,8 +74,7 @@ let validate_type_derive registry type_name attributes field_tys =
       ->
         true
     | Check_types.TNamed ("exn", _) -> true
-    | Check_types.TNamed (_, args) ->
-        List.exists contains_rejecting_for_eq args
+    | Check_types.TNamed (_, args) -> List.exists contains_rejecting_for_eq args
     | Check_types.TList item | Check_types.TOption item ->
         contains_rejecting_for_eq item
     | Check_types.TTuple items -> List.exists contains_rejecting_for_eq items
@@ -104,9 +105,7 @@ let validate_type_derive registry type_name attributes field_tys =
         List.exists contains_secret_type params
         || contains_secret_type return_type
     | Check_types.TFunNamed (params, return_type) ->
-        List.exists
-          (fun (_, type_, _) -> contains_secret_type type_)
-          params
+        List.exists (fun (_, type_, _) -> contains_secret_type type_) params
         || contains_secret_type return_type
     | Check_types.TFunGeneric generic ->
         List.exists
@@ -115,7 +114,7 @@ let validate_type_derive registry type_name attributes field_tys =
         || contains_secret_type generic.generic_return
     | _ -> false
   in
-  if List.mem "show" derive_payload then begin
+  if List.mem "show" derive_payload then (
     let secret =
       match Check_attributes.attribute "data" attributes with
       | Some attribute -> List.mem "secret" attribute.payload
@@ -135,8 +134,7 @@ let validate_type_derive registry type_name attributes field_tys =
               ("derive(show) on type `" ^ type_name
              ^ "` would leak a secret field type")
             ())
-      field_tys
-  end;
+      field_tys);
   if List.mem "eq" derive_payload then
     List.iter
       (fun field_ty ->
@@ -153,21 +151,25 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
     (fun item ->
       match item with
       | Ast.Record record ->
-          let qualified_name = Check_registry.qualified module_name record.name in
+          let qualified_name =
+            Check_registry.qualified module_name record.name
+          in
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             record.type_params;
           let type_params =
             record.type_params
             @ Check_registry.inferred_decl_lifetime_params record.type_params
-                (List.map (fun (field : Ast.field) -> field.type_expr) record.fields)
+                (List.map
+                   (fun (field : Ast.field) -> field.type_expr)
+                   record.fields)
           in
           let vars = scheme_vars type_params in
           let type_env = scheme_env type_params vars in
           let fields =
             List.map
               (fun (field : Ast.field) ->
-                check_known_with_params registry module_name aliases
-                  type_params field.type_expr;
+                check_known_with_params registry module_name aliases type_params
+                  field.type_expr;
                 {
                   Check_patterns.field_name = field.name;
                   field_type =
@@ -182,18 +184,24 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
             (List.map (fun field -> field.Check_patterns.field_name) fields);
           validate_type_derive registry record.name record.attributes
             (List.map (fun field -> field.Check_patterns.field_type) fields);
-          let type_info = Hashtbl.find registry.Check_registry.types qualified_name in
+          let type_info =
+            Hashtbl.find registry.Check_registry.types qualified_name
+          in
           Hashtbl.replace registry.Check_registry.types qualified_name
             { type_info with kind = Check_patterns.RecordType fields }
       | Ast.Enum enum -> (
           let qualified_name = Check_registry.qualified module_name enum.name in
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             enum.type_params;
-          let type_info = Hashtbl.find registry.Check_registry.types qualified_name in
+          let type_info =
+            Hashtbl.find registry.Check_registry.types qualified_name
+          in
           let type_params =
             enum.type_params
             @ Check_registry.inferred_decl_lifetime_params enum.type_params
-                (List.concat_map (fun (case : Ast.enum_case) -> case.payload) enum.cases)
+                (List.concat_map
+                   (fun (case : Ast.enum_case) -> case.payload)
+                   enum.cases)
           in
           let vars = scheme_vars type_params in
           let type_env = scheme_env type_params vars in
@@ -237,11 +245,11 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
       | Ast.TypeAlias type_alias ->
           let type_params =
             type_alias.type_params
-            @ Check_registry.inferred_decl_lifetime_params type_alias.type_params
-                [ type_alias.target ]
+            @ Check_registry.inferred_decl_lifetime_params
+                type_alias.type_params [ type_alias.target ]
           in
-          check_known_with_params registry module_name aliases
-            type_params type_alias.target;
+          check_known_with_params registry module_name aliases type_params
+            type_alias.target;
           let vars = scheme_vars type_params in
           let type_env = scheme_env type_params vars in
           let _expanded =
@@ -278,13 +286,15 @@ let complete_type_defs registry module_name (module_ : Ast.module_) aliases =
               ~message:
                 "named exception payload fields must name every payload value"
               ();
-          let constructor_name = Check_registry.qualified module_name exception_.name in
-          Hashtbl.replace registry.Check_registry.exception_payloads constructor_name
-            payload;
+          let constructor_name =
+            Check_registry.qualified module_name exception_.name
+          in
+          Hashtbl.replace registry.Check_registry.exception_payloads
+            constructor_name payload;
           Hashtbl.replace registry.Check_registry.exception_payload_names
             constructor_name payload_names;
-          Hashtbl.replace registry.Check_registry.exception_type_params constructor_name
-            exception_.type_params
+          Hashtbl.replace registry.Check_registry.exception_type_params
+            constructor_name exception_.type_params
       | _ -> ())
     module_.items
 
@@ -325,8 +335,8 @@ let validate_type_param_constraints registry modules =
             ~message:
               ("constraint on unknown type parameter `" ^ type_param ^ "`")
             ();
-        check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
-          ~kind:"type constraint" constraints;
+        check_duplicate_names ~code:"E_TYPE_CONSTRAINT" ~kind:"type constraint"
+          constraints;
         List.iter
           (fun constraint_name ->
             if
@@ -336,8 +346,7 @@ let validate_type_param_constraints registry modules =
             then
               Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                 ~message:
-                  ("unknown type constraint `" ^ constraint_name
-                  ^ "`; known: "
+                  ("unknown type constraint `" ^ constraint_name ^ "`; known: "
                   ^ String.concat ", "
                       (known_type_constraints
                       @ List.map
@@ -345,7 +354,7 @@ let validate_type_param_constraints registry modules =
                             trait.Check_registry.trait_short_name)
                           (Hashtbl.fold
                              (fun key trait accumulated ->
-                                (key, trait) :: accumulated)
+                               (key, trait) :: accumulated)
                              registry.Check_registry.traits [])))
                 ())
           constraints)
@@ -367,8 +376,8 @@ let validate_type_param_constraints registry modules =
           let checked_args =
             List.map
               (fun type_expr ->
-                check_known_with_params registry module_name aliases
-                  type_params type_expr;
+                check_known_with_params registry module_name aliases type_params
+                  type_expr;
                 type_of_with_params registry module_name aliases type_env
                   type_expr)
               type_args
@@ -377,8 +386,7 @@ let validate_type_param_constraints registry modules =
             if List.mem constraint_name known_type_constraints then 0
             else
               match
-                Hashtbl.find_opt registry.Check_registry.traits
-                  constraint_name
+                Hashtbl.find_opt registry.Check_registry.traits constraint_name
               with
               | Some trait -> List.length trait.trait_type_params
               | None -> 0
@@ -403,8 +411,7 @@ let validate_type_param_constraints registry modules =
         match item with
         | Ast.Record record ->
             action module_name aliases record.type_params
-              record.type_param_constraints
-              record.type_param_constraint_args
+              record.type_param_constraints record.type_param_constraint_args
               (Check_registry.qualified module_name record.name)
         | Ast.Enum enum ->
             action module_name aliases enum.type_params
@@ -416,8 +423,14 @@ let validate_type_param_constraints registry modules =
   List.iter
     (fun entry ->
       visit entry
-        (fun module_name aliases type_params raw_constraints raw_args
-             qualified_name ->
+        (fun
+          module_name
+          aliases
+          type_params
+          raw_constraints
+          raw_args
+          qualified_name
+        ->
           let merged, resolved_args =
             resolve module_name aliases type_params raw_constraints raw_args
           in
@@ -435,8 +448,7 @@ let validate_type_param_constraints registry modules =
     modules;
   List.iter
     (fun (module_name, module_, aliases) ->
-      visit (module_name, module_, aliases)
-        (fun _ _ _ _ _ qualified_name ->
+      visit (module_name, module_, aliases) (fun _ _ _ _ _ qualified_name ->
           match
             Hashtbl.find_opt registry.Check_registry.types qualified_name
           with
@@ -449,8 +461,7 @@ let validate_type_param_constraints registry modules =
                   func_module = module_name;
                   func_type_params = info.type_params;
                   func_type_constraints = info.type_param_constraints;
-                  func_type_constraint_args =
-                    info.type_param_constraint_args;
+                  func_type_constraint_args = info.type_param_constraint_args;
                   func_scheme_vars = [];
                   func_params = [];
                   func_return = Check_types.TError;
@@ -496,7 +507,8 @@ let register_traits registry modules aliases =
                    trait_method.name)
                  trait.methods);
             let associated_type_names =
-              List.map (fun (decl : Ast.associated_type_decl) -> decl.name)
+              List.map
+                (fun (decl : Ast.associated_type_decl) -> decl.name)
                 trait.associated_types
             in
             check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"associated type"
@@ -554,8 +566,8 @@ let register_traits registry modules aliases =
             let methods =
               List.map
                 (fun (trait_method : Ast.trait_method_decl) ->
-                  let trait_method_lifetime_params,
-                      trait_method_only_type_params =
+                  let ( trait_method_lifetime_params,
+                        trait_method_only_type_params ) =
                     List.partition
                       (fun name -> String.starts_with ~prefix:"'" name)
                       trait_method.type_params
@@ -563,17 +575,18 @@ let register_traits registry modules aliases =
                   check_duplicate_names ~code:"E_BORROW"
                     ~kind:"trait method lifetime parameter"
                     trait_method_lifetime_params;
-                  check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
-                    trait_method_only_type_params;
+                  check_duplicate_names ~code:"E_TYPE_PARAM"
+                    ~kind:"type parameter" trait_method_only_type_params;
                   let signature_lifetimes =
                     Check_registry.inferred_lifetime_params
                       trait_method_lifetime_params
                       (List.map
                          (fun (param : Ast.parameter) -> param.type_expr)
                          trait_method.params
-                       @ (match trait_method.return_type with
-                          | Some return_type -> [ return_type ]
-                          | None -> []))
+                      @
+                      match trait_method.return_type with
+                      | Some return_type -> [ return_type ]
+                      | None -> [])
                       trait_method.type_param_constraints
                       trait_method.type_param_constraint_args
                   in
@@ -584,19 +597,18 @@ let register_traits registry modules aliases =
                           not
                             (List.mem name
                                (trait_method_lifetime_params
-                                @ signature_lifetimes)))
+                              @ signature_lifetimes)))
                         (match trait_method.default_body with
-                         | Some body ->
-                             Check_registry.lifetime_names_of_statements body
-                         | None -> [])
+                        | Some body ->
+                            Check_registry.lifetime_names_of_statements body
+                        | None -> [])
                   in
                   let effective_method_type_params =
-                    trait_method_only_type_params
-                    @ trait_method_lifetime_params
+                    trait_method_only_type_params @ trait_method_lifetime_params
                   in
-                  let trait_method_lifetime_bounds,
-                      method_type_param_constraints,
-                      method_type_param_constraint_args =
+                  let ( trait_method_lifetime_bounds,
+                        method_type_param_constraints,
+                        method_type_param_constraint_args ) =
                     Check_registry.extract_lifetime_bounds
                       trait_method_lifetime_params
                       trait_method.type_param_constraints
@@ -612,7 +624,9 @@ let register_traits registry modules aliases =
                   then
                     Check_error.fail ~code:"E_TYPE_PARAM"
                       ~message:
-                        "trait method type parameter conflicts with trait                          type parameters, `Self` or associated types"
+                        "trait method type parameter conflicts with \
+                         trait                          type parameters, \
+                         `Self` or associated types"
                       ();
                   let method_env =
                     scheme_env effective_method_type_params
@@ -623,8 +637,7 @@ let register_traits registry modules aliases =
                     Check_resolve.check_type_known_with_params module_name
                       aliases registry
                       (("Self" :: trait_type_params)
-                      @ associated_names
-                      @ effective_method_type_params)
+                      @ associated_names @ effective_method_type_params)
                       type_expr;
                     Check_resolve.type_of_with_params module_name aliases
                       registry method_env type_expr
@@ -657,7 +670,7 @@ let register_traits registry modules aliases =
                           Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                             ~message:
                               ("constraint on unknown type parameter `"
-                              ^ type_param ^ "`")
+                             ^ type_param ^ "`")
                             ();
                         check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
                           ~kind:"type constraint" constraints;
@@ -678,8 +691,8 @@ let register_traits registry modules aliases =
                             then
                               Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                                 ~message:
-                                  ("unknown type constraint `"
-                                  ^ constraint_name ^ "`")
+                                  ("unknown type constraint `" ^ constraint_name
+                                 ^ "`")
                                 ())
                           constraints;
                         (type_param, constraints))
@@ -689,8 +702,8 @@ let register_traits registry modules aliases =
                     List.map
                       (fun (type_param, constraint_name, arg_exprs) ->
                         let constraint_name =
-                          canonical_type_constraint registry module_name
-                            aliases constraint_name
+                          canonical_type_constraint registry module_name aliases
+                            constraint_name
                         in
                         if
                           not
@@ -702,7 +715,7 @@ let register_traits registry modules aliases =
                           Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                             ~message:
                               ("unknown type constraint `" ^ constraint_name
-                              ^ "`")
+                             ^ "`")
                             ();
                         List.iter
                           (fun arg_ty ->
@@ -726,8 +739,7 @@ let register_traits registry modules aliases =
                                   List.exists contains_forbidden_var params
                                   || contains_forbidden_var return_type
                               | Check_types.TFunNamed (params, return_type) ->
-                                  List.exists
-                                    contains_forbidden_var
+                                  List.exists contains_forbidden_var
                                     (List.map (fun (_, t, _) -> t) params)
                                   || contains_forbidden_var return_type
                               | _ -> false
@@ -735,7 +747,9 @@ let register_traits registry modules aliases =
                             if contains_forbidden_var arg_ty then
                               Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                                 ~message:
-                                  "trait method constraint arguments cannot                                    mention `Self` or trait type parameters"
+                                  "trait method constraint arguments \
+                                   cannot                                    \
+                                   mention `Self` or trait type parameters"
                                 ())
                           (List.map check_method_type arg_exprs);
                         ( type_param,
@@ -773,8 +787,7 @@ let register_traits registry modules aliases =
                     then
                       Check_error.fail ~code:"E_TYPE_UNKNOWN"
                         ~message:
-                          ("unknown type projection `Self::" ^ associated
-                          ^ "`")
+                          ("unknown type projection `Self::" ^ associated ^ "`")
                         ())
                   (Check_types.type_expr_projections type_expr))
               (List.concat_map
@@ -782,9 +795,10 @@ let register_traits registry modules aliases =
                    List.map
                      (fun (param : Ast.parameter) -> param.type_expr)
                      trait_method.params
-                   @ (match trait_method.return_type with
-                      | Some type_expr -> [ type_expr ]
-                      | None -> []))
+                   @
+                   match trait_method.return_type with
+                   | Some type_expr -> [ type_expr ]
+                   | None -> [])
                  trait.methods
               @ List.filter_map
                   (fun (decl : Ast.associated_type_decl) -> decl.default)
@@ -805,8 +819,7 @@ let register_traits registry modules aliases =
                   List.filter_map
                     (fun (decl : Ast.associated_type_decl) ->
                       check_duplicate_names ~code:"E_TYPE_PARAM"
-                        ~kind:"associated type parameter"
-                        decl.type_params;
+                        ~kind:"associated type parameter" decl.type_params;
                       if
                         List.exists
                           (fun type_param ->
@@ -815,7 +828,8 @@ let register_traits registry modules aliases =
                       then
                         Check_error.fail ~code:"E_TYPE_PARAM"
                           ~message:
-                            "associated type parameter conflicts with trait                              type parameter"
+                            "associated type parameter conflicts with \
+                             trait                              type parameter"
                           ();
                       match decl.default with
                       | None -> None
@@ -825,11 +839,10 @@ let register_traits registry modules aliases =
                               (scheme_vars decl.type_params)
                             @ type_env
                           in
-                          Check_resolve.check_type_known_with_params
-                            module_name aliases registry
+                          Check_resolve.check_type_known_with_params module_name
+                            aliases registry
                             (("Self" :: trait_type_params)
-                            @ associated_names
-                            @ decl.type_params)
+                            @ associated_names @ decl.type_params)
                             type_expr;
                           Some
                             ( decl.name,
@@ -856,9 +869,7 @@ let resolve_supertraits registry modules aliases =
         (fun item ->
           match item with
           | Ast.Trait trait -> (
-              let trait_key =
-                Check_registry.qualified module_name trait.name
-              in
+              let trait_key = Check_registry.qualified module_name trait.name in
               match
                 Hashtbl.find_opt registry.Check_registry.traits trait_key
               with
@@ -871,15 +882,14 @@ let resolve_supertraits registry modules aliases =
                       trait.associated_types
                   in
                   let type_env =
-                    ("Self",
-                     Check_types.TVar
-                       (match Check_types.fresh_named_var "Self" with
+                    ( "Self",
+                      Check_types.TVar
+                        (match Check_types.fresh_named_var "Self" with
                         | Check_types.TVar var -> var
-                        | _ -> failwith "fresh var"))
+                        | _ -> failwith "fresh var") )
                     :: scheme_env trait.type_params
                          (scheme_vars trait.type_params)
-                    @ scheme_env associated_names
-                        (scheme_vars associated_names)
+                    @ scheme_env associated_names (scheme_vars associated_names)
                   in
                   let resolve_one supertrait_expr =
                     let super_name, arg_exprs =
@@ -908,21 +918,22 @@ let resolve_supertraits registry modules aliases =
                         match from_alias aliases.Check_types.names with
                         | Some target -> target
                         | None -> (
-                        match from_alias aliases.Check_types.type_names with
-                        | Some target -> target
-                        | None ->
-                        let relative_name =
-                          Check_registry.qualified module_name super_name
-                        in
-                        if
-                          Hashtbl.mem registry.Check_registry.traits
-                            relative_name
-                        then relative_name
-                        else
-                          Check_error.fail ~code:"E_TRAIT_UNKNOWN"
-                            ~message:
-                              ("unknown supertrait `" ^ super_name ^ "`")
-                            ())
+                            match from_alias aliases.Check_types.type_names with
+                            | Some target -> target
+                            | None ->
+                                let relative_name =
+                                  Check_registry.qualified module_name
+                                    super_name
+                                in
+                                if
+                                  Hashtbl.mem registry.Check_registry.traits
+                                    relative_name
+                                then relative_name
+                                else
+                                  Check_error.fail ~code:"E_TRAIT_UNKNOWN"
+                                    ~message:
+                                      ("unknown supertrait `" ^ super_name ^ "`")
+                                    ())
                     in
                     let super_trait =
                       Hashtbl.find registry.Check_registry.traits super_key
@@ -934,7 +945,7 @@ let resolve_supertraits registry modules aliases =
                       Check_error.fail ~code:"E_TYPE_ARITY"
                         ~message:
                           ("supertrait `" ^ super_trait.trait_short_name
-                          ^ "` expects "
+                         ^ "` expects "
                           ^ string_of_int
                               (List.length super_trait.trait_type_params)
                           ^ " type argument(s), got "
@@ -953,9 +964,7 @@ let resolve_supertraits registry modules aliases =
                     in
                     (super_key, arg_types)
                   in
-                  let supertraits =
-                    List.map resolve_one trait.supertraits
-                  in
+                  let supertraits = List.map resolve_one trait.supertraits in
                   Hashtbl.replace registry.Check_registry.traits trait_key
                     { info with trait_supertraits = supertraits })
           | _ -> ())
@@ -971,13 +980,15 @@ let resolve_supertraits registry modules aliases =
         Check_error.fail ~code:"E_TRAIT_SUPERTRAIT_CYCLE"
           ~message:
             ("cyclic supertrait hierarchy involving `"
-            ^ Check_pattern_util.constructor_short key ^ "`")
+            ^ Check_pattern_util.constructor_short key
+            ^ "`")
           ()
     | _ ->
         Hashtbl.replace state key 1;
         (match Hashtbl.find_opt registry.Check_registry.traits key with
         | Some trait ->
-            List.iter (fun (super_key, _) -> visit super_key)
+            List.iter
+              (fun (super_key, _) -> visit super_key)
               trait.trait_supertraits
         | None -> ());
         Hashtbl.replace state key 2
@@ -1038,12 +1049,11 @@ let validate_supertrait_impls registry =
                   if not present then
                     Check_error.fail ~code:"E_TRAIT_IMPL_MISSING_SUPERTRAIT"
                       ~message:
-                        ("implementation of `"
-                        ^ trait.trait_short_name
-                        ^ "` for type `" ^ type_key
-                        ^ "` requires an implementation of supertrait `"
-                        ^ super_trait.trait_short_name
-                        ^ rendered_required ^ "` for the same type")
+                        ("implementation of `" ^ trait.trait_short_name
+                       ^ "` for type `" ^ type_key
+                       ^ "` requires an implementation of supertrait `"
+                       ^ super_trait.trait_short_name ^ rendered_required
+                       ^ "` for the same type")
                       ();
                   List.iter
                     (fun (next_super_key, next_super_tys) ->
@@ -1054,8 +1064,8 @@ let validate_supertrait_impls registry =
                         @ List.map
                             (fun (name, _, assoc_type) ->
                               ( "Self::" ^ name,
-                                fake_ty
-                                  (Check_traits.trait_type_key assoc_type) ))
+                                fake_ty (Check_traits.trait_type_key assoc_type)
+                              ))
                             impl.Check_registry.impl_associated_types
                       in
                       let next_args =
@@ -1082,7 +1092,8 @@ let validate_supertrait_impls registry =
                   in
                   let super_args =
                     List.map
-                      (Check_types.substitute_type replacements) super_tys
+                      (Check_types.substitute_type replacements)
+                      super_tys
                   in
                   require [] super_key super_args)
                 trait.trait_supertraits)
@@ -1099,7 +1110,8 @@ let checked_associated_type module_name aliases registry type_param_names
   let type_env = scheme_env type_param_names vars in
   Check_resolve.check_type_known_with_params module_name aliases registry
     type_param_names type_expr;
-  Check_resolve.type_of_with_params module_name aliases registry type_env type_expr
+  Check_resolve.type_of_with_params module_name aliases registry type_env
+    type_expr
 
 let impl_runtime_tag registry type_ =
   match Check_types.prune type_ with
@@ -1142,6 +1154,7 @@ let find_trait_method (trait : Check_registry.trait_info) name =
     trait.trait_methods
 
 let checked_type_to_ast = Check_types.checked_type_to_ast
+
 (* Substitute trait-scope type names (Self, trait type parameters,
    Self::Assoc projections) in type expressions, expressions and
    statements: used to specialize a trait method default body for the
@@ -1161,8 +1174,7 @@ let substitute_trait_type replacements type_expr =
         | Some (_, params, replacement) when params = [] && arguments = [] ->
             replacement
         | Some (_, params, replacement)
-          when List.length params = List.length arguments && arguments <> []
-          ->
+          when List.length params = List.length arguments && arguments <> [] ->
             let arg_replacements =
               List.map2 (fun param arg -> (param, [], arg)) params arguments
             in
@@ -1170,14 +1182,15 @@ let substitute_trait_type replacements type_expr =
         | _ ->
             Ast.TypeProjection
               (base, associated, List.map (go replacements) arguments))
-    | Ast.Apply (name, args) ->
-        Ast.Apply (name, List.map (go replacements) args)
+    | Ast.Apply (name, args) -> Ast.Apply (name, List.map (go replacements) args)
     | Ast.ListOf item -> Ast.ListOf (go replacements item)
     | Ast.OptionOf item -> Ast.OptionOf (go replacements item)
-    | Ast.ResultOf (ok, error) -> Ast.ResultOf (go replacements ok, go replacements error)
+    | Ast.ResultOf (ok, error) ->
+        Ast.ResultOf (go replacements ok, go replacements error)
     | Ast.TupleOf items -> Ast.TupleOf (List.map (go replacements) items)
     | Ast.FunctionOf (params, return_type) ->
-        Ast.FunctionOf (List.map (go replacements) params, go replacements return_type)
+        Ast.FunctionOf
+          (List.map (go replacements) params, go replacements return_type)
     | other -> other
   in
   go replacements type_expr
@@ -1207,8 +1220,7 @@ let substitute_trait_exprs replacements =
         Ast.CallIndirect (go_expr callee, List.map go_argument arguments)
     | Ast.List items -> Ast.List (List.map go_expr items)
     | Ast.MapLiteral entries ->
-        Ast.MapLiteral
-          (List.map (fun (k, v) -> (go_expr k, go_expr v)) entries)
+        Ast.MapLiteral (List.map (fun (k, v) -> (go_expr k, go_expr v)) entries)
     | Ast.SetLiteral items -> Ast.SetLiteral (List.map go_expr items)
     | Ast.ArrayLiteral items -> Ast.ArrayLiteral (List.map go_expr items)
     | Ast.Tuple items -> Ast.Tuple (List.map go_expr items)
@@ -1216,7 +1228,8 @@ let substitute_trait_exprs replacements =
         Ast.Binary (operator, go_expr left, go_expr right)
     | Ast.Unary (operator, operand) -> Ast.Unary (operator, go_expr operand)
     | Ast.Conditional (condition, then_value, else_value) ->
-        Ast.Conditional (go_expr condition, go_expr then_value, go_expr else_value)
+        Ast.Conditional
+          (go_expr condition, go_expr then_value, go_expr else_value)
     | Ast.Field (record, field) -> Ast.Field (go_expr record, field)
     | Ast.Index (collection, index) ->
         Ast.Index (go_expr collection, go_expr index)
@@ -1226,7 +1239,9 @@ let substitute_trait_exprs replacements =
         Ast.Try (List.map go_stmt body, List.map go_case cases)
     | Ast.TryFinally (body, cases, finalizer) ->
         Ast.TryFinally
-          (List.map go_stmt body, List.map go_case cases, List.map go_stmt finalizer)
+          ( List.map go_stmt body,
+            List.map go_case cases,
+            List.map go_stmt finalizer )
     | Ast.Raise value -> Ast.Raise (go_expr value)
     | Ast.Propagate expr -> Ast.Propagate (go_expr expr)
     | Ast.FString parts ->
@@ -1255,9 +1270,7 @@ let substitute_trait_exprs replacements =
           {
             let_decl with
             Ast.let_type =
-              Option.map
-                (substitute_trait_type replacements)
-                let_decl.let_type;
+              Option.map (substitute_trait_type replacements) let_decl.let_type;
             Ast.let_value = go_expr let_decl.let_value;
           }
     | Ast.Assign (name, value, span) -> Ast.Assign (name, go_expr value, span)
@@ -1267,8 +1280,7 @@ let substitute_trait_exprs replacements =
         Ast.NestedFieldAssign (name, path, go_expr value, span)
     | Ast.IndexAssign (name, index, value, span) ->
         Ast.IndexAssign (name, go_expr index, go_expr value, span)
-    | Ast.Return (value, span) ->
-        Ast.Return (Option.map go_expr value, span)
+    | Ast.Return (value, span) -> Ast.Return (Option.map go_expr value, span)
     | Ast.If if_stmt ->
         Ast.If
           {
@@ -1296,8 +1308,7 @@ let substitute_trait_exprs replacements =
             span )
     | Ast.Borrow (name, mutable_, region, body, span) ->
         Ast.Borrow (name, mutable_, region, List.map go_stmt body, span)
-    | Ast.SpawnScope (body, span) ->
-        Ast.SpawnScope (List.map go_stmt body, span)
+    | Ast.SpawnScope (body, span) -> Ast.SpawnScope (List.map go_stmt body, span)
     | Ast.Select (cases, span) ->
         Ast.Select
           ( List.map
@@ -1384,8 +1395,7 @@ let expand_async_defs modules =
                     Ast.return_type =
                       (match func.return_type with
                       | Some return_type ->
-                          Some
-                            (Ast.Apply ("future", [ return_type ]))
+                          Some (Ast.Apply ("future", [ return_type ]))
                       | None -> None);
                     Ast.body =
                       [
@@ -1429,7 +1439,7 @@ let expand_trait_impls registry ?strict modules =
   in
   let check_orphan ~strict ~impl_module_key ~trait_key ~target_type
       ~trait_short_name () =
-    if strict then (
+    if strict then
       let trait_module_key = module_key_of_qualified trait_key in
       let target_module_key =
         match Check_types.prune target_type with
@@ -1448,9 +1458,9 @@ let expand_trait_impls registry ?strict modules =
           ~message:
             ("strict mode: orphan implementation of `" ^ trait_short_name
            ^ "` in module `" ^ impl_module_key
-           ^ "` (neither the trait nor the target type is defined there); \
-              move the impl to the trait's or the type's module")
-          ())
+           ^ "` (neither the trait nor the target type is defined there); move \
+              the impl to the trait's or the type's module")
+          ()
   in
   let expand_module
       (module_name, module_path, module_source, (module_ : Ast.module_)) =
@@ -1478,8 +1488,8 @@ let expand_trait_impls registry ?strict modules =
               Check_attributes.check_duplicate_attributes impl.attributes;
               check_item_attributes impl.attributes;
               let trait_key =
-                if Hashtbl.mem registry.Check_registry.traits impl.trait_name then
-                  impl.trait_name
+                if Hashtbl.mem registry.Check_registry.traits impl.trait_name
+                then impl.trait_name
                 else
                   let from_alias table =
                     match Hashtbl.find_opt table impl.trait_name with
@@ -1495,8 +1505,7 @@ let expand_trait_impls registry ?strict modules =
                       | Some target -> target
                       | None ->
                           let relative_name =
-                            Check_registry.qualified module_name
-                              impl.trait_name
+                            Check_registry.qualified module_name impl.trait_name
                           in
                           if
                             Hashtbl.mem registry.Check_registry.traits
@@ -1508,7 +1517,9 @@ let expand_trait_impls registry ?strict modules =
                 Check_error.fail ~code:"E_TRAIT_UNKNOWN"
                   ~message:("unknown trait `" ^ impl.trait_name ^ "`")
                   ();
-              let trait = Hashtbl.find registry.Check_registry.traits trait_key in
+              let trait =
+                Hashtbl.find registry.Check_registry.traits trait_key
+              in
               (* Generic impls declare their type parameters with an
                  explicit binder (`impl[T] Render[T] for Box[T]:`);
                  unbound names in the target/trait arguments are
@@ -1521,9 +1532,7 @@ let expand_trait_impls registry ?strict modules =
                  into impl_lifetime_bounds. The unified name list is
                  kept for target resolution, matching and contracts
                  (records render lifetimes in type_params too). *)
-              let is_lifetime_name name =
-                String.starts_with ~prefix:"'" name
-              in
+              let is_lifetime_name name = String.starts_with ~prefix:"'" name in
               let impl_lifetime_params =
                 List.filter is_lifetime_name impl_type_params
               in
@@ -1531,7 +1540,8 @@ let expand_trait_impls registry ?strict modules =
                 ~kind:"impl lifetime parameter" impl_lifetime_params;
               check_duplicate_names ~code:"E_TYPE_PARAM"
                 ~kind:"impl type parameter"
-                (List.filter (fun name -> not (is_lifetime_name name))
+                (List.filter
+                   (fun name -> not (is_lifetime_name name))
                    impl_type_params);
               let impl_inferred_lifetimes =
                 Check_registry.inferred_lifetime_params ~include_atoms:true
@@ -1545,17 +1555,16 @@ let expand_trait_impls registry ?strict modules =
               let impl_type_params =
                 impl_type_params @ impl_inferred_lifetimes
               in
-              let impl_lifetime_bounds, impl_simple_constraints,
-                  impl_constraint_args =
+              let ( impl_lifetime_bounds,
+                    impl_simple_constraints,
+                    impl_constraint_args ) =
                 Check_registry.extract_lifetime_bounds impl_lifetime_params
                   impl.type_param_constraints impl.type_param_constraint_args
               in
               let impl_vars = scheme_vars impl_type_params in
               let impl_env = scheme_env impl_type_params impl_vars in
               let method_type_params =
-                impl_type_params
-                @ [ "Self" ]
-                @ trait.trait_type_params
+                impl_type_params @ [ "Self" ] @ trait.trait_type_params
                 @ List.map
                     (fun name -> "Self::" ^ name)
                     trait.trait_associated_types
@@ -1592,8 +1601,7 @@ let expand_trait_impls registry ?strict modules =
               let constraint_env =
                 impl_env
                 @ [ ("Self", target_type) ]
-                @ List.combine trait.trait_type_params
-                    checked_trait_type_args
+                @ List.combine trait.trait_type_params checked_trait_type_args
               in
               let impl_constraints =
                 List.map
@@ -1601,12 +1609,12 @@ let expand_trait_impls registry ?strict modules =
                     if not (List.mem type_param impl_type_params) then
                       Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                         ~message:
-                          ("constraint on unknown type parameter `"
-                         ^ type_param ^ "`")
+                          ("constraint on unknown type parameter `" ^ type_param
+                         ^ "`")
                         ();
                     let constraint_name =
-                      canonical_type_constraint registry module_name
-                        aliases constraint_name
+                      canonical_type_constraint registry module_name aliases
+                        constraint_name
                     in
                     if
                       not
@@ -1623,13 +1631,13 @@ let expand_trait_impls registry ?strict modules =
                     let checked_args =
                       List.map
                         (fun type_expr ->
-                          Check_resolve.check_type_known_with_params
-                            module_name aliases registry
+                          Check_resolve.check_type_known_with_params module_name
+                            aliases registry
                             (impl_type_params @ [ "Self" ]
-                             @ trait.trait_type_params)
+                           @ trait.trait_type_params)
                             type_expr;
-                          Check_resolve.type_of_with_params module_name
-                            aliases registry constraint_env type_expr)
+                          Check_resolve.type_of_with_params module_name aliases
+                            registry constraint_env type_expr)
                         type_args
                     in
                     let expected_constraint_args =
@@ -1646,9 +1654,7 @@ let expand_trait_impls registry ?strict modules =
                             List.length constraint_trait.trait_type_params
                         | None -> 0
                     in
-                    if
-                      List.length checked_args <> expected_constraint_args
-                    then
+                    if List.length checked_args <> expected_constraint_args then
                       Check_error.fail ~code:"E_TYPE_ARITY"
                         ~message:
                           ("constraint `" ^ constraint_name ^ "` expects "
@@ -1664,15 +1670,15 @@ let expand_trait_impls registry ?strict modules =
                   if not (List.mem type_param impl_type_params) then
                     Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                       ~message:
-                        ("constraint on unknown type parameter `"
-                       ^ type_param ^ "`")
+                        ("constraint on unknown type parameter `" ^ type_param
+                       ^ "`")
                       ();
                   check_duplicate_names ~code:"E_TYPE_CONSTRAINT"
                     ~kind:"impl constraint" constraints)
                 impl_simple_constraints;
               (match Check_types.prune target_type with
-              | Check_types.TFun _ | Check_types.TFunNamed _ | Check_types.TOption _
-              | Check_types.TResult _
+              | Check_types.TFun _ | Check_types.TFunNamed _
+              | Check_types.TOption _ | Check_types.TResult _
               | Check_types.TNamed ("exn", _)
               | Check_types.TError ->
                   Check_error.fail ~code:"E_TRAIT_IMPL_TARGET"
@@ -1712,9 +1718,7 @@ let expand_trait_impls registry ?strict modules =
                     params
                 in
                 Check_traits.rendered_type_args
-                  (List.map
-                     (Check_types.substitute_type replacements)
-                     tys)
+                  (List.map (Check_types.substitute_type replacements) tys)
               in
               let canonical_target =
                 canonical_rendered impl_type_params [ target_type ]
@@ -1723,7 +1727,9 @@ let expand_trait_impls registry ?strict modules =
                 canonical_rendered impl_type_params checked_trait_type_args
               in
               let current_impls =
-                match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
+                match
+                  Hashtbl.find_opt registry.Check_registry.trait_impls trait_key
+                with
                 | Some impls -> impls
                 | None -> []
               in
@@ -1746,8 +1752,8 @@ let expand_trait_impls registry ?strict modules =
                   ();
               check_orphan ~strict
                 ~impl_module_key:(Check_registry.module_key module_name)
-                ~trait_key ~target_type
-                ~trait_short_name:trait.trait_short_name ();
+                ~trait_key ~target_type ~trait_short_name:trait.trait_short_name
+                ();
               check_duplicate_names ~code:"E_TRAIT_METHOD"
                 ~kind:"implementation method"
                 (List.map
@@ -1780,15 +1786,14 @@ let expand_trait_impls registry ?strict modules =
                   | Some _ -> ()
                   | None -> (
                       match
-                        List.assoc_opt required
-                          trait.trait_associated_defaults
+                        List.assoc_opt required trait.trait_associated_defaults
                       with
                       | Some _ -> ()
                       | None ->
                           Check_error.fail ~code:"E_TRAIT_ASSOC_MISSING"
                             ~message:
                               ("missing associated type `" ^ required
-                              ^ "` for trait `" ^ trait.trait_short_name ^ "`")
+                             ^ "` for trait `" ^ trait.trait_short_name ^ "`")
                             ()))
                 trait.trait_associated_types;
               List.iter
@@ -1809,8 +1814,7 @@ let expand_trait_impls registry ?strict modules =
                   (fun (name, assoc_params, type_expr) ->
                     let expected_params =
                       match
-                        List.assoc_opt name
-                          trait.trait_associated_type_params
+                        List.assoc_opt name trait.trait_associated_type_params
                       with
                       | Some params -> params
                       | None -> []
@@ -1819,10 +1823,11 @@ let expand_trait_impls registry ?strict modules =
                       Check_error.fail ~code:"E_TRAIT_ASSOC_PARAMS"
                         ~message:
                           ("associated type `" ^ name
-                          ^ "` expects type parameters ["
+                         ^ "` expects type parameters ["
                           ^ String.concat ", " expected_params
                           ^ "], got ["
-                          ^ String.concat ", " assoc_params ^ "]")
+                          ^ String.concat ", " assoc_params
+                          ^ "]")
                         ();
                     let checked =
                       checked_associated_type module_name aliases registry
@@ -1847,8 +1852,7 @@ let expand_trait_impls registry ?strict modules =
                         List.exists
                           (fun (name, _, _) -> name = required)
                           impl.associated_types
-                      then
-                        None
+                      then None
                       else
                         match
                           List.assoc_opt required
@@ -1925,11 +1929,12 @@ let expand_trait_impls registry ?strict modules =
                               ("Self", [], impl.target)
                               :: List.map2
                                    (fun param arg -> (param, [], arg))
-                                   trait.trait_type_params
-                                   impl.trait_type_args
+                                   trait.trait_type_params impl.trait_type_args
                               @ List.map
                                   (fun (assoc_name, assoc_params, assoc_type) ->
-                                    ("Self::" ^ assoc_name, assoc_params, assoc_type))
+                                    ( "Self::" ^ assoc_name,
+                                      assoc_params,
+                                      assoc_type ))
                                   impl.associated_types
                             in
                             let _, substitute_stmt =
@@ -1941,8 +1946,7 @@ let expand_trait_impls registry ?strict modules =
                                 trait_method.trait_method_type_params;
                               type_param_constraints =
                                 List.map
-                                  (fun (source, target) ->
-                                    (source, [ target ]))
+                                  (fun (source, target) -> (source, [ target ]))
                                   trait_method.trait_method_lifetime_bounds
                                 @ trait_method.trait_method_type_constraints;
                               type_param_constraint_args =
@@ -1957,8 +1961,7 @@ let expand_trait_impls registry ?strict modules =
                                   (fun (param_name, param_type) ->
                                     {
                                       Ast.name = param_name;
-                                      type_expr =
-                                        checked_type_to_ast param_type;
+                                      type_expr = checked_type_to_ast param_type;
                                       default = None;
                                       span = None;
                                     })
@@ -1983,16 +1986,16 @@ let expand_trait_impls registry ?strict modules =
                          binder (e.g. from the substituted target
                          type) are not method inference. *)
                       List.filter
-                        (fun name ->
-                          not (List.mem name impl_lifetime_params))
+                        (fun name -> not (List.mem name impl_lifetime_params))
                         (Check_registry.inferred_lifetime_params
                            binder_lifetimes
                            (List.map
                               (fun (param : Ast.parameter) -> param.type_expr)
                               implemented.params
-                            @ (match implemented.return_type with
-                               | Some return_type -> [ return_type ]
-                               | None -> []))
+                           @
+                           match implemented.return_type with
+                           | Some return_type -> [ return_type ]
+                           | None -> [])
                            implemented.type_param_constraints
                            implemented.type_param_constraint_args)
                     in
@@ -2008,8 +2011,7 @@ let expand_trait_impls registry ?strict modules =
                     List.filter
                       (fun name -> not (String.starts_with ~prefix:"'" name))
                       implemented.type_params
-                    @ (binder_lifetimes @ signature_lifetimes
-                       @ body_lifetimes)
+                    @ binder_lifetimes @ signature_lifetimes @ body_lifetimes
                   in
                   if
                     implemented_effective_params
@@ -2017,9 +2019,9 @@ let expand_trait_impls registry ?strict modules =
                   then
                     Check_error.fail ~code:"E_TRAIT_METHOD"
                       ~message:
-                        ("implementation method `"
-                        ^ implemented.name
-                        ^ "` type parameters must match the trait method type parameters")
+                        ("implementation method `" ^ implemented.name
+                       ^ "` type parameters must match the trait method type \
+                          parameters")
                       ();
                   let implemented_lifetime_bounds, _, _ =
                     Check_registry.extract_lifetime_bounds
@@ -2031,15 +2033,13 @@ let expand_trait_impls registry ?strict modules =
                     (fun (source, target) ->
                       if
                         not
-                          (List.mem (source, target)
-                             implemented_lifetime_bounds)
+                          (List.mem (source, target) implemented_lifetime_bounds)
                       then
                         Check_error.fail ~code:"E_TRAIT_METHOD"
                           ~message:
-                            ("implementation method `"
-                            ^ implemented.name
-                            ^ "` must declare lifetime bound `" ^ source
-                            ^ ": " ^ target ^ "` from the trait method")
+                            ("implementation method `" ^ implemented.name
+                           ^ "` must declare lifetime bound `" ^ source ^ ": "
+                           ^ target ^ "` from the trait method")
                           ())
                     trait_method.trait_method_lifetime_bounds;
                   if
@@ -2063,7 +2063,7 @@ let expand_trait_impls registry ?strict modules =
                   let check_method_type type_expr =
                     checked_associated_type module_name aliases registry
                       (method_type_params
-                      @ trait_method.trait_method_type_params)
+                     @ trait_method.trait_method_type_params)
                       type_expr
                   in
                   let assoc_map =
@@ -2079,8 +2079,7 @@ let expand_trait_impls registry ?strict modules =
                     List.map
                       (fun (_, type_) ->
                         expand
-                          (Check_types.substitute_type impl_replacements
-                             type_))
+                          (Check_types.substitute_type impl_replacements type_))
                       trait_method.trait_method_params
                   in
                   let actual_params =
@@ -2131,8 +2130,7 @@ let expand_trait_impls registry ?strict modules =
                                let arg_tys =
                                  match
                                    List.find_opt
-                                     (fun (p, n, _) ->
-                                       p = param && n = cname)
+                                     (fun (p, n, _) -> p = param && n = cname)
                                      arg_entries
                                  with
                                  | Some (_, _, tys) -> tys
@@ -2160,15 +2158,15 @@ let expand_trait_impls registry ?strict modules =
                       (fun (param, cname, arg_exprs) ->
                         if String.starts_with ~prefix:"'" param then None
                         else
-                        Some
-                          ( param,
-                          canonical_type_constraint registry module_name
-                            aliases cname,
-                          List.map
-                            (fun arg_expr ->
-                              Check_types.substitute_type impl_replacements
-                                (check_method_type arg_expr))
-                            arg_exprs ))
+                          Some
+                            ( param,
+                              canonical_type_constraint registry module_name
+                                aliases cname,
+                              List.map
+                                (fun arg_expr ->
+                                  Check_types.substitute_type impl_replacements
+                                    (check_method_type arg_expr))
+                                arg_exprs ))
                       implemented.type_param_constraint_args
                   in
                   let actual_constraints_rendered =
@@ -2177,8 +2175,8 @@ let expand_trait_impls registry ?strict modules =
                          (fun (param, constraints) ->
                            ( param,
                              List.map
-                               (canonical_type_constraint registry
-                                  module_name aliases)
+                               (canonical_type_constraint registry module_name
+                                  aliases)
                                constraints ))
                          (List.filter
                             (fun (param, _) ->
@@ -2186,13 +2184,18 @@ let expand_trait_impls registry ?strict modules =
                             implemented.type_param_constraints))
                       actual_constraint_entries
                   in
-                  if expected_constraints_rendered <> actual_constraints_rendered then
+                  if
+                    expected_constraints_rendered <> actual_constraints_rendered
+                  then
                     Check_error.fail ~code:"E_TRAIT_METHOD"
                       ~message:
                         ("implementation method `" ^ implemented.name
-                        ^ "` constraints must match the trait method constraints")
+                       ^ "` constraints must match the trait method constraints"
+                        )
                       ();
-                  let trait_short_name = Check_pattern_util.constructor_short trait_key in
+                  let trait_short_name =
+                    Check_pattern_util.constructor_short trait_key
+                  in
                   let generated_short_name =
                     "__trait_"
                     ^ safe_component trait_short_name
@@ -2222,8 +2225,7 @@ let expand_trait_impls registry ?strict modules =
                       implemented with
                       name = generated_short_name;
                       type_params =
-                        impl_type_params
-                        @ trait_method.trait_method_type_params;
+                        impl_type_params @ trait_method.trait_method_type_params;
                       type_param_constraints =
                         List.map
                           (fun (source, target) -> (source, [ target ]))
@@ -2269,7 +2271,9 @@ let expand_trait_impls registry ?strict modules =
                     :: !registered_entries)
                 trait.trait_methods;
               let current_impls =
-                match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
+                match
+                  Hashtbl.find_opt registry.Check_registry.trait_impls trait_key
+                with
                 | Some impls -> impls
                 | None -> []
               in
@@ -2302,6 +2306,7 @@ let verify_exposed_types = Check_exposure.verify_exposed_types
 let verify_release = Check_exposure.verify_release
 let register_import = Check_registration.register_import
 let register_reexports = Check_registration.register_reexports
+
 type expanded_module = string * string * string * Ast.module_
 
 let rec expand_nested_modules (modules : expanded_module list) =
@@ -2364,125 +2369,129 @@ let check_modules ~registry ~modules ~unseal ~release ~no_expose_all =
   in
   List.iter
     (fun (module_name, module_path, module_source, (module_ : Ast.module_)) ->
-    try
-      let exposed_all, explicit_exposed_names =
-        expose_spec module_.attributes
-      in
-      let exposed_names =
-        if exposed_all then collect_defined_names module_
-        else explicit_exposed_names
-      in
-      verify_release registry ~release ~no_expose_all ~unseal ~module_name
-        module_.attributes exposed_all;
-      let module_info =
-        match Hashtbl.find_opt registry.Check_registry.modules module_name with
-        | Some module_info -> module_info
-        | None ->
-            Check_error.fail ~code:"E_IMPORT_UNKNOWN_MODULE"
-              ~message:"module was not registered" ()
-      in
-      Hashtbl.replace registry.Check_registry.modules module_name
-        {
-          module_info with
-          defined_names = collect_defined_names module_;
+      try
+        let exposed_all, explicit_exposed_names =
+          expose_spec module_.attributes
+        in
+        let exposed_names =
+          if exposed_all then collect_defined_names module_
+          else explicit_exposed_names
+        in
+        verify_release registry ~release ~no_expose_all ~unseal ~module_name
+          module_.attributes exposed_all;
+        let module_info =
+          match
+            Hashtbl.find_opt registry.Check_registry.modules module_name
+          with
+          | Some module_info -> module_info
+          | None ->
+              Check_error.fail ~code:"E_IMPORT_UNKNOWN_MODULE"
+                ~message:"module was not registered" ()
+        in
+        Hashtbl.replace registry.Check_registry.modules module_name
+          {
+            module_info with
+            defined_names = collect_defined_names module_;
+            exposed_names;
+            exposed_all;
+          };
+        verify_exposed registry module_name module_.span module_ exposed_all
           exposed_names;
-          exposed_all;
-        };
-      verify_exposed registry module_name module_.span module_ exposed_all
-        exposed_names;
-      let aliases = Check_types.aliases () in
-      List.iter
-        (fun item ->
-          match item with
-          | Ast.Import import_ ->
-              register_import registry module_name ~unseal ~release import_
-                aliases
-          | _ -> ())
-        module_.items;
-      let checked_functions =
-        List.filter_map
+        let aliases = Check_types.aliases () in
+        List.iter
           (fun item ->
             match item with
-            | Ast.Function func
-              when
-                Check_attributes.attribute "extern" func.attributes <> None ->
-                None
-            | Ast.Function func -> (
-                try Some (check_function registry module_name func aliases)
-                with Check_error.Check_error error ->
-                  record_diagnostic
-                    (diagnostic_of_error_with_fallback error func.span);
-                  None)
-            | _ -> None)
-          module_.items
-      in
-      let checked_values = check_values registry module_name module_ aliases in
-      List.iter
-        (fun item ->
-          match item with
-          | Ast.Record record ->
-              List.iter
-                (fun (field : Ast.field) ->
-                  match field.default with
-                  | None -> ()
-                  | Some expression ->
-                      let field_type =
-                        match
-                          Hashtbl.find registry.Check_registry.types
-                            (Check_registry.qualified module_name record.name)
-                        with
-                        | { kind = Check_patterns.RecordType fields; _ } -> (
-                            match
-                              List.find_opt
-                                (fun checked_field ->
-                                  checked_field.Check_patterns.field_name = field.name)
-                                fields
-                            with
-                            | Some checked_field -> checked_field.field_type
-                            | None -> Check_types.TError)
-                        | _ -> Check_types.TError
-                      in
-                      let actual_type, _ =
-                        Check.check_expression
-                          (Check_context.create module_name
-                             (dummy_function module_name Check_types.TUnit)
-                             aliases registry)
-                          [] expression
-                      in
-                      if Check_resolve.type_contains_vars field_type then
-                        Check_error.fail ~code:"E_TYPE_MISMATCH"
-                          ~message:
-                            ("default for field `" ^ field.name
-                           ^ "` cannot depend on type parameters; provide a \
-                              concrete field type or require explicit \
-                              construction")
-                          ();
-                      Check_types.unify field_type actual_type)
-                record.fields
-          | _ -> ())
-        module_.items;
-      verify_exposed_types registry module_name exposed_names exposed_all;
-      checked_modules :=
-        {
-          checked_module_name = module_name;
-          checked_module_path = module_path;
-          checked_module_source = module_source;
-          checked_module_attributes = module_.attributes;
-          checked_functions;
-          checked_values;
-          checked_exposed_names = exposed_names;
-          checked_exposed_all = exposed_all;
-          checked_module_caps = module_info.module_caps;
-          checked_module_effects = module_info.module_effects;
-          checked_module_privileges = module_info.module_privileges;
-          checked_module_trust = module_info.module_trust;
-          checked_module_policy = module_info.module_policy;
-          checked_module_confirmations = module_info.module_confirmations;
-        }
-        :: !checked_modules
-    with Check_error.Check_error error ->
-      record_diagnostic
-        (diagnostic_of_error_with_fallback error module_.span))
+            | Ast.Import import_ ->
+                register_import registry module_name ~unseal ~release import_
+                  aliases
+            | _ -> ())
+          module_.items;
+        let checked_functions =
+          List.filter_map
+            (fun item ->
+              match item with
+              | Ast.Function func
+                when Check_attributes.attribute "extern" func.attributes <> None
+                ->
+                  None
+              | Ast.Function func -> (
+                  try Some (check_function registry module_name func aliases)
+                  with Check_error.Check_error error ->
+                    record_diagnostic
+                      (diagnostic_of_error_with_fallback error func.span);
+                    None)
+              | _ -> None)
+            module_.items
+        in
+        let checked_values =
+          check_values registry module_name module_ aliases
+        in
+        List.iter
+          (fun item ->
+            match item with
+            | Ast.Record record ->
+                List.iter
+                  (fun (field : Ast.field) ->
+                    match field.default with
+                    | None -> ()
+                    | Some expression ->
+                        let field_type =
+                          match
+                            Hashtbl.find registry.Check_registry.types
+                              (Check_registry.qualified module_name record.name)
+                          with
+                          | { kind = Check_patterns.RecordType fields; _ } -> (
+                              match
+                                List.find_opt
+                                  (fun checked_field ->
+                                    checked_field.Check_patterns.field_name
+                                    = field.name)
+                                  fields
+                              with
+                              | Some checked_field -> checked_field.field_type
+                              | None -> Check_types.TError)
+                          | _ -> Check_types.TError
+                        in
+                        let actual_type, _ =
+                          Check.check_expression
+                            (Check_context.create module_name
+                               (dummy_function module_name Check_types.TUnit)
+                               aliases registry)
+                            [] expression
+                        in
+                        if Check_resolve.type_contains_vars field_type then
+                          Check_error.fail ~code:"E_TYPE_MISMATCH"
+                            ~message:
+                              ("default for field `" ^ field.name
+                             ^ "` cannot depend on type parameters; provide a \
+                                concrete field type or require explicit \
+                                construction")
+                            ();
+                        Check_types.unify field_type actual_type)
+                  record.fields
+            | _ -> ())
+          module_.items;
+        verify_exposed_types registry module_name exposed_names exposed_all;
+        checked_modules :=
+          {
+            checked_module_name = module_name;
+            checked_module_path = module_path;
+            checked_module_source = module_source;
+            checked_module_attributes = module_.attributes;
+            checked_functions;
+            checked_values;
+            checked_exposed_names = exposed_names;
+            checked_exposed_all = exposed_all;
+            checked_module_caps = module_info.module_caps;
+            checked_module_effects = module_info.module_effects;
+            checked_module_privileges = module_info.module_privileges;
+            checked_module_trust = module_info.module_trust;
+            checked_module_policy = module_info.module_policy;
+            checked_module_confirmations = module_info.module_confirmations;
+          }
+          :: !checked_modules
+      with Check_error.Check_error error ->
+        record_diagnostic (diagnostic_of_error_with_fallback error module_.span))
     modules;
   (match !collected_errors with
   | [] -> ()

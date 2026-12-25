@@ -63,6 +63,7 @@ let known_policies =
     "explicit_declassify";
     "explicit_unsafe";
     "explicit_migration";
+    "allow_spawn_shared_mut";
   ]
 
 let known_confirmations = [ "dev_only"; "legacy"; "migration" ]
@@ -95,14 +96,29 @@ let check_unknown_attributes ~item_attributes (attributes : Ast.attribute list)
     =
   let allowed_module =
     [
-      "expose"; "cap"; "effect"; "privileges"; "trust"; "policy"; "confirm";
-      "data"; "derive";
+      "expose";
+      "cap";
+      "effect";
+      "privileges";
+      "trust";
+      "policy";
+      "confirm";
+      "data";
+      "derive";
     ]
   in
   let allowed_item =
     [
-      "cap"; "effect"; "privileges"; "trust"; "data"; "confirm"; "derive";
-      "extern"; "linear"; "async";
+      "cap";
+      "effect";
+      "privileges";
+      "trust";
+      "data";
+      "confirm";
+      "derive";
+      "extern";
+      "linear";
+      "async";
     ]
   in
   let allowed = if item_attributes then allowed_item else allowed_module in
@@ -161,7 +177,10 @@ type privilege_param_value =
   | PIntList of int list
   | PStrList of string list
 
-type privilege = { priv_name : string; priv_params : (string * privilege_param_value) list }
+type privilege = {
+  priv_name : string;
+  priv_params : (string * privilege_param_value) list;
+}
 
 type privilege_param_kind =
   | PrivIntParam of int (* inclusive minimum; [min_int] means any int *)
@@ -176,7 +195,12 @@ type privilege_spec = {
 }
 
 let spec name cap effect params =
-  { spec_name = name; spec_cap = cap; spec_effect = effect; spec_params = params }
+  {
+    spec_name = name;
+    spec_cap = cap;
+    spec_effect = effect;
+    spec_params = params;
+  }
 
 let positive_int = PrivIntParam 1
 let any_int = PrivIntParam min_int
@@ -224,12 +248,12 @@ let privilege_catalog =
   ]
 
 let known_privileges = List.map (fun s -> s.spec_name) privilege_catalog
-let privilege_spec_of name = List.find_opt (fun s -> s.spec_name = name) privilege_catalog
+
+let privilege_spec_of name =
+  List.find_opt (fun s -> s.spec_name = name) privilege_catalog
 
 let privilege_domain name =
-  match String.split_on_char '.' name with
-  | domain :: _ -> domain
-  | [] -> ""
+  match String.split_on_char '.' name with domain :: _ -> domain | [] -> ""
 
 let domain_privileges domain =
   List.filter (fun s -> privilege_domain s.spec_name = domain) privilege_catalog
@@ -260,7 +284,8 @@ let escape_privilege_string value =
 
 let privilege_param_value_string = function
   | PInt value -> string_of_int value
-  | PIntList values -> "[" ^ String.concat ", " (List.map string_of_int values) ^ "]"
+  | PIntList values ->
+      "[" ^ String.concat ", " (List.map string_of_int values) ^ "]"
   | PStrList values ->
       "[" ^ String.concat ", " (List.map escape_privilege_string values) ^ "]"
 
@@ -271,7 +296,8 @@ let privilege_string privilege =
       privilege.priv_name ^ "("
       ^ String.concat ", "
           (List.map
-             (fun (name, value) -> name ^ "=" ^ privilege_param_value_string value)
+             (fun (name, value) ->
+               name ^ "=" ^ privilege_param_value_string value)
              params)
       ^ ")"
 
@@ -290,7 +316,8 @@ let split_privilege_args raw =
         else if current = '"' then
           scan (index + 1) false false depth accumulated start
         else scan (index + 1) true false depth accumulated start
-      else if current = '"' then scan (index + 1) true false depth accumulated start
+      else if current = '"' then
+        scan (index + 1) true false depth accumulated start
       else if current = '(' || current = '[' then
         scan (index + 1) false false (depth + 1) accumulated start
       else if current = ')' || current = ']' then
@@ -344,7 +371,8 @@ let parse_privilege_int raw context =
       String.sub cleaned 1 (String.length cleaned - 1)
     else cleaned
   in
-  if digits = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') digits) then
+  if digits = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') digits)
+  then
     priv_fail "E_PRIVILEGE_PARAM"
       ("expected an integer for " ^ context ^ ", got `" ^ String.trim raw ^ "`");
   match int_of_string_opt cleaned with
@@ -359,19 +387,30 @@ let parse_privilege_value kind raw context =
       let value = parse_privilege_int raw context in
       if value < minimum then
         priv_fail "E_PRIVILEGE_VALUE"
-          (context ^ " must be >= " ^ string_of_int minimum ^ ", got " ^ string_of_int value);
+          (context ^ " must be >= " ^ string_of_int minimum ^ ", got "
+         ^ string_of_int value);
       PInt value
   | PrivIntListParam ->
       let raw = String.trim raw in
-      if String.length raw < 2 || raw.[0] <> '[' || raw.[String.length raw - 1] <> ']' then
+      if
+        String.length raw < 2
+        || raw.[0] <> '['
+        || raw.[String.length raw - 1] <> ']'
+      then
         priv_fail "E_PRIVILEGE_PARAM"
           ("expected an int list for " ^ context ^ ", got `" ^ raw ^ "`");
       let inner = String.sub raw 1 (String.length raw - 2) in
       PIntList
-        (List.map (fun item -> parse_privilege_int item context) (split_privilege_args inner))
+        (List.map
+           (fun item -> parse_privilege_int item context)
+           (split_privilege_args inner))
   | PrivStrListParam ->
       let raw = String.trim raw in
-      if String.length raw < 2 || raw.[0] <> '[' || raw.[String.length raw - 1] <> ']' then
+      if
+        String.length raw < 2
+        || raw.[0] <> '['
+        || raw.[String.length raw - 1] <> ']'
+      then
         priv_fail "E_PRIVILEGE_PARAM"
           ("expected a string list for " ^ context ^ ", got `" ^ raw ^ "`");
       let inner = String.sub raw 1 (String.length raw - 2) in
@@ -392,8 +431,10 @@ let top_level_equals raw =
         else if current = '"' then scan (index + 1) false false depth
         else scan (index + 1) true false depth
       else if current = '"' then scan (index + 1) true false depth
-      else if current = '(' || current = '[' then scan (index + 1) false false (depth + 1)
-      else if current = ')' || current = ']' then scan (index + 1) false false (max 0 (depth - 1))
+      else if current = '(' || current = '[' then
+        scan (index + 1) false false (depth + 1)
+      else if current = ')' || current = ']' then
+        scan (index + 1) false false (max 0 (depth - 1))
       else if current = '=' && depth = 0 then Some index
       else scan (index + 1) false false depth
   in
@@ -411,11 +452,9 @@ let valid_path_scope scope =
     let rec check_all index = function
       | [] -> true
       | component :: rest ->
-          component <> ""
-          && component <> "."
-          && component <> ".."
-          && (not (String.contains component '*')
-              || (component = "**" && index = last))
+          component <> "" && component <> "." && component <> ".."
+          && ((not (String.contains component '*'))
+             || (component = "**" && index = last))
           && check_all (index + 1) rest
     in
     check_all 0 components
@@ -430,7 +469,9 @@ let path_scope_base_components scope =
     | [ _ ] -> []
     | head :: tail -> head :: drop_last tail
   in
-  if scope = "**" then [] else if path_scope_is_prefix scope then drop_last components else components
+  if scope = "**" then []
+  else if path_scope_is_prefix scope then drop_last components
+  else components
 
 (* Lexically normalize a concrete path's components: `.` and empty
    components vanish, `..` pops the previous component. Returns
@@ -440,10 +481,7 @@ let path_scope_base_components scope =
    the *required* side (literal arguments, scopes being narrowed),
    so `data/../secret` is compared as `secret`, never as `data/…`. *)
 let normalize_path_components components =
-  let pop = function
-    | [] -> None
-    | _ :: rest -> Some rest
-  in
+  let pop = function [] -> None | _ :: rest -> Some rest in
   let rec fold accumulated = function
     | [] -> Some (List.rev accumulated)
     | "" :: rest | "." :: rest -> fold accumulated rest
@@ -467,10 +505,12 @@ let path_scope_contains granted required =
   in
   match required_components with
   | None -> false
-  | Some required_components ->
+  | Some required_components -> (
       if path_scope_is_prefix granted then
         let prefix =
-          match normalize_path_components (path_scope_base_components granted) with
+          match
+            normalize_path_components (path_scope_base_components granted)
+          with
           | Some components -> components
           | None -> path_scope_base_components granted
         in
@@ -483,7 +523,7 @@ let path_scope_contains granted required =
               | _ -> false)
         in
         matches prefix required_components
-      else (
+      else
         match normalize_relative_path granted with
         | Some granted_components -> granted_components = required_components
         | None -> false)
@@ -500,20 +540,24 @@ let parse_privilege_entry raw =
     | Some open_paren ->
         if String.length raw = 0 || raw.[String.length raw - 1] <> ')' then
           priv_fail "E_PRIVILEGE_PARAM"
-            ("malformed privilege `" ^ raw ^ "` (expected `name`, `name(value)` or `name(param=value)`)");
+            ("malformed privilege `" ^ raw
+           ^ "` (expected `name`, `name(value)` or `name(param=value)`)");
         ( String.trim (String.sub raw 0 open_paren),
-          Some (String.sub raw (open_paren + 1) (String.length raw - open_paren - 2)) )
+          Some
+            (String.sub raw (open_paren + 1)
+               (String.length raw - open_paren - 2)) )
   in
   (* Legacy spelling of the native-call privilege; canonical name is
      `ffi.native`. *)
   let name = if name = "unsafe.ffi" then "ffi.native" else name in
   let has_suffix suffix =
     String.length name >= String.length suffix
-    && String.sub name (String.length name - String.length suffix)
+    && String.sub name
+         (String.length name - String.length suffix)
          (String.length suffix)
        = suffix
   in
-  if has_suffix ".*" then
+  if has_suffix ".*" then (
     let domain = String.sub name 0 (String.length name - 2) in
     (match args_raw with
     | Some _ ->
@@ -525,19 +569,24 @@ let parse_privilege_entry raw =
       priv_fail "E_PRIVILEGE_UNKNOWN"
         ("unknown privilege domain `" ^ domain ^ "`; known domains: "
         ^ String.concat ", "
-            (List.sort_uniq String.compare (List.map (fun s -> privilege_domain s.spec_name) privilege_catalog)));
-    List.map (fun s -> { priv_name = s.spec_name; priv_params = [] }) specs
-  else if not (String.contains name '.') then
+            (List.sort_uniq String.compare
+               (List.map
+                  (fun s -> privilege_domain s.spec_name)
+                  privilege_catalog)));
+    List.map (fun s -> { priv_name = s.spec_name; priv_params = [] }) specs)
+  else if not (String.contains name '.') then (
     let specs = domain_privileges name in
     if specs = [] then
       priv_fail "E_PRIVILEGE_UNKNOWN"
         ("unknown privilege `" ^ name ^ "`; known: "
-        ^ String.concat ", " known_privileges ^ " (or a domain such as `filesystem.*`)");
+        ^ String.concat ", " known_privileges
+        ^ " (or a domain such as `filesystem.*`)");
     (match args_raw with
     | Some _ ->
-        priv_fail "E_PRIVILEGE_PARAM" ("domain privilege `" ^ name ^ "` takes no parameters")
+        priv_fail "E_PRIVILEGE_PARAM"
+          ("domain privilege `" ^ name ^ "` takes no parameters")
     | None -> ());
-    List.map (fun s -> { priv_name = s.spec_name; priv_params = [] }) specs
+    List.map (fun s -> { priv_name = s.spec_name; priv_params = [] }) specs)
   else
     let spec =
       match privilege_spec_of name with
@@ -548,7 +597,11 @@ let parse_privilege_entry raw =
             ^ String.concat ", " known_privileges
             ^ " (or a domain such as `filesystem.*`)")
     in
-    let args = match args_raw with None -> [] | Some inner -> split_privilege_args inner in
+    let args =
+      match args_raw with
+      | None -> []
+      | Some inner -> split_privilege_args inner
+    in
     if args <> [] && spec.spec_params = [] then
       priv_fail "E_PRIVILEGE_PARAM"
         ("privilege `" ^ name ^ "` takes no parameters");
@@ -556,18 +609,21 @@ let parse_privilege_entry raw =
     let add_param param_name value_raw =
       if List.mem_assoc param_name !params then
         priv_fail "E_PRIVILEGE_PARAM"
-          ("duplicate parameter `" ^ param_name ^ "` in privilege `" ^ name ^ "`");
+          ("duplicate parameter `" ^ param_name ^ "` in privilege `" ^ name
+         ^ "`");
       let kind =
         match List.assoc_opt param_name spec.spec_params with
         | Some kind -> kind
         | None ->
             priv_fail "E_PRIVILEGE_PARAM"
               (("unknown parameter `" ^ param_name ^ "` for privilege `" ^ name
-               ^ "`; known: ")
+              ^ "`; known: ")
               ^ String.concat ", " (List.map fst spec.spec_params))
       in
       params :=
-        (param_name, parse_privilege_value kind value_raw ("`" ^ name ^ "(" ^ param_name ^ ")`"))
+        ( param_name,
+          parse_privilege_value kind value_raw
+            ("`" ^ name ^ "(" ^ param_name ^ ")`") )
         :: !params
     in
     List.iter
@@ -581,34 +637,40 @@ let parse_privilege_entry raw =
             add_param param_name value_raw
         | None ->
             priv_fail "E_PRIVILEGE_PARAM"
-              ("privilege `" ^ name ^ "` parameters are named; use `"
-              ^ name ^ "("
+              ("privilege `" ^ name ^ "` parameters are named; use `" ^ name
+             ^ "("
               ^ String.concat ", " (List.map fst spec.spec_params)
               ^ "=...)`"))
       args;
     let params = List.rev !params in
-    if name = "rng.int" then begin
-      let lo = match List.assoc_opt "min" params with Some (PInt v) -> Some v | _ -> None in
-      let hi = match List.assoc_opt "max" params with Some (PInt v) -> Some v | _ -> None in
-      match (lo, hi) with
-      | Some lo, Some hi when lo > hi ->
-          priv_fail "E_PRIVILEGE_VALUE" "`rng.int(min=...)` must be <= `max`"
-      | _ -> ()
-    end;
-    if name = "filesystem.read" || name = "filesystem.write" then begin
-      match List.assoc_opt "paths" params with
-      | Some (PStrList scopes) ->
-          List.iter
-            (fun scope ->
-              if not (valid_path_scope scope) then
-                priv_fail "E_PRIVILEGE_VALUE"
-                  (("invalid path scope `" ^ scope ^ "` in `" ^ name
+    (if name = "rng.int" then
+       let lo =
+         match List.assoc_opt "min" params with
+         | Some (PInt v) -> Some v
+         | _ -> None
+       in
+       let hi =
+         match List.assoc_opt "max" params with
+         | Some (PInt v) -> Some v
+         | _ -> None
+       in
+       match (lo, hi) with
+       | Some lo, Some hi when lo > hi ->
+           priv_fail "E_PRIVILEGE_VALUE" "`rng.int(min=...)` must be <= `max`"
+       | _ -> ());
+    (if name = "filesystem.read" || name = "filesystem.write" then
+       match List.assoc_opt "paths" params with
+       | Some (PStrList scopes) ->
+           List.iter
+             (fun scope ->
+               if not (valid_path_scope scope) then
+                 priv_fail "E_PRIVILEGE_VALUE"
+                   ("invalid path scope `" ^ scope ^ "` in `" ^ name
                   ^ "(paths=[...])`; scopes are exact relative paths or \
-                     `prefix/**`, without `..`, absolute prefixes or \
-                     wildcards other than a trailing `**`")))
-            scopes
-      | _ -> ()
-    end;
+                     `prefix/**`, without `..`, absolute prefixes or wildcards \
+                     other than a trailing `**`"))
+             scopes
+       | _ -> ());
     [ { priv_name = name; priv_params = params } ]
 
 let privileges_of attributes =
@@ -623,7 +685,7 @@ let privileges_of attributes =
               if List.mem privilege.priv_name seen then
                 priv_fail "E_PRIVILEGE_DUPLICATE"
                   ("duplicate privilege `" ^ privilege.priv_name
-                  ^ "`; merge its parameters into one entry");
+                 ^ "`; merge its parameters into one entry");
               check_duplicates (privilege.priv_name :: seen) rest
         in
         check_duplicates [] entries;
@@ -666,8 +728,8 @@ let call_missing required granted =
               | None -> false
               | Some granted_value ->
                   not
-                    (privilege_param_covers ~priv_name:req.priv_name
-                       ~param_name granted_value required_value))
+                    (privilege_param_covers ~priv_name:req.priv_name ~param_name
+                       granted_value required_value))
             req.priv_params)
     required
 
@@ -688,16 +750,16 @@ let narrowing_ok required granted =
               match List.assoc_opt param_name req.priv_params with
               | None -> false
               | Some required_value ->
-                  privilege_param_covers ~priv_name:req.priv_name
-                    ~param_name granted_value required_value)
+                  privilege_param_covers ~priv_name:req.priv_name ~param_name
+                    granted_value required_value)
             g.priv_params
           && List.for_all
                (fun (param_name, required_value) ->
                  match List.assoc_opt param_name g.priv_params with
                  | None -> true
                  | Some granted_value ->
-                     privilege_param_covers ~priv_name:req.priv_name
-                       ~param_name granted_value required_value)
+                     privilege_param_covers ~priv_name:req.priv_name ~param_name
+                       granted_value required_value)
                req.priv_params)
     required
 
@@ -709,8 +771,7 @@ let privilege_names_subset required granted =
 let merge_privilege_param_values left right =
   match (left, right) with
   | PInt a, PInt b -> Some (PInt (max a b))
-  | PIntList a, PIntList b ->
-      Some (PIntList (List.sort_uniq compare (a @ b)))
+  | PIntList a, PIntList b -> Some (PIntList (List.sort_uniq compare (a @ b)))
   | PStrList a, PStrList b ->
       Some (PStrList (List.sort_uniq String.compare (a @ b)))
   | _ -> None
@@ -737,7 +798,9 @@ let merge_privileges left right =
                     priv_params =
                       List.filter_map
                         (fun (param_name, value) ->
-                          match List.assoc_opt param_name privilege.priv_params with
+                          match
+                            List.assoc_opt param_name privilege.priv_params
+                          with
                           | None -> None
                           | Some other ->
                               Option.map
@@ -763,7 +826,10 @@ let merge_privilege_requirements left right =
     in
     List.filter_map
       (fun param_name ->
-        match (List.assoc_opt param_name existing, List.assoc_opt param_name incoming) with
+        match
+          ( List.assoc_opt param_name existing,
+            List.assoc_opt param_name incoming )
+        with
         | Some value, None | None, Some value -> Some (param_name, value)
         | Some a, Some b ->
             Option.map
@@ -817,8 +883,8 @@ let check_privilege_consistency ?span ~caps ~effects privs =
               Check_error.fail ~code:"E_PRIVILEGE_CONFLICT"
                 ~message:
                   ("privilege `" ^ privilege_string privilege ^ "` requires "
-                  ^ kind ^ " `" ^ needed ^ "`, which is not in the declared "
-                  ^ kind ^ " set (" ^ String.concat ", " allowed ^ ")")
+                 ^ kind ^ " `" ^ needed ^ "`, which is not in the declared "
+                 ^ kind ^ " set (" ^ String.concat ", " allowed ^ ")")
                 ?span ())
           privs
   in
@@ -872,12 +938,13 @@ let quoted_required keyword raw =
           ();
       if value = "" then
         Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
-          ~message:("empty value in trust clause `" ^ keyword ^ "`") ();
+          ~message:("empty value in trust clause `" ^ keyword ^ "`")
+          ();
       if keyword = "hash" && not (valid_hash_value value) then
         Check_error.fail ~code:"E_PARSE_BAD_TRUST_CLAUSE"
           ~message:
-            "hash clause must be a sha256 digest (`sha256:<64 hex>` or \
-             `<64 hex>`)"
+            "hash clause must be a sha256 digest (`sha256:<64 hex>` or `<64 \
+             hex>`)"
           ();
       value
   | None ->

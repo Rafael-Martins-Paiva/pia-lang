@@ -21,7 +21,8 @@ and eliminate_node = function
            (fun (k, v) ->
              (eliminate_dead_code_expression k, eliminate_dead_code_expression v))
            entries)
-  | SetLiteral items -> SetLiteral (List.map eliminate_dead_code_expression items)
+  | SetLiteral items ->
+      SetLiteral (List.map eliminate_dead_code_expression items)
   | ArrayLiteral items ->
       ArrayLiteral (List.map eliminate_dead_code_expression items)
   | Tuple items -> Tuple (List.map eliminate_dead_code_expression items)
@@ -142,8 +143,7 @@ and eliminate_dead_code_statement = function
       With (capabilities, eliminate_dead_code_block body, span)
   | Borrow (name, mutable_, region, body, span) ->
       Borrow (name, mutable_, region, eliminate_dead_code_block body, span)
-  | SpawnScope (body, span) ->
-      SpawnScope (eliminate_dead_code_block body, span)
+  | SpawnScope (body, span) -> SpawnScope (eliminate_dead_code_block body, span)
   | Select (cases, span) ->
       Select
         ( List.map

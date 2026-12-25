@@ -7,17 +7,13 @@
    Hisil-Wong-Carter-Dawson addition for a = -1. *)
 
 let limb_bits = 13
-
 let fe_limbs = 20
-
 let mask13 = 0x1fffL
-
 let sc_limbs = 40
 
 type fe = int64 array
 
 let fe_make () = Array.make fe_limbs 0L
-
 let fe_copy a = Array.copy a
 
 let limb_at limbs index =
@@ -46,7 +42,8 @@ let bytes_to_limbs bytes nlimbs =
     in
     let value =
       Int64.logor
-        (Int64.logor (Int64.shift_right low offset)
+        (Int64.logor
+           (Int64.shift_right low offset)
            (Int64.shift_left high (8 - offset)))
         (Int64.shift_left third (16 - offset))
     in
@@ -80,7 +77,6 @@ let prime_bytes =
   Bytes.to_string bytes
 
 let prime_limbs = bytes_to_limbs prime_bytes fe_limbs
-
 let fe_from_bytes = bytes_to_limbs
 
 let fe_normalize f =
@@ -212,9 +208,7 @@ let exponent_bytes low_byte top_byte =
   Bytes.to_string bytes
 
 let fe_inv a =
-  let p_minus_2 =
-    fe_to_bytes (fe_sub prime_limbs (fe_of_int 2))
-  in
+  let p_minus_2 = fe_to_bytes (fe_sub prime_limbs (fe_of_int 2)) in
   fe_pow_bytes a p_minus_2
 
 let fe_d =
@@ -223,7 +217,6 @@ let fe_d =
   fe_neg (fe_mul numerator denominator)
 
 let fe_d2 = fe_add fe_d fe_d
-
 let fe_i = fe_pow_bytes (fe_of_int 2) (exponent_bytes 0xfb 0x1f)
 
 let fe_xrecover_raw y =
@@ -234,9 +227,7 @@ let fe_xrecover_raw y =
   let v3 = fe_mul v2 v in
   let v7 = fe_mul (fe_sqr v3) v in
   let uv7 = fe_mul u v7 in
-  let x =
-    fe_mul (fe_mul u v3) (fe_pow_bytes uv7 (exponent_bytes 0xfd 0x0f))
-  in
+  let x = fe_mul (fe_mul u v3) (fe_pow_bytes uv7 (exponent_bytes 0xfd 0x0f)) in
   let vx2 = fe_mul v (fe_sqr x) in
   if fe_canonical vx2 = fe_canonical u then Some x
   else if fe_canonical vx2 = fe_canonical (fe_neg u) then Some (fe_mul x fe_i)
@@ -248,8 +239,7 @@ let fe_adjust_parity x sign =
 
 type point = fe * fe * fe * fe
 
-let identity : point =
-  (fe_make (), fe_of_int 1, fe_make (), fe_of_int 1)
+let identity : point = (fe_make (), fe_of_int 1, fe_make (), fe_of_int 1)
 
 let point_add (x1, y1, t1, z1) (x2, y2, t2, z2) =
   let a = fe_mul (fe_sub y1 x1) (fe_sub y2 x2) in
@@ -267,15 +257,38 @@ let scalar_bit scalar bit =
   else
     Int64.to_int
       (Int64.logand
-         (Int64.shift_right_logical (limb_at scalar (bit / limb_bits))
+         (Int64.shift_right_logical
+            (limb_at scalar (bit / limb_bits))
             (bit mod limb_bits))
          1L)
+
+(* Constant-time select: scalar_mult runs on secret scalars (the
+   signing key a and the nonce r), so the per-bit conditional add must
+   not skip work when the bit is 0 — that was a timing oracle for the
+   key. Always add, then cmov between the two candidates. *)
+let cmov_fe dst src mask =
+  for i = 0 to fe_limbs - 1 do
+    dst.(i) <-
+      Int64.logor
+        (Int64.logand mask src.(i))
+        (Int64.logand (Int64.lognot mask) dst.(i))
+  done
 
 let scalar_mult point scalar =
   let result = ref identity in
   for bit = 254 downto 0 do
     result := point_add !result !result;
-    if scalar_bit scalar bit = 1 then result := point_add !result point
+    let added = point_add !result point in
+    let mask = Int64.neg (Int64.of_int (scalar_bit scalar bit)) in
+    let (x, y, t, z) = !result in
+    let (ax, ay, at, az) = added in
+    let selected = (fe_copy x, fe_copy y, fe_copy t, fe_copy z) in
+    let (sx, sy, st, sz) = selected in
+    cmov_fe sx ax mask;
+    cmov_fe sy ay mask;
+    cmov_fe st at mask;
+    cmov_fe sz az mask;
+    result := selected
   done;
   !result
 
@@ -327,7 +340,7 @@ let l_bytes =
         else if c >= 'A' && c <= 'F' then code - 55
         else failwith "Ed25519: bad hex constant"
       in
-      hex_value text.[index] * 16 + hex_value text.[index + 1]
+      (hex_value text.[index] * 16) + hex_value text.[index + 1]
     in
     let bytes = Bytes.create (String.length text / 2) in
     for i = 0 to Bytes.length bytes - 1 do
@@ -336,8 +349,7 @@ let l_bytes =
     Bytes.to_string bytes
   in
   let be =
-    parse_hex
-      "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"
+    parse_hex "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"
   in
   let le = Bytes.of_string be in
   for i = 0 to 15 do
@@ -348,9 +360,7 @@ let l_bytes =
   Bytes.to_string le
 
 let sc_l = bytes_to_limbs l_bytes sc_limbs
-
 let sc_make () = Array.make sc_limbs 0L
-
 let sc_copy = Array.copy
 
 let sc_carry limbs =
@@ -359,8 +369,7 @@ let sc_carry limbs =
     limbs.(i) <- Int64.logand limbs.(i) mask13;
     limbs.(i + 1) <- Int64.add limbs.(i + 1) carry
   done;
-  limbs.(sc_limbs - 1) <-
-    Int64.logand limbs.(sc_limbs - 1) mask13
+  limbs.(sc_limbs - 1) <- Int64.logand limbs.(sc_limbs - 1) mask13
 
 let sc_compare a b =
   let rec loop i =
@@ -407,22 +416,23 @@ let sc_c =
   result
 
 let sc_mul_raw a b =
+  (* No zero-limb skip: loop shape must not depend on secret limbs. *)
   let t = Array.make sc_limbs 0L in
   for i = 0 to sc_limbs - 1 do
-    if a.(i) <> 0L then
-      for j = 0 to sc_limbs - 1 - i do
-        t.(i + j) <- Int64.add t.(i + j) (Int64.mul a.(i) b.(j))
-      done
+    for j = 0 to sc_limbs - 1 - i do
+      t.(i + j) <- Int64.add t.(i + j) (Int64.mul a.(i) b.(j))
+    done
   done;
   sc_carry t;
   t
 
 let sc_above_252 x =
   Int64.shift_right_logical x.(19) 5 <> 0L
-  || (let rec loop i =
-        i < sc_limbs && (x.(i) = 0L && loop (i + 1) || x.(i) <> 0L)
-      in
-      loop 20)
+  ||
+  let rec loop i =
+    i < sc_limbs && ((x.(i) = 0L && loop (i + 1)) || x.(i) <> 0L)
+  in
+  loop 20
 
 let sc_low_252 x =
   let result = sc_copy x in
@@ -436,9 +446,7 @@ let sc_shr_252 x =
   let result = sc_make () in
   for i = 0 to sc_limbs - 21 do
     let low = Int64.shift_right_logical (limb_at x (i + 19)) 5 in
-    let high =
-      Int64.shift_left (limb_at x (i + 20)) (limb_bits - 5)
-    in
+    let high = Int64.shift_left (limb_at x (i + 20)) (limb_bits - 5) in
     result.(i) <- Int64.logand (Int64.logor low high) mask13
   done;
   result
@@ -468,7 +476,6 @@ let sc_addmod a b =
   if sc_compare sum sc_l >= 0 then sc_sub_raw sum sc_l else sum
 
 let sc_mulmod a b = sc_reduce (sc_mul_raw a b)
-
 let sc_to_bytes32 scalar = limbs_to_bytes scalar 32
 
 let sha512_concat parts =
@@ -478,8 +485,8 @@ let sha512_concat parts =
 
 let check_length expected name value =
   if String.length value <> expected then
-    invalid_arg ("Ed25519: " ^ name ^ " must be " ^ string_of_int expected
-                 ^ " bytes")
+    invalid_arg
+      ("Ed25519: " ^ name ^ " must be " ^ string_of_int expected ^ " bytes")
 
 let public_key_of_seed seed =
   check_length 32 "seed" seed;
@@ -487,7 +494,7 @@ let public_key_of_seed seed =
   let a_bytes = Bytes.of_string (String.sub hash 0 32) in
   Bytes.set a_bytes 0 (Char.chr (Char.code (Bytes.get a_bytes 0) land 248));
   Bytes.set a_bytes 31
-    (Char.chr ((Char.code (Bytes.get a_bytes 31) land 63) lor 64));
+    (Char.chr (Char.code (Bytes.get a_bytes 31) land 63 lor 64));
   let scalar = bytes_to_limbs (Bytes.to_string a_bytes) fe_limbs in
   encode_point (scalar_mult base_point scalar)
 
@@ -496,7 +503,7 @@ let expand_seed seed =
   let a_bytes = Bytes.of_string (String.sub hash 0 32) in
   Bytes.set a_bytes 0 (Char.chr (Char.code (Bytes.get a_bytes 0) land 248));
   Bytes.set a_bytes 31
-    (Char.chr ((Char.code (Bytes.get a_bytes 31) land 63) lor 64));
+    (Char.chr (Char.code (Bytes.get a_bytes 31) land 63 lor 64));
   (Bytes.to_string a_bytes, String.sub hash 32 32)
 
 let sign seed msg =

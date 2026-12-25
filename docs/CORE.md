@@ -70,7 +70,7 @@ de domínio:
 | `__get_env` | interno de `std_env` |
 | `__now` | interno de `std_time` (segundos desde a época) |
 | `__random_int` | interno de `std_rng` (`/dev/urandom` com fallback `rand`) |
-| `__tcp_connect`/`__tcp_listen`/`__tcp_accept`/`__tcp_send`/`__tcp_recv`/`__tcp_close`/`__tcp_local_port` | internos de `std_net`; sockets TCP do runtime (descritor inteiro rastreado pelo runtime, timeouts de connect/IO limitados, falhas esperadas como `Err(strerror)`) |
+| `__tcp_connect`/`__tcp_listen`/`__tcp_accept`/`__tcp_send`/`__tcp_recv`/`__tcp_close`/`__tcp_local_port` | internos de `std_net`; sockets TCP do runtime (descritor inteiro rastreado pelo runtime, timeouts de connect/IO limitados, falhas esperadas como `Err` tipado `NetError` na fronteira de `std_net`) |
 | `__sha256`/`__hmac_sha256`/`__pbkdf2_sha256`/`__chacha20_poly1305_encrypt`/`__chacha20_poly1305_decrypt` | internos de `std_crypto`; primitivas criptográficas do runtime (SHA-256/HMAC/PBKDF2/ChaCha20-Poly1305; parâmetros inválidos e falha de autenticação como `Err`) |
 | `__random_bytes` | interno de `std_crypto`; bytes aleatórios de `/dev/urandom` (falha fechada, cap/efeito `rng`) |
 | `__secret_wrap`/`__untrusted_wrap`/`__tenant_wrap`/`__trusted_wrap` | internos de `std_security`; identidade no runtime (os rótulos vivem no checker) |
@@ -105,7 +105,12 @@ apenas do core e de outras bibliotecas declaradas por import:
 | `std_crypto` | criptografia: SHA-256/HMAC/PBKDF2, hash de senhas, AEAD ChaCha20-Poly1305 e aleatoriedade do SO sobre as primitivas internas `__sha256`/`__hmac_sha256`/`__pbkdf2_sha256`/`__chacha20_poly1305_*`/`__random_bytes` (cap/efeito `crypto`; `rng` em `random_bytes`), mais codecs hex/base64 em Pia puro |
 | `std_security` | rótulos IFC tipados `Secret[T]`/`Untrusted[T]`/`TenantScoped[T]`/`Trusted[T]` sobre as primitivas `__secret_wrap`/`__untrusted_wrap`/`__tenant_wrap`/`__trusted_wrap` (propagação e sinks são do checker) |
 | `std_html` | `SafeHtml` por escaping (`__html_escape`); sink `print_html` em `std_io` |
-| `std_sql` | `TrustedSqlString` parametrizado (`SqlQuery{sql, params}` via `__sql_template`; sem executor DB) |
+| `std_sql` | `TrustedSqlString` parametrizado (`SqlQuery{sql, params}` via `__sql_template`) + executor SQLite via dlopen (`execute`/`query`, params bindados como TEXT, e variantes tipadas `prepare_typed`/`execute_typed`/`query_typed`) |
+| `std_time` | relógio: `now_unix`, `now_monotonic_ms`/`sleep_ms`, `DateTime`/`unix_to_utc`/`format_iso_utc` (cap/efeito `time`) |
+| `std_env` | `get_env`/`get_secret` sobre `__get_env` (cap/efeito `env`) |
+| `std_rng` | `random_int` inclusivo sobre `__random_int` (cap/efeito `rng`) |
+| `std_set` / `std_map` | aliases sobre os tipos nativos `set[T]`/`map[K,V]` hash-indexados |
+| `std_cli` | parsing de argv em Pia puro sobre `list[str]` (`flag_value`/`has_flag`/`positionals`/`help_requested`) |
 | `std_process` | `ShellCommand` por argv (`__shell_command`) + execução (`__exec_argv`, fork/execvp; cap/efeito `process`) |
 
 Regras para código novo:

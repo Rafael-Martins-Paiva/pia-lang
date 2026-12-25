@@ -4,9 +4,9 @@
 #[effect(fs, stdio)]
 
 from std_io import print
-from std_fs import exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat, write_file, read_file, read_chunks
+from std_fs import exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat, write_file, read_file, read_chunks, FsError, fs_error_text
 
-def _ok(result: result[unit, str]) -> bool:
+def _ok(result: result[unit, FsError]) -> bool:
     match result:
         case Ok(_):
             return true
@@ -33,30 +33,30 @@ def main() -> unit:
         case Ok(content):
             print(content)
         case Err(error):
-            print("read failed: " + error)
+            print("read failed: " + fs_error_text(error))
     match read_bytes(dir + "/a.txt"):
         case Ok(content):
             print(len(content))
             print(content[0])
         case Err(error):
-            print("read_bytes failed: " + error)
+            print("read_bytes failed: " + fs_error_text(error))
     match read_chunks(dir + "/a.txt", 2):
         case Ok(chunks):
             print(chunks)
         case Err(error):
-            print("read_chunks failed: " + error)
+            print("read_chunks failed: " + fs_error_text(error))
     match stat(dir + "/a.txt"):
         case Ok(info):
             print(info.size)
             print(info.is_dir)
             print(info.modified_unix_ms > 0)
         case Err(error):
-            print("stat failed: " + error)
+            print("stat failed: " + fs_error_text(error))
     match list_dir(dir):
         case Ok(names):
             print(_contains(names, "a.txt"))
         case Err(error):
-            print("list failed: " + error)
+            print("list failed: " + fs_error_text(error))
     print(_ok(rename(dir + "/a.txt", dir + "/b.txt")))
     print(exists(dir + "/b.txt"))
     print(_ok(remove(dir + "/b.txt")))

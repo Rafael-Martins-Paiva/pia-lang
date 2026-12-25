@@ -127,11 +127,12 @@ and inline_statement_size = function
             | Some expr -> inline_expression_size expr
             | None -> 0)
           + List.fold_left
-              (fun inner statement ->
-                inner + inline_statement_size statement)
+              (fun inner statement -> inner + inline_statement_size statement)
               0 case.select_body)
         0 cases
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       List.fold_left
         (fun total statement -> total + inline_statement_size statement)
@@ -173,8 +174,7 @@ let rec inline_subst_expression subs expression =
       in
       match subst_entries [] entries with
       | None -> None
-      | Some entries ->
-          Some { expression with node = MapLiteral entries })
+      | Some entries -> Some { expression with node = MapLiteral entries })
   | Call (callee, arguments) | CallIndirect (callee, arguments) -> (
       match
         ( inline_subst_expression subs callee,
@@ -427,8 +427,7 @@ and inline_subst_statement subs = function
             | Some expr, Some body ->
                 Option.map
                   (fun rest ->
-                    { case with select_expr = expr; select_body = body }
-                    :: rest)
+                    { case with select_expr = expr; select_body = body } :: rest)
                   (subst_cases rest)
             | _ -> None)
       in
@@ -513,7 +512,9 @@ and inline_statement_has_return = function
         (fun (case : mir_select_case) ->
           inline_block_has_return case.select_body)
         cases
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       inline_block_has_return body
   | Break | Continue -> false
@@ -599,7 +600,8 @@ and optimize_node_with_env env inline_env = function
   | SetLiteral items ->
       SetLiteral (List.map (optimize_expression_with_env env inline_env) items)
   | ArrayLiteral items ->
-      ArrayLiteral (List.map (optimize_expression_with_env env inline_env) items)
+      ArrayLiteral
+        (List.map (optimize_expression_with_env env inline_env) items)
   | Tuple items ->
       Tuple (List.map (optimize_expression_with_env env inline_env) items)
   | Call (callee, arguments) -> (
@@ -789,7 +791,8 @@ and optimize_statement_with_env env inline_env = function
         env,
         inline_env )
   | Borrow (name, mutable_, region, body, span) ->
-      ( Borrow (name, mutable_, region, optimize_block_only env inline_env body, span),
+      ( Borrow
+          (name, mutable_, region, optimize_block_only env inline_env body, span),
         env,
         inline_env )
   | SpawnScope (body, span) ->
@@ -844,4 +847,3 @@ let optimize_statement statement =
 
 let optimize_block statements = optimize_block_only [] [] statements
 let optimize_case case = optimize_case_with_env [] [] case
-

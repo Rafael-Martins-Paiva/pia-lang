@@ -56,7 +56,8 @@ let rec extract_type_bindings bindings param_type argument_type =
       List.fold_left2 extract_type_bindings bindings params arguments
   | Check_types.TOption param, Check_types.TOption argument ->
       extract_type_bindings bindings param argument
-  | Check_types.TResult (param_ok, param_error), Check_types.TResult (ok, error) ->
+  | Check_types.TResult (param_ok, param_error), Check_types.TResult (ok, error)
+    ->
       extract_type_bindings
         (extract_type_bindings bindings param_ok ok)
         param_error error
@@ -97,7 +98,8 @@ let rec contains_type_var type_ =
   | Check_types.TList item -> contains_type_var item
   | Check_types.TTuple items -> List.exists contains_type_var items
   | Check_types.TOption item -> contains_type_var item
-  | Check_types.TResult (ok, error) -> contains_type_var ok || contains_type_var error
+  | Check_types.TResult (ok, error) ->
+      contains_type_var ok || contains_type_var error
   | Check_types.TNamed (_, args) -> List.exists contains_type_var args
   | Check_types.TFun (params, return_type) ->
       List.exists contains_type_var params || contains_type_var return_type
@@ -114,17 +116,20 @@ let rec contains_type_var type_ =
            (fun (_, _, tys) -> List.exists contains_type_var tys)
            generic.generic_constraint_args
       || contains_type_var generic.generic_return
-  | Check_types.TUnit | Check_types.TBool | Check_types.TInt | Check_types.TFloat | Check_types.TStr
-  | Check_types.TBytes | Check_types.TError ->
+  | Check_types.TUnit | Check_types.TBool | Check_types.TInt
+  | Check_types.TFloat | Check_types.TStr | Check_types.TBytes
+  | Check_types.TError ->
       false
 
 let monomorphization_type_args func argument_types =
-  if List.length argument_types <> List.length func.Check_registry.func_params then None
+  if List.length argument_types <> List.length func.Check_registry.func_params
+  then None
   else
     let bindings =
       List.fold_left2
         (fun bindings param argument_type ->
-          extract_type_bindings bindings param.Check_registry.param_type argument_type)
+          extract_type_bindings bindings param.Check_registry.param_type
+            argument_type)
         [] func.Check_registry.func_params argument_types
     in
     let rec lookup = function
@@ -146,7 +151,8 @@ let resolve_unconstrained_generic registry current_module name =
     match find_in registry.Check_registry.functions name with
     | Some func -> Some func
     | None ->
-        find_in registry.Check_registry.functions (constructor_key current_module name)
+        find_in registry.Check_registry.functions
+          (constructor_key current_module name)
   in
   match func with
   | Some func
@@ -164,7 +170,8 @@ let mono_clone_for emitter registry current_module callee_name argument_types =
       | None -> None
       | Some type_args ->
           Hashtbl.find_opt emitter.mono_clones
-            (func.Check_registry.func_qualified_name ^ "\x00" ^ mono_suffix type_args))
+            (func.Check_registry.func_qualified_name ^ "\x00"
+           ^ mono_suffix type_args))
 
 let clone_suffixes_for emitter qualified_name =
   let prefix = qualified_name ^ "\x00" in
@@ -199,7 +206,8 @@ let collect_monomorphization_clones emitter registry checked_modules =
                 let suffix = mono_suffix type_args in
                 Hashtbl.replace emitter.mono_clones
                   (func.Check_registry.func_qualified_name ^ "\x00" ^ suffix)
-                  (func.Check_registry.func_qualified_name ^ "__mono_" ^ suffix)))
+                  (func.Check_registry.func_qualified_name ^ "__mono_" ^ suffix)
+            ))
       (Mir_mono.call_instantiations mir_block);
     List.iter
       (fun (inst : Mir_mono.call_instantiation) ->
@@ -255,7 +263,8 @@ let collect_monomorphization_clones emitter registry checked_modules =
       List.iter
         (fun checked_value ->
           consider current_module
-            (Mir_mono.lower_block [ Hir.Expr checked_value.Checker.checked_value_hir ]))
+            (Mir_mono.lower_block
+               [ Hir.Expr checked_value.Checker.checked_value_hir ]))
         checked_module.Checker.checked_values)
     checked_modules
 
@@ -263,38 +272,43 @@ let collect_inline_functions emitter checked_modules =
   emitter.inline_functions <-
     List.concat_map
       (fun checked_module ->
-        if String.ends_with ~suffix:".piai" checked_module.Checker.checked_module_path then []
+        if
+          String.ends_with ~suffix:".piai"
+            checked_module.Checker.checked_module_path
+        then []
         else
-        List.filter_map
-          (fun checked_function ->
-            let info = checked_function.Checker.checked_function_info in
-            if
-              info.Check_registry.func_type_params <> []
-              || List.exists
-                   (fun (param : Check_registry.param_info) ->
-                     Option.is_some param.Check_registry.param_default)
-                   info.Check_registry.func_params
-            then None
-            else
-              let params =
-                List.map
-                  (fun (param : Check_registry.param_info) -> param.Check_registry.param_name)
-                  info.Check_registry.func_params
-              in
-              match
-                Mir_inline_named.single_return_inline params
-                  (Mir_optimize.optimize_block
-                     (Mir_mono.lower_block
-                        checked_function.Checker.checked_function_body_hir))
-              with
-              | Some candidate ->
-                  Some (info.Check_registry.func_qualified_name, candidate)
-              | None -> None)
-          checked_module.Checker.checked_functions)
+          List.filter_map
+            (fun checked_function ->
+              let info = checked_function.Checker.checked_function_info in
+              if
+                info.Check_registry.func_type_params <> []
+                || List.exists
+                     (fun (param : Check_registry.param_info) ->
+                       Option.is_some param.Check_registry.param_default)
+                     info.Check_registry.func_params
+              then None
+              else
+                let params =
+                  List.map
+                    (fun (param : Check_registry.param_info) ->
+                      param.Check_registry.param_name)
+                    info.Check_registry.func_params
+                in
+                match
+                  Mir_inline_named.single_return_inline params
+                    (Mir_optimize.optimize_block
+                       (Mir_mono.lower_block
+                          checked_function.Checker.checked_function_body_hir))
+                with
+                | Some candidate ->
+                    Some (info.Check_registry.func_qualified_name, candidate)
+                | None -> None)
+            checked_module.Checker.checked_functions)
       checked_modules
 
 let optimize_expression_named emitter current_module expression =
-  Mir_inline_named.inline_named_expression ~current_module emitter.inline_functions
+  Mir_inline_named.inline_named_expression ~current_module
+    emitter.inline_functions
     (Mir_optimize.optimize_expression expression)
 
 let optimize_block_named emitter current_module block =

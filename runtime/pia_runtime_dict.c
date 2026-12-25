@@ -36,16 +36,13 @@ PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
     PValue value;
     pthread_mutex_lock(&pia_dict_cache_lock);
     if (!pia_dict_cache_rooted) {
-        pia_gc_register_root(pia_dict_cache_names,
-                             sizeof(pia_dict_cache_names));
-        pia_gc_register_root(pia_dict_cache_values,
-                             sizeof(pia_dict_cache_values));
+        pia_gc_register_root(pia_dict_cache_names, sizeof(pia_dict_cache_names));
+        pia_gc_register_root(pia_dict_cache_values, sizeof(pia_dict_cache_values));
         pia_dict_cache_rooted = 1;
     }
     for (int index = 0; index < pia_dict_cache_count; index++) {
         if (strcmp(pia_dict_cache_names[index], dispatch_name) == 0) {
-            PValue copy_p = pia_dictionary_shallow_copy(
-                pia_dict_cache_values[index]);
+            PValue copy_p = pia_dictionary_shallow_copy(pia_dict_cache_values[index]);
             pthread_mutex_unlock(&pia_dict_cache_lock);
             return copy_p;
         }
@@ -54,23 +51,17 @@ PValue pia_dictionary_from_dispatch_name(const char *dispatch_name) {
     {
         PiaDict *dictionary = pia_dictionary_new();
         dictionary->key = pia_copy(dispatch_name);
-        dictionary->concrete_dispatch_targets =
-            (char **)pia_xmalloc(sizeof(char *));
-        dictionary->concrete_dispatch_targets[0] =
-            pia_copy(dispatch_name);
-        pia_gc_write_barrier(dictionary->concrete_dispatch_targets,
-                             sizeof(char *));
+        dictionary->concrete_dispatch_targets = (char **)pia_xmalloc(sizeof(char *));
+        dictionary->concrete_dispatch_targets[0] = pia_copy(dispatch_name);
+        pia_gc_write_barrier(dictionary->concrete_dispatch_targets, sizeof(char *));
         dictionary->concrete_dispatch_count = 1;
         value.dictionary_value = dictionary;
     }
     if (pia_dict_cache_count < PIA_DICT_CACHE_MAX) {
-        pia_dict_cache_names[pia_dict_cache_count] =
-            pia_copy(dispatch_name);
-        pia_gc_write_barrier(&pia_dict_cache_names[pia_dict_cache_count],
-                             sizeof(char *));
+        pia_dict_cache_names[pia_dict_cache_count] = pia_copy(dispatch_name);
+        pia_gc_write_barrier(&pia_dict_cache_names[pia_dict_cache_count], sizeof(char *));
         pia_dict_cache_values[pia_dict_cache_count] = value;
-        pia_gc_write_barrier(&pia_dict_cache_values[pia_dict_cache_count],
-                             sizeof(PValue));
+        pia_gc_write_barrier(&pia_dict_cache_values[pia_dict_cache_count], sizeof(PValue));
         pia_dict_cache_count++;
         value = pia_dictionary_shallow_copy(value);
     }
@@ -89,16 +80,13 @@ void pia_dictionary_set_key(PValue dictionary, const char *key) {
 }
 
 void pia_dictionary_add_target(PValue dictionary, const char *target) {
-    if (!pia_dictionary_valid(dictionary) || target == NULL || pia_dictionary_has_target(dictionary, target))
-        return;
+    if (!pia_dictionary_valid(dictionary) || target == NULL || pia_dictionary_has_target(dictionary, target)) return;
     PiaDict *value = dictionary.dictionary_value;
     size_t next = value->concrete_dispatch_count;
     char **previous = value->concrete_dispatch_targets;
-    size_t grown_bytes = pia_checked_size_mul(sizeof(char *),
-                                              pia_checked_size_add(next, 1));
+    size_t grown_bytes = pia_checked_size_mul(sizeof(char *), pia_checked_size_add(next, 1));
     value->concrete_dispatch_targets = (char **)pia_xmalloc(grown_bytes);
-    if (next != 0) memcpy(value->concrete_dispatch_targets, previous,
-                          pia_checked_size_mul(sizeof(char *), next));
+    if (next != 0) memcpy(value->concrete_dispatch_targets, previous, pia_checked_size_mul(sizeof(char *), next));
     value->concrete_dispatch_targets[next] = pia_copy(target);
     pia_gc_write_barrier(value->concrete_dispatch_targets, grown_bytes);
     value->concrete_dispatch_count = next + 1;
@@ -114,6 +102,6 @@ int pia_dictionary_has_target(PValue dictionary, const char *target) {
 }
 
 int pia_dictionary_key_is(PValue dictionary, const char *key) {
-    return pia_dictionary_valid(dictionary) && dictionary.dictionary_value->key != NULL
-        && key != NULL && strcmp(dictionary.dictionary_value->key, key) == 0;
+    return pia_dictionary_valid(dictionary) && dictionary.dictionary_value->key != NULL && key != NULL &&
+           strcmp(dictionary.dictionary_value->key, key) == 0;
 }

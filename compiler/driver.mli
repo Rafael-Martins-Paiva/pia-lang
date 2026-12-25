@@ -22,9 +22,9 @@ val check_with_warnings :
 val contract_with_warnings :
   Source_file.t ->
   options:options ->
-  ((string * Diagnostic.t list), Diagnostic.t list) result
+  (string * Diagnostic.t list, Diagnostic.t list) result
 
 val build_with_warnings :
   Source_file.t ->
   options:options ->
-  ((string * Diagnostic.t list), Diagnostic.t list) result
+  (string * Diagnostic.t list, Diagnostic.t list) result

@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sched.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 /* Conservative stack/heap word scans intentionally race mutator
@@ -27,6 +28,56 @@ size_t pia_checked_size_add(size_t left, size_t right) {
 size_t pia_checked_size_mul(size_t left, size_t right) {
     if (left != 0 && right > SIZE_MAX / left) pia_fail("allocation size overflow");
     return left * right;
+}
+
+/* Call-recursion bound: generated Pia functions call pia_stack_check()
+   on entry; it compares the current stack pointer against a per-thread
+   limit derived from the thread's real stack bounds (set once by
+   generated main / pool workers). Without this, unbounded recursion
+   (direct, mutual, through closures) segfaults on stack exhaustion;
+   with it, exhaustion is a clean pia_fail. Tail calls reuse the frame
+   (goto) and are not depth-checked, matching their constant-stack
+   semantics. Threads that never set a base (foreign FFI threads) are
+   unchecked rather than misjudged. */
+static PIA_THREAD_LOCAL uintptr_t pia_stack_limit = 0;
+
+void pia_stack_set_base(void) {
+    char marker = 0;
+    uintptr_t here = (uintptr_t)&marker;
+    uintptr_t limit = 0;
+#if defined(__linux__)
+    {
+        pthread_attr_t attr;
+        if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+            void *stack_addr = NULL;
+            size_t stack_size = 0;
+            if (pthread_attr_getstack(&attr, &stack_addr, &stack_size) == 0 && stack_addr != NULL && stack_size > 0) {
+                limit = (uintptr_t)stack_addr + 131072u;
+            }
+            pthread_attr_destroy(&attr);
+        }
+    }
+#endif
+    if (limit == 0) {
+        struct rlimit rl;
+        if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != (rlim_t)-1 && rl.rlim_cur > 1048576) {
+            /* Stack grows down from just below `here` (top frames are
+               shallow when this runs: generated main / worker entry). */
+            limit = here - (uintptr_t)rl.rlim_cur + 131072u;
+        }
+    }
+    if (limit != 0 && limit < here) pia_stack_limit = limit;
+    (void)marker;
+}
+
+void pia_stack_check(void) {
+    if (pia_stack_limit != 0) {
+        char marker = 0;
+        if ((uintptr_t)&marker < pia_stack_limit) {
+            pia_fail("call stack overflow: recursion too deep");
+        }
+        (void)marker;
+    }
 }
 
 /* Grow a registry array to next_capacity elements with checked
@@ -175,15 +226,13 @@ static PiaGcWorker *pia_gc_worker_slot(pthread_t self, int create) {
     for (size_t index = 0; index < pia_gc_worker_count; index++) {
         if (pia_gc_workers[index]->active && pthread_equal(pia_gc_workers[index]->thread, self))
             return pia_gc_workers[index];
-        if (!pia_gc_workers[index]->active && free_slot == NULL)
-            free_slot = pia_gc_workers[index];
+        if (!pia_gc_workers[index]->active && free_slot == NULL) free_slot = pia_gc_workers[index];
     }
     if (!create) return NULL;
     if (free_slot != NULL) return free_slot;
     if (pia_gc_worker_count == pia_gc_worker_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_worker_capacity, 16);
-        pia_gc_workers = (PiaGcWorker **)pia_gc_grow_array(
-            pia_gc_workers, next_capacity, sizeof(PiaGcWorker *));
+        pia_gc_workers = (PiaGcWorker **)pia_gc_grow_array(pia_gc_workers, next_capacity, sizeof(PiaGcWorker *));
         pia_gc_worker_capacity = next_capacity;
     }
     PiaGcWorker *slot = (PiaGcWorker *)malloc(sizeof(PiaGcWorker));
@@ -233,8 +282,7 @@ static void pia_gc_mark_work_chunk(void);
 
 PValue pia_gc_safepoint(void) {
     pia_task_check_cancel();
-    if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 1)
-        pia_gc_mark_work_chunk();
+    if (__atomic_load_n(&pia_gc_phase, __ATOMIC_ACQUIRE) == 1) pia_gc_mark_work_chunk();
     return pia_unit();
 }
 
@@ -263,10 +311,9 @@ static void pia_gc_capture_workers(void) {
     pthread_mutex_lock(&pia_gc_park_lock);
     if (pia_gc_worker_count > pia_gc_snapshot_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_snapshot_capacity, 16);
-        while (next_capacity < pia_gc_worker_count)
-            next_capacity = pia_checked_size_add(next_capacity, next_capacity);
-        pia_gc_snapshot = (PiaGcSnapshotEntry *)pia_gc_grow_array(
-            pia_gc_snapshot, next_capacity, sizeof(PiaGcSnapshotEntry));
+        while (next_capacity < pia_gc_worker_count) next_capacity = pia_checked_size_add(next_capacity, next_capacity);
+        pia_gc_snapshot =
+            (PiaGcSnapshotEntry *)pia_gc_grow_array(pia_gc_snapshot, next_capacity, sizeof(PiaGcSnapshotEntry));
         pia_gc_snapshot_capacity = next_capacity;
     }
     pia_gc_snapshot_count = 0;
@@ -276,8 +323,7 @@ static void pia_gc_capture_workers(void) {
         __atomic_store_n(&slot->captured, 0, __ATOMIC_RELEASE);
         pia_gc_snapshot[pia_gc_snapshot_count].slot = slot;
         pia_gc_snapshot[pia_gc_snapshot_count].thread = slot->thread;
-        pia_gc_snapshot[pia_gc_snapshot_count].generation =
-            __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE);
+        pia_gc_snapshot[pia_gc_snapshot_count].generation = __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE);
         pia_gc_snapshot_count++;
     }
     /* Signal while still holding the park lock: a worker cannot
@@ -286,9 +332,7 @@ static void pia_gc_capture_workers(void) {
        atomic store), so holding it across pthread_kill is safe. */
     for (int index = 0; index < pia_gc_snapshot_count; index++) {
         PiaGcSnapshotEntry *entry = &pia_gc_snapshot[index];
-        if (entry->slot->active
-            && __atomic_load_n(&entry->slot->generation, __ATOMIC_ACQUIRE)
-                   == entry->generation)
+        if (entry->slot->active && __atomic_load_n(&entry->slot->generation, __ATOMIC_ACQUIRE) == entry->generation)
             (void)pthread_kill(entry->thread, SIGUSR2);
     }
     pthread_mutex_unlock(&pia_gc_park_lock);
@@ -303,10 +347,8 @@ static void pia_gc_capture_workers(void) {
         for (int index = 0; index < pia_gc_snapshot_count; index++) {
             PiaGcSnapshotEntry *entry = &pia_gc_snapshot[index];
             PiaGcWorker *slot = entry->slot;
-            if (slot->active
-                && __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE)
-                    == entry->generation
-                && !__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE)) {
+            if (slot->active && __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE) == entry->generation &&
+                !__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE)) {
                 done = 0;
                 break;
             }
@@ -315,7 +357,6 @@ static void pia_gc_capture_workers(void) {
         sched_yield();
     }
 }
-
 
 static volatile char *pia_gc_stack_bottom = NULL;
 #define PIA_GC_COLLECT_BYTES ((size_t)4 * 1024 * 1024)
@@ -328,10 +369,8 @@ static void (*pia_gc_prev_sigpipe)(int) = NULL;
 static int pia_gc_prev_sigpipe_valid = 0;
 
 void pia_gc_restore_signals(void) {
-    if (pia_gc_prev_sigusr2_valid)
-        (void)sigaction(SIGUSR2, &pia_gc_prev_sigusr2, NULL);
-    if (pia_gc_prev_sigpipe_valid)
-        (void)signal(SIGPIPE, pia_gc_prev_sigpipe);
+    if (pia_gc_prev_sigusr2_valid) (void)sigaction(SIGUSR2, &pia_gc_prev_sigusr2, NULL);
+    if (pia_gc_prev_sigpipe_valid) (void)signal(SIGPIPE, pia_gc_prev_sigpipe);
     pia_preempt_restore_handler();
 }
 
@@ -341,8 +380,7 @@ static void pia_gc_init_once(void) {
     action.sa_handler = pia_gc_capture_handler;
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
-    if (sigaction(SIGUSR2, &action, &pia_gc_prev_sigusr2) != 0)
-        pia_fail("cannot install GC snapshot signal handler");
+    if (sigaction(SIGUSR2, &action, &pia_gc_prev_sigusr2) != 0) pia_fail("cannot install GC snapshot signal handler");
     pia_gc_prev_sigusr2_valid = 1;
     /* Socket writes to closed peers must surface as EPIPE errors,
        not kill the process with SIGPIPE (SSL_write and other raw
@@ -357,9 +395,7 @@ static void pia_gc_init_once(void) {
     if (atexit(pia_gc_free_all_at_exit) != 0) pia_fail("cannot register gc exit handler");
 }
 
-static void pia_gc_ensure_init(void) {
-    pthread_once(&pia_gc_once, pia_gc_init_once);
-}
+static void pia_gc_ensure_init(void) { pthread_once(&pia_gc_once, pia_gc_init_once); }
 
 void pia_gc_init(void) { pia_gc_ensure_init(); }
 
@@ -369,8 +405,7 @@ void pia_gc_register_root(void *slot, size_t size) {
     pthread_mutex_lock(&pia_gc_lock);
     if (pia_gc_root_count == pia_gc_root_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_root_capacity, 16);
-        pia_gc_roots = (PiaGcRoot *)pia_gc_grow_array(
-            pia_gc_roots, next_capacity, sizeof(PiaGcRoot));
+        pia_gc_roots = (PiaGcRoot *)pia_gc_grow_array(pia_gc_roots, next_capacity, sizeof(PiaGcRoot));
         pia_gc_root_capacity = next_capacity;
     }
     pia_gc_roots[pia_gc_root_count].slot = slot;
@@ -380,15 +415,12 @@ void pia_gc_register_root(void *slot, size_t size) {
     pia_exit_critical();
 }
 
-static PiaGcHeader *pia_gc_header_of(void *base) {
-    return ((PiaGcHeader *)base) - 1;
-}
+static PiaGcHeader *pia_gc_header_of(void *base) { return ((PiaGcHeader *)base) - 1; }
 
 static void pia_gc_register(void *base, size_t size) {
     if (pia_gc_count == pia_gc_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_capacity, 1024);
-        pia_gc_blocks = (PiaGcBlock *)pia_gc_grow_array(
-            pia_gc_blocks, next_capacity, sizeof(PiaGcBlock));
+        pia_gc_blocks = (PiaGcBlock *)pia_gc_grow_array(pia_gc_blocks, next_capacity, sizeof(PiaGcBlock));
         pia_gc_capacity = next_capacity;
     }
     pia_gc_blocks[pia_gc_count].base = base;
@@ -432,8 +464,7 @@ static void pia_gc_process_deferred_locked(void) {
     for (size_t index = 0; index < pia_gc_deferred_count; index++) {
         void *memory = pia_gc_deferred_frees[index];
         PiaGcHeader *header = pia_gc_header_of(memory);
-        if (header->index < pia_gc_count
-            && pia_gc_blocks[header->index].base == memory)
+        if (header->index < pia_gc_count && pia_gc_blocks[header->index].base == memory)
             pia_gc_unregister_index(header->index);
     }
     pia_gc_deferred_count = 0;
@@ -444,8 +475,7 @@ void pia_gc_free(void *memory) {
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     PiaGcHeader *header = pia_gc_header_of(memory);
-    if (header->index >= pia_gc_count
-        || pia_gc_blocks[header->index].base != memory)
+    if (header->index >= pia_gc_count || pia_gc_blocks[header->index].base != memory)
         pia_fail("pia_gc_free: invalid or double free");
     if (pia_gc_phase == 1) {
         /* Defer to the finish drain (see pia_gc_deferred_frees): the
@@ -459,8 +489,7 @@ void pia_gc_free(void *memory) {
         }
         if (pia_gc_deferred_count == pia_gc_deferred_capacity) {
             size_t next_capacity = pia_gc_next_capacity(pia_gc_deferred_capacity, 16);
-            pia_gc_deferred_frees = (void **)pia_gc_grow_array(
-                pia_gc_deferred_frees, next_capacity, sizeof(void *));
+            pia_gc_deferred_frees = (void **)pia_gc_grow_array(pia_gc_deferred_frees, next_capacity, sizeof(void *));
             pia_gc_deferred_capacity = next_capacity;
         }
         pia_gc_deferred_frees[pia_gc_deferred_count++] = memory;
@@ -488,9 +517,12 @@ static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
     while (low < high) {
         size_t middle = low + (high - low) / 2;
         uintptr_t base = (uintptr_t)pia_gc_blocks[middle].base;
-        if (address < base) high = middle;
-        else if (address >= base + pia_gc_blocks[middle].size) low = middle + 1;
-        else return &pia_gc_blocks[middle];
+        if (address < base)
+            high = middle;
+        else if (address >= base + pia_gc_blocks[middle].size)
+            low = middle + 1;
+        else
+            return &pia_gc_blocks[middle];
     }
     /* Blocks allocated during marking form an unsorted tail past
        the sorted prefix; a bounded linear scan (skipped unless the
@@ -498,8 +530,7 @@ static PiaGcBlock *pia_gc_find_block(uintptr_t address) {
     if (pia_gc_phase == 1 && address >= pia_gc_tail_min && address < pia_gc_tail_max) {
         for (size_t index = limit; index < pia_gc_count; index++) {
             uintptr_t base = (uintptr_t)pia_gc_blocks[index].base;
-            if (address >= base && address < base + pia_gc_blocks[index].size)
-                return &pia_gc_blocks[index];
+            if (address >= base && address < base + pia_gc_blocks[index].size) return &pia_gc_blocks[index];
         }
     }
     return NULL;
@@ -512,8 +543,7 @@ void pia_gc_write_barrier(const void *start, size_t length) {
     pthread_mutex_lock(&pia_gc_barrier_lock);
     if (pia_gc_barrier_count == pia_gc_barrier_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_barrier_capacity, 256);
-        pia_gc_barriers = (PiaGcBarrier *)pia_gc_grow_array(
-            pia_gc_barriers, next_capacity, sizeof(PiaGcBarrier));
+        pia_gc_barriers = (PiaGcBarrier *)pia_gc_grow_array(pia_gc_barriers, next_capacity, sizeof(PiaGcBarrier));
         pia_gc_barrier_capacity = next_capacity;
     }
     pia_gc_barriers[pia_gc_barrier_count].start = start;
@@ -527,15 +557,13 @@ void pia_gc_write_barrier(const void *start, size_t length) {
 static void pia_gc_queue_push(size_t block_index) {
     if (pia_gc_queue_count == pia_gc_queue_capacity) {
         size_t next_capacity = pia_gc_next_capacity(pia_gc_queue_capacity, 1024);
-        pia_gc_queue = (size_t *)pia_gc_grow_array(
-            pia_gc_queue, next_capacity, sizeof(size_t));
+        pia_gc_queue = (size_t *)pia_gc_grow_array(pia_gc_queue, next_capacity, sizeof(size_t));
         pia_gc_queue_capacity = next_capacity;
     }
     pia_gc_queue[pia_gc_queue_count++] = block_index;
 }
 
-static void PIA_TSAN_IGNORE pia_gc_mark_from_words(const char *start,
-                                                   size_t length) {
+static void PIA_TSAN_IGNORE pia_gc_mark_from_words(const char *start, size_t length) {
     size_t offset = 0;
     while (offset + sizeof(void *) <= length) {
         void *word = NULL;
@@ -586,9 +614,7 @@ static void pia_gc_seed_locked(void) {
            Lock order is gc_lock -> park_lock everywhere. */
         pia_enter_critical();
         pthread_mutex_lock(&pia_gc_park_lock);
-        if (slot->active
-            && __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE)
-                   == entry->generation) {
+        if (slot->active && __atomic_load_n(&slot->generation, __ATOMIC_ACQUIRE) == entry->generation) {
             if (slot->stack_lo != NULL && slot->stack_size > 0)
                 pia_gc_mark_from_words(slot->stack_lo, slot->stack_size);
             if (__atomic_load_n(&slot->captured, __ATOMIC_ACQUIRE))
@@ -690,12 +716,10 @@ static void pia_gc_finish_collect_locked(void) {
     }
     qsort(pia_gc_blocks, pia_gc_count, sizeof(PiaGcBlock), pia_gc_compare_blocks);
     pia_gc_sorted_count = pia_gc_count;
-    for (size_t index = 0; index < pia_gc_count; index++)
-        pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
+    for (size_t index = 0; index < pia_gc_count; index++) pia_gc_header_of(pia_gc_blocks[index].base)->index = index;
     pia_gc_queue_count = 0;
     for (size_t index = 0; index < pia_gc_count; index++)
-        if (pia_gc_blocks[index].marked && !pia_gc_blocks[index].scanned)
-            pia_gc_queue_push(index);
+        if (pia_gc_blocks[index].marked && !pia_gc_blocks[index].scanned) pia_gc_queue_push(index);
     /* Drain barriers to quiescence (a single pass raced stores
        arriving during the drain itself), then release frees that
        were deferred during marking, and only then sweep. */
@@ -745,9 +769,7 @@ static void pia_gc_collect(void) {
     if (pia_gc_phase == 0) pia_gc_start_marking_locked();
     pia_gc_apply_barriers_locked();
     pia_gc_do_mark_work_locked(256);
-    if (pia_gc_queue_count == 0) {
-        pia_gc_finish_collect_locked();
-    }
+    if (pia_gc_queue_count == 0) { pia_gc_finish_collect_locked(); }
     pia_gc_collecting = 0;
     pthread_mutex_unlock(&pia_gc_lock);
     pia_exit_critical();
@@ -814,8 +836,7 @@ static void pia_gc_free_all_at_exit(void) {
     pia_gc_root_capacity = 0;
     /* Worker registry (plain malloc, see pia_gc_worker_slot):
        release every slot so the exit path stays leak-free. */
-    for (size_t index = 0; index < pia_gc_worker_count; index++)
-        free(pia_gc_workers[index]);
+    for (size_t index = 0; index < pia_gc_worker_count; index++) free(pia_gc_workers[index]);
     free(pia_gc_workers);
     pia_gc_workers = NULL;
     pia_gc_worker_count = 0;
@@ -842,9 +863,8 @@ void *pia_xmalloc(size_t size) {
     header->index = 0;
     void *memory = (void *)(header + 1);
     pia_gc_register_locked(memory, requested);
-    if (!__atomic_load_n(&pia_gc_collecting, __ATOMIC_ACQUIRE)
-        && pthread_equal(pthread_self(), pia_gc_main_thread)
-        && __atomic_load_n(&pia_gc_since_collect, __ATOMIC_ACQUIRE) > PIA_GC_COLLECT_BYTES) {
+    if (!__atomic_load_n(&pia_gc_collecting, __ATOMIC_ACQUIRE) && pthread_equal(pthread_self(), pia_gc_main_thread) &&
+        __atomic_load_n(&pia_gc_since_collect, __ATOMIC_ACQUIRE) > PIA_GC_COLLECT_BYTES) {
         pia_gc_collect();
         /* Collection sorts and may have moved registry entries, but the
            block just allocated is reachable from this frame's stack slot
@@ -866,8 +886,7 @@ void *pia_xrealloc(void *pointer, size_t size) {
     pia_enter_critical();
     pthread_mutex_lock(&pia_gc_lock);
     PiaGcHeader *old_header = pia_gc_header_of(pointer);
-    if (old_header->index >= pia_gc_count
-        || pia_gc_blocks[old_header->index].base != pointer)
+    if (old_header->index >= pia_gc_count || pia_gc_blocks[old_header->index].base != pointer)
         pia_fail("pia_xrealloc: invalid pointer");
     size_t old_size = old_header->size;
     pthread_mutex_unlock(&pia_gc_lock);

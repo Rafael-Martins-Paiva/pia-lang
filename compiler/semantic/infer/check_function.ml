@@ -34,7 +34,9 @@ let has_return statements =
 let check_function registry module_name (func : Ast.function_decl) aliases =
   Check_session.current_span := func.span;
   let qualified_name = Check_registry.qualified module_name func.name in
-  let func_info = Hashtbl.find registry.Check_registry.functions qualified_name in
+  let func_info =
+    Hashtbl.find registry.Check_registry.functions qualified_name
+  in
   let rec scan_defaults seen_default = function
     | [] -> ()
     | (param : Ast.parameter) :: rest ->
@@ -68,7 +70,8 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
   Hashtbl.replace registry.Check_registry.functions qualified_name func_info;
   let initial_vars =
     List.map
-      (fun param -> (param.Check_registry.param_name, (param.param_type, false, None)))
+      (fun param ->
+        (param.Check_registry.param_name, (param.param_type, false, None)))
       checked_params
   in
   let ctx = Check_context.create module_name func_info aliases registry in
@@ -78,9 +81,7 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
       Check_context.linear_bind ctx param.Check_registry.param_name
         param.param_type)
     checked_params;
-  let body_type, checked_body =
-    Check.check_block ctx initial_vars func.body
-  in
+  let body_type, checked_body = Check.check_block ctx initial_vars func.body in
   Check_context.linear_pop_frame ctx;
   Check_traits.check_pending_serializable registry ctx;
   if func.return_type = None && not (has_return func.body) then
@@ -116,6 +117,6 @@ let check_function registry module_name (func : Ast.function_decl) aliases =
     checked_function_body_hir =
       snd
         (Check_synthetic.typed_statements registry aliases module_name
-           (Check_resolve.func_type_param_env func_info) initial_vars
-           func_info.func_return checked_body);
+           (Check_resolve.func_type_param_env func_info)
+           initial_vars func_info.func_return checked_body);
   }

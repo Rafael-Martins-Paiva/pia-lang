@@ -4,19 +4,22 @@ val expose_spec : Ast.attribute list -> bool * string list
 val check_duplicate_names : code:string -> kind:string -> string list -> unit
 
 val register_module_shell :
-  Check_registry.registry -> string -> string -> Ast.module_ -> Check_registry.module_info
+  Check_registry.registry ->
+  string ->
+  string ->
+  Ast.module_ ->
+  Check_registry.module_info
 
-val register_type_shells : Check_registry.registry -> string -> Ast.module_ -> unit
+val register_type_shells :
+  Check_registry.registry -> string -> Ast.module_ -> unit
+
 val scheme_vars : string list -> Check_types.tyvar list
 val scheme_env : 'a list -> Check_types.tyvar list -> ('a * Check_types.ty) list
 val check_item_attributes : Ast.attribute list -> unit
 val known_type_constraints : string list
+
 val canonical_type_constraint :
-  Check_registry.registry ->
-  string ->
-  Check_types.aliases ->
-  string ->
-  string
+  Check_registry.registry -> string -> Check_types.aliases -> string -> string
 
 val projection_type_params :
   Check_registry.registry ->
@@ -35,7 +38,11 @@ val register_functions :
   unit
 
 val register_values :
-  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
+  Check_registry.registry ->
+  string ->
+  Ast.module_ ->
+  Check_types.aliases ->
+  unit
 
 val register_import :
   Check_registry.registry ->

@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -80,13 +79,15 @@ def main() -> unit:
 
 let test_conditional_expression () =
   check_ok "conditional expression"
-    "from std_io import print\n\ndef main() -> unit:\n\
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
     \    let x = \"yes\" if 1 == 1 else \"no\"\n\
     \    print(x)"
 
 let test_declassify_named_arguments () =
   check_ok "declassify named reason and authority"
-    "from std_io import print\n\n#[data(secret)]\n\
+    "from std_io import print\n\n\
+     #[data(secret)]\n\
      API_KEY = \"x\"\n\n\
      def main() -> unit:\n\
     \    print(declassify(API_KEY, reason=\"audit\", authority=\"owner\"))"
@@ -778,8 +779,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "errdefer generated C builds" false;
@@ -1021,7 +1021,6 @@ def make() -> Token:
       check "opaque contract" false;
       prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let test_redundant_cases () =
   expect_warning "case after wildcard is redundant" "E_MATCH_REDUNDANT_CASE"
     {pia|
@@ -1032,7 +1031,8 @@ def f(x: int) -> int:
         case 3:
             return 3
 |pia};
-  expect_warning "constructor case subsumed by earlier constructor" "E_MATCH_REDUNDANT_CASE"
+  expect_warning "constructor case subsumed by earlier constructor"
+    "E_MATCH_REDUNDANT_CASE"
     {pia|
 def f(x: option[int]) -> int:
     match x:
@@ -1077,11 +1077,8 @@ def f(x: option[int]) -> int:
             return 0
 |pia}
 
-
-
 let test_full_pattern_exhaustiveness () =
-  expect_warning "bool union covers later wildcard"
-    "E_MATCH_REDUNDANT_CASE"
+  expect_warning "bool union covers later wildcard" "E_MATCH_REDUNDANT_CASE"
     {pia|
 def f(x: bool) -> int:
     match x:
@@ -1092,8 +1089,7 @@ def f(x: bool) -> int:
         case _:
             return 2
 |pia};
-  expect_warning "option union covers later wildcard"
-    "E_MATCH_REDUNDANT_CASE"
+  expect_warning "option union covers later wildcard" "E_MATCH_REDUNDANT_CASE"
     {pia|
 def f(x: option[int]) -> int:
     match x:
@@ -1189,15 +1185,49 @@ let test_frontend_robustness () =
      result (Ok or diagnostics), never raise an uncaught exception. *)
   let pieces =
     [|
-      "def "; "main"; "("; ")"; "->"; "int"; ":"; "return"; "1"; "+"; "\"x\"";
-      "match"; "case"; "_"; "if"; "else"; "let"; "mut"; "="; "["; "]"; "{";
-      "}"; "#[expose(main)]"; "\n"; "    "; "Some"; "None"; "|"; "fn";
-      "raise"; "try"; "assert"; "true"; "f\"{x}\""; "\\"; "@"; " ";
+      "def ";
+      "main";
+      "(";
+      ")";
+      "->";
+      "int";
+      ":";
+      "return";
+      "1";
+      "+";
+      "\"x\"";
+      "match";
+      "case";
+      "_";
+      "if";
+      "else";
+      "let";
+      "mut";
+      "=";
+      "[";
+      "]";
+      "{";
+      "}";
+      "#[expose(main)]";
+      "\n";
+      "    ";
+      "Some";
+      "None";
+      "|";
+      "fn";
+      "raise";
+      "try";
+      "assert";
+      "true";
+      "f\"{x}\"";
+      "\\";
+      "@";
+      " ";
     |]
   in
   let seed = ref 0x2545F491 in
   let next_index bound =
-    seed := (!seed * 1103515245 + 12345) land 0x7FFFFFFF;
+    seed := ((!seed * 1103515245) + 12345) land 0x7FFFFFFF;
     (!seed lsr 8) mod bound
   in
   let generated =
@@ -1206,21 +1236,22 @@ let test_frontend_robustness () =
   in
   let survived =
     List.init 300 (fun iteration ->
-      let input =
-        if iteration = 0 then generated
-        else
-          String.concat ""
-            (List.init (1 + next_index 24) (fun _ ->
-                 pieces.(next_index (Array.length pieces))))
-      in
-      try
-        (match
-           Pia.check_source ~source_name:"fuzz.pia" ~contents:input
-             ~options:snippet_options ()
-         with
-        | Ok () -> true
-        | Error _ -> true)
-      with _ -> false)
+        let input =
+          if iteration = 0 then generated
+          else
+            String.concat ""
+              (List.init
+                 (1 + next_index 24)
+                 (fun _ -> pieces.(next_index (Array.length pieces))))
+        in
+        try
+          match
+            Pia.check_source ~source_name:"fuzz.pia" ~contents:input
+              ~options:snippet_options ()
+          with
+          | Ok () -> true
+          | Error _ -> true
+        with _ -> false)
   in
   check "frontend survives token-soup inputs without raising"
     (List.for_all (fun ok -> ok) survived);
@@ -1245,46 +1276,48 @@ let test_frontend_robustness () =
         try Some (name, read_example name) with Sys_error _ -> None)
       [ "hello.pia"; "matching.pia"; "generic.pia" ]
   in
-  let mutation_charset = [| ' '; '\n'; '"'; '#'; '('; ')'; '['; ':'; 'a'; '0'; '_' |] in
+  let mutation_charset =
+    [| ' '; '\n'; '"'; '#'; '('; ')'; '['; ':'; 'a'; '0'; '_' |]
+  in
   let mutate source =
     let length = String.length source in
     if length = 0 then source
     else
       let bytes = Bytes.of_string source in
       let mode = next_index 3 in
-      if mode = 0 then Bytes.set bytes (next_index length) mutation_charset.(next_index (Array.length mutation_charset))
-      else if mode = 1 then begin
-        let at = next_index length in
-        let span = 1 + next_index 8 in
-        for i = at to min (length - 1) (at + span - 1) do
-          Bytes.set bytes i ' '
-        done
-      end else begin
-        let at = next_index length in
-        for i = at to length - 1 do
-          Bytes.set bytes i ' '
-        done
-      end;
+      (if mode = 0 then
+         Bytes.set bytes (next_index length)
+           mutation_charset.(next_index (Array.length mutation_charset))
+       else if mode = 1 then
+         let at = next_index length in
+         let span = 1 + next_index 8 in
+         for i = at to min (length - 1) (at + span - 1) do
+           Bytes.set bytes i ' '
+         done
+       else
+         let at = next_index length in
+         for i = at to length - 1 do
+           Bytes.set bytes i ' '
+         done);
       Bytes.to_string bytes
   in
   let mutation_survived =
     List.concat_map
       (fun (name, source) ->
         List.init 25 (fun _ ->
-          let input = mutate source in
-          try
-            (match
-               Pia.check_source ~source_name:name ~contents:input
-                 ~options:snippet_options ()
-             with
-            | Ok () -> true
-            | Error _ -> true)
-          with _ -> false))
+            let input = mutate source in
+            try
+              match
+                Pia.check_source ~source_name:name ~contents:input
+                  ~options:snippet_options ()
+              with
+              | Ok () -> true
+              | Error _ -> true
+            with _ -> false))
       sources
   in
   check "frontend survives mutated real sources without raising"
-    (mutation_survived <> []
-     && List.for_all (fun ok -> ok) mutation_survived)
+    (mutation_survived <> [] && List.for_all (fun ok -> ok) mutation_survived)
 
 let test_diagnostic_spans () =
   let render_of source =
@@ -1309,35 +1342,30 @@ let test_diagnostic_spans () =
   in
   check "lex error diagnostic carries E_LEX_BAD_NUMBER with caret"
     (string_contains lex_rendered "E_LEX_BAD_NUMBER"
-     && string_contains lex_rendered "^");
-  let parse_rendered =
-    render_of "def main( -> unit:\n    unit"
-  in
+    && string_contains lex_rendered "^");
+  let parse_rendered = render_of "def main( -> unit:\n    unit" in
   check "parse error diagnostic carries a caret under the source"
     (string_contains parse_rendered "E_PARSE"
-     && string_contains parse_rendered "^");
-  let type_rendered =
-    render_of "def f() -> int:\n    return \"x\""
-  in
+    && string_contains parse_rendered "^");
+  let type_rendered = render_of "def f() -> int:\n    return \"x\"" in
   check "type error diagnostic spans the declaration"
     (string_contains type_rendered "E_TYPE_MISMATCH"
-     && string_contains type_rendered "^^^");
+    && string_contains type_rendered "^^^");
   let let_rendered =
     render_of "def main() -> unit:\n    let x: int = \"hello\"\n    print(x)"
   in
   check "let annotation error anchors at the let statement"
     (string_contains let_rendered "E_TYPE_MISMATCH"
-     && string_contains let_rendered ":2:"
-     && string_contains let_rendered "let x");
+    && string_contains let_rendered ":2:"
+    && string_contains let_rendered "let x");
   check "let value error anchors at the value expression"
     (string_contains let_rendered ":2:18");
   let index_rendered =
-    render_of
-      "def main() -> unit:\n    let xs = [1, 2, 3]\n    xs[\"nope\"]"
+    render_of "def main() -> unit:\n    let xs = [1, 2, 3]\n    xs[\"nope\"]"
   in
   check "index argument error anchors at the subexpression"
     (string_contains index_rendered "E_TYPE_MISMATCH"
-     && string_contains index_rendered ":3:")
+    && string_contains index_rendered ":3:")
 
 let test_multi_error_recovery () =
   expect_errors "independent function errors reported together"
@@ -1356,7 +1384,6 @@ def main() -> unit:
     unit
 |pia}
 
-
 let test_literal_synthetic_fill () =
   check_ok "literal arguments keep types without identity-table reads"
     {pia|
@@ -1373,7 +1400,6 @@ def main() -> unit:
     unit
 |pia}
 
-
 let test_synthetic_callee_from_registry () =
   check_ok "callee types derived from registry for plain and builtin calls"
     {pia|
@@ -1387,7 +1413,6 @@ def main() -> unit:
     let n = len([1, 2, 3])
     unit
 |pia}
-
 
 let test_qualified_registry_fill () =
   check_ok "qualified registry variables derive types without table reads"
@@ -1416,7 +1441,6 @@ def main() -> unit:
     unit
 |pia}
 
-
 let test_variable_types_from_env () =
   check_ok "local variable types come from env, registry names from registry"
     {pia|
@@ -1438,7 +1462,6 @@ def main() -> unit:
     unit
 |pia}
 
-
 let test_deterministic_types_synthetic_fill () =
   check_ok "fstring and comparison types are deterministic in fill"
     {pia|
@@ -1450,7 +1473,6 @@ def main() -> unit:
     let n = len(xs)
     unit
 |pia}
-
 
 let test_list_tuple_types_from_children () =
   check_ok "list and tuple types derive from filled children"
@@ -1469,7 +1491,8 @@ def main() -> unit:
 |pia}
 
 let test_call_arguments_from_filled_children () =
-  check_ok "call argument types derive from filled children" {pia|
+  check_ok "call argument types derive from filled children"
+    {pia|
 def twice(value: int) -> int:
     return value * 2
 
@@ -1662,8 +1685,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic closures build" false;
@@ -1712,8 +1734,7 @@ def main() -> unit:
     let nested = [[y for y in [x, x + 1]] for x in [1, 5]]
     let empty = [x for x in []]
 |pia};
-  expect_error "comprehension element type mismatch rejected"
-    "E_TYPE_MISMATCH"
+  expect_error "comprehension element type mismatch rejected" "E_TYPE_MISMATCH"
     {pia|
 def main() -> unit:
     let values: list[str] = [x + 1 for x in [1, 2]]
@@ -1739,8 +1760,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "list comprehensions build" false;
@@ -1759,7 +1779,16 @@ def main() -> unit:
       in
       check_string "list comprehensions output"
         (String.concat "\n"
-           [ "[2, 4, 6]"; "[2, 4]"; "[102]"; "[a!, b!]"; "[[1, 2], [5, 6]]"; "[]"; "[2, 4]"; "" ])
+           [
+             "[2, 4, 6]";
+             "[2, 4]";
+             "[102]";
+             "[a!, b!]";
+             "[[1, 2], [5, 6]]";
+             "[]";
+             "[2, 4]";
+             "";
+           ])
         output;
       check "list comprehensions run" (status = 0);
       if status <> 0 then prerr_endline output;
@@ -1826,13 +1855,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "derived types build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -1861,9 +1889,10 @@ def main() -> unit:
       check "derived types run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(Point)]
 
 #[derive(show, eq)]
@@ -1871,8 +1900,8 @@ record Point:
     x: int
     y: int
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "derive contract renders derive payload" false
       | Ok rendered ->
           check "derive contract renders derive payload"
@@ -1974,13 +2003,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "native collections build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -2026,16 +2054,17 @@ def main() -> unit:
       check "native collections run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(total)]
 
 def total(m: map[str, int]) -> int:
     return len(m)
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "native map type renders in contract" false
       | Ok rendered ->
           check "native map type renders in contract"
@@ -2111,8 +2140,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "fn mut params build" false;
@@ -2252,13 +2280,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "unsafe ffi builds" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -2276,17 +2303,18 @@ def main() -> unit:
       check "unsafe ffi run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(c_len)]
 #[privileges(ffi.native)]
 
 #[extern(pia_len_value)]
 extern def c_len(values: list[int]) -> int
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "extern renders in contract" false
       | Ok rendered ->
           check "extern renders in contract"
@@ -2538,8 +2566,7 @@ def main() -> unit:
         print(take(t))
     print(take(t))
 |pia};
-  expect_error "linear moved on one path only is rejected at drop"
-    "E_LINEAR"
+  expect_error "linear moved on one path only is rejected at drop" "E_LINEAR"
     {pia|
 from std_io import print
 
@@ -2726,8 +2753,7 @@ def f(token: Token) -> int:
         let _ = token.raw
     return token.raw
 |pia};
-  expect_error "closure escaping typed borrow region is rejected"
-    "E_BORROW"
+  expect_error "closure escaping typed borrow region is rejected" "E_BORROW"
     {pia|
 #[linear]
 record Token:
@@ -2873,8 +2899,9 @@ def f(h: Holder) -> int:
     return h.item.value
 |pia};
   (match
-     Pia.contract_source ~source_name:"test.pia" ~contents:
-       {pia|
+     Pia.contract_source ~source_name:"test.pia"
+       ~contents:
+         {pia|
 #[expose(run)]
 
 def run['a: 'b, 'b](x: int) -> int:
@@ -2882,11 +2909,11 @@ def run['a: 'b, 'b](x: int) -> int:
 |pia}
        ~options:snippet_options ()
    with
-   | Error _ -> check "contract renders lifetime bounds" false
-   | Ok rendered ->
-       check "contract renders lifetime bounds"
-         (string_contains rendered
-            "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"));
+  | Error _ -> check "contract renders lifetime bounds" false
+  | Ok rendered ->
+      check "contract renders lifetime bounds"
+        (string_contains rendered
+           "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"));
   check_ok "lifetime bounds shorten named type arguments"
     {pia|
 record Box['a, T]:
@@ -2949,8 +2976,9 @@ def run['a](token: Token) -> int:
     return token.raw
 |pia};
   (match
-     Pia.contract_source ~source_name:"test.pia" ~contents:
-       {pia|
+     Pia.contract_source ~source_name:"test.pia"
+       ~contents:
+         {pia|
 #[expose(run)]
 
 def run['a](x: int) -> int:
@@ -3011,8 +3039,7 @@ def f['a](token: Token) -> int:
         m.raw = 2
     return token.raw
 |pia};
-  expect_error "reference outliving declared lifetimes is rejected"
-    "E_BORROW"
+  expect_error "reference outliving declared lifetimes is rejected" "E_BORROW"
     {pia|
 #[linear]
 record Token:
@@ -3072,8 +3099,7 @@ def f['a](token: Token) -> int:
     *r = Token(raw=2)
     return token.raw
 |pia};
-  expect_error "deref assignment escaping typed borrow is rejected"
-    "E_BORROW"
+  expect_error "deref assignment escaping typed borrow is rejected" "E_BORROW"
     {pia|
 #[linear]
 record Token:
@@ -3183,13 +3209,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "linear types build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -3208,12 +3233,12 @@ def main() -> unit:
       check "linear types run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-  let deref_directory = Filename.temp_file "pia-deref" ".pia" in
-  Sys.remove deref_directory;
-  Sys.mkdir deref_directory 0o700;
-  let deref_source_name = Filename.concat deref_directory "deref.pia" in
-  let deref_source =
-    {pia|from std_io import print
+      let deref_directory = Filename.temp_file "pia-deref" ".pia" in
+      Sys.remove deref_directory;
+      Sys.mkdir deref_directory 0o700;
+      let deref_source_name = Filename.concat deref_directory "deref.pia" in
+      let deref_source =
+        {pia|from std_io import print
 
 record Token:
     raw: int
@@ -3233,32 +3258,34 @@ def main() -> unit:
     print(*r + 1)
     print(replace_and_read(Token(raw=1)))
 |pia}
-  in
-  match
-    Pia.build_source ~source_name:deref_source_name
-      ~contents:deref_source ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "deref read builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "deref read output"
-        (String.concat "\n" [ "42"; "1"; "42"; "42"; "9"; "" ])
-        output;
-      check "deref read run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact
+      match
+        Pia.build_source ~source_name:deref_source_name ~contents:deref_source
+          ~options:snippet_options ()
+      with
+      | Error diagnostics ->
+          check "deref read builds" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact ->
+          let log_path = artifact ^ ".test.log" in
+          let status =
+            Sys.command
+              (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+             ^ " 2>&1")
+          in
+          let output =
+            let channel = open_in_bin log_path in
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () ->
+                really_input_string channel (in_channel_length channel))
+          in
+          check_string "deref read output"
+            (String.concat "\n" [ "42"; "1"; "42"; "42"; "9"; "" ])
+            output;
+          check "deref read run" (status = 0);
+          if status <> 0 then prerr_endline output;
+          Sys.remove artifact)
 
 let test_serialization () =
   check_ok "serialize primitives and composites typechecks"
@@ -3437,8 +3464,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "serialization builds" false;
@@ -3458,7 +3484,8 @@ def main() -> unit:
       check_string "serialization output"
         (String.concat "\n"
            [
-             "{\"$record\":\"Point\",\"x\":i:3,\"label\":s:\"hi, \\\"there\\\"\"}";
+             "{\"$record\":\"Point\",\"x\":i:3,\"label\":s:\"hi, \
+              \\\"there\\\"\"}";
              "3:hi, \"there\"";
              "true";
              "[i:1,i:2,i:3]";
@@ -3668,17 +3695,17 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "async spawn builds" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
-          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+          ("timeout 60 " ^ Filename.quote artifact ^ " > "
+         ^ Filename.quote log_path ^ " 2>&1")
       in
       let output =
         let channel = open_in_bin log_path in
@@ -3692,28 +3719,26 @@ def main() -> unit:
       check "async spawn run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-  let bad_source =
-    {pia|
+      let bad_source = {pia|
 def main() -> unit:
     block_on(3)
-|pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:bad_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "async spawn unknown id builds then fails at runtime" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let status =
-        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
-      in
-      check "async spawn unknown id fails at runtime" (status <> 0);
-      Sys.remove artifact
-  ;
-  let chan_source =
-    {pia|from std_io import print
+|pia} in
+      match
+        Pia.build_source ~source_name ~contents:bad_source
+          ~options:snippet_options ()
+      with
+      | Error diagnostics ->
+          check "async spawn unknown id builds then fails at runtime" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact -> (
+          let status =
+            Sys.command
+              ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
+          in
+          check "async spawn unknown id fails at runtime" (status <> 0);
+          Sys.remove artifact;
+          let chan_source =
+            {pia|from std_io import print
 
 
 def main() -> unit:
@@ -3748,34 +3773,36 @@ def main() -> unit:
             case None:
                 print("bad")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:chan_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "channels build" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
-      in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "channels output"
-        (String.concat "\n" [ "empty"; "40"; "2"; "7"; "job"; "" ])
-        output;
-      check "channels run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact;
-  let asyncdef_source =
-    {pia|from std_io import print
+          in
+          match
+            Pia.build_source ~source_name ~contents:chan_source
+              ~options:snippet_options ()
+          with
+          | Error diagnostics ->
+              check "channels build" false;
+              prerr_endline (Diagnostic.render_all diagnostics)
+          | Ok artifact -> (
+              let log_path = artifact ^ ".test.log" in
+              let status =
+                Sys.command
+                  ("timeout 60 " ^ Filename.quote artifact ^ " > "
+                 ^ Filename.quote log_path ^ " 2>&1")
+              in
+              let output =
+                let channel = open_in_bin log_path in
+                Fun.protect
+                  ~finally:(fun () -> close_in_noerr channel)
+                  (fun () ->
+                    really_input_string channel (in_channel_length channel))
+              in
+              check_string "channels output"
+                (String.concat "\n" [ "empty"; "40"; "2"; "7"; "job"; "" ])
+                output;
+              check "channels run" (status = 0);
+              if status <> 0 then prerr_endline output;
+              Sys.remove artifact;
+              let asyncdef_source =
+                {pia|from std_io import print
 
 
 async def greet(name: str, punct: str = "!") -> str:
@@ -3799,35 +3826,37 @@ def main() -> unit:
     print(await(ident(42)))
     print(await(ident("x")))
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:asyncdef_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "async def builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
-      in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "async def output"
-        (String.concat "\n"
-           [ "hello world!"; "hello pia?"; "3"; "42"; "x"; "" ])
-        output;
-      check "async def run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact;
-  let par_source =
-    {pia|from std_io import print
+              in
+              match
+                Pia.build_source ~source_name ~contents:asyncdef_source
+                  ~options:snippet_options ()
+              with
+              | Error diagnostics ->
+                  check "async def builds" false;
+                  prerr_endline (Diagnostic.render_all diagnostics)
+              | Ok artifact -> (
+                  let log_path = artifact ^ ".test.log" in
+                  let status =
+                    Sys.command
+                      ("timeout 60 " ^ Filename.quote artifact ^ " > "
+                     ^ Filename.quote log_path ^ " 2>&1")
+                  in
+                  let output =
+                    let channel = open_in_bin log_path in
+                    Fun.protect
+                      ~finally:(fun () -> close_in_noerr channel)
+                      (fun () ->
+                        really_input_string channel (in_channel_length channel))
+                  in
+                  check_string "async def output"
+                    (String.concat "\n"
+                       [ "hello world!"; "hello pia?"; "3"; "42"; "x"; "" ])
+                    output;
+                  check "async def run" (status = 0);
+                  if status <> 0 then prerr_endline output;
+                  Sys.remove artifact;
+                  let par_source =
+                    {pia|from std_io import print
 
 
 def main() -> unit:
@@ -3867,38 +3896,43 @@ def main() -> unit:
             print("bad")
     print(sum)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:par_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "parallel spawn builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_with env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("parallel spawn output (" ^ name ^ ")")
-          (String.concat "\n" [ "5"; "45"; "42"; "" ]) output;
-        check ("parallel spawn run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_with "" "parallel";
-      run_with "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let cancel_source =
-    {pia|from std_io import print
+                  in
+                  match
+                    Pia.build_source ~source_name ~contents:par_source
+                      ~options:snippet_options ()
+                  with
+                  | Error diagnostics ->
+                      check "parallel spawn builds" false;
+                      prerr_endline (Diagnostic.render_all diagnostics)
+                  | Ok artifact -> (
+                      let run_with env_prefix name =
+                        let log_path = artifact ^ "." ^ name ^ ".log" in
+                        let status =
+                          Sys.command
+                            (env_prefix ^ "timeout 60 "
+                           ^ Filename.quote artifact ^ " > "
+                           ^ Filename.quote log_path ^ " 2>&1")
+                        in
+                        let output =
+                          let channel = open_in_bin log_path in
+                          Fun.protect
+                            ~finally:(fun () -> close_in_noerr channel)
+                            (fun () ->
+                              really_input_string channel
+                                (in_channel_length channel))
+                        in
+                        check_string
+                          ("parallel spawn output (" ^ name ^ ")")
+                          (String.concat "\n" [ "5"; "45"; "42"; "" ])
+                          output;
+                        check ("parallel spawn run (" ^ name ^ ")") (status = 0);
+                        if status <> 0 then prerr_endline output
+                      in
+                      run_with "" "parallel";
+                      run_with "PIA_COOPERATIVE=1 " "cooperative";
+                      Sys.remove artifact;
+                      let cancel_source =
+                        {pia|from std_io import print
 
 
 def main() -> unit:
@@ -3918,34 +3952,38 @@ def main() -> unit:
     block_on(fut)
     print(ran)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:cancel_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "cooperative cancel builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          ("PIA_COOPERATIVE=1 timeout 60 " ^ Filename.quote artifact ^ " > "
-         ^ Filename.quote log_path ^ " 2>&1")
-      in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "cooperative cancel output"
-        (String.concat "\n" [ "0"; "0"; "" ]) output;
-      check "cooperative cancel run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact;
-  let par_cancel_source =
-    {pia|
+                      in
+                      match
+                        Pia.build_source ~source_name ~contents:cancel_source
+                          ~options:snippet_options ()
+                      with
+                      | Error diagnostics ->
+                          check "cooperative cancel builds" false;
+                          prerr_endline (Diagnostic.render_all diagnostics)
+                      | Ok artifact -> (
+                          let log_path = artifact ^ ".test.log" in
+                          let status =
+                            Sys.command
+                              ("PIA_COOPERATIVE=1 timeout 60 "
+                             ^ Filename.quote artifact ^ " > "
+                             ^ Filename.quote log_path ^ " 2>&1")
+                          in
+                          let output =
+                            let channel = open_in_bin log_path in
+                            Fun.protect
+                              ~finally:(fun () -> close_in_noerr channel)
+                              (fun () ->
+                                really_input_string channel
+                                  (in_channel_length channel))
+                          in
+                          check_string "cooperative cancel output"
+                            (String.concat "\n" [ "0"; "0"; "" ])
+                            output;
+                          check "cooperative cancel run" (status = 0);
+                          if status <> 0 then prerr_endline output;
+                          Sys.remove artifact;
+                          let par_cancel_source =
+                            {pia|
 def main() -> unit:
     let churn = fn() -> int:
         let mut total = 0
@@ -3958,22 +3996,25 @@ def main() -> unit:
     cancel(fut)
     block_on(fut)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:par_cancel_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "parallel cancel builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let status =
-        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
-      in
-      check "parallel cancel exits cleanly" (status = 0);
-      Sys.remove artifact;
-  let spin_source =
-    {pia|from std_io import print
+                          in
+                          match
+                            Pia.build_source ~source_name
+                              ~contents:par_cancel_source
+                              ~options:snippet_options ()
+                          with
+                          | Error diagnostics ->
+                              check "parallel cancel builds" false;
+                              prerr_endline (Diagnostic.render_all diagnostics)
+                          | Ok artifact -> (
+                              let status =
+                                Sys.command
+                                  ("timeout 60 " ^ Filename.quote artifact
+                                 ^ " > /dev/null 2>&1")
+                              in
+                              check "parallel cancel exits cleanly" (status = 0);
+                              Sys.remove artifact;
+                              let spin_source =
+                                {pia|from std_io import print
 
 
 def main() -> unit:
@@ -3987,38 +4028,50 @@ def main() -> unit:
     block_on(fut)
     print("cancelled-ok")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:spin_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "spin cancel builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_spin env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("spin cancel output (" ^ name ^ ")")
-          (String.concat "\n" [ "cancelled-ok"; "" ]) output;
-        check ("spin cancel run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_spin "" "parallel";
-      run_spin "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let rec_source =
-    {pia|from std_io import print
+                              in
+                              match
+                                Pia.build_source ~source_name
+                                  ~contents:spin_source ~options:snippet_options
+                                  ()
+                              with
+                              | Error diagnostics ->
+                                  check "spin cancel builds" false;
+                                  prerr_endline
+                                    (Diagnostic.render_all diagnostics)
+                              | Ok artifact -> (
+                                  let run_spin env_prefix name =
+                                    let log_path =
+                                      artifact ^ "." ^ name ^ ".log"
+                                    in
+                                    let status =
+                                      Sys.command
+                                        (env_prefix ^ "timeout 60 "
+                                       ^ Filename.quote artifact ^ " > "
+                                       ^ Filename.quote log_path ^ " 2>&1")
+                                    in
+                                    let output =
+                                      let channel = open_in_bin log_path in
+                                      Fun.protect
+                                        ~finally:(fun () ->
+                                          close_in_noerr channel)
+                                        (fun () ->
+                                          really_input_string channel
+                                            (in_channel_length channel))
+                                    in
+                                    check_string
+                                      ("spin cancel output (" ^ name ^ ")")
+                                      (String.concat "\n" [ "cancelled-ok"; "" ])
+                                      output;
+                                    check
+                                      ("spin cancel run (" ^ name ^ ")")
+                                      (status = 0);
+                                    if status <> 0 then prerr_endline output
+                                  in
+                                  run_spin "" "parallel";
+                                  run_spin "PIA_COOPERATIVE=1 " "cooperative";
+                                  Sys.remove artifact;
+                                  let rec_source =
+                                    {pia|from std_io import print
 
 
 def spin(n: int) -> int:
@@ -4030,38 +4083,53 @@ def main() -> unit:
     block_on(fut)
     print("cancelled-ok")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:rec_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "recursive spin cancel builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_rec env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("recursive spin cancel output (" ^ name ^ ")")
-          (String.concat "\n" [ "cancelled-ok"; "" ]) output;
-        check ("recursive spin cancel run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_rec "" "parallel";
-      run_rec "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let preempt_source =
-    {pia|#[privileges(ffi.native, stdio.print)]
+                                  in
+                                  match
+                                    Pia.build_source ~source_name
+                                      ~contents:rec_source
+                                      ~options:snippet_options ()
+                                  with
+                                  | Error diagnostics ->
+                                      check "recursive spin cancel builds" false;
+                                      prerr_endline
+                                        (Diagnostic.render_all diagnostics)
+                                  | Ok artifact -> (
+                                      let run_rec env_prefix name =
+                                        let log_path =
+                                          artifact ^ "." ^ name ^ ".log"
+                                        in
+                                        let status =
+                                          Sys.command
+                                            (env_prefix ^ "timeout 60 "
+                                           ^ Filename.quote artifact ^ " > "
+                                           ^ Filename.quote log_path ^ " 2>&1")
+                                        in
+                                        let output =
+                                          let channel = open_in_bin log_path in
+                                          Fun.protect
+                                            ~finally:(fun () ->
+                                              close_in_noerr channel)
+                                            (fun () ->
+                                              really_input_string channel
+                                                (in_channel_length channel))
+                                        in
+                                        check_string
+                                          ("recursive spin cancel output ("
+                                         ^ name ^ ")")
+                                          (String.concat "\n"
+                                             [ "cancelled-ok"; "" ])
+                                          output;
+                                        check
+                                          ("recursive spin cancel run (" ^ name
+                                         ^ ")")
+                                          (status = 0);
+                                        if status <> 0 then prerr_endline output
+                                      in
+                                      run_rec "" "parallel";
+                                      run_rec "PIA_COOPERATIVE=1 " "cooperative";
+                                      Sys.remove artifact;
+                                      let preempt_source =
+                                        {pia|#[privileges(ffi.native, stdio.print)]
 from std_io import print
 
 #[extern(pia_spin_forever)]
@@ -4076,38 +4144,59 @@ def main() -> unit:
     block_on(fut)
     print("preempted-ok")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:preempt_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "preemptive spin cancel builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_preempt env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("preemptive spin cancel output (" ^ name ^ ")")
-          (String.concat "\n" [ "preempted-ok"; "" ]) output;
-        check ("preemptive spin cancel run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_preempt "" "parallel";
-      run_preempt "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let snapshot_source =
-    {pia|#[privileges(ffi.native, stdio.print)]
+                                      in
+                                      match
+                                        Pia.build_source ~source_name
+                                          ~contents:preempt_source
+                                          ~options:snippet_options ()
+                                      with
+                                      | Error diagnostics ->
+                                          check "preemptive spin cancel builds"
+                                            false;
+                                          prerr_endline
+                                            (Diagnostic.render_all diagnostics)
+                                      | Ok artifact -> (
+                                          let run_preempt env_prefix name =
+                                            let log_path =
+                                              artifact ^ "." ^ name ^ ".log"
+                                            in
+                                            let status =
+                                              Sys.command
+                                                (env_prefix ^ "timeout 60 "
+                                               ^ Filename.quote artifact ^ " > "
+                                               ^ Filename.quote log_path
+                                               ^ " 2>&1")
+                                            in
+                                            let output =
+                                              let channel =
+                                                open_in_bin log_path
+                                              in
+                                              Fun.protect
+                                                ~finally:(fun () ->
+                                                  close_in_noerr channel)
+                                                (fun () ->
+                                                  really_input_string channel
+                                                    (in_channel_length channel))
+                                            in
+                                            check_string
+                                              ("preemptive spin cancel output ("
+                                             ^ name ^ ")")
+                                              (String.concat "\n"
+                                                 [ "preempted-ok"; "" ])
+                                              output;
+                                            check
+                                              ("preemptive spin cancel run ("
+                                             ^ name ^ ")")
+                                              (status = 0);
+                                            if status <> 0 then
+                                              prerr_endline output
+                                          in
+                                          run_preempt "" "parallel";
+                                          run_preempt "PIA_COOPERATIVE=1 "
+                                            "cooperative";
+                                          Sys.remove artifact;
+                                          let snapshot_source =
+                                            {pia|#[privileges(ffi.native, stdio.print)]
 from std_io import print
 
 #[extern(pia_spin_forever)]
@@ -4132,38 +4221,68 @@ def main() -> unit:
     block_on(fut)
     print("snapshot-ok")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:snapshot_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "signal snapshot builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_snapshot env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("signal snapshot output (" ^ name ^ ")")
-          (String.concat "\n" [ "true"; "true"; "snapshot-ok"; "" ]) output;
-        check ("signal snapshot run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_snapshot "" "parallel";
-      run_snapshot "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let sel_source =
-    {pia|from std_io import print
+                                          in
+                                          match
+                                            Pia.build_source ~source_name
+                                              ~contents:snapshot_source
+                                              ~options:snippet_options ()
+                                          with
+                                          | Error diagnostics ->
+                                              check "signal snapshot builds"
+                                                false;
+                                              prerr_endline
+                                                (Diagnostic.render_all
+                                                   diagnostics)
+                                          | Ok artifact -> (
+                                              let run_snapshot env_prefix name =
+                                                let log_path =
+                                                  artifact ^ "." ^ name ^ ".log"
+                                                in
+                                                let status =
+                                                  Sys.command
+                                                    (env_prefix ^ "timeout 60 "
+                                                   ^ Filename.quote artifact
+                                                   ^ " > "
+                                                   ^ Filename.quote log_path
+                                                   ^ " 2>&1")
+                                                in
+                                                let output =
+                                                  let channel =
+                                                    open_in_bin log_path
+                                                  in
+                                                  Fun.protect
+                                                    ~finally:(fun () ->
+                                                      close_in_noerr channel)
+                                                    (fun () ->
+                                                      really_input_string
+                                                        channel
+                                                        (in_channel_length
+                                                           channel))
+                                                in
+                                                check_string
+                                                  ("signal snapshot output ("
+                                                 ^ name ^ ")")
+                                                  (String.concat "\n"
+                                                     [
+                                                       "true";
+                                                       "true";
+                                                       "snapshot-ok";
+                                                       "";
+                                                     ])
+                                                  output;
+                                                check
+                                                  ("signal snapshot run ("
+                                                 ^ name ^ ")")
+                                                  (status = 0);
+                                                if status <> 0 then
+                                                  prerr_endline output
+                                              in
+                                              run_snapshot "" "parallel";
+                                              run_snapshot "PIA_COOPERATIVE=1 "
+                                                "cooperative";
+                                              Sys.remove artifact;
+                                              let sel_source =
+                                                {pia|from std_io import print
 
 
 def main() -> unit:
@@ -4186,38 +4305,69 @@ def main() -> unit:
         case default:
             print("empty-default")
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:sel_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "select builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_sel env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("select output (" ^ name ^ ")")
-          (String.concat "\n" [ "42"; "7"; "empty-default"; "" ]) output;
-        check ("select run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_sel "" "parallel";
-      run_sel "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let press_source =
-    {pia|from std_io import print
+                                              in
+                                              match
+                                                Pia.build_source ~source_name
+                                                  ~contents:sel_source
+                                                  ~options:snippet_options ()
+                                              with
+                                              | Error diagnostics ->
+                                                  check "select builds" false;
+                                                  prerr_endline
+                                                    (Diagnostic.render_all
+                                                       diagnostics)
+                                              | Ok artifact -> (
+                                                  let run_sel env_prefix name =
+                                                    let log_path =
+                                                      artifact ^ "." ^ name
+                                                      ^ ".log"
+                                                    in
+                                                    let status =
+                                                      Sys.command
+                                                        (env_prefix
+                                                       ^ "timeout 60 "
+                                                       ^ Filename.quote artifact
+                                                       ^ " > "
+                                                       ^ Filename.quote log_path
+                                                       ^ " 2>&1")
+                                                    in
+                                                    let output =
+                                                      let channel =
+                                                        open_in_bin log_path
+                                                      in
+                                                      Fun.protect
+                                                        ~finally:(fun () ->
+                                                          close_in_noerr channel)
+                                                        (fun () ->
+                                                          really_input_string
+                                                            channel
+                                                            (in_channel_length
+                                                               channel))
+                                                    in
+                                                    check_string
+                                                      ("select output (" ^ name
+                                                     ^ ")")
+                                                      (String.concat "\n"
+                                                         [
+                                                           "42";
+                                                           "7";
+                                                           "empty-default";
+                                                           "";
+                                                         ])
+                                                      output;
+                                                    check
+                                                      ("select run (" ^ name
+                                                     ^ ")")
+                                                      (status = 0);
+                                                    if status <> 0 then
+                                                      prerr_endline output
+                                                  in
+                                                  run_sel "" "parallel";
+                                                  run_sel "PIA_COOPERATIVE=1 "
+                                                    "cooperative";
+                                                  Sys.remove artifact;
+                                                  let press_source =
+                                                    {pia|from std_io import print
 
 
 def main() -> unit:
@@ -4240,32 +4390,61 @@ def main() -> unit:
     print(await(a) + await(b) + main_total > 0)
     print(await(a) == await(b))
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:press_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "gc pressure builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          ("timeout 60 " ^ Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
-      in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "gc pressure output" (String.concat "\n" [ "true"; "true"; "" ]) output;
-      check "gc pressure run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact;
-  let blk_source =
-    {pia|from std_io import print
+                                                  in
+                                                  match
+                                                    Pia.build_source
+                                                      ~source_name
+                                                      ~contents:press_source
+                                                      ~options:snippet_options
+                                                      ()
+                                                  with
+                                                  | Error diagnostics ->
+                                                      check "gc pressure builds"
+                                                        false;
+                                                      prerr_endline
+                                                        (Diagnostic.render_all
+                                                           diagnostics)
+                                                  | Ok artifact -> (
+                                                      let log_path =
+                                                        artifact ^ ".test.log"
+                                                      in
+                                                      let status =
+                                                        Sys.command
+                                                          ("timeout 60 "
+                                                         ^ Filename.quote
+                                                             artifact ^ " > "
+                                                         ^ Filename.quote
+                                                             log_path ^ " 2>&1"
+                                                          )
+                                                      in
+                                                      let output =
+                                                        let channel =
+                                                          open_in_bin log_path
+                                                        in
+                                                        Fun.protect
+                                                          ~finally:(fun () ->
+                                                            close_in_noerr
+                                                              channel)
+                                                          (fun () ->
+                                                            really_input_string
+                                                              channel
+                                                              (in_channel_length
+                                                                 channel))
+                                                      in
+                                                      check_string
+                                                        "gc pressure output"
+                                                        (String.concat "\n"
+                                                           [
+                                                             "true"; "true"; "";
+                                                           ])
+                                                        output;
+                                                      check "gc pressure run"
+                                                        (status = 0);
+                                                      if status <> 0 then
+                                                        prerr_endline output;
+                                                      Sys.remove artifact;
+                                                      let blk_source =
+                                                        {pia|from std_io import print
 
 
 def main() -> unit:
@@ -4287,123 +4466,225 @@ def main() -> unit:
     print(sum)
     block_on(producer)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:blk_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "blocking recv builds" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let run_blk env_prefix name =
-        let log_path = artifact ^ "." ^ name ^ ".log" in
-        let status =
-          Sys.command
-            (env_prefix ^ "timeout 60 " ^ Filename.quote artifact ^ " > "
-           ^ Filename.quote log_path ^ " 2>&1")
-        in
-        let output =
-          let channel = open_in_bin log_path in
-          Fun.protect
-            ~finally:(fun () -> close_in_noerr channel)
-            (fun () -> really_input_string channel (in_channel_length channel))
-        in
-        check_string ("blocking recv output (" ^ name ^ ")")
-          (String.concat "\n" [ "42"; "" ]) output;
-        check ("blocking recv run (" ^ name ^ ")") (status = 0);
-        if status <> 0 then prerr_endline output
-      in
-      run_blk "" "parallel";
-      run_blk "PIA_COOPERATIVE=1 " "cooperative";
-      Sys.remove artifact;
-  let closed_source =
-    {pia|
+                                                      in
+                                                      match
+                                                        Pia.build_source
+                                                          ~source_name
+                                                          ~contents:blk_source
+                                                          ~options:
+                                                            snippet_options ()
+                                                      with
+                                                      | Error diagnostics ->
+                                                          check
+                                                            "blocking recv \
+                                                             builds"
+                                                            false;
+                                                          prerr_endline
+                                                            (Diagnostic
+                                                             .render_all
+                                                               diagnostics)
+                                                      | Ok artifact -> (
+                                                          let run_blk env_prefix
+                                                              name =
+                                                            let log_path =
+                                                              artifact ^ "."
+                                                              ^ name ^ ".log"
+                                                            in
+                                                            let status =
+                                                              Sys.command
+                                                                (env_prefix
+                                                               ^ "timeout 60 "
+                                                               ^ Filename.quote
+                                                                   artifact
+                                                               ^ " > "
+                                                               ^ Filename.quote
+                                                                   log_path
+                                                               ^ " 2>&1")
+                                                            in
+                                                            let output =
+                                                              let channel =
+                                                                open_in_bin
+                                                                  log_path
+                                                              in
+                                                              Fun.protect
+                                                                ~finally:(fun
+                                                                    () ->
+                                                                  close_in_noerr
+                                                                    channel)
+                                                                (fun () ->
+                                                                  really_input_string
+                                                                    channel
+                                                                    (in_channel_length
+                                                                       channel))
+                                                            in
+                                                            check_string
+                                                              ("blocking recv \
+                                                                output (" ^ name
+                                                             ^ ")")
+                                                              (String.concat
+                                                                 "\n"
+                                                                 [ "42"; "" ])
+                                                              output;
+                                                            check
+                                                              ("blocking recv \
+                                                                run (" ^ name
+                                                             ^ ")")
+                                                              (status = 0);
+                                                            if status <> 0 then
+                                                              prerr_endline
+                                                                output
+                                                          in
+                                                          run_blk "" "parallel";
+                                                          run_blk
+                                                            "PIA_COOPERATIVE=1 "
+                                                            "cooperative";
+                                                          Sys.remove artifact;
+                                                          let closed_source =
+                                                            {pia|
 def main() -> unit:
     let ch: channel[int] = channel()
     close(ch)
     send(ch, 1)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:closed_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "send on closed channel builds then fails" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let status =
-        Sys.command ("timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
-      in
-      check "send on closed channel fails at runtime" (status <> 0);
-      Sys.remove artifact;
-  let dead_source =
-    {pia|
+                                                          in
+                                                          match
+                                                            Pia.build_source
+                                                              ~source_name
+                                                              ~contents:
+                                                                closed_source
+                                                              ~options:
+                                                                snippet_options
+                                                              ()
+                                                          with
+                                                          | Error diagnostics ->
+                                                              check
+                                                                "send on \
+                                                                 closed \
+                                                                 channel \
+                                                                 builds then \
+                                                                 fails"
+                                                                false;
+                                                              prerr_endline
+                                                                (Diagnostic
+                                                                 .render_all
+                                                                   diagnostics)
+                                                          | Ok artifact -> (
+                                                              let status =
+                                                                Sys.command
+                                                                  ("timeout 60 "
+                                                                 ^ Filename
+                                                                   .quote
+                                                                     artifact
+                                                                 ^ " > \
+                                                                    /dev/null \
+                                                                    2>&1")
+                                                              in
+                                                              check
+                                                                "send on \
+                                                                 closed \
+                                                                 channel fails \
+                                                                 at runtime"
+                                                                (status <> 0);
+                                                              Sys.remove
+                                                                artifact;
+                                                              let dead_source =
+                                                                {pia|
 def main() -> unit:
     let ch: channel[int] = channel()
     let _ = recv_blocking(ch)
 |pia}
-  in
-  match
-    Pia.build_source ~source_name ~contents:dead_source
-      ~options:snippet_options ()
-  with
-  | Error diagnostics ->
-      check "cooperative deadlock builds then fails" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let status =
-        Sys.command
-          ("PIA_COOPERATIVE=1 timeout 60 " ^ Filename.quote artifact ^ " > /dev/null 2>&1")
-      in
-      check "cooperative recv deadlock fails at runtime" (status <> 0);
-      Sys.remove artifact
+                                                              in
+                                                              match
+                                                                Pia.build_source
+                                                                  ~source_name
+                                                                  ~contents:
+                                                                    dead_source
+                                                                  ~options:
+                                                                    snippet_options
+                                                                  ()
+                                                              with
+                                                              | Error
+                                                                  diagnostics ->
+                                                                  check
+                                                                    "cooperative \
+                                                                     deadlock \
+                                                                     builds \
+                                                                     then \
+                                                                     fails"
+                                                                    false;
+                                                                  prerr_endline
+                                                                    (Diagnostic
+                                                                     .render_all
+                                                                       diagnostics)
+                                                              | Ok artifact ->
+                                                                  let status =
+                                                                    Sys.command
+                                                                      ("PIA_COOPERATIVE=1 \
+                                                                        timeout \
+                                                                        60 "
+                                                                     ^ Filename
+                                                                       .quote
+                                                                         artifact
+                                                                     ^ " > \
+                                                                        /dev/null \
+                                                                        2>&1")
+                                                                  in
+                                                                  check
+                                                                    "cooperative \
+                                                                     recv \
+                                                                     deadlock \
+                                                                     fails at \
+                                                                     runtime"
+                                                                    (status <> 0);
+                                                                  Sys.remove
+                                                                    artifact))))
+                                              )))))))))))
 
 let () =
-  Harness.finish [
-    test_core_language;
-    test_conditional_expression;
-    test_declassify_named_arguments;
-    test_language_extensions;
-    test_named_payload_matching;
-    test_first_class_functions;
-    test_string_builtins;
-    test_type_aliases;
-    test_index_assignment;
-    test_full_or_patterns;
-    test_recursive_exhaustiveness;
-    test_rest_patterns;
-    test_nested_field_assignment;
-    test_opaque;
-    test_generic_exceptions;
-    test_try_exceptions;
-    test_errdefer;
-    test_finally;
-    test_redundant_cases;
-    test_full_pattern_exhaustiveness;
-    test_generic_closures;
-    test_list_comprehensions;
-    test_derived_types;
-    test_native_collections;
-    test_fn_mut_params;
-    test_unsafe_ffi;
-    test_linear_types;
-    test_serialization;
-    test_async_spawn_slice;
-    test_bare_assert_statement;
-    test_multi_error_recovery;
-    test_diagnostic_spans;
-    test_frontend_robustness;
-    test_literal_synthetic_fill;
-    test_synthetic_callee_from_registry;
-    test_qualified_registry_fill;
-    test_variable_types_from_env;
-    test_deterministic_types_synthetic_fill;
-    test_list_tuple_types_from_children;
-    test_call_arguments_from_filled_children;
-    test_generic_indirect_callee_fill;
-    test_composite_types_from_children;
-    test_field_constructor_types_from_children;
-    test_call_match_try_closure_types_from_children;
-  ]
+  Harness.finish
+    [
+      test_core_language;
+      test_conditional_expression;
+      test_declassify_named_arguments;
+      test_language_extensions;
+      test_named_payload_matching;
+      test_first_class_functions;
+      test_string_builtins;
+      test_type_aliases;
+      test_index_assignment;
+      test_full_or_patterns;
+      test_recursive_exhaustiveness;
+      test_rest_patterns;
+      test_nested_field_assignment;
+      test_opaque;
+      test_generic_exceptions;
+      test_try_exceptions;
+      test_errdefer;
+      test_finally;
+      test_redundant_cases;
+      test_full_pattern_exhaustiveness;
+      test_generic_closures;
+      test_list_comprehensions;
+      test_derived_types;
+      test_native_collections;
+      test_fn_mut_params;
+      test_unsafe_ffi;
+      test_linear_types;
+      test_serialization;
+      test_async_spawn_slice;
+      test_bare_assert_statement;
+      test_multi_error_recovery;
+      test_diagnostic_spans;
+      test_frontend_robustness;
+      test_literal_synthetic_fill;
+      test_synthetic_callee_from_registry;
+      test_qualified_registry_fill;
+      test_variable_types_from_env;
+      test_deterministic_types_synthetic_fill;
+      test_list_tuple_types_from_children;
+      test_call_arguments_from_filled_children;
+      test_generic_indirect_callee_fill;
+      test_composite_types_from_children;
+      test_field_constructor_types_from_children;
+      test_call_match_try_closure_types_from_children;
+    ]

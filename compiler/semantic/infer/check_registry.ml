@@ -275,7 +275,6 @@ let validate_confirm = Check_attributes.validate_confirm
 let validate_policy = Check_attributes.validate_policy
 let validate_derive = Check_attributes.validate_derive
 
-
 (* Lifetime bounds ('a: 'b in bracket lists or where clauses)
    arrive through the ordinary constraint lists, keyed by the
    lifetime name. Partition them out before type-constraint
@@ -297,20 +296,23 @@ let lifetime_names_of_type_expr ?(include_atoms = false) type_expr =
   let rec visit = function
     | Ast.Named name -> if include_atoms then add name
     | Ast.Apply (name, args) ->
-        if String.starts_with ~prefix:"&'" name then (
-          (* head is "&'a" or "&'a mut"; strip the leading & *)
-          let head = String.sub name 1 (String.length name - 1) in
-          add
-            (match String.split_on_char ' ' head with
+        (if String.starts_with ~prefix:"&'" name then
+           (* head is "&'a" or "&'a mut"; strip the leading & *)
+           let head = String.sub name 1 (String.length name - 1) in
+           add
+             (match String.split_on_char ' ' head with
              | lifetime :: _ -> lifetime
              | [] -> ""));
         List.iter visit args
     | Ast.TypeProjection (_, _, args) -> List.iter visit args
     | Ast.ListOf inner | Ast.OptionOf inner -> visit inner
-    | Ast.ResultOf (ok, error) -> visit ok; visit error
+    | Ast.ResultOf (ok, error) ->
+        visit ok;
+        visit error
     | Ast.TupleOf items -> List.iter visit items
     | Ast.FunctionOf (params, return_type) ->
-        List.iter visit params; visit return_type
+        List.iter visit params;
+        visit return_type
     | Ast.Unit | Ast.Bool | Ast.Int | Ast.Float | Ast.Str | Ast.Bytes -> ()
   in
   visit type_expr;
@@ -327,15 +329,12 @@ let inferred_lifetime_params ?(include_atoms = true) declared type_exprs
      are accepted for signature symmetry.) *)
   let _ = (constraints, constraint_args) in
   let candidates =
-    List.concat_map
-      (lifetime_names_of_type_expr ~include_atoms)
-      type_exprs
+    List.concat_map (lifetime_names_of_type_expr ~include_atoms) type_exprs
   in
   let rec collect seen = function
     | [] -> List.rev seen
     | name :: rest ->
-        if List.mem name declared || List.mem name seen then
-          collect seen rest
+        if List.mem name declared || List.mem name seen then collect seen rest
         else collect (name :: seen) rest
   in
   collect [] candidates
@@ -354,49 +353,68 @@ let lifetime_names_of_statements statements =
   in
   let rec visit_expr = function
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
-     | Ast.ConstructorValue _ -> ()
+    | Ast.ConstructorValue _ ->
+        ()
     | Ast.Closure _ -> ()
-    | Ast.List items | Ast.SetLiteral items | Ast.ArrayLiteral items
-     | Ast.Tuple items ->
+    | Ast.List items
+    | Ast.SetLiteral items
+    | Ast.ArrayLiteral items
+    | Ast.Tuple items ->
         List.iter visit_expr items
     | Ast.MapLiteral pairs ->
-        List.iter (fun (key, value) -> visit_expr key; visit_expr value) pairs
+        List.iter
+          (fun (key, value) ->
+            visit_expr key;
+            visit_expr value)
+          pairs
     | Ast.Call (callee, arguments) ->
         (match callee with
-         | Ast.Variable ("__ref" | "__ref_mut") -> (
-             match arguments with
-             | [
-                 _;
-                 {
-                   Ast.value = Ast.Literal (Ast.StringLiteral text);
-                   Ast.name = _;
-                 };
-               ] ->
-                 add text
-             | _ -> ())
-         | _ -> ());
+        | Ast.Variable ("__ref" | "__ref_mut") -> (
+            match arguments with
+            | [
+             _;
+             { Ast.value = Ast.Literal (Ast.StringLiteral text); Ast.name = _ };
+            ] ->
+                add text
+            | _ -> ())
+        | _ -> ());
         visit_expr callee;
-        List.iter (fun (argument : Ast.argument) -> visit_expr argument.value) arguments
+        List.iter
+          (fun (argument : Ast.argument) -> visit_expr argument.value)
+          arguments
     | Ast.CallIndirect (callee, arguments) ->
         visit_expr callee;
-        List.iter (fun (argument : Ast.argument) -> visit_expr argument.value) arguments
+        List.iter
+          (fun (argument : Ast.argument) -> visit_expr argument.value)
+          arguments
     | Ast.Field (expr, _) -> visit_expr expr
-    | Ast.Binary (_, left, right) -> visit_expr left; visit_expr right
+    | Ast.Binary (_, left, right) ->
+        visit_expr left;
+        visit_expr right
     | Ast.Unary (_, expr) -> visit_expr expr
     | Ast.Conditional (cond, then_expr, else_expr) ->
-        visit_expr cond; visit_expr then_expr; visit_expr else_expr
+        visit_expr cond;
+        visit_expr then_expr;
+        visit_expr else_expr
     | Ast.Match (expr, cases) ->
-        visit_expr expr; List.iter visit_case cases
+        visit_expr expr;
+        List.iter visit_case cases
     | Ast.Raise expr -> visit_expr expr
     | Ast.Try (body, cases) ->
-        visit_stmts body; List.iter visit_case cases
+        visit_stmts body;
+        List.iter visit_case cases
     | Ast.TryFinally (body, cases, finally_body) ->
-        visit_stmts body; List.iter visit_case cases; visit_stmts finally_body
+        visit_stmts body;
+        List.iter visit_case cases;
+        visit_stmts finally_body
     | Ast.FString parts ->
         List.iter
-          (function Ast.FLiteral _ -> () | Ast.FExpression expr -> visit_expr expr)
+          (function
+            | Ast.FLiteral _ -> () | Ast.FExpression expr -> visit_expr expr)
           parts
-    | Ast.Index (collection, index) -> visit_expr collection; visit_expr index
+    | Ast.Index (collection, index) ->
+        visit_expr collection;
+        visit_expr index
     | Ast.Propagate expr -> visit_expr expr
   and visit_case (case : Ast.case) =
     (match case.Ast.guard with Some guard -> visit_expr guard | None -> ());
@@ -405,30 +423,37 @@ let lifetime_names_of_statements statements =
     | Ast.Expr expr -> visit_expr expr
     | Ast.Let decl ->
         (match decl.Ast.let_type with
-         | Some type_expr ->
-             List.iter add
-               (lifetime_names_of_type_expr ~include_atoms:true type_expr)
-         | None -> ());
+        | Some type_expr ->
+            List.iter add
+              (lifetime_names_of_type_expr ~include_atoms:true type_expr)
+        | None -> ());
         visit_expr decl.Ast.let_value
-    | Ast.Assign (_, expr, _) | Ast.FieldAssign (_, _, expr, _)
-     | Ast.NestedFieldAssign (_, _, expr, _) ->
+    | Ast.Assign (_, expr, _)
+    | Ast.FieldAssign (_, _, expr, _)
+    | Ast.NestedFieldAssign (_, _, expr, _) ->
         visit_expr expr
     | Ast.IndexAssign (_, index, expr, _) ->
-        visit_expr index; visit_expr expr
+        visit_expr index;
+        visit_expr expr
     | Ast.Return (Some expr, _) -> visit_expr expr
     | Ast.Return (None, _) -> ()
-    | Ast.If stmt ->
+    | Ast.If stmt -> (
         visit_expr stmt.Ast.condition;
         visit_stmts stmt.Ast.then_body;
         List.iter
-          (fun (cond, body) -> visit_expr cond; visit_stmts body)
+          (fun (cond, body) ->
+            visit_expr cond;
+            visit_stmts body)
           stmt.Ast.elifs;
-        (match stmt.Ast.else_body with
-         | Some body -> visit_stmts body
-         | None -> ())
-    | Ast.While (cond, body, _) -> visit_expr cond; visit_stmts body
+        match stmt.Ast.else_body with
+        | Some body -> visit_stmts body
+        | None -> ())
+    | Ast.While (cond, body, _) ->
+        visit_expr cond;
+        visit_stmts body
     | Ast.For (_, collection, body, _) ->
-        visit_expr collection; visit_stmts body
+        visit_expr collection;
+        visit_stmts body
     | Ast.With (_, body, _) -> visit_stmts body
     | Ast.Borrow (_, _, region, body, _) ->
         (match region with Some name -> add name | None -> ());
@@ -438,14 +463,13 @@ let lifetime_names_of_statements statements =
         List.iter
           (fun (case : Ast.select_case) ->
             (match case.Ast.select_expr with
-             | Some expr -> visit_expr expr
-             | None -> ());
+            | Some expr -> visit_expr expr
+            | None -> ());
             visit_stmts case.Ast.select_body)
           cases
     | Ast.Errdefer body -> visit_stmts body
     | Ast.Break | Ast.Continue -> ()
-  and visit_stmts statements = List.iter visit_stmt statements
-  in
+  and visit_stmts statements = List.iter visit_stmt statements in
   visit_stmts statements;
   !found
 
@@ -465,8 +489,7 @@ let extract_lifetime_bounds allowed constraints constraint_args =
         ();
     if not (is_lifetime target) then
       Check_error.fail ~code:"E_BORROW"
-        ~message:
-          ("lifetime bound target `" ^ target ^ "` must be a lifetime")
+        ~message:("lifetime bound target `" ^ target ^ "` must be a lifetime")
         ();
     if not (List.mem target allowed) then
       Check_error.fail ~code:"E_BORROW"
@@ -484,8 +507,7 @@ let extract_lifetime_bounds allowed constraints constraint_args =
       if is_lifetime param then (
         if args <> [] then
           Check_error.fail ~code:"E_BORROW"
-            ~message:"lifetime bounds cannot have type arguments"
-            ();
+            ~message:"lifetime bounds cannot have type arguments" ();
         check_bound param target))
     constraint_args;
   ( List.rev !bounds,

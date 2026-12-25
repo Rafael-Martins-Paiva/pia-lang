@@ -1,0 +1,37 @@
+#[expose(Sha256Ctx, sha256, sha256_hex, hmac_sha256, sha256_new, sha256_update, sha256_final)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
+#[cap(crypto, rng)]
+#[effect(crypto, fail, rng)]
+
+from std_crypto_error import CryptoError, _map_crypto_error
+from std_crypto_codecs import to_hex
+
+-- Opaque handles: values come only from the gated primitives
+-- below (re-typed in the checker, ADR 0007 section 4); user code
+-- cannot forge a context or stream.
+-- Opaque incremental SHA-256 context from sha256_new.
+opaque Sha256Ctx
+-- SHA-256 digest (raw bytes as str).
+#[privileges(crypto.hash)]
+def sha256(data: str) -> str:
+    return __sha256(data)
+-- SHA-256 digest as lowercase hex.
+#[privileges(crypto.hash)]
+def sha256_hex(data: str) -> str:
+    return to_hex(__sha256(data))
+-- HMAC-SHA256 raw digest.
+#[privileges(crypto.mac)]
+def hmac_sha256(key: str, data: str) -> str:
+    return __hmac_sha256(key, data)
+-- Start an incremental SHA-256 context.
+#[privileges(crypto.hash)]
+def sha256_new() -> result[Sha256Ctx, CryptoError]:
+    _map_crypto_error(__sha256_new())
+-- Feed data into a SHA-256 context.
+#[privileges(crypto.hash)]
+def sha256_update(ctx: Sha256Ctx, data: str) -> result[unit, CryptoError]:
+    _map_crypto_error(__sha256_update(ctx, data))
+-- Finish a SHA-256 context, returning the raw digest.
+#[privileges(crypto.hash)]
+def sha256_final(ctx: Sha256Ctx) -> result[str, CryptoError]:
+    _map_crypto_error(__sha256_final(ctx))

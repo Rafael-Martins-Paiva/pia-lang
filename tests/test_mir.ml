@@ -25,9 +25,9 @@ let match_case : Ast.case =
 
 let closure : Ast.closure_decl =
   {
-  Ast.closure_type_params = [];
-  Ast.closure_type_param_constraints = [];
-  Ast.closure_type_param_constraint_args = [];
+    Ast.closure_type_params = [];
+    Ast.closure_type_param_constraints = [];
+    Ast.closure_type_param_constraint_args = [];
     closure_params = [ ("x", Ast.Int, Some (Ast.Literal (Ast.IntLiteral "1"))) ];
     closure_mutable_params = [];
     closure_return = Some Ast.Int;
@@ -37,7 +37,10 @@ let closure : Ast.closure_decl =
 
 let expression_roundtrip name expression =
   let lowered = Hir.lower expression in
-  check name (Pia__Mir_convert.to_hir_mir_expression (Pia__Mir_mono.lower_expression lowered) = lowered)
+  check name
+    (Pia__Mir_convert.to_hir_mir_expression
+       (Pia__Mir_mono.lower_expression lowered)
+    = lowered)
 
 let rec index_of_event event events index =
   match events with
@@ -55,7 +58,10 @@ let has event events = index_of_event event events 0 <> None
 
 let statement_roundtrip name statement =
   let lowered = Hir.lower_statement statement in
-  check name (Pia__Mir_convert.to_hir_mir_statement (Pia__Mir_mono.lower_statement lowered) = lowered)
+  check name
+    (Pia__Mir_convert.to_hir_mir_statement
+       (Pia__Mir_mono.lower_statement lowered)
+    = lowered)
 
 let () =
   let short_circuit_and =
@@ -64,8 +70,12 @@ let () =
   let short_circuit_or =
     Ast.Binary (Ast.Or, Ast.Variable "left", Ast.Variable "right")
   in
-  let lowered_and = Pia__Mir_mono.lower_expression (Hir.lower short_circuit_and) in
-  let lowered_or = Pia__Mir_mono.lower_expression (Hir.lower short_circuit_or) in
+  let lowered_and =
+    Pia__Mir_mono.lower_expression (Hir.lower short_circuit_and)
+  in
+  let lowered_or =
+    Pia__Mir_mono.lower_expression (Hir.lower short_circuit_or)
+  in
   let conditional =
     Ast.Conditional (print_call "0", print_call "1", print_call "2")
   in
@@ -78,14 +88,22 @@ let () =
         [ match_case ],
         [ Ast.Expr (print_call "3") ] )
   in
-  let conditional_order = Pia__Mir_analysis.evaluation_order (Hir.lower conditional) in
+  let conditional_order =
+    Pia__Mir_analysis.evaluation_order (Hir.lower conditional)
+  in
   let binary_order = Pia__Mir_analysis.evaluation_order (Hir.lower binary) in
-  let matching_order = Pia__Mir_analysis.evaluation_order (Hir.lower matching) in
-  let closure_order = Pia__Mir_analysis.evaluation_order (Hir.lower closure_expression) in
+  let matching_order =
+    Pia__Mir_analysis.evaluation_order (Hir.lower matching)
+  in
+  let closure_order =
+    Pia__Mir_analysis.evaluation_order (Hir.lower closure_expression)
+  in
   let exception_finalizer_order =
     Pia__Mir_analysis.evaluation_order (Hir.lower exception_finalizer)
   in
-  let call_order = Pia__Mir_analysis.evaluation_order (Hir.lower (print_call "1")) in
+  let call_order =
+    Pia__Mir_analysis.evaluation_order (Hir.lower (print_call "1"))
+  in
   check "MIR evaluation order + calls"
     (before Pia__Mir_types.Call_callee Pia__Mir_types.Call_argument call_order);
   check "MIR rewrites `and` to short-circuit conditional"
@@ -105,11 +123,15 @@ let () =
   check "MIR binary evaluation order"
     (before Pia__Mir_types.Binary_left Pia__Mir_types.Binary_right binary_order);
   check "MIR conditional evaluation order"
-    (before Pia__Mir_types.Conditional_condition Pia__Mir_types.Conditional_then conditional_order
-    && before Pia__Mir_types.Conditional_then Pia__Mir_types.Conditional_else conditional_order);
+    (before Pia__Mir_types.Conditional_condition Pia__Mir_types.Conditional_then
+       conditional_order
+    && before Pia__Mir_types.Conditional_then Pia__Mir_types.Conditional_else
+         conditional_order);
   check "MIR matching evaluation order + case guard"
-    (before Pia__Mir_types.Match_scrutinee Pia__Mir_types.Match_guard matching_order
-    && before Pia__Mir_types.Match_guard Pia__Mir_types.Match_body matching_order);
+    (before Pia__Mir_types.Match_scrutinee Pia__Mir_types.Match_guard
+       matching_order
+    && before Pia__Mir_types.Match_guard Pia__Mir_types.Match_body
+         matching_order);
   let or_pattern_case =
     {
       match_case with
@@ -121,7 +143,9 @@ let () =
                 Ast.LiteralPattern (Ast.BoolLiteral true) ) );
     }
   in
-  let expanded_cases = Pia__Mir_mono.lower_cases [ Hir.lower_case or_pattern_case ] in
+  let expanded_cases =
+    Pia__Mir_mono.lower_cases [ Hir.lower_case or_pattern_case ]
+  in
   check "MIR matching OR-pattern expansion + nested shared cases"
     (List.length expanded_cases = 3
     && List.for_all
@@ -134,7 +158,8 @@ let () =
           (Pia__Mir_mono.lower_expression (Hir.lower conditional)))
      = conditional_order
     && Pia__Mir_analysis.evaluation_order
-         (Pia__Mir_convert.to_hir_mir_expression (Pia__Mir_mono.lower_expression (Hir.lower matching)))
+         (Pia__Mir_convert.to_hir_mir_expression
+            (Pia__Mir_mono.lower_expression (Hir.lower matching)))
        = matching_order
     && Pia__Mir_analysis.evaluation_order
          (Pia__Mir_convert.to_hir_mir_expression
@@ -145,14 +170,17 @@ let () =
             (Pia__Mir_mono.lower_expression (Hir.lower exception_finalizer)))
        = exception_finalizer_order);
   check "MIR closure evaluation order + body"
-    (before Pia__Mir_types.Closure_default Pia__Mir_types.Closure_body closure_order);
+    (before Pia__Mir_types.Closure_default Pia__Mir_types.Closure_body
+       closure_order);
   check "MIR exception evaluation order"
     (has Pia__Mir_types.Exception_value
-       (Pia__Mir_analysis.evaluation_order (Hir.lower (Ast.Raise (Ast.Variable "x")))));
+       (Pia__Mir_analysis.evaluation_order
+          (Hir.lower (Ast.Raise (Ast.Variable "x")))));
   check "MIR try + finalizer evaluation order + matching"
     (has Pia__Mir_types.Try_body exception_finalizer_order
     && has Pia__Mir_types.Try_case exception_finalizer_order
-    && before Pia__Mir_types.Try_body Pia__Mir_types.Finalizer exception_finalizer_order
+    && before Pia__Mir_types.Try_body Pia__Mir_types.Finalizer
+         exception_finalizer_order
     && has Pia__Mir_types.Try_guard exception_finalizer_order);
   expression_roundtrip "MIR preserves evaluation order + calls" binary;
   expression_roundtrip "MIR preserves matching + case guards"
@@ -202,15 +230,18 @@ let () =
     (match lowered_elif with
     | Pia__Mir_types.If outer
       when outer.Pia__Mir_types.elifs = []
-           && outer.Pia__Mir_types.condition.Pia__Mir_types.node = Pia__Mir_types.Variable "x" -> (
+           && outer.Pia__Mir_types.condition.Pia__Mir_types.node
+              = Pia__Mir_types.Variable "x" -> (
         match outer.Pia__Mir_types.else_body with
         | Some [ Pia__Mir_types.If nested ]
           when nested.Pia__Mir_types.elifs = []
-               && nested.Pia__Mir_types.condition.Pia__Mir_types.node = Pia__Mir_types.Variable "y" -> (
+               && nested.Pia__Mir_types.condition.Pia__Mir_types.node
+                  = Pia__Mir_types.Variable "y" -> (
             match nested.Pia__Mir_types.else_body with
             | Some [ Pia__Mir_types.If deepest ]
               when deepest.Pia__Mir_types.elifs = []
-                   && deepest.Pia__Mir_types.condition.Pia__Mir_types.node = Pia__Mir_types.Variable "z" -> (
+                   && deepest.Pia__Mir_types.condition.Pia__Mir_types.node
+                      = Pia__Mir_types.Variable "z" -> (
                 match deepest.Pia__Mir_types.else_body with
                 | Some [ _ ] -> true
                 | _ -> false)
@@ -226,26 +257,38 @@ let () =
       ]
   in
   check
-    "MIR desugars for to let list/index + while(index < len(list)) + increment before body"
+    "MIR desugars for to let list/index + while(index < len(list)) + increment \
+     before body"
     (match for_block with
-    | [ Pia__Mir_types.Let list_decl; Pia__Mir_types.Let index_decl; Pia__Mir_types.While (condition, body, _) ]
-      -> (
+    | [
+     Pia__Mir_types.Let list_decl;
+     Pia__Mir_types.Let index_decl;
+     Pia__Mir_types.While (condition, body, _);
+    ] -> (
         (match list_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
         | Pia__Mir_types.Call
-            ( { Pia__Mir_types.node = Pia__Mir_types.Variable "pia_iter_items";
-                _ },
+            ( {
+                Pia__Mir_types.node = Pia__Mir_types.Variable "pia_iter_items";
+                _;
+              },
               [ argument ] ) ->
             argument.Pia__Mir_types.value.Pia__Mir_types.node
             = Pia__Mir_types.Variable "items"
         | _ -> false)
         && index_decl.Pia__Mir_types.let_mutable
-        && index_decl.Pia__Mir_types.let_value.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "0")
+        && index_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
+           = Pia__Mir_types.Literal (Ast.IntLiteral "0")
         && (match condition.Pia__Mir_types.node with
            | Pia__Mir_types.Binary
                ( Ast.Less,
                  index,
-                 { Pia__Mir_types.node = Pia__Mir_types.Call (callee, [ argument ]); _ } ) ->
-               index.Pia__Mir_types.node = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name
+                 {
+                   Pia__Mir_types.node =
+                     Pia__Mir_types.Call (callee, [ argument ]);
+                   _;
+                 } ) ->
+               index.Pia__Mir_types.node
+               = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name
                && callee.Pia__Mir_types.node = Pia__Mir_types.Variable "len"
                && argument.Pia__Mir_types.value.Pia__Mir_types.node
                   = Pia__Mir_types.Variable list_decl.Pia__Mir_types.let_name
@@ -257,10 +300,17 @@ let () =
            {
              Pia__Mir_types.node =
                Pia__Mir_types.Call
-                 ({ Pia__Mir_types.node = Pia__Mir_types.Variable "pia_gc_safepoint"; _ }, []);
+                 ( {
+                     Pia__Mir_types.node =
+                       Pia__Mir_types.Variable "pia_gc_safepoint";
+                     _;
+                   },
+                   [] );
              _;
            };
-         Pia__Mir_types.Let item_decl; Pia__Mir_types.Assign (assign_name, increment, _); Pia__Mir_types.Expr _;
+         Pia__Mir_types.Let item_decl;
+         Pia__Mir_types.Assign (assign_name, increment, _);
+         Pia__Mir_types.Expr _;
         ] -> (
             item_decl.Pia__Mir_types.let_name = "item"
             && item_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
@@ -274,7 +324,9 @@ let () =
             &&
             match increment.Pia__Mir_types.node with
             | Pia__Mir_types.Binary (Ast.Add, index, _)
-              when index.Pia__Mir_types.node = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name ->
+              when index.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name
+              ->
                 true
             | _ -> false)
         | _ -> false)
@@ -314,12 +366,14 @@ let () =
          _ );
     ] -> (
         outer_list.Pia__Mir_types.let_name <> inner_list.Pia__Mir_types.let_name
-        && outer_index.Pia__Mir_types.let_name <> inner_index.Pia__Mir_types.let_name
+        && outer_index.Pia__Mir_types.let_name
+           <> inner_index.Pia__Mir_types.let_name
         && outer_assign_name = outer_index.Pia__Mir_types.let_name
         &&
         match inner_condition.Pia__Mir_types.node with
         | Pia__Mir_types.Binary (Ast.Less, index, _) ->
-            index.Pia__Mir_types.node = Pia__Mir_types.Variable inner_index.Pia__Mir_types.let_name
+            index.Pia__Mir_types.node
+            = Pia__Mir_types.Variable inner_index.Pia__Mir_types.let_name
         | _ -> false)
     | _ -> false);
   let anf_binary_block =
@@ -332,17 +386,25 @@ let () =
   check
     "MIR evaluation-order normalization binds binary operands in source order"
     (match anf_binary_block with
-    | [ Pia__Mir_types.Let left_decl; Pia__Mir_types.Let right_decl; Pia__Mir_types.Expr expression ] -> (
+    | [
+     Pia__Mir_types.Let left_decl;
+     Pia__Mir_types.Let right_decl;
+     Pia__Mir_types.Expr expression;
+    ] -> (
         left_decl.Pia__Mir_types.let_name <> right_decl.Pia__Mir_types.let_name
         && left_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1")))
+               .Pia__Mir_types.node
         && right_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2")))
+               .Pia__Mir_types.node
         &&
         match expression.Pia__Mir_types.node with
         | Pia__Mir_types.Binary (Ast.Add, left, right) ->
-            left.Pia__Mir_types.node = Pia__Mir_types.Variable left_decl.Pia__Mir_types.let_name
-            && right.Pia__Mir_types.node = Pia__Mir_types.Variable right_decl.Pia__Mir_types.let_name
+            left.Pia__Mir_types.node
+            = Pia__Mir_types.Variable left_decl.Pia__Mir_types.let_name
+            && right.Pia__Mir_types.node
+               = Pia__Mir_types.Variable right_decl.Pia__Mir_types.let_name
         | _ -> false)
     | _ -> false);
   let anf_call_block =
@@ -362,20 +424,29 @@ let () =
     "MIR evaluation-order normalization binds call arguments in order without \
      binding named callee"
     (match anf_call_block with
-    | [ Pia__Mir_types.Let first_decl; Pia__Mir_types.Let second_decl; Pia__Mir_types.Expr expression ] -> (
-        first_decl.Pia__Mir_types.let_name <> second_decl.Pia__Mir_types.let_name
+    | [
+     Pia__Mir_types.Let first_decl;
+     Pia__Mir_types.Let second_decl;
+     Pia__Mir_types.Expr expression;
+    ] -> (
+        first_decl.Pia__Mir_types.let_name
+        <> second_decl.Pia__Mir_types.let_name
         && first_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1")))
+               .Pia__Mir_types.node
         && second_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2")))
+               .Pia__Mir_types.node
         &&
         match expression.Pia__Mir_types.node with
         | Pia__Mir_types.Call (callee, [ first; second ]) ->
             callee.Pia__Mir_types.node = Pia__Mir_types.Variable "f"
             && first.Pia__Mir_types.name = None
-            && first.Pia__Mir_types.value.Pia__Mir_types.node = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
+            && first.Pia__Mir_types.value.Pia__Mir_types.node
+               = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
             && second.Pia__Mir_types.name = Some "label"
-            && second.Pia__Mir_types.value.Pia__Mir_types.node = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
+            && second.Pia__Mir_types.value.Pia__Mir_types.node
+               = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
         | _ -> false)
     | _ -> false);
   let anf_complex_callee_block =
@@ -391,16 +462,24 @@ let () =
     "MIR evaluation-order normalization binds complex callee before arguments \
      as indirect call"
     (match anf_complex_callee_block with
-    | [ Pia__Mir_types.Let callee_decl; Pia__Mir_types.Let argument_decl; Pia__Mir_types.Expr expression ] -> (
-        callee_decl.Pia__Mir_types.let_name <> argument_decl.Pia__Mir_types.let_name
+    | [
+     Pia__Mir_types.Let callee_decl;
+     Pia__Mir_types.Let argument_decl;
+     Pia__Mir_types.Expr expression;
+    ] -> (
+        callee_decl.Pia__Mir_types.let_name
+        <> argument_decl.Pia__Mir_types.let_name
         && callee_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1")))
+               .Pia__Mir_types.node
         && argument_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2")))
+               .Pia__Mir_types.node
         &&
         match expression.Pia__Mir_types.node with
         | Pia__Mir_types.CallIndirect (callee, [ argument ]) ->
-            callee.Pia__Mir_types.node = Pia__Mir_types.Variable callee_decl.Pia__Mir_types.let_name
+            callee.Pia__Mir_types.node
+            = Pia__Mir_types.Variable callee_decl.Pia__Mir_types.let_name
             && argument.Pia__Mir_types.value.Pia__Mir_types.node
                = Pia__Mir_types.Variable argument_decl.Pia__Mir_types.let_name
         | _ -> false)
@@ -423,11 +502,15 @@ let () =
     ] ->
         name = "xs"
         && index_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1"))).Pia__Mir_types.node
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "1")))
+               .Pia__Mir_types.node
         && value_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2"))).Pia__Mir_types.node
-        && index.Pia__Mir_types.node = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name
-        && value.Pia__Mir_types.node = Pia__Mir_types.Variable value_decl.Pia__Mir_types.let_name
+           = (Pia__Mir_mono.lower_expression (Hir.lower (print_call "2")))
+               .Pia__Mir_types.node
+        && index.Pia__Mir_types.node
+           = Pia__Mir_types.Variable index_decl.Pia__Mir_types.let_name
+        && value.Pia__Mir_types.node
+           = Pia__Mir_types.Variable value_decl.Pia__Mir_types.let_name
     | _ -> false);
   let capture_closure : Ast.closure_decl =
     {
@@ -464,12 +547,14 @@ let () =
     (Pia__Mir_convert.closure_captures (Hir.lower_closure capture_closure)
      = [ "__pia_dict_Ordered_T"; "seed"; "z" ]
     && lowered_capture_closure.Pia__Mir_types.closure_captures = [ "seed" ]
-    && Pia__Mir_analysis.closure_environment ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
-         lowered_capture_closure
+    && Pia__Mir_analysis.closure_environment
+         ~dictionary_captures:[ "__pia_dict_Ordered_T" ] lowered_capture_closure
        = [ "seed" ]
     && (match lowered_capture_closure.Pia__Mir_types.closure_params with
        | [ (_, _, Some default) ] -> (
-           match default.Pia__Mir_types.node with Pia__Mir_types.Conditional _ -> true | _ -> false)
+           match default.Pia__Mir_types.node with
+           | Pia__Mir_types.Conditional _ -> true
+           | _ -> false)
        | _ -> false)
     &&
     match lowered_capture_closure.Pia__Mir_types.closure_body with
@@ -547,11 +632,14 @@ let () =
   check
     "MIR closure environment respects param/let/pattern shadowing, nested \
      closures and used dictionary captures"
-    (Pia__Mir_analysis.closure_environment lowered_nested_capture_closure = [ "seed"; "z" ]
-    && Pia__Mir_analysis.closure_environment ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
+    (Pia__Mir_analysis.closure_environment lowered_nested_capture_closure
+     = [ "seed"; "z" ]
+    && Pia__Mir_analysis.closure_environment
+         ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
          lowered_nested_capture_closure
        = [ "__pia_dict_Ordered_T"; "seed"; "z" ]
-    && lowered_nested_capture_closure.Pia__Mir_types.closure_captures = [ "seed"; "z" ]
+    && lowered_nested_capture_closure.Pia__Mir_types.closure_captures
+       = [ "seed"; "z" ]
     &&
     match lowered_nested_capture_closure.Pia__Mir_types.closure_body with
     | _ :: Pia__Mir_types.Let nested_decl :: _ -> (
@@ -584,21 +672,26 @@ let () =
     }
   in
   let converted_generic =
-    Pia__Mir_mono.convert_closure ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
+    Pia__Mir_mono.convert_closure
+      ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
       (Hir.lower_closure generic_capture_closure)
   in
   check
     "MIR converted closure erases generic param types and carries explicit \
      environment"
-    (List.map (fun param -> param.Pia__Mir_types.name) converted_generic.Pia__Mir_types.params
+    (List.map
+       (fun param -> param.Pia__Mir_types.name)
+       converted_generic.Pia__Mir_types.params
      = [ "value"; "items" ]
     && (match converted_generic.Pia__Mir_types.params with
        | first :: _ -> (
            match first.Pia__Mir_types.default with
-           | Some default -> default.Pia__Mir_types.node = Pia__Mir_types.Variable "seed"
+           | Some default ->
+               default.Pia__Mir_types.node = Pia__Mir_types.Variable "seed"
            | None -> false)
        | [] -> false)
-    && converted_generic.Pia__Mir_types.environment = [ "__pia_dict_Ordered_T"; "seed" ]
+    && converted_generic.Pia__Mir_types.environment
+       = [ "__pia_dict_Ordered_T"; "seed" ]
     && Pia__Mir_mono.converted_environment converted_generic
        = converted_generic.Pia__Mir_types.environment
     &&
@@ -608,7 +701,8 @@ let () =
        = [ Ast.Unit; Ast.Unit ]
     && hir.Hir.closure_return = None);
   let converted_nested_outer =
-    Pia__Mir_mono.convert_closure ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
+    Pia__Mir_mono.convert_closure
+      ~dictionary_captures:[ "__pia_dict_Ordered_T" ]
       (Hir.lower_closure nested_capture_closure)
   in
   check "MIR converted closure preserves nested converted environments"
@@ -620,7 +714,8 @@ let () =
         match nested_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
         | Pia__Mir_types.Closure nested_mir ->
             let nested_converted =
-              Pia__Mir_mono.convert_closure (Pia__Mir_convert.to_hir_mir_closure_decl nested_mir)
+              Pia__Mir_mono.convert_closure
+                (Pia__Mir_convert.to_hir_mir_closure_decl nested_mir)
             in
             nested_converted.Pia__Mir_types.environment = [ "z" ]
             && List.map
@@ -635,7 +730,9 @@ let () =
         [ or_pattern_case ],
         [ Ast.Expr (print_call "3") ] )
   in
-  let dedicated = Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast) in
+  let dedicated =
+    Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast)
+  in
   check
     "MIR dedicated types preserve matching/closures/exceptions/finalizers \
      through checked HIR lowering"
@@ -653,7 +750,8 @@ let () =
      | _ -> false)
     && Pia__Mir_convert.to_hir_mir_expression dedicated
        = Pia__Mir_convert.to_hir_mir_expression
-           (Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast)));
+           (Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast))
+    );
   let dedicated_block =
     Pia__Mir_mono.lower_block
       (List.map Hir.lower_statement
@@ -668,13 +766,16 @@ let () =
   in
   check "MIR dedicated block preserves closure and try/finally statements"
     ((match dedicated_block with
-     | [ Pia__Mir_types.Expr closure_expression; Pia__Mir_types.Expr try_expression ] -> (
+     | [
+      Pia__Mir_types.Expr closure_expression; Pia__Mir_types.Expr try_expression;
+     ] -> (
          (match closure_expression.Pia__Mir_types.node with
          | Pia__Mir_types.Closure _ -> true
          | _ -> false)
          &&
          match try_expression.Pia__Mir_types.node with
-         | Pia__Mir_types.TryFinally (_, _, finalizer) -> List.length finalizer = 1
+         | Pia__Mir_types.TryFinally (_, _, finalizer) ->
+             List.length finalizer = 1
          | _ -> false)
      | _ -> false)
     && List.map Pia__Mir_convert.to_hir_mir_statement dedicated_block
@@ -707,15 +808,21 @@ let () =
             [
               {
                 name = None;
-                value = { type_ = Some param_type; node = Pia__Mir_types.Literal literal };
+                value =
+                  {
+                    type_ = Some param_type;
+                    node = Pia__Mir_types.Literal literal;
+                  };
               };
             ] );
     }
   in
   let typed_block =
     [
-      Pia__Mir_types.Expr (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1"));
-      Pia__Mir_types.Expr (typed_call Pia__Check_types.TStr (Ast.StringLiteral "x"));
+      Pia__Mir_types.Expr
+        (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1"));
+      Pia__Mir_types.Expr
+        (typed_call Pia__Check_types.TStr (Ast.StringLiteral "x"));
     ]
   in
   check "MIR monomorphization keys collect typed generic call instantiations"
@@ -745,19 +852,30 @@ let () =
     else None
   in
   check "MIR rewrite_function_values rewrites typed function values"
-    (match Pia__Mir_mono.rewrite_function_values mono_resolver typed_value_block with
-    | [ Pia__Mir_types.Expr { node = Pia__Mir_types.Call (_, [ argument ]); _ } ] ->
-        argument.Pia__Mir_types.value.Pia__Mir_types.node = Pia__Mir_types.Variable "main::identity__mono_int"
+    (match
+       Pia__Mir_mono.rewrite_function_values mono_resolver typed_value_block
+     with
+    | [
+     Pia__Mir_types.Expr { node = Pia__Mir_types.Call (_, [ argument ]); _ };
+    ] ->
+        argument.Pia__Mir_types.value.Pia__Mir_types.node
+        = Pia__Mir_types.Variable "main::identity__mono_int"
     | _ -> false);
   check "MIR function-value instantiations exclude direct callees"
     (Pia__Mir_mono.function_value_instantiations typed_value_block <> []
     && Pia__Mir_mono.function_value_instantiations
-         [ Pia__Mir_types.Expr (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1")) ]
+         [
+           Pia__Mir_types.Expr
+             (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1"));
+         ]
        = []);
   check "MIR rewrite_function_values leaves direct call callees untouched"
     (match
        Pia__Mir_mono.rewrite_function_values mono_resolver
-         [ Pia__Mir_types.Expr (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1")) ]
+         [
+           Pia__Mir_types.Expr
+             (typed_call Pia__Check_types.TInt (Ast.IntLiteral "1"));
+         ]
      with
     | [ Pia__Mir_types.Expr { node = Pia__Mir_types.Call (callee, _); _ } ] ->
         callee.Pia__Mir_types.node = Pia__Mir_types.Variable "identity"
@@ -779,7 +897,7 @@ let () =
       closure_type_constraint_args = [];
       closure_params =
         [ ("x", Ast.Int, None); ("f", Ast.Unit, Some typed_identity) ];
-        closure_mutable_params = [];
+      closure_mutable_params = [];
       closure_return = Some Ast.Int;
       closure_body =
         [
@@ -800,7 +918,9 @@ let () =
   let converted_with_resolver =
     Pia__Mir_mono.convert_closure ~mono_resolver typed_closure
   in
-  let converted_without_resolver = Pia__Mir_mono.convert_closure typed_closure in
+  let converted_without_resolver =
+    Pia__Mir_mono.convert_closure typed_closure
+  in
   check "MIR convert_closure rewrites typed function values before erasure"
     ((match converted_with_resolver.Pia__Mir_types.body with
      | [ Pia__Mir_types.Return (Some returned, _) ] -> (
@@ -812,14 +932,16 @@ let () =
      | _ -> false)
     && (match converted_with_resolver.Pia__Mir_types.params with
        | [ _; { Pia__Mir_types.default = Some default; _ } ] ->
-           default.Pia__Mir_types.node = Pia__Mir_types.Variable "main::identity__mono_int"
+           default.Pia__Mir_types.node
+           = Pia__Mir_types.Variable "main::identity__mono_int"
        | _ -> false)
     &&
     match converted_without_resolver.Pia__Mir_types.body with
     | [ Pia__Mir_types.Return (Some returned, _) ] -> (
         match returned.Pia__Mir_types.node with
         | Pia__Mir_types.Call (_, [ argument ]) ->
-            argument.Pia__Mir_types.value.Pia__Mir_types.node = Pia__Mir_types.Variable "identity"
+            argument.Pia__Mir_types.value.Pia__Mir_types.node
+            = Pia__Mir_types.Variable "identity"
         | _ -> false)
     | _ -> false);
   check "HIR Ast roundtrip preserves structure only (types stay on Hir)"
@@ -857,8 +979,8 @@ let () =
          callee.Hir.type_ = None
          && argument.value.Hir.type_ = None
          && (match callee.Hir.node with
-             | Hir.Variable "identity" -> true
-             | _ -> false)
+            | Hir.Variable "identity" -> true
+            | _ -> false)
          &&
          match argument.value.Hir.node with
          | Hir.Literal (Ast.IntLiteral "1") -> true
@@ -907,7 +1029,8 @@ let () =
   in
   check "MIR ANF temps carry complex argument types for monomorphization"
     ((match complex_arg_block with
-     | [ Pia__Mir_types.Let temp_decl; Pia__Mir_types.Expr call_expression ] -> (
+     | [ Pia__Mir_types.Let temp_decl; Pia__Mir_types.Expr call_expression ]
+       -> (
          match call_expression.Pia__Mir_types.node with
          | Pia__Mir_types.Call (_, [ { name = _; value = arg_value } ]) ->
              temp_decl.Pia__Mir_types.let_value.Pia__Mir_types.type_
@@ -928,7 +1051,8 @@ let () =
         {
           let_name = "f";
           let_type = None;
-          let_value = { type_ = None; node = Pia__Mir_types.Variable "identity" };
+          let_value =
+            { type_ = None; node = Pia__Mir_types.Variable "identity" };
           let_mutable = false;
           let_recursive = false;
           let_span = None;
@@ -959,14 +1083,17 @@ let () =
     ]
   in
   check "MIR aliased function values collect instantiations from concrete uses"
-    (List.mem ("identity", [ Pia__Check_types.TInt ])
+    (List.mem
+       ("identity", [ Pia__Check_types.TInt ])
        (Pia__Mir_mono.aliased_function_values aliased_block));
   check "MIR rewrite_aliased_function_values rewrites aliased let values"
-    (match Pia__Mir_mono.rewrite_aliased_function_values mono_resolver aliased_block with
-     | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] ->
-         let_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-         = Pia__Mir_types.Variable "main::identity__mono_int"
-     | _ -> false);
+    (match
+       Pia__Mir_mono.rewrite_aliased_function_values mono_resolver aliased_block
+     with
+    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] ->
+        let_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
+        = Pia__Mir_types.Variable "main::identity__mono_int"
+    | _ -> false);
   let erased_block = Pia__Mir_erase.erase_block_types typed_block in
   check "MIR type erasure removes all expression types preserving structure"
     (Pia__Mir_mono.monomorphization_keys erased_block = []
@@ -974,13 +1101,15 @@ let () =
        | Pia__Mir_types.Expr first :: _ -> (
            match first.Pia__Mir_types.node with
            | Pia__Mir_types.Call (callee, [ argument ]) ->
-               first.Pia__Mir_types.type_ = None && callee.Pia__Mir_types.type_ = None
+               first.Pia__Mir_types.type_ = None
+               && callee.Pia__Mir_types.type_ = None
                && argument.Pia__Mir_types.value.Pia__Mir_types.type_ = None
            | _ -> false)
        | _ -> false)
     && List.map
          (fun statement ->
-           Hir.to_ast_statement (Pia__Mir_convert.to_hir_mir_statement statement))
+           Hir.to_ast_statement
+             (Pia__Mir_convert.to_hir_mir_statement statement))
          erased_block
        = [
            Ast.Expr
@@ -1028,11 +1157,13 @@ let () =
      Pia__Mir_types.Expr overflow_not_folded;
      Pia__Mir_types.Expr conditional_folded;
     ] ->
-        first_folded.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "5")
+        first_folded.Pia__Mir_types.node
+        = Pia__Mir_types.Literal (Ast.IntLiteral "5")
         && (match overflow_not_folded.Pia__Mir_types.node with
            | Pia__Mir_types.Binary (Ast.Add, _, _) -> true
            | _ -> false)
-        && conditional_folded.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "7")
+        && conditional_folded.Pia__Mir_types.node
+           = Pia__Mir_types.Literal (Ast.IntLiteral "7")
     | _ -> false);
   let optimized_copy =
     Pia__Mir_optimize.optimize_block
@@ -1082,14 +1213,16 @@ let () =
      Pia__Mir_types.Expr after_assign;
      Pia__Mir_types.Expr closure_expression;
     ] -> (
-        substituted.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "6")
+        substituted.Pia__Mir_types.node
+        = Pia__Mir_types.Literal (Ast.IntLiteral "6")
         && after_assign.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
         &&
         match closure_expression.Pia__Mir_types.node with
         | Pia__Mir_types.Closure closure -> (
             match closure.Pia__Mir_types.closure_body with
             | [ Pia__Mir_types.Return (Some return_expression, _) ] ->
-                return_expression.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
+                return_expression.Pia__Mir_types.node
+                = Pia__Mir_types.Variable "x"
             | _ -> false)
         | _ -> false)
     | _ -> false);
@@ -1106,7 +1239,8 @@ let () =
     && Hir.to_ast (Pia__Mir_convert.to_hir_mir_expression optimized_preserved)
        = Hir.to_ast
            (Pia__Mir_convert.to_hir_mir_expression
-              (Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast))));
+              (Pia__Mir_mono.lower_expression
+                 (Hir.lower dedicated_preserved_ast))));
   let small_closure params captures body : Ast.expression =
     Ast.Closure
       {
@@ -1123,7 +1257,8 @@ let () =
   let inline_subject statements =
     Pia__Mir_optimize.optimize_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          statements)
   in
   let inline_let name value =
@@ -1163,7 +1298,8 @@ let () =
         match inlined.Pia__Mir_types.node with
         | Pia__Mir_types.Binary (Ast.Add, left, right) ->
             left.Pia__Mir_types.node = Pia__Mir_types.Variable "a"
-            && right.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "1")
+            && right.Pia__Mir_types.node
+               = Pia__Mir_types.Literal (Ast.IntLiteral "1")
         | _ -> false)
     | _ -> false);
   let optimized_impure =
@@ -1176,7 +1312,9 @@ let () =
   check "MIR optimization does not inline call with impure argument"
     (match optimized_impure with
     | [ Pia__Mir_types.Let _; Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   let optimized_captures =
     inline_subject
@@ -1188,7 +1326,9 @@ let () =
   check "MIR optimization does not inline closure with captures"
     (match optimized_captures with
     | [ Pia__Mir_types.Let _; Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   let optimized_reassigned =
     inline_subject
@@ -1200,8 +1340,12 @@ let () =
   in
   check "MIR optimization stops inlining after assignment to closure variable"
     (match optimized_reassigned with
-    | [ Pia__Mir_types.Let _; Pia__Mir_types.Assign _; Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+    | [
+     Pia__Mir_types.Let _; Pia__Mir_types.Assign _; Pia__Mir_types.Expr expr;
+    ] -> (
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   let optimized_shadow =
     inline_subject
@@ -1232,7 +1376,8 @@ let () =
         match expr.Pia__Mir_types.node with
         | Pia__Mir_types.Match (_, [ case ]) -> (
             match case.Pia__Mir_types.body with
-            | [ Pia__Mir_types.Expr case_expr ] -> case_expr.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
+            | [ Pia__Mir_types.Expr case_expr ] ->
+                case_expr.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
             | _ -> false)
         | _ -> false)
     | _ -> false);
@@ -1269,11 +1414,14 @@ let () =
   check "MIR optimization does not inline body containing assignments"
     (match optimized_assign_body with
     | [ Pia__Mir_types.Let _; Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   let named_body statements =
     List.map
-      (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+      (fun statement ->
+        Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
       statements
   in
   let inc_body_expression =
@@ -1301,7 +1449,8 @@ let () =
         params = [ "x" ]
         &&
         match body.Pia__Mir_types.node with
-        | Pia__Mir_types.Binary (Ast.Add, left, _) -> left.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
+        | Pia__Mir_types.Binary (Ast.Add, left, _) ->
+            left.Pia__Mir_types.node = Pia__Mir_types.Variable "x"
         | _ -> false)
     | None -> false);
   check "MIR single-return inline candidate rejects free-variable body"
@@ -1352,14 +1501,16 @@ let () =
         match expr.Pia__Mir_types.node with
         | Pia__Mir_types.Binary (Ast.Add, left, right) ->
             left.Pia__Mir_types.node = Pia__Mir_types.Variable "a"
-            && right.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "1")
+            && right.Pia__Mir_types.node
+               = Pia__Mir_types.Literal (Ast.IntLiteral "1")
         | _ -> false)
     | _ -> false);
   check "MIR named inlining substitutes dotted cross-module call"
     (match named_call_block "Math.inc" (Ast.Variable "a") with
     | [ Pia__Mir_types.Expr expr ] -> (
         match expr.Pia__Mir_types.node with
-        | Pia__Mir_types.Binary (Ast.Add, left, _) -> left.Pia__Mir_types.node = Pia__Mir_types.Variable "a"
+        | Pia__Mir_types.Binary (Ast.Add, left, _) ->
+            left.Pia__Mir_types.node = Pia__Mir_types.Variable "a"
         | _ -> false)
     | _ -> false);
   check "MIR named inlining respects local shadowing of function name"
@@ -1376,12 +1527,16 @@ let () =
             ])
      with
     | [ Pia__Mir_types.Let _; Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   check "MIR named inlining refuses impure argument"
     (match named_call_block "inc" (Ast.Call (Ast.Variable "g", [])) with
     | [ Pia__Mir_types.Expr expr ] -> (
-        match expr.Pia__Mir_types.node with Pia__Mir_types.Call _ -> true | _ -> false)
+        match expr.Pia__Mir_types.node with
+        | Pia__Mir_types.Call _ -> true
+        | _ -> false)
     | _ -> false);
   let dce_block =
     Pia__Mir_dce.eliminate_dead_code
@@ -1422,9 +1577,14 @@ let () =
     "MIR dead-code elimination drops pure dead exprs/lets and truncates after \
      return"
     (match dce_block with
-    | [ Pia__Mir_types.Let used_decl; Pia__Mir_types.Expr _; Pia__Mir_types.Return (Some returned, _) ] ->
+    | [
+     Pia__Mir_types.Let used_decl;
+     Pia__Mir_types.Expr _;
+     Pia__Mir_types.Return (Some returned, _);
+    ] ->
         used_decl.Pia__Mir_types.let_name = "used"
-        && returned.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "2")
+        && returned.Pia__Mir_types.node
+           = Pia__Mir_types.Literal (Ast.IntLiteral "2")
     | _ -> false);
   let dce_capture_block =
     Pia__Mir_dce.eliminate_dead_code
@@ -1458,7 +1618,8 @@ let () =
   in
   check "MIR dead-code elimination keeps lets captured by closures"
     (match dce_capture_block with
-    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] -> let_decl.Pia__Mir_types.let_name = "x"
+    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] ->
+        let_decl.Pia__Mir_types.let_name = "x"
     | _ -> false);
   let dce_try_block =
     Pia__Mir_dce.eliminate_dead_code
@@ -1519,9 +1680,12 @@ let () =
      Pia__Mir_types.Let second_decl;
      Pia__Mir_types.Expr second_use;
     ] ->
-        first_decl.Pia__Mir_types.let_name <> second_decl.Pia__Mir_types.let_name
-        && first_use.Pia__Mir_types.node = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
-        && second_use.Pia__Mir_types.node = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
+        first_decl.Pia__Mir_types.let_name
+        <> second_decl.Pia__Mir_types.let_name
+        && first_use.Pia__Mir_types.node
+           = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
+        && second_use.Pia__Mir_types.node
+           = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
     | _ -> false);
   let ssa_capture_block =
     Pia__Mir_ssa.ssa_rename_block
@@ -1555,7 +1719,8 @@ let () =
   in
   check "MIR SSA-lite keeps captured let names unchanged"
     (match ssa_capture_block with
-    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] -> let_decl.Pia__Mir_types.let_name = "x"
+    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr _ ] ->
+        let_decl.Pia__Mir_types.let_name = "x"
     | _ -> false);
   let ssa_preserved =
     Pia__Mir_ssa.ssa_rename_expression
@@ -1569,7 +1734,8 @@ let () =
     && Hir.to_ast (Pia__Mir_convert.to_hir_mir_expression ssa_preserved)
        = Hir.to_ast
            (Pia__Mir_convert.to_hir_mir_expression
-              (Pia__Mir_mono.lower_expression (Hir.lower dedicated_preserved_ast))));
+              (Pia__Mir_mono.lower_expression
+                 (Hir.lower dedicated_preserved_ast))));
   let phi_if_block =
     Pia__Mir_ssa.ssa_rename_block
       (Pia__Mir_mono.lower_block
@@ -1610,10 +1776,18 @@ let () =
      Pia__Mir_types.Phi phi;
      Pia__Mir_types.Expr use_expression;
     ] -> (
-        match (if_stmt.Pia__Mir_types.then_body, if_stmt.Pia__Mir_types.else_body) with
-        | ( [ Pia__Mir_types.Let then_decl; Pia__Mir_types.Assign (then_target, then_value, _) ],
-            Some [ Pia__Mir_types.Let else_decl; Pia__Mir_types.Assign (else_target, else_value, _) ]
-          ) ->
+        match
+          (if_stmt.Pia__Mir_types.then_body, if_stmt.Pia__Mir_types.else_body)
+        with
+        | ( [
+              Pia__Mir_types.Let then_decl;
+              Pia__Mir_types.Assign (then_target, then_value, _);
+            ],
+            Some
+              [
+                Pia__Mir_types.Let else_decl;
+                Pia__Mir_types.Assign (else_target, else_value, _);
+              ] ) ->
             join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
             = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
             && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
@@ -1623,10 +1797,13 @@ let () =
                    ("else", else_decl.Pia__Mir_types.let_name);
                  ]
             && then_target = join_decl.Pia__Mir_types.let_name
-            && then_value.Pia__Mir_types.node = Pia__Mir_types.Variable then_decl.Pia__Mir_types.let_name
+            && then_value.Pia__Mir_types.node
+               = Pia__Mir_types.Variable then_decl.Pia__Mir_types.let_name
             && else_target = join_decl.Pia__Mir_types.let_name
-            && else_value.Pia__Mir_types.node = Pia__Mir_types.Variable else_decl.Pia__Mir_types.let_name
-            && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+            && else_value.Pia__Mir_types.node
+               = Pia__Mir_types.Variable else_decl.Pia__Mir_types.let_name
+            && use_expression.Pia__Mir_types.node
+               = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
         | _ -> false)
     | _ -> false);
   let phi_match_block =
@@ -1683,25 +1860,34 @@ let () =
     ] -> (
         match match_expression.Pia__Mir_types.node with
         | Pia__Mir_types.Match (_, [ first_case; second_case ]) -> (
-            match (first_case.Pia__Mir_types.body, second_case.Pia__Mir_types.body) with
-            | ( [ Pia__Mir_types.Let first_decl; Pia__Mir_types.Assign (first_target, first_value, _) ],
+            match
+              (first_case.Pia__Mir_types.body, second_case.Pia__Mir_types.body)
+            with
+            | ( [
+                  Pia__Mir_types.Let first_decl;
+                  Pia__Mir_types.Assign (first_target, first_value, _);
+                ],
                 [
                   Pia__Mir_types.Let second_decl;
                   Pia__Mir_types.Assign (second_target, second_value, _);
                 ] ) ->
                 join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                 = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_target
+                   = join_decl.Pia__Mir_types.let_name
                 && phi.Pia__Mir_types.phi_inputs
                    = [
                        ("case1", first_decl.Pia__Mir_types.let_name);
                        ("case2", second_decl.Pia__Mir_types.let_name);
                      ]
                 && first_target = join_decl.Pia__Mir_types.let_name
-                && first_value.Pia__Mir_types.node = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
+                && first_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable first_decl.Pia__Mir_types.let_name
                 && second_target = join_decl.Pia__Mir_types.let_name
-                && second_value.Pia__Mir_types.node = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
-                && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && second_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
+                && use_expression.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
             | _ -> false)
         | _ -> false)
     | _ -> false);
@@ -1757,16 +1943,21 @@ let () =
                 ],
                 [ case ] ) -> (
                 match case.Pia__Mir_types.body with
-                | [ Pia__Mir_types.Let case_decl; Pia__Mir_types.Assign (case_target, case_value, _) ]
-                  ->
+                | [
+                 Pia__Mir_types.Let case_decl;
+                 Pia__Mir_types.Assign (case_target, case_value, _);
+                ] ->
                     join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                     = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
                     && try_target = let_decl.Pia__Mir_types.let_name
                     && try_copy_target = join_decl.Pia__Mir_types.let_name
                     && try_copy_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                    && try_value.Pia__Mir_types.node = Pia__Mir_types.Literal (Ast.IntLiteral "2")
-                    && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
+                    && try_value.Pia__Mir_types.node
+                       = Pia__Mir_types.Literal (Ast.IntLiteral "2")
+                    && phi.Pia__Mir_types.phi_target
+                       = join_decl.Pia__Mir_types.let_name
                     && phi.Pia__Mir_types.phi_inputs
                        = [
                            ("try", let_decl.Pia__Mir_types.let_name);
@@ -1774,9 +1965,12 @@ let () =
                            ("finalizer", join_decl.Pia__Mir_types.let_name);
                          ]
                     && case_target = join_decl.Pia__Mir_types.let_name
-                    && case_value.Pia__Mir_types.node = Pia__Mir_types.Variable case_decl.Pia__Mir_types.let_name
+                    && case_value.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           case_decl.Pia__Mir_types.let_name
                     && use_expression.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           join_decl.Pia__Mir_types.let_name
                 | _ -> false)
             | _ -> false)
         | _ -> false)
@@ -1812,10 +2006,14 @@ let () =
      Pia__Mir_types.Let third_decl;
      Pia__Mir_types.Expr second_use;
     ] ->
-        first_decl.Pia__Mir_types.let_name <> second_decl.Pia__Mir_types.let_name
-        && second_decl.Pia__Mir_types.let_name <> third_decl.Pia__Mir_types.let_name
-        && first_use.Pia__Mir_types.node = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
-        && second_use.Pia__Mir_types.node = Pia__Mir_types.Variable third_decl.Pia__Mir_types.let_name
+        first_decl.Pia__Mir_types.let_name
+        <> second_decl.Pia__Mir_types.let_name
+        && second_decl.Pia__Mir_types.let_name
+           <> third_decl.Pia__Mir_types.let_name
+        && first_use.Pia__Mir_types.node
+           = Pia__Mir_types.Variable second_decl.Pia__Mir_types.let_name
+        && second_use.Pia__Mir_types.node
+           = Pia__Mir_types.Variable third_decl.Pia__Mir_types.let_name
     | _ -> false);
   let ssa_captured_assign_block =
     Pia__Mir_ssa.ssa_rename_block
@@ -1905,13 +2103,15 @@ let () =
      Pia__Mir_types.Expr use_expression;
     ] -> (
         match (condition.Pia__Mir_types.node, body) with
-        | ( Pia__Mir_types.Binary (Ast.Less, { node = Pia__Mir_types.Variable condition_name; _ }, _),
+        | ( Pia__Mir_types.Binary
+              (Ast.Less, { node = Pia__Mir_types.Variable condition_name; _ }, _),
             [
               Pia__Mir_types.Expr _;
               Pia__Mir_types.Let body_decl;
               Pia__Mir_types.Assign (copy_target, copy_value, _);
             ] ) ->
-            phi_decl.Pia__Mir_types.let_value.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+            phi_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
+            = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
             && condition_name = phi_decl.Pia__Mir_types.let_name
             && phi.Pia__Mir_types.phi_target = phi_decl.Pia__Mir_types.let_name
             && phi.Pia__Mir_types.phi_inputs
@@ -1920,14 +2120,17 @@ let () =
                    ("loop", body_decl.Pia__Mir_types.let_name);
                  ]
             && copy_target = phi_decl.Pia__Mir_types.let_name
-            && copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable body_decl.Pia__Mir_types.let_name
-            && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable phi_decl.Pia__Mir_types.let_name
+            && copy_value.Pia__Mir_types.node
+               = Pia__Mir_types.Variable body_decl.Pia__Mir_types.let_name
+            && use_expression.Pia__Mir_types.node
+               = Pia__Mir_types.Variable phi_decl.Pia__Mir_types.let_name
         | _ -> false)
     | _ -> false);
   let nested_match_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -1992,17 +2195,27 @@ let () =
                 ] ->
                     join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                     = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                    && left.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                    && left.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
                     && copy_target = join_decl.Pia__Mir_types.let_name
-                    && copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable case_decl.Pia__Mir_types.let_name
+                    && copy_value.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           case_decl.Pia__Mir_types.let_name
                     && temp_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                        = Pia__Mir_types.Literal (Ast.IntLiteral "10")
-                    && temp_use.Pia__Mir_types.node = Pia__Mir_types.Variable temp_decl.Pia__Mir_types.let_name
-                    && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                    && temp_use.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           temp_decl.Pia__Mir_types.let_name
+                    && phi.Pia__Mir_types.phi_target
+                       = join_decl.Pia__Mir_types.let_name
                     && phi.Pia__Mir_types.phi_inputs
                        = [ ("case1", case_decl.Pia__Mir_types.let_name) ]
-                    && x_use.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
-                    && y_use.Pia__Mir_types.node = Pia__Mir_types.Variable y_decl.Pia__Mir_types.let_name
+                    && x_use.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           join_decl.Pia__Mir_types.let_name
+                    && y_use.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable y_decl.Pia__Mir_types.let_name
                 | _ -> false)
             | _ -> false)
         | _ -> false)
@@ -2010,7 +2223,8 @@ let () =
   let nested_try_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2070,26 +2284,34 @@ let () =
                     [
                       Pia__Mir_types.Let case_decl;
                       Pia__Mir_types.Let case_temp;
-                      Pia__Mir_types.Assign (case_copy_target, case_copy_value, _);
+                      Pia__Mir_types.Assign
+                        (case_copy_target, case_copy_value, _);
                       Pia__Mir_types.Expr case_temp_use;
                     ] ) ->
                     join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                     = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                    && left.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                    && left.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
                     && try_target = let_decl.Pia__Mir_types.let_name
                     && try_copy_target = join_decl.Pia__Mir_types.let_name
                     && try_copy_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
                     && try_temp.Pia__Mir_types.let_value.Pia__Mir_types.node
                        = Pia__Mir_types.Literal (Ast.IntLiteral "20")
                     && try_temp_use.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable try_temp.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           try_temp.Pia__Mir_types.let_name
                     && case_copy_target = join_decl.Pia__Mir_types.let_name
                     && case_copy_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable case_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           case_decl.Pia__Mir_types.let_name
                     && case_temp_use.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable case_temp.Pia__Mir_types.let_name
-                    && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           case_temp.Pia__Mir_types.let_name
+                    && phi.Pia__Mir_types.phi_target
+                       = join_decl.Pia__Mir_types.let_name
                     && phi.Pia__Mir_types.phi_inputs
                        = [
                            ("try", let_decl.Pia__Mir_types.let_name);
@@ -2102,7 +2324,8 @@ let () =
   let nested_if_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2165,23 +2388,31 @@ let () =
             ] ->
                 join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                 = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                && then_use.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
-                && else_use.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && then_use.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && else_use.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
                 && copy_target = join_decl.Pia__Mir_types.let_name
-                && copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable case_decl.Pia__Mir_types.let_name
+                && copy_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable case_decl.Pia__Mir_types.let_name
                 && temp_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                    = Pia__Mir_types.Literal (Ast.BoolLiteral true)
-                && temp_use.Pia__Mir_types.node = Pia__Mir_types.Variable temp_decl.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_inputs = [ ("case1", case_decl.Pia__Mir_types.let_name) ]
-                && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && temp_use.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable temp_decl.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_target
+                   = join_decl.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_inputs
+                   = [ ("case1", case_decl.Pia__Mir_types.let_name) ]
+                && use_expression.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
             | _ -> false)
         | _ -> false)
     | _ -> false);
   let nested_while_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2232,7 +2463,8 @@ let () =
      Pia__Mir_types.Expr use_expression;
     ] -> (
         match (condition.Pia__Mir_types.node, body) with
-        | Pia__Mir_types.Match (_, [ case ]), [ Pia__Mir_types.Expr body_use ] -> (
+        | Pia__Mir_types.Match (_, [ case ]), [ Pia__Mir_types.Expr body_use ]
+          -> (
             match case.Pia__Mir_types.body with
             | [
              Pia__Mir_types.Let incr_decl;
@@ -2242,28 +2474,43 @@ let () =
             ] ->
                 join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
                 = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                && (match incr_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
+                && (match
+                      incr_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
+                    with
                    | Pia__Mir_types.Binary (_, incr_left, _) ->
-                       incr_left.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                       incr_left.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
                    | _ -> false)
-                && (match temp_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
+                && (match
+                      temp_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
+                    with
                    | Pia__Mir_types.Binary (_, temp_left, _) ->
-                       temp_left.Pia__Mir_types.node = Pia__Mir_types.Variable incr_decl.Pia__Mir_types.let_name
+                       temp_left.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           incr_decl.Pia__Mir_types.let_name
                    | _ -> false)
                 && copy_target = join_decl.Pia__Mir_types.let_name
-                && copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable incr_decl.Pia__Mir_types.let_name
-                && temp_use.Pia__Mir_types.node = Pia__Mir_types.Variable temp_decl.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_inputs = [ ("case1", incr_decl.Pia__Mir_types.let_name) ]
-                && body_use.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
-                && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && copy_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable incr_decl.Pia__Mir_types.let_name
+                && temp_use.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable temp_decl.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_target
+                   = join_decl.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_inputs
+                   = [ ("case1", incr_decl.Pia__Mir_types.let_name) ]
+                && body_use.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && use_expression.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
             | _ -> false)
         | _ -> false)
     | _ -> false);
   let conditional_match_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2323,17 +2570,21 @@ let () =
         | Pia__Mir_types.Binary (_, conditional, right) -> (
             match conditional.Pia__Mir_types.node with
             | Pia__Mir_types.Match (_, [ then_case; else_case ]) -> (
-                match (then_case.Pia__Mir_types.body, else_case.Pia__Mir_types.body) with
+                match
+                  (then_case.Pia__Mir_types.body, else_case.Pia__Mir_types.body)
+                with
                 | ( [
                       Pia__Mir_types.Let nested_join;
                       Pia__Mir_types.Phi nested_phi;
                       Pia__Mir_types.Let _then_temp;
-                      Pia__Mir_types.Assign (then_copy_target, then_copy_value, _);
+                      Pia__Mir_types.Assign
+                        (then_copy_target, then_copy_value, _);
                       Pia__Mir_types.Expr _then_use;
                     ],
                     [
                       Pia__Mir_types.Let _else_temp;
-                      Pia__Mir_types.Assign (else_copy_target, else_copy_value, _);
+                      Pia__Mir_types.Assign
+                        (else_copy_target, else_copy_value, _);
                       Pia__Mir_types.Expr _else_use;
                     ] ) ->
                     then_case.Pia__Mir_types.pattern
@@ -2341,23 +2592,31 @@ let () =
                     && else_case.Pia__Mir_types.pattern
                        = Ast.LiteralPattern (Ast.BoolLiteral false)
                     && join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                    && right.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
+                    && right.Pia__Mir_types.node
+                       = Pia__Mir_types.Variable
+                           join_decl.Pia__Mir_types.let_name
                     && then_copy_target = join_decl.Pia__Mir_types.let_name
                     && then_copy_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable nested_join.Pia__Mir_types.let_name
-                    && nested_phi.Pia__Mir_types.phi_target = nested_join.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           nested_join.Pia__Mir_types.let_name
+                    && nested_phi.Pia__Mir_types.phi_target
+                       = nested_join.Pia__Mir_types.let_name
                     && else_copy_target = join_decl.Pia__Mir_types.let_name
                     && else_copy_value.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                    && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           let_decl.Pia__Mir_types.let_name
+                    && phi.Pia__Mir_types.phi_target
+                       = join_decl.Pia__Mir_types.let_name
                     && phi.Pia__Mir_types.phi_inputs
                        = [
                            ("then", nested_join.Pia__Mir_types.let_name);
                            ("else", let_decl.Pia__Mir_types.let_name);
                          ]
                     && use_expression.Pia__Mir_types.node
-                       = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                       = Pia__Mir_types.Variable
+                           join_decl.Pia__Mir_types.let_name
                 | _ -> false)
             | _ -> false)
         | _ -> false)
@@ -2365,7 +2624,8 @@ let () =
   let conditional_try_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2421,7 +2681,9 @@ let () =
     ] -> (
         match y_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
         | Pia__Mir_types.Match (_, [ then_case; else_case ]) -> (
-            match (then_case.Pia__Mir_types.body, else_case.Pia__Mir_types.body) with
+            match
+              (then_case.Pia__Mir_types.body, else_case.Pia__Mir_types.body)
+            with
             | ( [
                   Pia__Mir_types.Let _then_temp;
                   Pia__Mir_types.Assign (then_copy_target, then_copy_value, _);
@@ -2435,26 +2697,33 @@ let () =
                   Pia__Mir_types.Expr _else_use;
                 ] ) ->
                 then_copy_target = join_decl.Pia__Mir_types.let_name
-                && then_copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                && (match else_temp.Pia__Mir_types.let_value.Pia__Mir_types.node with
+                && then_copy_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                && (match
+                      else_temp.Pia__Mir_types.let_value.Pia__Mir_types.node
+                    with
                    | Pia__Mir_types.Try _ -> true
                    | _ -> false)
                 && else_copy_target = join_decl.Pia__Mir_types.let_name
-                && else_copy_value.Pia__Mir_types.node = Pia__Mir_types.Variable try_join.Pia__Mir_types.let_name
-                && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                && else_copy_value.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable try_join.Pia__Mir_types.let_name
+                && phi.Pia__Mir_types.phi_target
+                   = join_decl.Pia__Mir_types.let_name
                 && phi.Pia__Mir_types.phi_inputs
                    = [
                        ("then", let_decl.Pia__Mir_types.let_name);
                        ("else", try_join.Pia__Mir_types.let_name);
                      ]
-                && use_expression.Pia__Mir_types.node = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                && use_expression.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
             | _ -> false)
         | _ -> false)
     | _ -> false);
   let conditional_plain_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2491,17 +2760,23 @@ let () =
     | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Let y_decl ] -> (
         match y_decl.Pia__Mir_types.let_value.Pia__Mir_types.node with
         | Pia__Mir_types.Conditional (_, then_value, else_value) -> (
-            match (then_value.Pia__Mir_types.node, else_value.Pia__Mir_types.node) with
-            | Pia__Mir_types.Binary (_, then_left, _), Pia__Mir_types.Binary (_, else_left, _) ->
-                then_left.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                && else_left.Pia__Mir_types.node = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+            match
+              (then_value.Pia__Mir_types.node, else_value.Pia__Mir_types.node)
+            with
+            | ( Pia__Mir_types.Binary (_, then_left, _),
+                Pia__Mir_types.Binary (_, else_left, _) ) ->
+                then_left.Pia__Mir_types.node
+                = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                && else_left.Pia__Mir_types.node
+                   = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
             | _ -> false)
         | _ -> false)
     | _ -> false);
   let guard_match_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2578,16 +2853,21 @@ let () =
                      Pia__Mir_types.Expr _guard_expr;
                     ] ->
                         guard_join.Pia__Mir_types.let_value.Pia__Mir_types.node
-                        = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
-                        && nested_phi.Pia__Mir_types.phi_target = guard_join.Pia__Mir_types.let_name
+                        = Pia__Mir_types.Variable
+                            let_decl.Pia__Mir_types.let_name
+                        && nested_phi.Pia__Mir_types.phi_target
+                           = guard_join.Pia__Mir_types.let_name
                         && copy_target = join_decl.Pia__Mir_types.let_name
                         && copy_value.Pia__Mir_types.node
-                           = Pia__Mir_types.Variable guard_join.Pia__Mir_types.let_name
-                        && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                           = Pia__Mir_types.Variable
+                               guard_join.Pia__Mir_types.let_name
+                        && phi.Pia__Mir_types.phi_target
+                           = join_decl.Pia__Mir_types.let_name
                         && phi.Pia__Mir_types.phi_inputs
                            = [ ("case1", guard_join.Pia__Mir_types.let_name) ]
                         && use_expression.Pia__Mir_types.node
-                           = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                           = Pia__Mir_types.Variable
+                               join_decl.Pia__Mir_types.let_name
                     | _ -> false)
                 | _ -> false)
             | _ -> false)
@@ -2596,7 +2876,8 @@ let () =
   let guard_fallthrough_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2663,7 +2944,9 @@ let () =
     ] -> (
         match match_expression.Pia__Mir_types.node with
         | Pia__Mir_types.Match (_, [ first_case; second_case ]) -> (
-            match (first_case.Pia__Mir_types.guard, second_case.Pia__Mir_types.body) with
+            match
+              (first_case.Pia__Mir_types.guard, second_case.Pia__Mir_types.body)
+            with
             | ( Some guard,
                 [
                   Pia__Mir_types.Let _temp;
@@ -2679,18 +2962,22 @@ let () =
                      Pia__Mir_types.Expr _guard_expr;
                     ] ->
                         guard_join.Pia__Mir_types.let_value.Pia__Mir_types.node
-                        = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                        = Pia__Mir_types.Variable
+                            let_decl.Pia__Mir_types.let_name
                         && copy_target = join_decl.Pia__Mir_types.let_name
                         && copy_value.Pia__Mir_types.node
-                           = Pia__Mir_types.Variable guard_join.Pia__Mir_types.let_name
-                        && phi.Pia__Mir_types.phi_target = join_decl.Pia__Mir_types.let_name
+                           = Pia__Mir_types.Variable
+                               guard_join.Pia__Mir_types.let_name
+                        && phi.Pia__Mir_types.phi_target
+                           = join_decl.Pia__Mir_types.let_name
                         && phi.Pia__Mir_types.phi_inputs
                            = [
                                ("case1", guard_join.Pia__Mir_types.let_name);
                                ("case2", guard_join.Pia__Mir_types.let_name);
                              ]
                         && use_expression.Pia__Mir_types.node
-                           = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                           = Pia__Mir_types.Variable
+                               join_decl.Pia__Mir_types.let_name
                     | _ -> false)
                 | _ -> false)
             | _ -> false)
@@ -2699,7 +2986,8 @@ let () =
   let default_closure_block =
     Pia__Mir_ssa.ssa_rename_block
       (List.map
-         (fun statement -> Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
+         (fun statement ->
+           Pia__Mir_convert.of_hir_statement (Hir.lower_statement statement))
          [
            Ast.Let
              {
@@ -2752,7 +3040,8 @@ let () =
   in
   check "MIR SSA closure default nested match materializes join"
     (match default_closure_block with
-    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr closure_expression ] -> (
+    | [ Pia__Mir_types.Let let_decl; Pia__Mir_types.Expr closure_expression ]
+      -> (
         match closure_expression.Pia__Mir_types.node with
         | Pia__Mir_types.Closure closure -> (
             match closure.Pia__Mir_types.closure_params with
@@ -2760,14 +3049,20 @@ let () =
                 match default.Pia__Mir_types.node with
                 | Pia__Mir_types.Try (default_body, []) -> (
                     match default_body with
-                    | [ Pia__Mir_types.Let join_decl; Pia__Mir_types.Phi _phi; Pia__Mir_types.Expr default_expr ]
-                      -> (
+                    | [
+                     Pia__Mir_types.Let join_decl;
+                     Pia__Mir_types.Phi _phi;
+                     Pia__Mir_types.Expr default_expr;
+                    ] -> (
                         match default_expr.Pia__Mir_types.node with
                         | Pia__Mir_types.Binary (_, _, right) ->
-                            join_decl.Pia__Mir_types.let_value.Pia__Mir_types.node
-                            = Pia__Mir_types.Variable let_decl.Pia__Mir_types.let_name
+                            join_decl.Pia__Mir_types.let_value
+                              .Pia__Mir_types.node
+                            = Pia__Mir_types.Variable
+                                let_decl.Pia__Mir_types.let_name
                             && right.Pia__Mir_types.node
-                               = Pia__Mir_types.Variable join_decl.Pia__Mir_types.let_name
+                               = Pia__Mir_types.Variable
+                                   join_decl.Pia__Mir_types.let_name
                         | _ -> false)
                     | _ -> false)
                 | _ -> false)
@@ -2790,10 +3085,14 @@ let () =
       ]
   in
   check "MIR full checked block roundtrip + evaluation order"
-    (List.map Pia__Mir_convert.to_hir_mir_statement (Pia__Mir_mono.lower_block block) = block);
+    (List.map Pia__Mir_convert.to_hir_mir_statement
+       (Pia__Mir_mono.lower_block block)
+    = block);
   check "MIR matching conversion"
-    (Pia__Mir_convert.to_hir_mir_case (Pia__Mir_mono.lower_case (Hir.lower_case match_case))
+    (Pia__Mir_convert.to_hir_mir_case
+       (Pia__Mir_mono.lower_case (Hir.lower_case match_case))
     = Hir.lower_case match_case);
   check "MIR closure conversion"
-    (Pia__Mir_convert.to_hir_mir_closure_decl (Pia__Mir_mono.lower_closure (Hir.lower_closure closure))
+    (Pia__Mir_convert.to_hir_mir_closure_decl
+       (Pia__Mir_mono.lower_closure (Hir.lower_closure closure))
     = Hir.lower_closure closure)

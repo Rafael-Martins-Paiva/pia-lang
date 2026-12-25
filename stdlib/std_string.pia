@@ -1,6 +1,14 @@
-#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float, codepoints, char_count, utf8_valid, from_codepoints, lower_unicode, upper_unicode, StringBuilder, new_builder, builder_push, builder_build, builder_len)]
+-- Facade for the std_string library (ADR 0007): text algorithms
+-- live here; the StringBuilder (std_string_builder) and the
+-- UTF-8/Unicode helpers (std_string_unicode) are submodules
+-- re-exported below so existing imports are unchanged.
+#[expose(repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float, codepoints, char_count, utf8_valid, from_codepoints, UnicodeError, InvalidCodepoint, unicode_error_text, lower_unicode, upper_unicode, StringBuilder, new_builder, builder_push, builder_build, builder_len)]
 #[effect(fail)]
 
+from std_string_builder import StringBuilder, new_builder, builder_push, builder_build, builder_len, slice
+from std_string_unicode import UnicodeError, InvalidCodepoint, unicode_error_text, codepoints, char_count, utf8_valid, from_codepoints, lower_unicode, upper_unicode
+
+-- value repeated count times (empty when count <= 0).
 def repeat(value: str, count: int) -> str:
     let output = new_builder()
     let mut remaining = count
@@ -8,7 +16,7 @@ def repeat(value: str, count: int) -> str:
         builder_push(output, value)
         remaining = remaining - 1
     return builder_build(output)
-
+-- Pad on the left to width with fill (exactly one character, else panic); never truncates.
 def pad_left(value: str, width: int, fill: str = " ") -> str:
     if len(fill) != 1:
         panic("pad_left fill must contain exactly one character")
@@ -16,7 +24,7 @@ def pad_left(value: str, width: int, fill: str = " ") -> str:
     if missing <= 0:
         return value
     return repeat(fill, missing) + value
-
+-- Pad on the right to width with fill (exactly one character, else panic); never truncates.
 def pad_right(value: str, width: int, fill: str = " ") -> str:
     if len(fill) != 1:
         panic("pad_right fill must contain exactly one character")
@@ -24,7 +32,7 @@ def pad_right(value: str, width: int, fill: str = " ") -> str:
     if missing <= 0:
         return value
     return value + repeat(fill, missing)
-
+-- Center in width with fill (exactly one character, else panic); odd padding goes right.
 def center(value: str, width: int, fill: str = " ") -> str:
     if len(fill) != 1:
         panic("center fill must contain exactly one character")
@@ -34,33 +42,15 @@ def center(value: str, width: int, fill: str = " ") -> str:
     let left = missing / 2
     let right = missing - left
     return repeat(fill, left) + value + repeat(fill, right)
-
+-- Shorten to at most max_length bytes, ending with suffix when truncation happens.
 def truncate(value: str, max_length: int, suffix: str = "...") -> str:
     if len(value) <= max_length:
         return value
     if max_length <= len(suffix):
         return slice(suffix, 0, max_length)
     return slice(value, 0, max_length - len(suffix)) + suffix
-
-def slice(value: str, start: int, stop: int) -> str:
-    let mut lower = start
-    let mut upper = stop
-    if lower < 0:
-        lower = 0
-    if upper > len(value):
-        upper = len(value)
-    if upper < lower:
-        upper = lower
-    let output = new_builder()
-    let mut index = lower
-    while index < upper:
-        builder_push(output, value[index])
-        index = index + 1
-    return builder_build(output)
-
 def _is_space(character: str) -> bool:
     return character == " " or character == "\t" or character == "\n" or character == "\r" or character == "\x0b" or character == "\x0c"
-
 def _matches_at(value: str, offset: int, needle: str) -> bool:
     if offset < 0 or offset + len(needle) > len(value):
         return false
@@ -70,7 +60,7 @@ def _matches_at(value: str, offset: int, needle: str) -> bool:
             return false
         index = index + 1
     return true
-
+-- Strip ASCII whitespace (space, \t, \n, \r, \x0b, \x0c) from both ends.
 def trim(value: str) -> str:
     let mut start = 0
     let mut stop = len(value)
@@ -79,13 +69,13 @@ def trim(value: str) -> str:
     while stop > start and _is_space(value[stop - 1]):
         stop = stop - 1
     return slice(value, start, stop)
-
+-- True when value begins with prefix.
 def starts_with(value: str, prefix: str) -> bool:
     return _matches_at(value, 0, prefix)
-
+-- True when value ends with suffix.
 def ends_with(value: str, suffix: str) -> bool:
     return _matches_at(value, len(value) - len(suffix), suffix)
-
+-- ASCII lowercase (no locale/Unicode case folding).
 def lower(value: str) -> str:
     let output = new_builder()
     let mut index = 0
@@ -148,7 +138,7 @@ def lower(value: str) -> str:
                 builder_push(output, character)
         index = index + 1
     return builder_build(output)
-
+-- ASCII uppercase (no locale/Unicode case folding).
 def upper(value: str) -> str:
     let output = new_builder()
     let mut index = 0
@@ -211,7 +201,7 @@ def upper(value: str) -> str:
                 builder_push(output, character)
         index = index + 1
     return builder_build(output)
-
+-- Replace non-overlapping occurrences of before with after, left to right; panics when before is empty.
 def replace(value: str, before: str, after: str) -> str:
     if len(before) == 0:
         panic("replace separator must not be empty")
@@ -225,7 +215,7 @@ def replace(value: str, before: str, after: str) -> str:
             builder_push(output, value[offset])
             offset = offset + 1
     return builder_build(output)
-
+-- Split on separator, preserving empty segments (including a trailing one); panics when separator is empty.
 def split(value: str, separator: str) -> list[str]:
     if len(separator) == 0:
         panic("split separator must not be empty")
@@ -240,7 +230,7 @@ def split(value: str, separator: str) -> list[str]:
         else:
             offset = offset + 1
     return parts + [slice(value, start, len(value))]
-
+-- Join values with separator between them.
 def join(values: list[str], separator: str) -> str:
     let output = new_builder()
     let mut index = 0
@@ -250,12 +240,12 @@ def join(values: list[str], separator: str) -> str:
         builder_push(output, values[index])
         index = index + 1
     return builder_build(output)
-
+-- First character uppercased (ASCII), the rest lowercased (ASCII).
 def capitalize(value: str) -> str:
     if len(value) == 0:
         return value
     return upper(slice(value, 0, 1)) + lower(slice(value, 1, len(value)))
-
+-- Lines of the text split on '\n' (a trailing newline does not add an empty line).
 def lines(value: str) -> list[str]:
     if value == "":
         return []
@@ -273,7 +263,7 @@ def lines(value: str) -> list[str]:
             output = output + [part]
         index = index + 1
     return output
-
+-- Whitespace-separated words (runs of ASCII whitespace collapse).
 def words(value: str) -> list[str]:
     let mut output: list[str] = []
     let mut current = ""
@@ -290,221 +280,24 @@ def words(value: str) -> list[str]:
     if current != "":
         output = output + [current]
     return output
-
+-- True when the string has length 0.
 def is_empty(value: str) -> bool:
     return len(value) == 0
-
+-- Number of whitespace-separated words.
 def word_count(value: str) -> int:
     return len(words(value))
-
+-- Double-quoted form of the string with '"' escaped.
 def quote(value: str) -> str:
     return "\"" + replace(value, "\"", "\\\"") + "\""
-
 -- Fallible parsing for untrusted input: same grammar as the core
 -- `to_int`/`to_float` conversions (optional sign, whole string
 -- consumed, no leading whitespace; floats also accept a fraction
 -- and/or exponent), but invalid or out-of-range input yields `None`
 -- instead of aborting the process. Trim surrounding whitespace with
 -- `trim` first if the input may carry it.
+-- Parse an int like to_int but return None instead of aborting on invalid input.
 def try_parse_int(value: str) -> option[int]:
     __try_parse_int(value)
-
+-- Parse a float like to_float but return None instead of aborting on invalid input.
 def try_parse_float(value: str) -> option[float]:
     __try_parse_float(value)
-
--- Linear-time string assembly. The builder wraps a runtime buffer:
--- pushes are amortized linear (no quadratic re-copying), and
--- `builder_build` snapshots the accumulated text without clearing
--- the builder — it stays usable for further pushes.
-opaque StringBuilder
-
-def new_builder() -> StringBuilder:
-    __builder_new()
-
-def builder_push(builder: StringBuilder, chunk: str) -> unit:
-    __builder_push(builder, chunk)
-
-def builder_build(builder: StringBuilder) -> str:
-    __builder_build(builder)
-
-def builder_len(builder: StringBuilder) -> int:
-    __builder_len(builder)
-
--- --- UTF-8 / Unicode helpers (byte-oriented core, codepoint API) ---
-
-def _all_bytes() -> str:
-    return "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
-
-def _byte_value(character: str) -> int:
-    let table = _all_bytes()
-    let mut low = 0
-    let mut high = 255
-    while low <= high:
-        let mid = (low + high) / 2
-        if table[mid] == character:
-            return mid
-        elif table[mid] < character:
-            low = mid + 1
-        else:
-            high = mid - 1
-    return -1
-
-def _decode_utf8_at(text: str, index: int) -> (int, int):
-    let first = _byte_value(text[index])
-    if first < 128:
-        return (first, 1)
-    let needed = 1 if first >= 194 and first <= 223 else (2 if first >= 224 and first <= 239 else (3 if first >= 240 and first <= 244 else 0))
-    if needed == 0:
-        return (-1, 0)
-    if index + needed >= len(text):
-        return (-1, 0)
-    let leading_base = 192 if needed == 1 else (224 if needed == 2 else 240)
-    let mut codepoint = first - leading_base
-    let mut offset = 1
-    while offset <= needed:
-        let cont = _byte_value(text[index + offset])
-        if cont < 128 or cont > 191:
-            return (-1, 0)
-        codepoint = codepoint * 64 + (cont - 128)
-        offset = offset + 1
-    let minimum = 128 if needed == 1 else (2048 if needed == 2 else 65536)
-    if codepoint < minimum or codepoint > 1114111 or (codepoint >= 55296 and codepoint <= 57343):
-        return (-1, 0)
-    return (codepoint, needed + 1)
-
-def codepoints(text: str) -> list[int]:
-    let mut output: list[int] = []
-    let mut index = 0
-    while index < len(text):
-        let decoded = _decode_utf8_at(text, index)
-        match decoded:
-            case (codepoint, size):
-                if size == 0:
-                    output = output + [-1]
-                    index = index + 1
-                else:
-                    output = output + [codepoint]
-                    index = index + size
-    return output
-
-def utf8_valid(text: str) -> bool:
-    let mut index = 0
-    while index < len(text):
-        let decoded = _decode_utf8_at(text, index)
-        match decoded:
-            case (_codepoint, size):
-                if size == 0:
-                    return false
-                index = index + size
-    return true
-
-def char_count(text: str) -> int:
-    let mut count = 0
-    let mut index = 0
-    while index < len(text):
-        let decoded = _decode_utf8_at(text, index)
-        match decoded:
-            case (_codepoint, size):
-                count = count + 1
-                if size == 0:
-                    index = index + 1
-                else:
-                    index = index + size
-    return count
-
-def _encode_utf8(codepoint: int) -> result[str, str]:
-    let table = _all_bytes()
-    if codepoint < 0 or codepoint > 1114111 or (codepoint >= 55296 and codepoint <= 57343):
-        return Err("invalid codepoint")
-    if codepoint < 128:
-        return Ok(table[codepoint])
-    if codepoint < 2048:
-        return Ok(table[192 + codepoint / 64] + table[128 + codepoint % 64])
-    if codepoint < 65536:
-        return Ok(table[224 + codepoint / 4096] + table[128 + (codepoint / 64) % 64] + table[128 + codepoint % 64])
-    return Ok(table[240 + codepoint / 262144] + table[128 + (codepoint / 4096) % 64] + table[128 + (codepoint / 64) % 64] + table[128 + codepoint % 64])
-
-def from_codepoints(values: list[int]) -> result[str, str]:
-    let output = new_builder()
-    let mut index = 0
-    while index < len(values):
-        match _encode_utf8(values[index]):
-            case Err(error):
-                return Err(error)
-            case Ok(encoded):
-                builder_push(output, encoded)
-        index = index + 1
-    return Ok(builder_build(output))
-
-def _lower_codepoint(codepoint: int) -> int:
-    if codepoint >= 65 and codepoint <= 90:
-        return codepoint + 32
-    if codepoint >= 192 and codepoint <= 222 and codepoint != 215:
-        return codepoint + 32
-    if codepoint >= 256 and codepoint <= 303 and codepoint != 304:
-        if codepoint % 2 == 1:
-            return codepoint
-        return codepoint + 1
-    if codepoint >= 913 and codepoint <= 929:
-        return codepoint + 32
-    if codepoint >= 931 and codepoint <= 939:
-        return codepoint + 32
-    if codepoint >= 1040 and codepoint <= 1071:
-        return codepoint + 32
-    if codepoint >= 1024 and codepoint <= 1039:
-        return codepoint + 80
-    return codepoint
-
-def _upper_codepoint(codepoint: int) -> int:
-    if codepoint >= 97 and codepoint <= 122:
-        return codepoint - 32
-    if codepoint == 305:
-        return 73
-    if codepoint >= 224 and codepoint <= 254 and codepoint != 247:
-        return codepoint - 32
-    if codepoint >= 256 and codepoint <= 303 and codepoint != 304:
-        if codepoint % 2 == 0:
-            return codepoint
-        return codepoint - 1
-    if codepoint == 962:
-        return 931
-    if codepoint >= 945 and codepoint <= 961:
-        return codepoint - 32
-    if codepoint >= 963 and codepoint <= 971:
-        return codepoint - 32
-    if codepoint >= 1072 and codepoint <= 1103:
-        return codepoint - 32
-    if codepoint >= 1104 and codepoint <= 1119:
-        return codepoint - 80
-    return codepoint
-
-def _map_codepoints(text: str, lower_it: bool) -> str:
-    let output = new_builder()
-    let mut index = 0
-    while index < len(text):
-        let decoded = _decode_utf8_at(text, index)
-        match decoded:
-            case (codepoint, size):
-                if size == 0:
-                    builder_push(output, text[index])
-                    index = index + 1
-                else:
-                    let mapped = _lower_codepoint(codepoint) if lower_it else _upper_codepoint(codepoint)
-                    match _encode_utf8(mapped):
-                        case Ok(encoded):
-                            builder_push(output, encoded)
-                        case Err(_error):
-                            builder_push(output, slice(text, index, index + size))
-                    index = index + size
-    return builder_build(output)
-
--- Unicode-aware case mapping for the ranges above (ASCII, Latin-1
--- Supplement, Latin Extended-A alternating pairs, Greek, Cyrillic).
--- Characters outside those ranges — and invalid UTF-8 bytes — pass
--- through unchanged, byte for byte. Context-sensitive mappings
--- (final sigma, Turkish i) are not applied.
-def lower_unicode(text: str) -> str:
-    return _map_codepoints(text, true)
-
-def upper_unicode(text: str) -> str:
-    return _map_codepoints(text, false)

@@ -67,9 +67,7 @@ let check_contract contracts_directory stem source_path contents =
   in
   (* The contract origin embeds the canonical source path; normalize it to
      the repository-relative examples/ path so goldens are portable. *)
-  let actual =
-    replace_all source_path ("examples/" ^ stem ^ ".pia") actual
-  in
+  let actual = replace_all source_path ("examples/" ^ stem ^ ".pia") actual in
   let expected =
     without_trailing_newline
       (read_file

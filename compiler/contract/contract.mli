@@ -16,7 +16,9 @@ val data_labels : Ast.attribute list -> string list
 val exposed : Checker.checked_module -> string -> bool
 val type_dependencies : Check_types.ty -> string list
 val param_json : Check_registry.param_info -> string
-val rendered_constraint : Check_registry.function_info -> string -> string -> string
+
+val rendered_constraint :
+  Check_registry.function_info -> string -> string -> string
 
 val function_json :
   Checker.checked_module ->
@@ -36,8 +38,7 @@ val trait_json :
   Check_registry.trait_info ->
   string
 
-val value_json :
-  Checker.checked_module -> Checker.checked_value -> string
+val value_json : Checker.checked_module -> Checker.checked_value -> string
 
 val generate :
   ?sign_seed:string ->

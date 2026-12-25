@@ -30,6 +30,7 @@ def _flag_assignment(token: str, name: str) -> option[str]:
         return Some(slice(token, len(short_prefix), len(token)))
     return None
 
+-- True when --name or -name appears in argv before any bare --.
 def has_flag(args: list[str], name: str) -> bool:
     let mut index = 0
     while index < len(args):
@@ -46,6 +47,7 @@ def has_flag(args: list[str], name: str) -> bool:
         index = index + 1
     return false
 
+-- Value of --name=value, --name value, or -name in argv (None when absent).
 def flag_value(args: list[str], name: str) -> option[str]:
     let mut index = 0
     while index < len(args):
@@ -64,6 +66,7 @@ def flag_value(args: list[str], name: str) -> option[str]:
         index = index + 1
     return None
 
+-- Non-flag tokens: everything after --, a lone -, and plain tokens (space-separated flag values included).
 def positionals(args: list[str]) -> list[str]:
     let mut output: list[str] = []
     let mut index = 0
@@ -81,5 +84,6 @@ def positionals(args: list[str]) -> list[str]:
         index = index + 1
     return output
 
+-- True when --help/-help or --h/-h appears in argv.
 def help_requested(args: list[str]) -> bool:
     return has_flag(args, "help") or has_flag(args, "h")

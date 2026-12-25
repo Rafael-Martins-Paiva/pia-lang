@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -53,25 +52,29 @@ def main() -> unit:
     print(caller("x"))
 |pia};
   expect_error "Clone concrete conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef duplicate_pair[T: Clone](left: T, right: T) -> T:\n\
+    "from std_io import print\n\n\
+     def duplicate_pair[T: Clone](left: T, right: T) -> T:\n\
     \    return clone(left)\n\n\
      def main()->unit:\n\
     \    print(duplicate_pair(1, \"x\"))";
   expect_error "Clone concrete type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef duplicate_pair[T: Clone](left: T, right: T) -> T:\n\
+    "from std_io import print\n\n\
+     def duplicate_pair[T: Clone](left: T, right: T) -> T:\n\
     \    return clone(left)\n\n\
      def main()->unit:\n\
     \    print(duplicate_pair(1, \"x\"))";
   expect_error "Clone required for clone on type parameter" "E_TYPE_CONSTRAINT"
     "def duplicate[T](value: T) -> T:\n    return clone(value)";
   expect_error "Clone invalid function" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef duplicate[T: Clone](value: T) -> T:\n\
+    "from std_io import print\n\n\
+     def duplicate[T: Clone](value: T) -> T:\n\
     \    return clone(value)\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
     \    print(duplicate(f))";
   expect_error "Clone invalid exception" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\nexception E\n\
+    "from std_io import print\n\n\
+     exception E\n\
      def duplicate[T: Clone](value: T) -> T:\n\
     \    return clone(value)\n\n\
      def main()->unit:\n\
@@ -107,7 +110,8 @@ def main() -> unit:
   expect_error "Clone duplicate type parameter" "E_TYPE_PARAM"
     "def id[T: Clone, T](a: T) -> T:\n    return a";
   expect_error "Clone arity rejects extra argument" "E_TYPE_ARITY"
-    "from std_io import print\n\ndef duplicate[T: Clone](value: T) -> T:\n\
+    "from std_io import print\n\n\
+     def duplicate[T: Clone](value: T) -> T:\n\
     \    return clone(value)\n\n\
      def main()->unit:\n\
     \    print(duplicate(1, 2))";
@@ -188,8 +192,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "Clone C backend builds" false;
@@ -280,25 +283,29 @@ def main() -> unit:
     print(caller("x"))
 |pia};
   expect_error "Show concrete conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef render_pair[T: Show](left: T, right: T) -> str:\n\
+    "from std_io import print\n\n\
+     def render_pair[T: Show](left: T, right: T) -> str:\n\
     \    return to_str(left) + to_str(right)\n\n\
      def main()->unit:\n\
     \    print(render_pair(1, \"x\"))";
   expect_error "Show concrete type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef render_pair[T: Show](left: T, right: T) -> str:\n\
+    "from std_io import print\n\n\
+     def render_pair[T: Show](left: T, right: T) -> str:\n\
     \    return to_str(left) + to_str(right)\n\n\
      def main()->unit:\n\
     \    print(render_pair(1, \"x\"))";
   expect_error "Show required for to_str on type parameter" "E_TYPE_CONSTRAINT"
     "def render[T](value: T) -> str:\n    return to_str(value)";
   expect_error "Show invalid function" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef render[T: Show](value: T) -> str:\n\
+    "from std_io import print\n\n\
+     def render[T: Show](value: T) -> str:\n\
     \    return to_str(value)\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
     \    print(render(f))";
   expect_error "Show invalid exception" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\nexception E\n\
+    "from std_io import print\n\n\
+     exception E\n\
      def render[T: Show](value: T) -> str:\n\
     \    return to_str(value)\n\n\
      def main()->unit:\n\
@@ -341,15 +348,19 @@ def main() -> unit:
   let malformed = { parsed with items = [ Pia__Ast.Function func ] } in
   let rejected =
     try
-      Pia__Checker.register_functions (Pia__Check_registry.registry ()) "test"
-        malformed (Pia__Check_types.aliases ()) [] false;
+      Pia__Checker.register_functions
+        (Pia__Check_registry.registry ())
+        "test" malformed
+        (Pia__Check_types.aliases ())
+        [] false;
       false
     with Pia__Check_error.Check_error error ->
       error.code = "E_TYPE_CONSTRAINT"
   in
   check "Show unknown type parameter constraint" rejected;
   expect_error "Show arity rejects extra argument" "E_TYPE_ARITY"
-    "from std_io import print\n\ndef render[T: Show](value: T) -> str:\n\
+    "from std_io import print\n\n\
+     def render[T: Show](value: T) -> str:\n\
     \    return to_str(value)\n\n\
      def main()->unit:\n\
     \    print(render(1, 2))";
@@ -419,8 +430,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "Show C backend builds" false;
@@ -498,18 +508,21 @@ def main() -> unit:
     print(caller("x", "x"))
 |pia};
   expect_error "Eq concrete conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef same[T: Eq](a: T, b: T) -> bool:\n\
+    "from std_io import print\n\n\
+     def same[T: Eq](a: T, b: T) -> bool:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
     \    print(same(1, \"x\"))";
   expect_error "Eq invalid function" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef same[T: Eq](a: T, b: T) -> bool:\n\
+    "from std_io import print\n\n\
+     def same[T: Eq](a: T, b: T) -> bool:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
     \    print(same(f, f))";
   expect_error "Eq invalid exception" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\nexception E\n\
+    "from std_io import print\n\n\
+     exception E\n\
      def same[T: Eq](a: T, b: T) -> bool:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
@@ -587,32 +600,38 @@ def main() -> unit:
     print(add(1, 2) + mul(3, 4))
 |pia};
   expect_error "Num concrete conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add(1, \"x\"))";
   expect_error "Num int float conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add(1, 1.5))";
   expect_error "Num invalid unit" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add(unit, unit))";
   expect_error "Num invalid str" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add(\"x\", \"y\"))";
   expect_error "Num invalid list" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add([1], [2]))";
   expect_error "Num invalid function" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef add[T: Num](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def add[T: Num](a: T, b: T) -> T:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
@@ -679,12 +698,14 @@ def main() -> unit:
     print(caller("a", "b"))
 |pia};
   expect_error "Ordered concrete conflict" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef min[T: Ordered](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def min[T: Ordered](a: T, b: T) -> T:\n\
     \    return a if a < b else b\n\n\
      def main()->unit:\n\
     \    print(min(unit, unit))";
   expect_error "Ordered type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef min[T: Ordered](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def min[T: Ordered](a: T, b: T) -> T:\n\
     \    return a if a < b else b\n\n\
      def main()->unit:\n\
     \    print(min(1, \"x\"))";
@@ -698,7 +719,8 @@ def main() -> unit:
   expect_error "Ordered duplicate type parameter" "E_TYPE_PARAM"
     "def id[T: Ordered, T](a: T) -> T:\n    return a";
   expect_error "Ordered conflict inference" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef min[T: Ordered](a: T, b: T) -> T:\n\
+    "from std_io import print\n\n\
+     def min[T: Ordered](a: T, b: T) -> T:\n\
     \    return a if a < b else b\n\n\
      def main()->unit:\n\
     \    print(min([1], [2]))";
@@ -780,8 +802,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "constraint chaining builds" false;
@@ -805,8 +826,8 @@ def main() -> unit:
       check "constraint chaining runs" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-  expect_error "unknown constraint in chain is rejected" "E_TYPE_CONSTRAINT"
-    {pia|
+      expect_error "unknown constraint in chain is rejected" "E_TYPE_CONSTRAINT"
+        {pia|
 def f[T: Ordered + Nope](v: T) -> T:
     return v
 |pia}
@@ -831,8 +852,7 @@ def main() -> unit:
     let a = Just(v=7)
     let b: Maybe[int] = Nothing
 |pia};
-  expect_error "record where trait violated at construction"
-    "E_TYPE_CONSTRAINT"
+  expect_error "record where trait violated at construction" "E_TYPE_CONSTRAINT"
     {pia|
 trait Sized:
     def size(value: Self) -> int
@@ -856,8 +876,7 @@ record Box[T] where T: Show:
 def bad[T](value: T) -> Box[T]:
     return Box(value=value)
 |pia};
-  expect_error "signature propagation requires constraint"
-    "E_TYPE_CONSTRAINT"
+  expect_error "signature propagation requires constraint" "E_TYPE_CONSTRAINT"
     {pia|
 record Box[T] where T: Show:
     value: T
@@ -874,8 +893,7 @@ record Box[T] where T: Show:
 record Outer[T]:
     inner: Box[T]
 |pia};
-  expect_error "unknown constraint on record is rejected"
-    "E_TYPE_CONSTRAINT"
+  expect_error "unknown constraint on record is rejected" "E_TYPE_CONSTRAINT"
     {pia|
 record Box[T] where T: Nope:
     value: T
@@ -886,8 +904,7 @@ record Box[T] where T: Nope:
 record Box[T] where U: Show:
     value: T
 |pia};
-  expect_error "duplicate constraint on record is rejected"
-    "E_TYPE_CONSTRAINT"
+  expect_error "duplicate constraint on record is rejected" "E_TYPE_CONSTRAINT"
     {pia|
 record Box[T] where T: Show + Show:
     value: T
@@ -930,13 +947,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "type where constraints build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -954,31 +970,34 @@ def main() -> unit:
       check "type where constraints run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(Box)]
 
 record Box[T] where T: Show:
     value: T
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "type where contract renders constraints" false
       | Ok rendered ->
           check "type where contract renders constraints"
             (string_contains rendered
-               "\"type_param_constraints\":[{\"name\":\"T\",\"constraints\":[\"Show\"]}]"))
+               "\"type_param_constraints\":[{\"name\":\"T\",\"constraints\":[\"Show\"]}]")
+      )
 
 let () =
-  Harness.finish [
-    test_num_constraint;
-    test_clone_constraint;
-    test_clone_c_backend;
-    test_show_constraint;
-    test_show_c_backend;
-    test_eq_constraint;
-    test_ordered_constraint;
-    test_constraint_chaining;
-    test_type_param_constraints_on_types;
-  ]
+  Harness.finish
+    [
+      test_num_constraint;
+      test_clone_constraint;
+      test_clone_c_backend;
+      test_show_constraint;
+      test_show_c_backend;
+      test_eq_constraint;
+      test_ordered_constraint;
+      test_constraint_chaining;
+      test_type_param_constraints_on_types;
+    ]

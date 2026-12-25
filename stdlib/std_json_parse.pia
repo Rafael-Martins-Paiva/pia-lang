@@ -1,0 +1,359 @@
+#[expose(parse)]
+#[effect(fail)]
+
+from std_json_value import Json, Null, Bool, Int, Float, Str, List, Object, JsonError, InvalidUnicodeEscape, UnpairedSurrogate, UnterminatedString, UnterminatedEscape, InvalidEscape, ControlCharacter, InvalidNumber, InvalidLiteral, UnterminatedArray, ExpectedArraySeparator, ExpectedObjectKey, ExpectedColon, UnterminatedObject, ExpectedObjectSeparator, NestingTooDeep, UnexpectedEnd, UnexpectedCharacter, TrailingCharacters, _byte_at, _encode_utf8
+from std_string import slice, repeat, StringBuilder, new_builder, builder_push, builder_build
+
+record Parser:
+    text: str
+    pos: int = 0
+def _is_digit(character: str) -> bool:
+    return character >= "0" and character <= "9"
+def _digit_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case _:
+            return -1
+def _hex_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case "a":
+            return 10
+        case "A":
+            return 10
+        case "b":
+            return 11
+        case "B":
+            return 11
+        case "c":
+            return 12
+        case "C":
+            return 12
+        case "d":
+            return 13
+        case "D":
+            return 13
+        case "e":
+            return 14
+        case "E":
+            return 14
+        case "f":
+            return 15
+        case "F":
+            return 15
+        case _:
+            return -1
+def _matches_at(value: str, offset: int, needle: str) -> bool:
+    if offset < 0 or offset + len(needle) > len(value):
+        return false
+    let mut index = 0
+    while index < len(needle):
+        if value[offset + index] != needle[index]:
+            return false
+        index = index + 1
+    return true
+def _skip_ws(parser: Parser) -> unit:
+    let mut local = parser
+    let mut done = false
+    while not done:
+        if local.pos >= len(local.text):
+            done = true
+        else:
+            let character = local.text[local.pos]
+            if character == " " or character == "\t" or character == "\n" or character == "\r":
+                local.pos = local.pos + 1
+            else:
+                done = true
+def _parse_hex4(parser: Parser) -> result[int, JsonError]:
+    let mut local = parser
+    if local.pos + 4 > len(local.text):
+        return Err(InvalidUnicodeEscape)
+    let mut value = 0
+    let mut count = 0
+    while count < 4:
+        let digit = _hex_value(local.text[local.pos])
+        if digit < 0:
+            return Err(InvalidUnicodeEscape)
+        value = value * 16 + digit
+        local.pos = local.pos + 1
+        count = count + 1
+    return Ok(value)
+def _parse_unicode_escape(parser: Parser) -> result[str, JsonError]:
+    match _parse_hex4(parser):
+        case Err(error):
+            return Err(error)
+        case Ok(first):
+            -- 0xD800..0xDBFF: a high surrogate must be followed by a low one.
+            if first >= 55296 and first <= 56319:
+                let mut local = parser
+                if local.pos + 1 >= len(local.text) or local.text[local.pos] != "\\" or local.text[local.pos + 1] != "u":
+                    return Err(UnpairedSurrogate)
+                local.pos = local.pos + 2
+                match _parse_hex4(local):
+                    case Err(error):
+                        return Err(error)
+                    case Ok(second):
+                        -- 0xDC00..0xDFFF
+                        if second < 56320 or second > 57343:
+                            return Err(UnpairedSurrogate)
+                        return Ok(_encode_utf8(65536 + (first - 55296) * 1024 + (second - 56320)))
+            if first >= 56320 and first <= 57343:
+                return Err(UnpairedSurrogate)
+            return Ok(_encode_utf8(first))
+def _parse_string(parser: Parser) -> result[str, JsonError]:
+    let mut local = parser
+    let text = local.text
+    local.pos = local.pos + 1
+    let builder = new_builder()
+    let mut segment = local.pos
+    let mut done = false
+    while not done:
+        if local.pos >= len(text):
+            return Err(UnterminatedString)
+        let character = text[local.pos]
+        match character:
+            case "\"":
+                builder_push(builder, slice(text, segment, local.pos))
+                local.pos = local.pos + 1
+                return Ok(builder_build(builder))
+            case "\\":
+                builder_push(builder, slice(text, segment, local.pos))
+                local.pos = local.pos + 1
+                if local.pos >= len(text):
+                    return Err(UnterminatedEscape)
+                let escaped = text[local.pos]
+                local.pos = local.pos + 1
+                match escaped:
+                    case "\"":
+                        builder_push(builder, "\"")
+                    case "\\":
+                        builder_push(builder, "\\")
+                    case "/":
+                        builder_push(builder, "/")
+                    case "b":
+                        builder_push(builder, _byte_at(8))
+                    case "f":
+                        builder_push(builder, _byte_at(12))
+                    case "n":
+                        builder_push(builder, "\n")
+                    case "r":
+                        builder_push(builder, "\r")
+                    case "t":
+                        builder_push(builder, "\t")
+                    case "u":
+                        match _parse_unicode_escape(local):
+                            case Ok(decoded):
+                                builder_push(builder, decoded)
+                            case Err(error):
+                                return Err(error)
+                    case _:
+                        return Err(InvalidEscape)
+                segment = local.pos
+            case _:
+                if character < " ":
+                    return Err(ControlCharacter)
+                local.pos = local.pos + 1
+    return Err(UnterminatedString)
+def _parse_number(parser: Parser) -> result[Json, JsonError]:
+    let mut local = parser
+    let text = local.text
+    let start = local.pos
+    if local.pos < len(text) and text[local.pos] == "-":
+        local.pos = local.pos + 1
+    if local.pos >= len(text) or not _is_digit(text[local.pos]):
+        return Err(InvalidNumber(start))
+    if text[local.pos] == "0":
+        local.pos = local.pos + 1
+    else:
+        while local.pos < len(text) and _is_digit(text[local.pos]):
+            local.pos = local.pos + 1
+    let mut is_float = false
+    if local.pos < len(text) and text[local.pos] == ".":
+        is_float = true
+        local.pos = local.pos + 1
+        if local.pos >= len(text) or not _is_digit(text[local.pos]):
+            return Err(InvalidNumber(start))
+        while local.pos < len(text) and _is_digit(text[local.pos]):
+            local.pos = local.pos + 1
+    if local.pos < len(text) and (text[local.pos] == "e" or text[local.pos] == "E"):
+        is_float = true
+        local.pos = local.pos + 1
+        if local.pos < len(text) and (text[local.pos] == "+" or text[local.pos] == "-"):
+            local.pos = local.pos + 1
+        if local.pos >= len(text) or not _is_digit(text[local.pos]):
+            return Err(InvalidNumber(start))
+        while local.pos < len(text) and _is_digit(text[local.pos]):
+            local.pos = local.pos + 1
+    let token = slice(text, start, local.pos)
+    if is_float:
+        return Ok(Float(to_float(token)))
+    let mut value = 0
+    let mut index = start
+    if text[start] == "-":
+        index = start + 1
+    while index < local.pos:
+        let digit = _digit_value(text[index])
+        -- Checked int arithmetic aborts on overflow, so fall back to
+        -- float before the accumulator can leave the int64 range.
+        if value > (9223372036854775807 - digit) / 10:
+            return Ok(Float(to_float(token)))
+        value = value * 10 + digit
+        index = index + 1
+    if text[start] == "-":
+        value = 0 - value
+    return Ok(Int(value))
+def _parse_keyword(parser: Parser, word: str, value: Json) -> result[Json, JsonError]:
+    let mut local = parser
+    if not _matches_at(local.text, local.pos, word):
+        return Err(InvalidLiteral(local.pos))
+    local.pos = local.pos + len(word)
+    return Ok(value)
+def _parse_array(parser: Parser, depth: int) -> result[Json, JsonError]:
+    let mut local = parser
+    let text = local.text
+    local.pos = local.pos + 1
+    _skip_ws(local)
+    let mut items: list[Json] = []
+    if local.pos < len(text) and text[local.pos] == "]":
+        local.pos = local.pos + 1
+        return Ok(List(items))
+    let mut done = false
+    while not done:
+        match _parse_value(local, depth + 1):
+            case Err(error):
+                return Err(error)
+            case Ok(item):
+                items = items + [item]
+        _skip_ws(local)
+        if local.pos >= len(text):
+            return Err(UnterminatedArray)
+        let character = text[local.pos]
+        match character:
+            case ",":
+                local.pos = local.pos + 1
+            case "]":
+                local.pos = local.pos + 1
+                return Ok(List(items))
+            case _:
+                return Err(ExpectedArraySeparator(local.pos))
+    return Ok(List(items))
+def _parse_object(parser: Parser, depth: int) -> result[Json, JsonError]:
+    let mut local = parser
+    let text = local.text
+    local.pos = local.pos + 1
+    _skip_ws(local)
+    let mut fields: list[(str, Json)] = []
+    if local.pos < len(text) and text[local.pos] == "}":
+        local.pos = local.pos + 1
+        return Ok(Object(fields))
+    let mut done = false
+    while not done:
+        _skip_ws(local)
+        if local.pos >= len(text) or text[local.pos] != "\"":
+            return Err(ExpectedObjectKey(local.pos))
+        match _parse_string(local):
+            case Err(error):
+                return Err(error)
+            case Ok(key):
+                _skip_ws(local)
+                if local.pos >= len(text) or text[local.pos] != ":":
+                    return Err(ExpectedColon(local.pos))
+                local.pos = local.pos + 1
+                match _parse_value(local, depth + 1):
+                    case Err(error):
+                        return Err(error)
+                    case Ok(entry_value):
+                        fields = fields + [(key, entry_value)]
+        _skip_ws(local)
+        if local.pos >= len(text):
+            return Err(UnterminatedObject)
+        let character = text[local.pos]
+        match character:
+            case ",":
+                local.pos = local.pos + 1
+            case "}":
+                local.pos = local.pos + 1
+                return Ok(Object(fields))
+            case _:
+                return Err(ExpectedObjectSeparator(local.pos))
+    return Ok(Object(fields))
+def _parse_value(parser: Parser, depth: int) -> result[Json, JsonError]:
+    if depth > 512:
+        return Err(NestingTooDeep)
+    _skip_ws(parser)
+    let mut local = parser
+    if local.pos >= len(local.text):
+        return Err(UnexpectedEnd)
+    let character = local.text[local.pos]
+    match character:
+        case "{":
+            return _parse_object(local, depth)
+        case "[":
+            return _parse_array(local, depth)
+        case "\"":
+            match _parse_string(local):
+                case Err(error):
+                    return Err(error)
+                case Ok(text):
+                    return Ok(Str(text))
+        case "t":
+            return _parse_keyword(local, "true", Bool(true))
+        case "f":
+            return _parse_keyword(local, "false", Bool(false))
+        case "n":
+            return _parse_keyword(local, "null", Null)
+        case "-":
+            return _parse_number(local)
+        case _:
+            if _is_digit(character):
+                return _parse_number(local)
+            return Err(UnexpectedCharacter(local.pos))
+-- Parse JSON text (depth-limited); malformed input is Err(JsonError), never a panic.
+def parse(text: str) -> result[Json, JsonError]:
+    let parser = Parser(text=text)
+    match _parse_value(parser, 0):
+        case Err(error):
+            return Err(error)
+        case Ok(value):
+            _skip_ws(parser)
+            if parser.pos != len(text):
+                return Err(TrailingCharacters(parser.pos))
+            return Ok(value)

@@ -15,5 +15,4 @@ type t = {
 let create emitter registry current_module =
   { emitter; registry; current_module }
 
-let with_current_module context current_module =
-  { context with current_module }
+let with_current_module context current_module = { context with current_module }

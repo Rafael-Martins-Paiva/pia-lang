@@ -1,5 +1,8 @@
 #[expose(random_int)]
 #[privileges(rng.int)]
+#[cap(rng)]
+#[effect(rng)]
 
+-- Uniform random int in [minimum, maximum] inclusive (OS randomness).
 def random_int(minimum: int, maximum: int) -> int:
     __random_int(minimum, maximum)

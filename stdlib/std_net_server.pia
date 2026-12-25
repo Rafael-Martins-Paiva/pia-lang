@@ -1,0 +1,249 @@
+#[expose(HttpRoute, HttpRoutes, http_route, http_routes, http_dispatch, http_serve_routes, http_serve, https_serve)]
+#[privileges(net.accept, net.close, net.listen, net.recv, net.send, net.tls)]
+#[cap(net)]
+#[effect(fail, net)]
+
+from std_net_socket import Socket, NetError, MalformedHttp, TruncatedBody, ConnectionClosed, TooLarge, _map_net_error, _tcp_send_all, tcp_listen, tcp_accept, tcp_close
+from std_net_tls import _tls_send_all, tls_listen, tls_accept, tls_close, tls_listener_close
+from std_net_url import _parse_uint, _find_char, _find_text, header_value
+from std_net_http import HttpRequest, HttpResponse, _parse_headers, _decode_chunked, _has_chunked
+from std_string import slice, split, join, trim, lower, starts_with
+
+def _server_request(method: str, path: str, headers: list[(str, str)], body: str) -> HttpRequest:
+    let mut host = ""
+    let mut port = 0
+    match header_value(headers, "host"):
+        case Some(value):
+            if starts_with(value, "["):
+                let close = _find_char(value, "]", 0)
+                if close >= 0:
+                    host = slice(value, 0, close + 1)
+                    if close + 1 < len(value) and value[close + 1] == ":":
+                        match _parse_uint(slice(value, close + 2, len(value))):
+                            case Some(parsed_port):
+                                port = parsed_port
+                            case None:
+                                unit
+            else:
+                let colon = _find_char(value, ":", 0)
+                if colon >= 0:
+                    host = slice(value, 0, colon)
+                    match _parse_uint(slice(value, colon + 1, len(value))):
+                        case Some(parsed_port):
+                            port = parsed_port
+                        case None:
+                            unit
+                else:
+                    host = value
+        case None:
+            unit
+    return HttpRequest(method=method, host=host, port=port, path=path, headers=headers, body=body)
+#[privileges(net.recv, net.tls)]
+def _read_body_by_length(recv: int -> result[str, NetError], rest: str, expected: int) -> result[str, NetError]:
+    -- The declared Content-Length is attacker-controlled: reject it
+    -- against the body cap up front instead of accumulating without
+    -- bound waiting for bytes that may never (all) arrive.
+    if expected > 67108864:
+        return Err(TooLarge)
+    let mut chunks: list[str] = []
+    let mut total = 0
+    if rest != "":
+        chunks = [rest]
+        total = len(rest)
+    while total < expected:
+        match recv(8192):
+            case Err(error):
+                return Err(error)
+            case Ok(""):
+                return Err(TruncatedBody)
+            case Ok(chunk):
+                chunks = chunks + [chunk]
+                total = total + len(chunk)
+    return Ok(slice(join(chunks, ""), 0, expected))
+#[privileges(net.recv, net.tls)]
+def _read_request(recv: int -> result[str, NetError]) -> result[HttpRequest, NetError]:
+    let mut raw = ""
+    let mut head_end = -1
+    while head_end < 0:
+        match recv(8192):
+            case Err(error):
+                return Err(error)
+            case Ok(""):
+                return Err(ConnectionClosed)
+            case Ok(chunk):
+                raw = raw + chunk
+                head_end = _find_text(raw, "\r\n\r\n", 0)
+                -- Bound the header block separately (1 MiB): without
+                -- this, a peer streaming endless header bytes forces
+                -- quadratic rescans/concatenation up to the 64 MiB cap.
+                if head_end < 0 and len(raw) > 1048576:
+                    return Err(TooLarge)
+                if len(raw) > 67108864:
+                    return Err(TooLarge)
+    let head = slice(raw, 0, head_end)
+    let rest = slice(raw, head_end + 4, len(raw))
+    let lines = split(head, "\r\n")
+    let parts = split(lines[0], " ")
+    if len(parts) != 3 or not starts_with(parts[2], "HTTP/"):
+        return Err(MalformedHttp)
+    match _parse_headers(lines, 1):
+        case Err(error):
+            return Err(error)
+        case Ok(headers):
+            if _has_chunked(headers):
+                let mut body_raw = rest
+                let mut body = ""
+                let mut done = false
+                while not done:
+                    match _decode_chunked(body_raw):
+                        case Ok(decoded):
+                            body = decoded
+                            done = true
+                        case Err(TruncatedBody):
+                            match recv(8192):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(""):
+                                    return Err(TruncatedBody)
+                                case Ok(chunk):
+                                    body_raw = body_raw + chunk
+                                    if len(body_raw) > 67108864:
+                                        return Err(TooLarge)
+                        case Err(error):
+                            return Err(error)
+                return Ok(_server_request(parts[0], parts[1], headers, body))
+            match header_value(headers, "content-length"):
+                case None:
+                    return Ok(_server_request(parts[0], parts[1], headers, ""))
+                case Some(text):
+                    match _parse_uint(trim(text)):
+                        case None:
+                            return Err(MalformedHttp)
+                        case Some(expected):
+                            match _read_body_by_length(recv, rest, expected):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(body):
+                                    return Ok(_server_request(parts[0], parts[1], headers, body))
+def _status_text(status: int) -> str:
+    match status:
+        case 200:
+            return "OK"
+        case 201:
+            return "Created"
+        case 204:
+            return "No Content"
+        case 400:
+            return "Bad Request"
+        case 404:
+            return "Not Found"
+        case 500:
+            return "Internal Server Error"
+        case _:
+            return "Status"
+#[privileges(net.send, net.tls)]
+def _send_response(send: str -> result[int, NetError], response: HttpResponse) -> result[unit, NetError]:
+    let status_text = response.status_text if response.status_text != "" else _status_text(response.status)
+    let mut head = "HTTP/1.1 " + to_str(response.status) + " " + status_text + "\r\n"
+    let mut index = 0
+    while index < len(response.headers):
+        match response.headers[index]:
+            case (name, value):
+                let lowered = lower(name)
+                if lowered != "content-length" and lowered != "connection" and lowered != "transfer-encoding":
+                    head = head + name + ": " + value + "\r\n"
+        index = index + 1
+    head = head + "Content-Length: " + to_str(len(response.body)) + "\r\nConnection: close\r\n\r\n"
+    match send(head + response.body):
+        case Err(error):
+            return Err(error)
+        case Ok(_sent):
+            return Ok(unit)
+-- Blocking HTTP/1.1 server loop: accept one request at a time,
+-- dispatch to `handler`, respond with `Connection: close`, and
+-- close the client socket. Malformed requests get a 500 response
+-- and serving continues; an accept failure stops the loop and is
+-- returned as Err. Request bodies are framed by Content-Length
+-- or chunked Transfer-Encoding (64 MiB cap, matching the client).
+#[privileges(net.accept, net.close, net.listen, net.recv, net.send, net.tls)]
+def http_serve(host: str, port: int, handler: HttpRequest -> HttpResponse) -> result[unit, NetError]:
+    match tcp_listen(host, port):
+        case Err(error):
+            return Err(error)
+        case Ok(listener):
+            while true:
+                match tcp_accept(listener):
+                    case Err(error):
+                        let _closed_listener = tcp_close(listener)
+                        return Err(error)
+                    case Ok(client):
+                        match _read_request(fn(n: int) -> result[str, NetError]: _map_net_error(__tcp_recv(client, n))):
+                            case Err(_error):
+                                let _sent = _send_response(fn(data: str) -> result[int, NetError]: _tcp_send_all(client, data), HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
+                                let _closed = tcp_close(client)
+                                unit
+                            case Ok(request):
+                                let _sent = _send_response(fn(data: str) -> result[int, NetError]: _tcp_send_all(client, data), handler(request))
+                                let _closed = tcp_close(client)
+                                unit
+-- One route entry: HTTP method (or '*') and path ('*' suffix is a prefix match).
+record HttpRoute:
+    method: str
+    path: str
+-- One route entry: HTTP method (or '*') and path ('*' suffix = prefix match).
+#[privileges()]
+def http_route(method: str, path: str) -> HttpRoute:
+    return HttpRoute(method=method, path=path)
+-- Route table paired with handlers (build with http_routes).
+record HttpRoutes:
+    routes: list[HttpRoute]
+    handlers: list[HttpRequest -> HttpResponse]
+-- Pair routes with handlers (panics when the counts differ).
+#[privileges()]
+def http_routes(routes: list[HttpRoute], handlers: list[HttpRequest -> HttpResponse]) -> HttpRoutes:
+    if len(routes) != len(handlers):
+        panic("http_routes requires one handler per route")
+    return HttpRoutes(routes=routes, handlers=handlers)
+def _route_matches(route: HttpRoute, request: HttpRequest) -> bool:
+    if route.method != "*" and route.method != request.method:
+        return false
+    if len(route.path) > 0 and route.path[len(route.path) - 1] == "*":
+        return starts_with(request.path, slice(route.path, 0, len(route.path) - 1))
+    return route.path == request.path
+-- Route a request to its handler; 404 HttpResponse when nothing matches.
+#[privileges()]
+def http_dispatch(routes: HttpRoutes, request: HttpRequest) -> HttpResponse:
+    let mut index = 0
+    while index < len(routes.routes):
+        if _route_matches(routes.routes[index], request):
+            return routes.handlers[index](request)
+        index = index + 1
+    return HttpResponse(status=404, status_text="Not Found", headers=[], body="not found")
+-- http_serve with route-table dispatch.
+#[privileges(net.accept, net.close, net.listen, net.recv, net.send, net.tls)]
+def http_serve_routes(host: str, port: int, routes: HttpRoutes) -> result[unit, NetError]:
+    return http_serve(host, port, fn(request: HttpRequest) -> HttpResponse: http_dispatch(routes, request))
+-- HTTPS counterpart of http_serve: same request/response handling
+-- over TLS connections (certificate and key are filesystem paths
+-- in PEM form, loaded by the runtime's TLS context).
+#[privileges(net.recv, net.send, net.tls)]
+def https_serve(port: int, cert_path: str, key_path: str, handler: HttpRequest -> HttpResponse) -> result[unit, NetError]:
+    match tls_listen(port, cert_path, key_path):
+        case Err(error):
+            return Err(error)
+        case Ok(listener):
+            while true:
+                match tls_accept(listener):
+                    case Err(error):
+                        let _closed_listener = tls_listener_close(listener)
+                        return Err(error)
+                    case Ok(client):
+                        match _read_request(fn(n: int) -> result[str, NetError]: _map_net_error(__tls_recv(client, n))):
+                            case Err(_error):
+                                let _sent = _send_response(fn(data: str) -> result[int, NetError]: _tls_send_all(client, data), HttpResponse(status=500, status_text="Internal Server Error", headers=[], body="internal server error"))
+                                let _closed = tls_close(client)
+                                unit
+                            case Ok(request):
+                                let _sent = _send_response(fn(data: str) -> result[int, NetError]: _tls_send_all(client, data), handler(request))
+                                let _closed = tls_close(client)
+                                unit

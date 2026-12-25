@@ -101,7 +101,9 @@ and collect_closure_captures_statement = function
       collect_closure_captures_expression collection
       @ collect_closure_captures_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       collect_closure_captures_block body
   | Break | Continue -> []
@@ -299,8 +301,11 @@ and scoped_assign_targets_statement bound = function
       match if_stmt.else_body with
       | None -> []
       | Some body -> scoped_assign_targets_block bound body)
-  | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
-  | SpawnScope (body, _) | Errdefer body ->
+  | While (_, body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
+  | Errdefer body ->
       scoped_assign_targets_block bound body
   | Break | Continue -> []
   | Select (cases, _) ->
@@ -398,7 +403,9 @@ and ssa_rename_node_env ctx = function
       (prelude, phis, List items, ctx)
   | MapLiteral entries ->
       let flattened = List.concat_map (fun (k, v) -> [ k; v ]) entries in
-      let prelude, phis, flattened, ctx = ssa_thread_expressions ctx flattened in
+      let prelude, phis, flattened, ctx =
+        ssa_thread_expressions ctx flattened
+      in
       let rec regroup = function
         | k :: v :: rest -> (k, v) :: regroup rest
         | _ -> []
@@ -1098,7 +1105,11 @@ and ssa_rename_statement_list ctx = function
       ([ With (capabilities, ssa_rename_block_only shared body, span) ], ctx)
   | Borrow (name, mutable_, region, body, span) ->
       let shared = { ctx with ssa_versioning = false } in
-      ([ Borrow (name, mutable_, region, ssa_rename_block_only shared body, span) ], ctx)
+      ( [
+          Borrow
+            (name, mutable_, region, ssa_rename_block_only shared body, span);
+        ],
+        ctx )
   | SpawnScope (body, span) ->
       let shared = { ctx with ssa_versioning = false } in
       ([ SpawnScope (ssa_rename_block_only shared body, span) ], ctx)
@@ -1183,4 +1194,3 @@ let ssa_rename_statement_top statement =
 let ssa_rename_block statements = ssa_rename_block_top statements
 let ssa_rename_expression = ssa_rename_expression_top
 let ssa_rename_statement = ssa_rename_statement_top
-

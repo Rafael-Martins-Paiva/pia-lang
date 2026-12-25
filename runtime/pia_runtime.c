@@ -39,10 +39,14 @@ static void pia_print_backtrace(void) {
         memcpy(name, open + 1, length);
         name[length] = '\0';
         const char *prefix = NULL;
-        if (strncmp(name, "pia_fnptr_", 10) == 0) prefix = name + 10;
-        else if (strncmp(name, "pia_fn_", 7) == 0) prefix = name + 7;
-        else if (strcmp(name, "main") != 0) continue;
-        else prefix = name;
+        if (strncmp(name, "pia_fnptr_", 10) == 0)
+            prefix = name + 10;
+        else if (strncmp(name, "pia_fn_", 7) == 0)
+            prefix = name + 7;
+        else if (strcmp(name, "main") != 0)
+            continue;
+        else
+            prefix = name;
         char rendered[256];
         size_t out = 0;
         for (size_t at = 0; prefix[at] != '\0' && out + 2 < sizeof(rendered); at++) {
@@ -62,8 +66,7 @@ static void pia_print_backtrace(void) {
     free(symbols);
 }
 #else
-static void pia_print_backtrace(void) {
-}
+static void pia_print_backtrace(void) {}
 #endif
 
 const int pia_runtime_abi_version = PIA_RUNTIME_ABI_VERSION;
@@ -99,37 +102,31 @@ static PValue pia_print_to(FILE *stream, PValue value, int flush_first) {
     return pia_unit();
 }
 
-PValue pia_print(PValue value) {
-    return pia_print_to(stdout, value, 0);
-}
+PValue pia_print(PValue value) { return pia_print_to(stdout, value, 0); }
 
 /* The authorized secret sink writes to stderr, never to the stdout
    data plane: public output (`print`) stays separable from audit
    logs by stream, mirroring the sink distinction in the checker. */
-PValue pia_secure_log(PValue value) {
-    return pia_print_to(stderr, value, 0);
-}
+PValue pia_secure_log(PValue value) { return pia_print_to(stderr, value, 0); }
 
 /* Public diagnostic output on stderr: same confidential-sink rules
    as `print` (enforced in the checker), separate stream so errors
    stay visible when stdout is redirected. */
-PValue pia_eprint(PValue value) {
-    return pia_print_to(stderr, value, 1);
-}
+PValue pia_eprint(PValue value) { return pia_print_to(stderr, value, 1); }
 
 PValue pia_len_value(PValue value) { return pia_int((long long)pia_len(value)); }
 PValue pia_ok_value(PValue value) {
-    PValue items[1] = { value };
+    PValue items[1] = {value};
     return pia_enum_new("Ok", 1, items);
 }
 
 PValue pia_err_value(PValue value) {
-    PValue items[1] = { value };
+    PValue items[1] = {value};
     return pia_enum_new("Err", 1, items);
 }
 
 PValue pia_some_value(PValue value) {
-    PValue items[1] = { value };
+    PValue items[1] = {value};
     return pia_enum_new("Some", 1, items);
 }
 
@@ -137,12 +134,10 @@ PValue pia_none_value(void) { return pia_enum_new("None", 0, NULL); }
 
 void pia_require_cstr(PValue value, const char *operation) {
     if (value.tag != P_STR) pia_fail2(operation, "requires str");
-    if (value.len != 0 && memchr(value.data, '\0', value.len) != NULL)
-        pia_fail2(operation, "embedded NUL in string");
+    if (value.len != 0 && memchr(value.data, '\0', value.len) != NULL) pia_fail2(operation, "embedded NUL in string");
 }
 
 PValue pia_errno_error(int error_number) {
     const char *message = error_number != 0 ? strerror(error_number) : NULL;
     return pia_err_value(pia_str(message != NULL ? message : "unknown error"));
 }
-

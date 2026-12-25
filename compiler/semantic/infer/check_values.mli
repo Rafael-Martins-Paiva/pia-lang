@@ -7,7 +7,11 @@ type checked_value = {
 val dummy_function : string -> Check_types.ty -> Check_registry.function_info
 
 val register_values :
-  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
+  Check_registry.registry ->
+  string ->
+  Ast.module_ ->
+  Check_types.aliases ->
+  unit
 
 val check_value :
   Check_registry.registry ->
@@ -17,4 +21,8 @@ val check_value :
   checked_value option
 
 val check_values :
-  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> checked_value list
+  Check_registry.registry ->
+  string ->
+  Ast.module_ ->
+  Check_types.aliases ->
+  checked_value list

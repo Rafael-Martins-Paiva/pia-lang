@@ -61,12 +61,12 @@ let () =
   in
   let closure : Ast.closure_decl =
     {
-    Ast.closure_type_params = [];
-    Ast.closure_type_param_constraints = [];
-    Ast.closure_type_param_constraint_args = [];
+      Ast.closure_type_params = [];
+      Ast.closure_type_param_constraints = [];
+      Ast.closure_type_param_constraint_args = [];
       closure_params =
         [ ("x", Ast.Int, Some (Ast.Literal (Ast.IntLiteral "1"))) ];
-        closure_mutable_params = [];
+      closure_mutable_params = [];
       closure_return = Some Ast.Int;
       closure_body =
         [ Ast.Let let_decl; Ast.Return (Some (Ast.Variable "x"), None) ];

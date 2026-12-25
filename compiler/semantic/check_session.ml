@@ -47,7 +47,6 @@ let warnings : Diagnostic.t list ref = ref []
 (* Monotonic across compilations: type-var ids must never be reused while
    an interleaved compilation may still hold them. *)
 let fresh_tyvar_counter = ref 0
-
 let fresh_depth = ref 0
 let fresh_counter = ref 0
 let ssa_depth = ref 0

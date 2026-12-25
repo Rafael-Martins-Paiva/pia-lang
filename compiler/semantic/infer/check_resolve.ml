@@ -175,8 +175,7 @@ and type_of_expanding current_module aliases registry expanding type_params
       | None when Check_types.is_sink_type_name name -> TNamed (name, [])
       | None when Check_types.is_ifc_label_name name ->
           fail ~code:"E_TYPE_ARITY"
-            ~message:
-              ("type `" ^ name ^ "` expects 1 type argument(s), got 0")
+            ~message:("type `" ^ name ^ "` expects 1 type argument(s), got 0")
             ()
       | None -> (
           let resolved =
@@ -324,8 +323,7 @@ and check_type_known_with_params current_module aliases registry type_params
         else if Check_types.is_sink_type_name name then ()
         else if Check_types.is_ifc_label_name name then
           fail ~code:"E_TYPE_ARITY"
-            ~message:
-              ("type `" ^ name ^ "` expects 1 type argument(s), got 0")
+            ~message:("type `" ^ name ^ "` expects 1 type argument(s), got 0")
             ()
         else
           let resolved =
@@ -361,11 +359,10 @@ and check_type_known_with_params current_module aliases registry type_params
         else if name = "map" then check_arity 2
         else if name = "Scoped" then check_arity 2
         else if
-          name = "set" || name = "array" || name = "future"
-          || name = "channel" || name = "Secret" || name = "Untrusted"
-          || name = "TenantScoped" || name = "Trusted"
-        then
-          check_arity 1
+          name = "set" || name = "array" || name = "future" || name = "channel"
+          || name = "Secret" || name = "Untrusted" || name = "TenantScoped"
+          || name = "Trusted"
+        then check_arity 1
         else
           let resolved =
             resolve_type_name current_module aliases registry name
@@ -430,11 +427,10 @@ let find_constructor current_module aliases registry name =
         else if name.[index] = ':' && name.[index + 1] = ':' then Some index
         else search (index - 1)
       in
-      if String.length name >= 2 then search (String.length name - 2)
-      else None
+      if String.length name >= 2 then search (String.length name - 2) else None
     in
     match last_double_colon with
-    | Some index when index > 0 ->
+    | Some index when index > 0 -> (
         let type_part = String.sub name 0 index in
         let case_part =
           String.sub name (index + 2) (String.length name - index - 2)
@@ -442,28 +438,27 @@ let find_constructor current_module aliases registry name =
         let type_key =
           resolve_type_name current_module aliases registry type_part
         in
-        (match find_in registry.types type_key with
+        match find_in registry.types type_key with
         | Some info ->
-            find_in registry.constructors
-              (info.type_module ^ "::" ^ case_part)
+            find_in registry.constructors (info.type_module ^ "::" ^ case_part)
         | None -> None)
     | _ -> None
   in
   match qualified_found with
   | Some _ as found -> found
   | None -> (
-  match find_in registry.constructors name with
-  | Some _ as found -> found
-  | None -> (
-      match find_in aliases.names name with
-      | Some target -> find_in registry.constructors target
+      match find_in registry.constructors name with
+      | Some _ as found -> found
       | None -> (
-          match
-            find_in registry.constructors (qualified current_module name)
-          with
-          | Some _ as found -> found
-          | None -> find_in_ancestors registry.constructors current_module name)
-      ))
+          match find_in aliases.names name with
+          | Some target -> find_in registry.constructors target
+          | None -> (
+              match
+                find_in registry.constructors (qualified current_module name)
+              with
+              | Some _ as found -> found
+              | None ->
+                  find_in_ancestors registry.constructors current_module name)))
 
 let find_value current_module aliases registry name =
   let name = resolve_name current_module aliases name in
@@ -613,11 +608,11 @@ let rec secret_expression current_module aliases registry vars expression =
       || secret_expression current_module aliases registry vars index
   | Ast.Propagate expr ->
       secret_expression current_module aliases registry vars expr
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.List items
+  | Ast.Tuple items
+  | Ast.SetLiteral items
   | Ast.ArrayLiteral items ->
-      List.exists
-        (secret_expression current_module aliases registry vars)
-        items
+      List.exists (secret_expression current_module aliases registry vars) items
   | Ast.MapLiteral entries ->
       List.exists
         (fun (key, value) ->
@@ -643,9 +638,7 @@ let rec secret_expression current_module aliases registry vars expression =
   | Ast.Raise exception_ ->
       secret_expression current_module aliases registry vars exception_
   | Ast.Try (body, cases) | Ast.TryFinally (body, cases, _) ->
-      List.exists
-        (secret_statement current_module aliases registry vars)
-        body
+      List.exists (secret_statement current_module aliases registry vars) body
       || List.exists
            (fun (case : Ast.case) ->
              (match case.guard with
@@ -665,7 +658,8 @@ and secret_statement current_module aliases registry vars statement =
       secret_expression current_module aliases registry vars expression
   | Ast.Let let_decl ->
       secret_expression current_module aliases registry vars let_decl.let_value
-  | Ast.Assign (_, value, _) | Ast.FieldAssign (_, _, value, _)
+  | Ast.Assign (_, value, _)
+  | Ast.FieldAssign (_, _, value, _)
   | Ast.NestedFieldAssign (_, _, value, _) ->
       secret_expression current_module aliases registry vars value
   | Ast.IndexAssign (_, index, value, _) ->
@@ -674,7 +668,7 @@ and secret_statement current_module aliases registry vars statement =
   | Ast.Return (Some value, _) ->
       secret_expression current_module aliases registry vars value
   | Ast.Return (None, _) -> false
-  | Ast.If if_stmt ->
+  | Ast.If if_stmt -> (
       secret_expression current_module aliases registry vars if_stmt.condition
       || List.exists
            (secret_statement current_module aliases registry vars)
@@ -686,23 +680,25 @@ and secret_statement current_module aliases registry vars statement =
                   (secret_statement current_module aliases registry vars)
                   body)
            if_stmt.elifs
-      || (match if_stmt.else_body with
-          | None -> false
-          | Some body ->
-              List.exists
-                (secret_statement current_module aliases registry vars)
-                body)
+      ||
+      match if_stmt.else_body with
+      | None -> false
+      | Some body ->
+          List.exists
+            (secret_statement current_module aliases registry vars)
+            body)
   | Ast.While (condition, body, _) ->
       secret_expression current_module aliases registry vars condition
       || List.exists
-         (secret_statement current_module aliases registry vars)
-         body
+           (secret_statement current_module aliases registry vars)
+           body
   | Ast.For (_, iterable, body, _) ->
       secret_expression current_module aliases registry vars iterable
       || List.exists
            (secret_statement current_module aliases registry vars)
            body
-  | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
+  | Ast.With (_, body, _)
+  | Ast.Borrow (_, _, _, body, _)
   | Ast.SpawnScope (body, _) ->
       List.exists (secret_statement current_module aliases registry vars) body
   | Ast.Select (cases, _) ->
@@ -783,9 +779,7 @@ let collect_defined_names (module_ : Ast.module_) =
              a facade module can list it in #[expose] (re-export);
              exposure at the origin is still enforced separately by
              register_import when the import itself is checked. *)
-          names :=
-            Option.value ~default:import_.name import_.alias :: !names
+          names := Option.value ~default:import_.name import_.alias :: !names
       | _ -> ())
     module_.items;
   List.rev !names
-

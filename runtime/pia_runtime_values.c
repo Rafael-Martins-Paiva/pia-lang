@@ -15,7 +15,12 @@
 #include <poll.h>
 #include <string.h>
 
-PValue pia_function(PFn fn) { PValue result = pia_make(P_FUNCTION); result.function_value = fn; result.function_env = NULL; return result; }
+PValue pia_function(PFn fn) {
+    PValue result = pia_make(P_FUNCTION);
+    result.function_value = fn;
+    result.function_env = NULL;
+    return result;
+}
 
 PValue pia_closure(PFn fn, PValue **captures, size_t count) {
     PValue result = pia_make(P_FUNCTION);
@@ -62,7 +67,6 @@ typedef struct {
     int failed;
 } PiaTask;
 
-
 /* Task table: a fixed directory of independently allocated
    segments (64 tasks each). Segments are allocated on demand,
    never move and are never freed, so task addresses are stable
@@ -80,15 +84,12 @@ typedef struct {
 static PiaTask *pia_task_segments[PIA_TASK_MAX_SEGMENTS];
 
 static PiaTask *pia_task_at(size_t id) {
-    PiaTask *segment = __atomic_load_n(
-        &pia_task_segments[id / PIA_TASK_SEGMENT_SIZE], __ATOMIC_ACQUIRE);
+    PiaTask *segment = __atomic_load_n(&pia_task_segments[id / PIA_TASK_SEGMENT_SIZE], __ATOMIC_ACQUIRE);
     return &segment[id % PIA_TASK_SEGMENT_SIZE];
 }
 static size_t pia_task_count = 0;
 
-static size_t pia_task_count_load(void) {
-    return __atomic_load_n(&pia_task_count, __ATOMIC_ACQUIRE);
-}
+static size_t pia_task_count_load(void) { return __atomic_load_n(&pia_task_count, __ATOMIC_ACQUIRE); }
 static int pia_tasks_rooted = 0;
 static pthread_mutex_t pia_task_lock = PTHREAD_MUTEX_INITIALIZER;
 static int pia_cooperative_mode = -1;
@@ -179,11 +180,8 @@ static void pia_preempt_handler(int signal_number) {
        or explicit poll (pia_spin_forever). The handler is installed
        without SA_RESTART so blocking syscalls return EINTR and
        their loops can re-check cancellation. */
-    if (pia_current_task != (size_t)-1
-        && __atomic_load_n(&pia_task_at(pia_current_task)->cancelled,
-                           __ATOMIC_ACQUIRE))
-        __atomic_store_n(&pia_task_at(pia_current_task)->preempt_requested,
-                         1, __ATOMIC_RELEASE);
+    if (pia_current_task != (size_t)-1 && __atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&pia_task_at(pia_current_task)->preempt_requested, 1, __ATOMIC_RELEASE);
 }
 
 static pthread_once_t pia_preempt_once = PTHREAD_ONCE_INIT;
@@ -198,13 +196,11 @@ static void pia_install_preempt_handler(void) {
     action.sa_flags = 0; /* no SA_RESTART: interrupt blocking calls */
     /* Save the host program's previous disposition so process
        exit can restore it (no permanent signal hijack). */
-    if (sigaction(SIGURG, &action, &pia_preempt_prev) == 0)
-        pia_preempt_prev_valid = 1;
+    if (sigaction(SIGURG, &action, &pia_preempt_prev) == 0) pia_preempt_prev_valid = 1;
 }
 
 void pia_preempt_restore_handler(void) {
-    if (pia_preempt_prev_valid)
-        (void)sigaction(SIGURG, &pia_preempt_prev, NULL);
+    if (pia_preempt_prev_valid) (void)sigaction(SIGURG, &pia_preempt_prev, NULL);
 }
 
 static void pia_request_preempt(size_t id) {
@@ -217,16 +213,13 @@ static void pia_request_preempt(size_t id) {
     int started = task->started;
     int joined = task->joined;
     pthread_mutex_unlock(&pia_task_lock);
-    if (started && !joined
-        && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE)
-        && worker)
+    if (started && !joined && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE) && worker)
         (void)pthread_kill(worker, SIGURG);
 }
 
 void pia_task_check_cancel(void) {
     if (pia_current_task == (size_t)-1) return;
-    if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE))
-        pia_raise_cancel();
+    if (__atomic_load_n(&pia_task_at(pia_current_task)->cancelled, __ATOMIC_ACQUIRE)) pia_raise_cancel();
 }
 
 /* Call a task thunk with a catch-all exception frame installed:
@@ -258,18 +251,15 @@ static int pia_call_catching(PValue thunk, PValue *result, PValue *failure) {
 
 static const char *pia_task_failure_detail(PiaTask *task) {
     if (task->failure.tag == P_EXCEPTION && task->failure.name != NULL) {
-        if (strcmp(task->failure.name, "__pia_runtime_error") == 0
-            && task->failure.item_count >= 1
-            && task->failure.items[0].tag == P_STR)
+        if (strcmp(task->failure.name, "__pia_runtime_error") == 0 && task->failure.item_count >= 1 &&
+            task->failure.items[0].tag == P_STR)
             return task->failure.items[0].data;
         return task->failure.name;
     }
     return "exception";
 }
 
-static void pia_taskfail_now(PiaTask *task) {
-    pia_fail2("task failed", pia_task_failure_detail(task));
-}
+static void pia_taskfail_now(PiaTask *task) { pia_fail2("task failed", pia_task_failure_detail(task)); }
 
 /* Shared by the worker-thread and cooperative-inline paths: run
    the thunk and record result/failure in the slot. Completion
@@ -336,12 +326,11 @@ static void *pia_pool_worker(void *argument) {
     PiaPool *pool = (PiaPool *)argument;
     pia_current_pool = pool->slot;
     pia_gc_register_worker();
+    pia_stack_set_base();
     for (;;) {
         size_t id = 0;
         pthread_mutex_lock(&pool->lock);
-        while (pool->qcount == 0 && !pool->shutdown) {
-            pthread_cond_wait(&pool->has_item, &pool->lock);
-        }
+        while (pool->qcount == 0 && !pool->shutdown) { pthread_cond_wait(&pool->has_item, &pool->lock); }
         if (pool->qcount == 0 && pool->shutdown) {
             pthread_mutex_unlock(&pool->lock);
             break;
@@ -372,22 +361,18 @@ static PiaPool *pia_pool_create_locked(int worker_count) {
     memset(pool, 0, sizeof(PiaPool));
     pool->slot = slot;
     pool->worker_count = worker_count;
-    pool->workers = (pthread_t *)pia_xmalloc(
-        pia_checked_size_mul(sizeof(pthread_t), (size_t)worker_count));
+    pool->workers = (pthread_t *)pia_xmalloc(pia_checked_size_mul(sizeof(pthread_t), (size_t)worker_count));
     pthread_mutex_init(&pool->lock, NULL);
     pthread_cond_init(&pool->has_item, NULL);
     pia_pools[slot] = pool;
     for (int index = 0; index < worker_count; index++) {
-        if (pthread_create(&pool->workers[index], NULL, pia_pool_worker,
-                           pool)
-            != 0) {
+        if (pthread_create(&pool->workers[index], NULL, pia_pool_worker, pool) != 0) {
             /* Roll back: stop already-started workers via shutdown. */
             pthread_mutex_lock(&pool->lock);
             pool->shutdown = 1;
             pthread_cond_broadcast(&pool->has_item);
             pthread_mutex_unlock(&pool->lock);
-            for (int started = 0; started < index; started++)
-                pthread_join(pool->workers[started], NULL);
+            for (int started = 0; started < index; started++) pthread_join(pool->workers[started], NULL);
             pia_pools[slot] = NULL;
             return NULL;
         }
@@ -404,8 +389,7 @@ static int pia_default_pool_size(void) {
     if (env != NULL && env[0] != '\0') {
         char *end = NULL;
         count = strtol(env, &end, 10);
-        if (end != env && *end == '\0' && count >= 1 && count <= PIA_POOL_ARG_MAX)
-            return (int)count;
+        if (end != env && *end == '\0' && count >= 1 && count <= PIA_POOL_ARG_MAX) return (int)count;
     }
     count = sysconf(_SC_NPROCESSORS_ONLN);
     if (count < 1) count = 4;
@@ -429,13 +413,10 @@ static void pia_pool_enqueue(PiaPool *pool, size_t id) {
         pia_fail("thread pool is shut down");
     }
     if (pool->qcount == pool->qcapacity) {
-        size_t next_capacity = pool->qcapacity == 0
-            ? 16 : pia_checked_size_add(pool->qcapacity, pool->qcapacity);
-        int *grown = (int *)pia_xmalloc(
-            pia_checked_size_mul(sizeof(int), next_capacity));
+        size_t next_capacity = pool->qcapacity == 0 ? 16 : pia_checked_size_add(pool->qcapacity, pool->qcapacity);
+        int *grown = (int *)pia_xmalloc(pia_checked_size_mul(sizeof(int), next_capacity));
         for (size_t index = 0; index < pool->qcount; index++)
-            grown[index] = pool->queue[(pool->qhead + index)
-                                       % pool->qcapacity];
+            grown[index] = pool->queue[(pool->qhead + index) % pool->qcapacity];
         if (pool->queue != NULL) pia_gc_free(pool->queue);
         pool->queue = grown;
         pool->qcapacity = next_capacity;
@@ -447,8 +428,7 @@ static void pia_pool_enqueue(PiaPool *pool, size_t id) {
     pthread_mutex_unlock(&pool->lock);
 }
 
-static PiaPool *pia_pool_of_handle(PValue handle_value,
-                                   const char *operation) {
+static PiaPool *pia_pool_of_handle(PValue handle_value, const char *operation) {
     long long handle = 0;
     PiaPool *pool = NULL;
     if (handle_value.tag != P_INT) pia_fail2(operation, "requires a thread pool");
@@ -462,8 +442,7 @@ static PiaPool *pia_pool_of_handle(PValue handle_value,
 
 PValue pia_thread_pool_new(PValue size_value) {
     PiaPool *pool = NULL;
-    if (size_value.tag != P_INT || size_value.int_value < 1
-        || size_value.int_value > PIA_POOL_ARG_MAX) {
+    if (size_value.tag != P_INT || size_value.int_value < 1 || size_value.int_value > PIA_POOL_ARG_MAX) {
         pia_fail("thread_pool size must be an int between 1 and 256");
     }
     pthread_mutex_lock(&pia_pool_table_lock);
@@ -490,8 +469,7 @@ PValue pia_pool_shutdown(PValue handle_value) {
     pthread_cond_broadcast(&pool->has_item);
     pthread_mutex_unlock(&pool->lock);
     if (!already && pia_current_pool != pool->slot) {
-        for (int index = 0; index < pool->worker_count; index++)
-            pthread_join(pool->workers[index], NULL);
+        for (int index = 0; index < pool->worker_count; index++) pthread_join(pool->workers[index], NULL);
     }
     /* Release the slot so a shut-down pool does not exhaust the
        fixed pool table and stale handles stop resolving. */
@@ -524,8 +502,7 @@ static void pia_run_task_inline(size_t index) {
    benign flag check. */
 static void pia_join_task(size_t index) {
     PiaTask *task = pia_task_at(index);
-    if (__atomic_load_n(&task->started, __ATOMIC_ACQUIRE)
-        && !__atomic_load_n(&task->joined, __ATOMIC_ACQUIRE)) {
+    if (__atomic_load_n(&task->started, __ATOMIC_ACQUIRE) && !__atomic_load_n(&task->joined, __ATOMIC_ACQUIRE)) {
         if (pia_current_task == index) pia_fail("task cannot await itself");
         pia_enter_critical();
         pthread_mutex_lock(&pia_wakeup_lock);
@@ -547,8 +524,7 @@ static void pia_join_task(size_t index) {
                     pthread_mutex_lock(&pool->lock);
                     if (pool->qcount > 0) {
                         next_id = (size_t)pool->queue[pool->qhead];
-                        pool->qhead =
-                            (pool->qhead + 1) % pool->qcapacity;
+                        pool->qhead = (pool->qhead + 1) % pool->qcapacity;
                         pool->qcount--;
                         have_next = 1;
                     }
@@ -571,8 +547,7 @@ static void pia_join_task(size_t index) {
                     deadline.tv_nsec -= 1000000000L;
                     deadline.tv_sec += 1;
                 }
-                (void)pthread_cond_timedwait(&pia_wakeup_cond,
-                                             &pia_wakeup_lock, &deadline);
+                (void)pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock, &deadline);
             }
         }
         pthread_mutex_unlock(&pia_wakeup_lock);
@@ -590,9 +565,7 @@ static void pia_run_or_join(size_t index) {
 }
 
 static void pia_run_through(size_t target) {
-    for (size_t index = 0; index <= target && index < pia_task_count_load(); index++) {
-        pia_run_or_join(index);
-    }
+    for (size_t index = 0; index <= target && index < pia_task_count_load(); index++) { pia_run_or_join(index); }
 }
 
 static PValue pia_enqueue_to(PiaPool *pool, PValue thunk) {
@@ -607,8 +580,7 @@ static PValue pia_enqueue_to(PiaPool *pool, PValue thunk) {
     size_t id = pia_task_count_load();
     size_t segment_index = id / PIA_TASK_SEGMENT_SIZE;
     if (pia_task_segments[segment_index] == NULL) {
-        PiaTask *segment = (PiaTask *)pia_xmalloc(
-            pia_checked_size_mul(sizeof(PiaTask), PIA_TASK_SEGMENT_SIZE));
+        PiaTask *segment = (PiaTask *)pia_xmalloc(pia_checked_size_mul(sizeof(PiaTask), PIA_TASK_SEGMENT_SIZE));
         memset(segment, 0, pia_checked_size_mul(sizeof(PiaTask), PIA_TASK_SEGMENT_SIZE));
         __atomic_store_n(&pia_task_segments[segment_index], segment, __ATOMIC_RELEASE);
     }
@@ -636,13 +608,9 @@ static PValue pia_enqueue_to(PiaPool *pool, PValue thunk) {
     return pia_int((long long)id);
 }
 
-static PValue pia_enqueue(PValue thunk) {
-    return pia_enqueue_to(NULL, thunk);
-}
+static PValue pia_enqueue(PValue thunk) { return pia_enqueue_to(NULL, thunk); }
 
-PValue pia_spawn(PValue thunk) {
-    return pia_enqueue(thunk);
-}
+PValue pia_spawn(PValue thunk) { return pia_enqueue(thunk); }
 
 PValue pia_pool_submit(PValue handle_value, PValue thunk) {
     PiaPool *pool = pia_pool_of_handle(handle_value, "pool_submit");
@@ -650,9 +618,7 @@ PValue pia_pool_submit(PValue handle_value, PValue thunk) {
     return pia_enqueue_to(pool, thunk);
 }
 
-PValue pia_spawn_value(PValue thunk) {
-    return pia_spawn(thunk);
-}
+PValue pia_spawn_value(PValue thunk) { return pia_spawn(thunk); }
 
 static size_t pia_task_id_checked(PValue task_id, const char *operation) {
     if (task_id.tag != P_INT) pia_fail2(operation, "requires an int task id");
@@ -684,8 +650,7 @@ PValue pia_await(PValue future_id) {
     } else if (!task->done) {
         pia_run_through(target);
     }
-    if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
-        pia_fail("await on cancelled task");
+    if (__atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE)) pia_fail("await on cancelled task");
     if (__atomic_load_n(&task->failed, __ATOMIC_ACQUIRE)) pia_taskfail_now(task);
     return pia_task_at(target)->result;
 }
@@ -769,8 +734,7 @@ static size_t pia_next_pending_task(void) {
     size_t count = pia_task_count_load();
     for (size_t index = 0; index < count; index++) {
         PiaTask *task = pia_task_at(index);
-        if (!__atomic_load_n(&task->started, __ATOMIC_ACQUIRE)
-            && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE))
+        if (!__atomic_load_n(&task->started, __ATOMIC_ACQUIRE) && !__atomic_load_n(&task->done, __ATOMIC_ACQUIRE))
             return index;
     }
     return count;
@@ -796,16 +760,13 @@ static PValue pia_channel_create(size_t limit) {
         pia_channels_rooted = 1;
     }
     if (pia_channel_count == pia_channel_capacity) {
-        size_t next_capacity = pia_channel_capacity == 0
-            ? 16 : pia_checked_size_add(pia_channel_capacity, pia_channel_capacity);
-        PiaChannel **grown = (PiaChannel **)pia_xmalloc(
-            pia_checked_size_mul(sizeof(PiaChannel *), next_capacity));
+        size_t next_capacity =
+            pia_channel_capacity == 0 ? 16 : pia_checked_size_add(pia_channel_capacity, pia_channel_capacity);
+        PiaChannel **grown = (PiaChannel **)pia_xmalloc(pia_checked_size_mul(sizeof(PiaChannel *), next_capacity));
         memset(grown, 0, pia_checked_size_mul(sizeof(PiaChannel *), next_capacity));
         if (pia_channel_count > 0) {
-            memcpy(grown, pia_channels,
-                   pia_checked_size_mul(sizeof(PiaChannel *), pia_channel_count));
-            pia_gc_write_barrier(grown,
-                                 pia_checked_size_mul(sizeof(PiaChannel *), pia_channel_count));
+            memcpy(grown, pia_channels, pia_checked_size_mul(sizeof(PiaChannel *), pia_channel_count));
+            pia_gc_write_barrier(grown, pia_checked_size_mul(sizeof(PiaChannel *), pia_channel_count));
         }
         PiaChannel **previous = pia_channels;
         __atomic_store_n(&pia_channels, grown, __ATOMIC_RELEASE);
@@ -820,9 +781,7 @@ static PValue pia_channel_create(size_t limit) {
     return pia_int((long long)id);
 }
 
-PValue pia_channel_new(void) {
-    return pia_channel_create(0);
-}
+PValue pia_channel_new(void) { return pia_channel_create(0); }
 
 PValue pia_channel_new_bounded(PValue capacity_value) {
     if (capacity_value.tag != P_INT || capacity_value.int_value <= 0) {
@@ -838,10 +797,7 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
     PiaChannel *channel = pia_channel_at(id);
     for (;;) {
         if (channel->closed) pia_fail("send on closed channel");
-        if (channel->limit == 0
-            || channel->count - channel->head < channel->limit) {
-            break;
-        }
+        if (channel->limit == 0 || channel->count - channel->head < channel->limit) { break; }
         if (pia_cooperative()) {
             size_t next = pia_next_pending_task();
             if (next >= pia_task_count_load()) {
@@ -862,14 +818,12 @@ PValue pia_channel_send(PValue channel_id, PValue value) {
     if (channel->count == channel->capacity) {
         if (channel->head > 0) {
             size_t live = channel->count - channel->head;
-            memmove(channel->items, channel->items + channel->head,
-                    pia_checked_size_mul(sizeof(PValue), live));
+            memmove(channel->items, channel->items + channel->head, pia_checked_size_mul(sizeof(PValue), live));
             channel->count = live;
             channel->head = 0;
         }
         if (channel->count == channel->capacity) {
-            size_t capacity = channel->capacity == 0
-                ? 4 : pia_checked_size_add(channel->capacity, channel->capacity);
+            size_t capacity = channel->capacity == 0 ? 4 : pia_checked_size_add(channel->capacity, channel->capacity);
             channel->items = (PValue *)pia_xrealloc(channel->items, pia_checked_size_mul(sizeof(PValue), capacity));
             channel->capacity = capacity;
         }
@@ -975,8 +929,7 @@ int pia_future_ready(PValue future_id) {
 
 PValue pia_future_result(PValue future_id) {
     size_t id = pia_task_id_checked(future_id, "await");
-    if (!__atomic_load_n(&pia_task_at(id)->done, __ATOMIC_ACQUIRE))
-        pia_fail("future not ready");
+    if (!__atomic_load_n(&pia_task_at(id)->done, __ATOMIC_ACQUIRE)) pia_fail("future not ready");
     PiaTask *task = pia_task_at(id);
     if (__atomic_load_n(&task->failed, __ATOMIC_ACQUIRE)) pia_taskfail_now(task);
     return task->result;
@@ -1001,8 +954,7 @@ void pia_select_wait(void) {
     /* Wake promptly on the next completion/send broadcast instead
        of always sleeping out the 50 ms safety-net timeout. */
     while (pia_wakeup_generation == generation) {
-        if (pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock, &deadline) != 0)
-            break;
+        if (pthread_cond_timedwait(&pia_wakeup_cond, &pia_wakeup_lock, &deadline) != 0) break;
     }
     pthread_mutex_unlock(&pia_wakeup_lock);
 }
@@ -1010,9 +962,7 @@ void pia_select_wait(void) {
 void pia_scope_exit(void) {
     if (pia_scope_depth <= 0) pia_fail("spawn scope exit without enter");
     size_t start = pia_scope_marks[--pia_scope_depth];
-    for (size_t index = start; index < pia_task_count_load(); index++) {
-        pia_run_or_join(index);
-    }
+    for (size_t index = start; index < pia_task_count_load(); index++) { pia_run_or_join(index); }
 }
 
 int pia_tasks_wait_all_done(int max_attempts) {
@@ -1020,8 +970,7 @@ int pia_tasks_wait_all_done(int max_attempts) {
         size_t count = pia_task_count_load();
         int all_done = 1;
         for (size_t index = 0; index < count; index++) {
-            if (!__atomic_load_n(&pia_task_at(index)->done,
-                                 __ATOMIC_ACQUIRE)) {
+            if (!__atomic_load_n(&pia_task_at(index)->done, __ATOMIC_ACQUIRE)) {
                 all_done = 0;
                 break;
             }
@@ -1041,7 +990,7 @@ int pia_tasks_wait_all_done(int max_attempts) {
             pthread_mutex_unlock(&pia_pool_table_lock);
             return 1;
         }
-        struct timespec pause = { 0, 1000000 };
+        struct timespec pause = {0, 1000000};
         (void)nanosleep(&pause, NULL);
     }
     return 0;
@@ -1063,17 +1012,33 @@ PValue pia_spin_forever(void) {
         counter++;
         if ((counter & 2047ULL) == 0 && pia_current_task != (size_t)-1) {
             PiaTask *task = pia_task_at(pia_current_task);
-            if (__atomic_load_n(&task->preempt_requested, __ATOMIC_ACQUIRE)
-                || __atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
+            if (__atomic_load_n(&task->preempt_requested, __ATOMIC_ACQUIRE) ||
+                __atomic_load_n(&task->cancelled, __ATOMIC_ACQUIRE))
                 pia_raise_cancel();
         }
     }
 }
 
-PValue *pia_alloc(void) { PValue *cell = (PValue *)pia_xmalloc(sizeof(PValue)); *cell = pia_make(P_UNIT); return cell; }
-PValue pia_bool(int value) { PValue result = pia_make(P_BOOL); result.bool_value = value != 0; return result; }
-PValue pia_int(long long value) { PValue result = pia_make(P_INT); result.int_value = value; return result; }
-PValue pia_float(double value) { PValue result = pia_make(P_FLOAT); result.float_value = value; return result; }
+PValue *pia_alloc(void) {
+    PValue *cell = (PValue *)pia_xmalloc(sizeof(PValue));
+    *cell = pia_make(P_UNIT);
+    return cell;
+}
+PValue pia_bool(int value) {
+    PValue result = pia_make(P_BOOL);
+    result.bool_value = value != 0;
+    return result;
+}
+PValue pia_int(long long value) {
+    PValue result = pia_make(P_INT);
+    result.int_value = value;
+    return result;
+}
+PValue pia_float(double value) {
+    PValue result = pia_make(P_FLOAT);
+    result.float_value = value;
+    return result;
+}
 
 PValue pia_str_len(const char *data, size_t len) {
     PValue result = pia_make(P_STR);
@@ -1117,10 +1082,8 @@ PValue pia_str_lit(const char *data, size_t len) {
     slot = (size_t)hash & PIA_INTERN_MASK;
     for (int probe = 0; probe < PIA_INTERN_PROBES; probe++) {
         size_t at = (slot + (size_t)probe) & PIA_INTERN_MASK;
-        if (pia_intern_hashes[at] == hash
-            && pia_intern_values[at].len == len
-            && (len == 0
-                || memcmp(pia_intern_values[at].data, data, len) == 0)) {
+        if (pia_intern_hashes[at] == hash && pia_intern_values[at].len == len &&
+            (len == 0 || memcmp(pia_intern_values[at].data, data, len) == 0)) {
             PValue value = pia_intern_values[at];
             pthread_mutex_unlock(&pia_intern_lock);
             return value;
@@ -1138,10 +1101,8 @@ PValue pia_str_lit(const char *data, size_t len) {
                 pthread_mutex_unlock(&pia_intern_lock);
                 return value;
             }
-            if (pia_intern_hashes[at] == hash
-                && pia_intern_values[at].len == len
-                && (len == 0
-                    || memcmp(pia_intern_values[at].data, data, len) == 0)) {
+            if (pia_intern_hashes[at] == hash && pia_intern_values[at].len == len &&
+                (len == 0 || memcmp(pia_intern_values[at].data, data, len) == 0)) {
                 PValue existing = pia_intern_values[at];
                 pthread_mutex_unlock(&pia_intern_lock);
                 return existing;
@@ -1209,13 +1170,9 @@ static PValue pia_array_with_capacity(PValue value, size_t capacity) {
     PValue *items = NULL;
     PValue result = value;
     if (capacity <= pia_array_capacity(value)) return value;
-    items = (PValue *)pia_xmalloc(
-        pia_checked_size_mul(sizeof(PValue), capacity));
-    if (value.item_count != 0)
-        memcpy(items, value.items,
-               pia_checked_size_mul(sizeof(PValue), value.item_count));
-    pia_gc_write_barrier(
-        items, pia_checked_size_mul(sizeof(PValue), value.item_count));
+    items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), capacity));
+    if (value.item_count != 0) memcpy(items, value.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
+    pia_gc_write_barrier(items, pia_checked_size_mul(sizeof(PValue), value.item_count));
     result.items = items;
     result.aux_index = (void *)(uintptr_t)capacity;
     return result;
@@ -1234,8 +1191,7 @@ PValue pia_array_push(PValue value, PValue item) {
 }
 
 PValue pia_list_to_array(PValue value) {
-    if (value.tag != P_LIST || value.name != NULL)
-        pia_fail("to_array requires list");
+    if (value.tag != P_LIST || value.name != NULL) pia_fail("to_array requires list");
     return pia_array_new(value.item_count, value.items);
 }
 
@@ -1269,8 +1225,7 @@ static uint64_t pia_hash_mix(uint64_t x) {
     return x;
 }
 
-static uint64_t pia_hash_bytes(const unsigned char *data, size_t len,
-                               uint64_t hash) {
+static uint64_t pia_hash_bytes(const unsigned char *data, size_t len, uint64_t hash) {
     for (size_t index = 0; index < len; index++) {
         hash ^= (uint64_t)data[index];
         hash *= 1099511628211ULL;
@@ -1279,8 +1234,7 @@ static uint64_t pia_hash_bytes(const unsigned char *data, size_t len,
 }
 
 static uint64_t pia_hash_string(const char *text, uint64_t hash) {
-    return pia_hash_bytes((const unsigned char *)text,
-                          text == NULL ? 0 : strlen(text), hash);
+    return pia_hash_bytes((const unsigned char *)text, text == NULL ? 0 : strlen(text), hash);
 }
 
 /* Structural traversals (hash/equal/render/serialize/clone) are
@@ -1310,8 +1264,7 @@ static int pia_numeric_compare_values(PValue left, PValue right) {
         if (isnan(right.float_value)) return -1;
         return left.float_value < right.float_value ? -1 : left.float_value > right.float_value;
     }
-    if (left.tag == P_INT)
-        return pia_int_float_compare(left.int_value, right.float_value);
+    if (left.tag == P_INT) return pia_int_float_compare(left.int_value, right.float_value);
     return -pia_int_float_compare(right.int_value, left.float_value);
 }
 
@@ -1331,92 +1284,72 @@ static uint64_t pia_hash_value_depth(PValue value, size_t depth) {
         case P_BOOL: return pia_hash_mix(value.bool_value ? 11ULL : 7ULL);
         case P_INT:
         case P_FLOAT: {
-            double number = value.tag == P_INT ? (double)value.int_value
-                                               : value.float_value;
+            double number = value.tag == P_INT ? (double)value.int_value : value.float_value;
             if (number == 0.0) number = 0.0;
             uint64_t bits = 0;
-            if (isnan(number)) bits = 0x7ff8000000000000ULL;
-            else memcpy(&bits, &number, sizeof(bits));
+            if (isnan(number))
+                bits = 0x7ff8000000000000ULL;
+            else
+                memcpy(&bits, &number, sizeof(bits));
             return pia_hash_mix(bits);
         }
         case P_STR:
         case P_BYTES: {
-            uint64_t hash = value.tag == P_STR ? 1469598103934665603ULL
-                                               : 1099511628211ULL;
-            hash = pia_hash_bytes((const unsigned char *)value.data,
-                                  value.len, hash);
+            uint64_t hash = value.tag == P_STR ? 1469598103934665603ULL : 1099511628211ULL;
+            hash = pia_hash_bytes((const unsigned char *)value.data, value.len, hash);
             return pia_hash_mix(hash ^ (uint64_t)value.len);
         }
         case P_LIST:
         case P_TUPLE: {
             if (pia_named_is(value, "set")) {
-                uint64_t hash = pia_hash_mix(1469598103934665603ULL
-                                             ^ (uint64_t)value.item_count
-                                             ^ 0x53455421ULL);
+                uint64_t hash = pia_hash_mix(1469598103934665603ULL ^ (uint64_t)value.item_count ^ 0x53455421ULL);
                 for (size_t index = 0; index < value.item_count; index++)
-                    hash ^= pia_hash_mix(pia_hash_value_depth(value.items[index], depth + 1)
-                                         + 0x9e3779b97f4a7c15ULL);
+                    hash ^= pia_hash_mix(pia_hash_value_depth(value.items[index], depth + 1) + 0x9e3779b97f4a7c15ULL);
                 return pia_hash_mix(hash);
             }
             if (pia_named_is(value, "map")) {
-                uint64_t hash = pia_hash_mix(1469598103934665603ULL
-                                             ^ (uint64_t)value.item_count
-                                             ^ 0x4d415021ULL);
+                uint64_t hash = pia_hash_mix(1469598103934665603ULL ^ (uint64_t)value.item_count ^ 0x4d415021ULL);
                 for (size_t index = 0; index < value.item_count; index++) {
                     PValue pair = value.items[index];
-                    uint64_t key_hash = pair.item_count > 0
-                        ? pia_hash_value_depth(pair.items[0], depth + 1) : 0;
-                    uint64_t value_hash = pair.item_count > 1
-                        ? pia_hash_value_depth(pair.items[1], depth + 1) : 0;
+                    uint64_t key_hash = pair.item_count > 0 ? pia_hash_value_depth(pair.items[0], depth + 1) : 0;
+                    uint64_t value_hash = pair.item_count > 1 ? pia_hash_value_depth(pair.items[1], depth + 1) : 0;
                     hash ^= pia_hash_mix(key_hash ^ pia_hash_mix(value_hash));
                 }
                 return pia_hash_mix(hash);
             }
-            uint64_t hash = value.name == NULL
-                                 ? 1469598103934665603ULL
-                                 : pia_hash_string(value.name,
-                                                   1469598103934665603ULL);
+            uint64_t hash =
+                value.name == NULL ? 1469598103934665603ULL : pia_hash_string(value.name, 1469598103934665603ULL);
             for (size_t index = 0; index < value.item_count; index++) {
-                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1)
-                                    ^ (uint64_t)index);
+                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1) ^ (uint64_t)index);
             }
             return hash;
         }
         case P_ENUM:
         case P_EXCEPTION: {
-            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name,
-                                            1469598103934665603ULL);
+            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name, 1469598103934665603ULL);
             for (size_t index = 0; index < value.item_count; index++) {
-                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1)
-                                    ^ (uint64_t)index);
+                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1) ^ (uint64_t)index);
             }
             return hash;
         }
         case P_RECORD: {
-            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name,
-                                            1469598103934665603ULL);
+            uint64_t hash = pia_hash_string(value.name == NULL ? "" : value.name, 1469598103934665603ULL);
             for (size_t index = 0; index < value.item_count; index++) {
-                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1)
-                                    ^ (uint64_t)index);
+                hash = pia_hash_mix(hash ^ pia_hash_value_depth(value.items[index], depth + 1) ^ (uint64_t)index);
                 if (value.field_names != NULL && value.field_names[index] != NULL)
                     hash = pia_hash_string(value.field_names[index], hash);
             }
             return hash;
         }
         case P_FUNCTION:
-            return pia_hash_mix((uint64_t)(uintptr_t)value.function_value
-                                ^ (uint64_t)(uintptr_t)value.function_env);
-        case P_DICTIONARY:
-            return pia_hash_mix((uint64_t)(uintptr_t)value.dictionary_value);
-        case P_BUILDER:
-            return pia_hash_mix((uint64_t)(uintptr_t)value.data);
+            return pia_hash_mix((uint64_t)(uintptr_t)value.function_value ^ (uint64_t)(uintptr_t)value.function_env);
+        case P_DICTIONARY: return pia_hash_mix((uint64_t)(uintptr_t)value.dictionary_value);
+        case P_BUILDER: return pia_hash_mix((uint64_t)(uintptr_t)value.data);
     }
     return 0;
 }
 
-static uint64_t pia_hash_value(PValue value) {
-    return pia_hash_value_depth(value, 0);
-}
+static uint64_t pia_hash_value(PValue value) { return pia_hash_value_depth(value, 0); }
 
 /* NaN can never be retrieved from a hash index under IEEE
    equality (NaN != NaN), so it is rejected as a key/member at
@@ -1447,8 +1380,7 @@ static int pia_contains_nan_depth(PValue value, size_t depth) {
 static PValue pia_freeze_value(PValue value);
 
 static PValue pia_freeze_key(PValue key) {
-    if (pia_contains_nan_depth(key, 0))
-        pia_runtime_error("NaN cannot be used as a map/set key");
+    if (pia_contains_nan_depth(key, 0)) pia_runtime_error("NaN cannot be used as a map/set key");
     return pia_freeze_value(key);
 }
 
@@ -1457,17 +1389,14 @@ static uint32_t *pia_hash_slots_alloc(size_t count_hint) {
     size_t *header = NULL;
     size_t needed = pia_checked_size_add(pia_checked_size_add(count_hint, count_hint), 1);
     while (capacity < needed) capacity = pia_checked_size_add(capacity, capacity);
-    header = (size_t *)pia_xmalloc(
-        pia_checked_size_add(sizeof(size_t),
-                             pia_checked_size_mul(sizeof(uint32_t), capacity)));
+    header =
+        (size_t *)pia_xmalloc(pia_checked_size_add(sizeof(size_t), pia_checked_size_mul(sizeof(uint32_t), capacity)));
     header[0] = capacity;
     memset(header + 1, 0, pia_checked_size_mul(sizeof(uint32_t), capacity));
     return (uint32_t *)(header + 1);
 }
 
-static size_t pia_hash_capacity(const uint32_t *slots) {
-    return ((const size_t *)slots)[-1];
-}
+static size_t pia_hash_capacity(const uint32_t *slots) { return ((const size_t *)slots)[-1]; }
 
 PValue pia_set_new(size_t count, PValue *items) {
     PValue *kept = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count == 0 ? 1 : count));
@@ -1478,10 +1407,7 @@ PValue pia_set_new(size_t count, PValue *items) {
     for (size_t index = 0; index < count; index++) {
         PValue frozen = pia_freeze_key(items[index]);
         size_t pos = (size_t)pia_hash_value(frozen) & mask;
-        while (slots[pos] != 0
-               && !pia_equal(frozen, kept[slots[pos] - 1])) {
-            pos = (pos + 1) & mask;
-        }
+        while (slots[pos] != 0 && !pia_equal(frozen, kept[slots[pos] - 1])) { pos = (pos + 1) & mask; }
         if (slots[pos] == 0) {
             kept[kept_count] = frozen;
             slots[pos] = (uint32_t)(kept_count + 1);
@@ -1530,9 +1456,7 @@ PValue pia_map_new(size_t pair_count, PValue *items) {
         pair_values[0] = pia_freeze_key(items[2 * index]);
         pair_values[1] = items[2 * index + 1];
         pos = (size_t)pia_hash_value(pair_values[0]) & mask;
-        while (slots[pos] != 0
-               && !pia_equal(pair_values[0],
-                             pairs[slots[pos] - 1].items[0])) {
+        while (slots[pos] != 0 && !pia_equal(pair_values[0], pairs[slots[pos] - 1].items[0])) {
             pos = (pos + 1) & mask;
         }
         if (slots[pos] != 0) {
@@ -1552,9 +1476,7 @@ static int pia_map_find_indexed(PValue collection, PValue key) {
     uint32_t *slots = NULL;
     size_t mask = 0;
     size_t pos = 0;
-    if (collection.aux_index == NULL) {
-        return pia_map_find_in(collection.items, collection.item_count, key);
-    }
+    if (collection.aux_index == NULL) { return pia_map_find_in(collection.items, collection.item_count, key); }
     slots = (uint32_t *)collection.aux_index;
     mask = pia_hash_capacity(slots) - 1;
     pos = (size_t)pia_hash_value(key) & mask;
@@ -1581,7 +1503,8 @@ PValue pia_map_get(PValue collection, PValue key) {
 PValue pia_iter_items(PValue collection) {
     if (collection.tag != P_LIST) pia_fail("`for` requires list iterable");
     if (!pia_named_is(collection, "map")) return collection;
-    PValue *keys = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), collection.item_count == 0 ? 1 : collection.item_count));
+    PValue *keys = (PValue *)pia_xmalloc(
+        pia_checked_size_mul(sizeof(PValue), collection.item_count == 0 ? 1 : collection.item_count));
     for (size_t index = 0; index < collection.item_count; index++) keys[index] = collection.items[index].items[0];
     return pia_list(collection.item_count, keys);
 }
@@ -1628,11 +1551,9 @@ typedef struct {
     size_t capacity;
 } PiaCloneMemo;
 
-
 static void pia_clone_memo_reserve(PiaCloneMemo *memo) {
     if (memo->count == memo->capacity) {
-        size_t capacity = memo->capacity == 0
-            ? 8 : pia_checked_size_add(memo->capacity, memo->capacity);
+        size_t capacity = memo->capacity == 0 ? 8 : pia_checked_size_add(memo->capacity, memo->capacity);
         memo->originals = (PValue **)pia_xrealloc(memo->originals, pia_checked_size_mul(sizeof(PValue *), capacity));
         memo->copies = (PValue **)pia_xrealloc(memo->copies, pia_checked_size_mul(sizeof(PValue *), capacity));
         memo->capacity = capacity;
@@ -1665,7 +1586,8 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo, size_t depth) {
             memo->originals[memo->count] = value.items;
             memo->copies[memo->count] = result.items;
             memo->count++;
-            for (size_t index = 0; index < value.item_count; index++) result.items[index] = pia_clone_inner(value.items[index], memo, depth + 1);
+            for (size_t index = 0; index < value.item_count; index++)
+                result.items[index] = pia_clone_inner(value.items[index], memo, depth + 1);
             pia_gc_write_barrier(result.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
             return result;
         }
@@ -1711,7 +1633,8 @@ static PValue pia_clone_inner(PValue value, PiaCloneMemo *memo, size_t depth) {
             memo->originals[memo->count] = value.items;
             memo->copies[memo->count] = result.items;
             memo->count++;
-            for (size_t index = 0; index < value.item_count; index++) result.items[index] = pia_clone_inner(value.items[index], memo, depth + 1);
+            for (size_t index = 0; index < value.item_count; index++)
+                result.items[index] = pia_clone_inner(value.items[index], memo, depth + 1);
             pia_gc_write_barrier(result.items, pia_checked_size_mul(sizeof(PValue), value.item_count));
             return result;
         }
@@ -1810,12 +1733,14 @@ int pia_truth(PValue value) {
 }
 
 static long long pia_checked_add(long long left, long long right) {
-    if ((right > 0 && left > LLONG_MAX - right) || (right < 0 && left < LLONG_MIN - right)) pia_runtime_error("integer overflow");
+    if ((right > 0 && left > LLONG_MAX - right) || (right < 0 && left < LLONG_MIN - right))
+        pia_runtime_error("integer overflow");
     return left + right;
 }
 
 static long long pia_checked_sub(long long left, long long right) {
-    if ((right > 0 && left < LLONG_MIN + right) || (right < 0 && left > LLONG_MAX + right)) pia_runtime_error("integer overflow");
+    if ((right > 0 && left < LLONG_MIN + right) || (right < 0 && left > LLONG_MAX + right))
+        pia_runtime_error("integer overflow");
     return left - right;
 }
 
@@ -1910,14 +1835,17 @@ PValue pia_add(PValue left, PValue right) {
                 size_t total = pia_checked_size_add(left.item_count, right.item_count);
                 PValue *flat = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), total == 0 ? 1 : total));
                 if (left.item_count) memcpy(flat, left.items, pia_checked_size_mul(sizeof(PValue), left.item_count));
-                if (right.item_count) memcpy(flat + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
+                if (right.item_count)
+                    memcpy(flat + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
                 return pia_set_new(total, flat);
             }
             if (pia_named_is(left, "array")) {
                 size_t count = pia_checked_size_add(left.item_count, right.item_count);
                 PValue *items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count == 0 ? 1 : count));
                 if (left.item_count) memcpy(items, left.items, pia_checked_size_mul(sizeof(PValue), left.item_count));
-                if (right.item_count) memcpy(items + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
+                if (right.item_count)
+                    memcpy(
+                        items + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
                 return pia_named_list("array", count, items);
             }
             pia_fail("invalid operands for +");
@@ -1925,7 +1853,8 @@ PValue pia_add(PValue left, PValue right) {
         size_t count = pia_checked_size_add(left.item_count, right.item_count);
         PValue *items = (PValue *)pia_xmalloc(pia_checked_size_mul(sizeof(PValue), count));
         if (left.item_count) memcpy(items, left.items, pia_checked_size_mul(sizeof(PValue), left.item_count));
-        if (right.item_count) memcpy(items + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
+        if (right.item_count)
+            memcpy(items + left.item_count, right.items, pia_checked_size_mul(sizeof(PValue), right.item_count));
         PValue result = pia_list(count, items);
         return result;
     }
@@ -1984,10 +1913,8 @@ PValue pia_bitnot(PValue value) {
 static int pia_equal_depth(PValue left, PValue right, size_t depth) {
     if (depth > PIA_MAX_VALUE_DEPTH) pia_runtime_error("value nesting too deep");
     if (left.tag != right.tag) {
-        if (left.tag == P_INT && right.tag == P_FLOAT)
-            return pia_int_float_equal(left.int_value, right.float_value);
-        if (left.tag == P_FLOAT && right.tag == P_INT)
-            return pia_int_float_equal(right.int_value, left.float_value);
+        if (left.tag == P_INT && right.tag == P_FLOAT) return pia_int_float_equal(left.int_value, right.float_value);
+        if (left.tag == P_FLOAT && right.tag == P_INT) return pia_int_float_equal(right.int_value, left.float_value);
         return 0;
     }
     switch (left.tag) {
@@ -2016,7 +1943,10 @@ static int pia_equal_depth(PValue left, PValue right, size_t depth) {
                     for (size_t index = 0; index < left.item_count; index++) {
                         int found = 0;
                         for (size_t other = 0; other < right.item_count; other++) {
-                            if (pia_equal_depth(left.items[index], right.items[other], depth + 1)) { found = 1; break; }
+                            if (pia_equal_depth(left.items[index], right.items[other], depth + 1)) {
+                                found = 1;
+                                break;
+                            }
                         }
                         if (!found) return 0;
                     }
@@ -2028,15 +1958,19 @@ static int pia_equal_depth(PValue left, PValue right, size_t depth) {
                         if (left.items[index].item_count < 2) return 0;
                         for (size_t other = 0; other < right.item_count; other++) {
                             if (right.items[other].item_count < 2) continue;
-                            if (pia_equal_depth(left.items[index].items[0], right.items[other].items[0], depth + 1)
-                                && pia_equal_depth(left.items[index].items[1], right.items[other].items[1], depth + 1)) { found = 1; break; }
+                            if (pia_equal_depth(left.items[index].items[0], right.items[other].items[0], depth + 1) &&
+                                pia_equal_depth(left.items[index].items[1], right.items[other].items[1], depth + 1)) {
+                                found = 1;
+                                break;
+                            }
                         }
                         if (!found) return 0;
                     }
                     return 1;
                 }
             }
-            for (size_t index = 0; index < left.item_count; index++) if (!pia_equal_depth(left.items[index], right.items[index], depth + 1)) return 0;
+            for (size_t index = 0; index < left.item_count; index++)
+                if (!pia_equal_depth(left.items[index], right.items[index], depth + 1)) return 0;
             return 1;
         }
         case P_RECORD: {
@@ -2047,8 +1981,10 @@ static int pia_equal_depth(PValue left, PValue right, size_t depth) {
                 if (strcmp(lname, rname) != 0) return 0;
             }
             for (size_t index = 0; index < left.item_count; index++) {
-                const char *lname = (left.field_names != NULL && left.field_names[index] != NULL) ? left.field_names[index] : "";
-                const char *rname = (right.field_names != NULL && right.field_names[index] != NULL) ? right.field_names[index] : "";
+                const char *lname =
+                    (left.field_names != NULL && left.field_names[index] != NULL) ? left.field_names[index] : "";
+                const char *rname =
+                    (right.field_names != NULL && right.field_names[index] != NULL) ? right.field_names[index] : "";
                 if (strcmp(lname, rname) != 0) return 0;
                 if (!pia_equal_depth(left.items[index], right.items[index], depth + 1)) return 0;
             }
@@ -2058,12 +1994,11 @@ static int pia_equal_depth(PValue left, PValue right, size_t depth) {
     return 0;
 }
 
-int pia_equal(PValue left, PValue right) {
-    return pia_equal_depth(left, right, 0);
-}
+int pia_equal(PValue left, PValue right) { return pia_equal_depth(left, right, 0); }
 
 int pia_compare(PValue left, PValue right) {
-    if (left.tag == P_INT && right.tag == P_INT) return left.int_value < right.int_value ? -1 : left.int_value > right.int_value;
+    if (left.tag == P_INT && right.tag == P_INT)
+        return left.int_value < right.int_value ? -1 : left.int_value > right.int_value;
     if ((left.tag == P_INT || left.tag == P_FLOAT) && (right.tag == P_INT || right.tag == P_FLOAT)) {
         return pia_numeric_compare_values(left, right);
     }
@@ -2098,8 +2033,7 @@ typedef struct PiaFieldCacheEntry {
 
 static PiaFieldCacheEntry pia_field_cache[PIA_FIELD_CACHE_SIZE];
 
-static unsigned long long pia_field_cache_hash(PValue value,
-                                               const char *field_name) {
+static unsigned long long pia_field_cache_hash(PValue value, const char *field_name) {
     const char *record_name = value.name != NULL ? value.name : "";
     unsigned long long hash = 1469598103934665603ULL;
     const unsigned char *cursor = (const unsigned char *)record_name;
@@ -2119,20 +2053,16 @@ static unsigned long long pia_field_cache_hash(PValue value,
     return hash == 0 ? 1 : hash;
 }
 
-static int pia_field_lookup(PValue value, const char *field_name,
-                            size_t *index_out) {
+static int pia_field_lookup(PValue value, const char *field_name, size_t *index_out) {
     unsigned long long hash = pia_field_cache_hash(value, field_name);
     size_t slot = (size_t)hash & PIA_FIELD_CACHE_MASK;
     for (int probe = 0; probe < PIA_FIELD_CACHE_PROBES; probe++) {
-        PiaFieldCacheEntry *entry =
-            &pia_field_cache[(slot + (size_t)probe) & PIA_FIELD_CACHE_MASK];
-        unsigned long long cached =
-            __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
+        PiaFieldCacheEntry *entry = &pia_field_cache[(slot + (size_t)probe) & PIA_FIELD_CACHE_MASK];
+        unsigned long long cached = __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
         if (cached == 0) break;
         if (cached == hash) {
             int index = __atomic_load_n(&entry->index, __ATOMIC_ACQUIRE);
-            if (index >= 0 && (size_t)index < value.item_count
-                && strcmp(value.field_names[index], field_name) == 0) {
+            if (index >= 0 && (size_t)index < value.item_count && strcmp(value.field_names[index], field_name) == 0) {
                 *index_out = (size_t)index;
                 return 1;
             }
@@ -2141,15 +2071,12 @@ static int pia_field_lookup(PValue value, const char *field_name,
     return 0;
 }
 
-static void pia_field_remember(PValue value, const char *field_name,
-                               size_t index) {
+static void pia_field_remember(PValue value, const char *field_name, size_t index) {
     unsigned long long hash = pia_field_cache_hash(value, field_name);
     size_t slot = (size_t)hash & PIA_FIELD_CACHE_MASK;
     for (int probe = 0; probe < PIA_FIELD_CACHE_PROBES; probe++) {
-        PiaFieldCacheEntry *entry =
-            &pia_field_cache[(slot + (size_t)probe) & PIA_FIELD_CACHE_MASK];
-        unsigned long long cached =
-            __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
+        PiaFieldCacheEntry *entry = &pia_field_cache[(slot + (size_t)probe) & PIA_FIELD_CACHE_MASK];
+        unsigned long long cached = __atomic_load_n(&entry->hash, __ATOMIC_ACQUIRE);
         if (cached == 0 || cached == hash) {
             __atomic_store_n(&entry->index, (int)index, __ATOMIC_RELEASE);
             __atomic_store_n(&entry->hash, hash, __ATOMIC_RELEASE);
@@ -2161,8 +2088,7 @@ static void pia_field_remember(PValue value, const char *field_name,
 PValue pia_field(PValue value, const char *field_name) {
     size_t index = 0;
     if (value.tag != P_RECORD) pia_fail("field access on non-record value");
-    if (pia_field_lookup(value, field_name, &index))
-        return value.items[index];
+    if (pia_field_lookup(value, field_name, &index)) return value.items[index];
     for (index = 0; index < value.item_count; index++) {
         if (strcmp(value.field_names[index], field_name) == 0) {
             pia_field_remember(value, field_name, index);
@@ -2203,7 +2129,8 @@ void pia_index_set(PValue collection, PValue index_value, PValue replacement) {
     if (index_value.tag != P_INT) pia_fail("index must be int");
     if (index_value.int_value < 0) pia_runtime_error("index out of bounds");
     if (collection.tag != P_LIST) pia_fail("element assignment requires list");
-    if ((unsigned long long)index_value.int_value >= (unsigned long long)collection.item_count) pia_runtime_error("index out of bounds");
+    if ((unsigned long long)index_value.int_value >= (unsigned long long)collection.item_count)
+        pia_runtime_error("index out of bounds");
     size_t index = (size_t)index_value.int_value;
     collection.items[index] = replacement;
     pia_gc_write_barrier(&collection.items[index], sizeof(PValue));
@@ -2248,7 +2175,8 @@ PValue pia_ref_cell(PValue *cell) {
 }
 
 PValue pia_deref(PValue reference) {
-    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 || reference.item_count != 1)
+    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 ||
+        reference.item_count != 1)
         pia_fail("deref requires a reference");
     return reference.items[0];
 }
@@ -2266,7 +2194,8 @@ PValue pia_set_index(PValue reference, PValue index_value, PValue value) {
 }
 
 PValue pia_set_deref(PValue reference, PValue value) {
-    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 || reference.item_count != 1)
+    if (reference.tag != P_LIST || reference.name == NULL || strcmp(reference.name, "ref") != 0 ||
+        reference.item_count != 1)
         pia_fail("deref assignment requires a reference");
     reference.items[0] = value;
     pia_gc_write_barrier(&reference.items[0], sizeof(PValue));
@@ -2274,11 +2203,12 @@ PValue pia_set_deref(PValue reference, PValue value) {
 }
 
 size_t pia_len(PValue value) {
-    if (value.tag == P_LIST || value.tag == P_TUPLE || value.tag == P_RECORD || value.tag == P_ENUM || value.tag == P_EXCEPTION) return value.item_count;
+    if (value.tag == P_LIST || value.tag == P_TUPLE || value.tag == P_RECORD || value.tag == P_ENUM ||
+        value.tag == P_EXCEPTION)
+        return value.item_count;
     if (value.tag == P_STR || value.tag == P_BYTES) return value.len;
     pia_fail("len requires list/str/bytes/tuple");
 }
-
 
 /* ---- DAP debug support (pia debug adapter) --------------------------
    Enabled only when the debuggee was launched with debug hooks
@@ -2324,9 +2254,7 @@ static void pia_debug_send_line(const char *line) {
 
 static void pia_debug_handle_line(char *buffer) {
     size_t length = strlen(buffer);
-    while (length > 0
-           && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r'))
-        buffer[--length] = '\0';
+    while (length > 0 && (buffer[length - 1] == '\n' || buffer[length - 1] == '\r')) buffer[--length] = '\0';
     pthread_mutex_lock(&pia_debug_lock);
     if (strncmp(buffer, "BP ", 3) == 0) {
         int line = 0;
@@ -2340,8 +2268,7 @@ static void pia_debug_handle_line(char *buffer) {
         path = cursor;
         int found = -1;
         for (int index = 0; index < pia_debug_bp_count; index++) {
-            if (pia_debug_bps[index].line == line
-                && strcmp(pia_debug_bps[index].file, path) == 0) {
+            if (pia_debug_bps[index].line == line && strcmp(pia_debug_bps[index].file, path) == 0) {
                 found = index;
                 break;
             }
@@ -2378,8 +2305,7 @@ static void *pia_debug_reader(void *argument) {
     char buffer[8192];
     size_t have = 0;
     for (;;) {
-        ssize_t count = read(pia_debug_fd, buffer + have,
-                             sizeof(buffer) - 1 - have);
+        ssize_t count = read(pia_debug_fd, buffer + have, sizeof(buffer) - 1 - have);
         char *newline = NULL;
         if (count <= 0) break;
         have += (size_t)count;
@@ -2421,9 +2347,7 @@ static void pia_debug_init_once(void) {
         return;
     }
     strcpy(address.sun_path, path);
-    if (connect(pia_debug_fd, (struct sockaddr *)&address,
-                sizeof(address))
-        != 0) {
+    if (connect(pia_debug_fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
         close(pia_debug_fd);
         pia_debug_fd = -1;
         return;
@@ -2453,9 +2377,8 @@ void pia_debug_stmt(const char *file, int line, const char *function_name) {
     if (pia_debug_step_once) hit = 1;
     if (!hit) {
         for (int index = 0; index < pia_debug_bp_count; index++) {
-            if (pia_debug_bps[index].on
-                && pia_debug_bps[index].line == line
-                && strcmp(pia_debug_bps[index].file, file) == 0) {
+            if (pia_debug_bps[index].on && pia_debug_bps[index].line == line &&
+                strcmp(pia_debug_bps[index].file, file) == 0) {
                 hit = 1;
                 break;
             }
@@ -2467,8 +2390,7 @@ void pia_debug_stmt(const char *file, int line, const char *function_name) {
     }
     pia_debug_step_once = 0;
     pia_debug_resume = 0;
-    snprintf(message, sizeof(message), "STOP %s %d %s", file, line,
-             function_name != NULL ? function_name : "");
+    snprintf(message, sizeof(message), "STOP %s %d %s", file, line, function_name != NULL ? function_name : "");
     pia_debug_send_line(message);
     while (!pia_debug_resume && __atomic_load_n(&pia_debug_enabled, __ATOMIC_ACQUIRE))
         pthread_cond_wait(&pia_debug_resume_cond, &pia_debug_lock);

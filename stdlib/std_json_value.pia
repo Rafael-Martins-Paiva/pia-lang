@@ -1,0 +1,172 @@
+#[expose(Json, Null, Bool, Int, Float, Str, List, Object, JsonError, InvalidUnicodeEscape, UnpairedSurrogate, UnterminatedString, UnterminatedEscape, InvalidEscape, ControlCharacter, InvalidNumber, InvalidLiteral, UnterminatedArray, ExpectedArraySeparator, ExpectedObjectKey, ExpectedColon, UnterminatedObject, ExpectedObjectSeparator, NestingTooDeep, UnexpectedEnd, UnexpectedCharacter, TrailingCharacters, json_error_text, is_null, as_bool, as_int, as_float, as_str, as_list, as_object, field, _byte_at, _byte_value, _hex_digit, _encode_utf8)]
+#[effect(fail)]
+
+-- JSON value tree: Null/Bool/Int/Float/Str/List/Object (object members keep order, duplicates allowed).
+enum Json:
+    Null
+    Bool(value: bool)
+    Int(value: int)
+    Float(value: float)
+    Str(value: str)
+    List(value: list[Json])
+    Object(value: list[(str, Json)])
+-- Typed parse errors (ADR 0007 section 2); offsets are byte
+-- positions in the input, matching the historical messages that
+-- json_error_text reproduces verbatim.
+#[derive(show, eq)]
+enum JsonError:
+    InvalidUnicodeEscape
+    UnpairedSurrogate
+    UnterminatedString
+    UnterminatedEscape
+    InvalidEscape
+    ControlCharacter
+    InvalidNumber(offset: int)
+    InvalidLiteral(offset: int)
+    UnterminatedArray
+    ExpectedArraySeparator(offset: int)
+    ExpectedObjectKey(offset: int)
+    ExpectedColon(offset: int)
+    UnterminatedObject
+    ExpectedObjectSeparator(offset: int)
+    NestingTooDeep
+    UnexpectedEnd
+    UnexpectedCharacter(offset: int)
+    TrailingCharacters(offset: int)
+-- Canonical message for a JsonError, including byte offsets where present.
+def json_error_text(error: JsonError) -> str:
+    match error:
+        case InvalidUnicodeEscape:
+            return "invalid unicode escape"
+        case UnpairedSurrogate:
+            return "unpaired surrogate in unicode escape"
+        case UnterminatedString:
+            return "unterminated string"
+        case UnterminatedEscape:
+            return "unterminated escape in string"
+        case InvalidEscape:
+            return "invalid escape in string"
+        case ControlCharacter:
+            return "control character in string"
+        case InvalidNumber(offset):
+            return "invalid number at offset " + to_str(offset)
+        case InvalidLiteral(offset):
+            return "invalid literal at offset " + to_str(offset)
+        case UnterminatedArray:
+            return "unterminated array"
+        case ExpectedArraySeparator(offset):
+            return "expected ',' or ']' at offset " + to_str(offset)
+        case ExpectedObjectKey(offset):
+            return "expected object key at offset " + to_str(offset)
+        case ExpectedColon(offset):
+            return "expected ':' at offset " + to_str(offset)
+        case UnterminatedObject:
+            return "unterminated object"
+        case ExpectedObjectSeparator(offset):
+            return "expected ',' or '}' at offset " + to_str(offset)
+        case NestingTooDeep:
+            return "json nesting too deep"
+        case UnexpectedEnd:
+            return "unexpected end of input"
+        case UnexpectedCharacter(offset):
+            return "unexpected character at offset " + to_str(offset)
+        case TrailingCharacters(offset):
+            return "trailing characters at offset " + to_str(offset)
+def _byte_table() -> str:
+    return "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
+def _byte_at(index: int) -> str:
+    let table = _byte_table()
+    return table[index]
+-- The table is the bytes 0..255 in order, so value lookup is a
+-- binary search (same pattern as std_string__byte_value) instead
+-- of a linear scan per byte.
+def _byte_value(character: str) -> int:
+    let table = _byte_table()
+    let mut low = 0
+    let mut high = 255
+    while low <= high:
+        let mid = (low + high) / 2
+        if table[mid] == character:
+            return mid
+        elif table[mid] < character:
+            low = mid + 1
+        else:
+            high = mid - 1
+    return -1
+def _hex_digit(value: int) -> str:
+    if value < 10:
+        return _byte_at(48 + value)
+    return _byte_at(87 + value)
+def _encode_utf8(codepoint: int) -> str:
+    if codepoint < 128:
+        return _byte_at(codepoint)
+    if codepoint < 2048:
+        return _byte_at(192 + codepoint / 64) + _byte_at(128 + codepoint % 64)
+    if codepoint < 65536:
+        return _byte_at(224 + codepoint / 4096) + _byte_at(128 + (codepoint / 64) % 64) + _byte_at(128 + codepoint % 64)
+    return _byte_at(240 + codepoint / 262144) + _byte_at(128 + (codepoint / 4096) % 64) + _byte_at(128 + (codepoint / 64) % 64) + _byte_at(128 + codepoint % 64)
+-- True when the value is Null.
+def is_null(value: Json) -> bool:
+    match value:
+        case Null:
+            return true
+        case _:
+            return false
+-- The bool payload, or None for other variants.
+def as_bool(value: Json) -> option[bool]:
+    match value:
+        case Bool(flag):
+            return Some(flag)
+        case _:
+            return None
+-- The int payload, or None for other variants.
+def as_int(value: Json) -> option[int]:
+    match value:
+        case Int(number):
+            return Some(number)
+        case _:
+            return None
+-- The float payload (Int converts), or None for other variants.
+def as_float(value: Json) -> option[float]:
+    match value:
+        case Float(number):
+            return Some(number)
+        case Int(number):
+            return Some(to_float(number))
+        case _:
+            return None
+-- The string payload, or None for other variants.
+def as_str(value: Json) -> option[str]:
+    match value:
+        case Str(text):
+            return Some(text)
+        case _:
+            return None
+-- The list payload, or None for other variants.
+def as_list(value: Json) -> option[list[Json]]:
+    match value:
+        case List(items):
+            return Some(items)
+        case _:
+            return None
+-- The member list payload, or None for other variants.
+def as_object(value: Json) -> option[list[(str, Json)]]:
+    match value:
+        case Object(fields):
+            return Some(fields)
+        case _:
+            return None
+-- First member with the given key in an Object, or None.
+def field(value: Json, name: str) -> option[Json]:
+    match value:
+        case Object(fields):
+            let mut index = 0
+            while index < len(fields):
+                match fields[index]:
+                    case (entry_name, entry_value):
+                        if entry_name == name:
+                            return Some(entry_value)
+                index = index + 1
+            return None
+        case _:
+            return None

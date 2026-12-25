@@ -7,8 +7,8 @@
 #[expose(main)]
 
 from std_io import print
-from std_json import parse, dumps, field, as_str, as_int
-from std_net import Socket, tcp_listen, tcp_accept, tcp_recv, tcp_send, tcp_close, local_port, http_get_url
+from std_json import parse, dumps, field, as_str, as_int, json_error_text
+from std_net import Socket, tcp_listen, tcp_accept, tcp_recv, tcp_send, tcp_close, local_port, http_get_url, net_error_text
 
 def _serve_json(listener: Socket) -> int:
     match tcp_accept(listener):
@@ -33,23 +33,23 @@ def _serve_json(listener: Socket) -> int:
 def main() -> unit:
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            print("listen error: " + error)
+            print("listen error: " + net_error_text(error))
         case Ok(listener):
             match local_port(listener):
                 case Err(error):
-                    print("local_port error: " + error)
+                    print("local_port error: " + net_error_text(error))
                     tcp_close(listener)
                     assert true
                 case Ok(port):
                     let server = spawn_value(fn() -> int: _serve_json(listener))
                     match http_get_url("http://127.0.0.1:" + to_str(port) + "/data.json"):
                         case Err(error):
-                            print("network error: " + error)
+                            print("network error: " + net_error_text(error))
                         case Ok(response):
                             print("status: " + to_str(response.status))
                             match parse(response.body):
                                 case Err(error):
-                                    print("json error: " + error)
+                                    print("json error: " + json_error_text(error))
                                 case Ok(value):
                                     print("reshaped: " + dumps(value))
                                     match field(value, "name"):

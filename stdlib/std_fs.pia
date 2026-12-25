@@ -1,73 +1,167 @@
-#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe, read_chunks, FileInfo, exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat)]
+#[expose(read_file, write_file, read_file_secret, read_file_safe, write_file_safe, read_chunks, FileInfo, FsError, NotFound, PermissionDenied, IsDirectory, NotDirectory, AlreadyExists, DirectoryNotEmpty, InvalidPath, Other, fs_error_text, exists, is_dir, list_dir, make_dir, remove, rename, append, read_bytes, stat)]
 #[privileges(filesystem.read, filesystem.write)]
+#[cap(fs)]
+#[effect(fs)]
 
 from std_security import secret
+from std_string import slice
 
-#[privileges(filesystem.read)]
-def read_file(path: str) -> result[str, str]:
-    __read_file(path)
+-- Typed filesystem errors (ADR 0007 section 2). The runtime
+-- reports strerror text; the classifier below maps the stable
+-- errno strings to variants and keeps anything else verbatim in
+-- Other, so no information is lost.
+#[derive(show, eq)]
+enum FsError:
+    NotFound
+    PermissionDenied
+    IsDirectory
+    NotDirectory
+    AlreadyExists
+    DirectoryNotEmpty
+    InvalidPath
+    Other(message: str)
 
-#[privileges(filesystem.read)]
-def read_chunks(path: str, chunk_size: int) -> result[list[str], str]:
-    __read_file_chunks(path, chunk_size)
+-- Canonical message for an FsError (Other passes its message through).
+def fs_error_text(error: FsError) -> str:
+    match error:
+        case NotFound:
+            return "No such file or directory"
+        case PermissionDenied:
+            return "Permission denied"
+        case IsDirectory:
+            return "Is a directory"
+        case NotDirectory:
+            return "Not a directory"
+        case AlreadyExists:
+            return "File exists"
+        case DirectoryNotEmpty:
+            return "Directory not empty"
+        case InvalidPath:
+            return "invalid path"
+        case Other(message):
+            return message
 
+def _contains_text(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return true
+        index = index + 1
+    return false
+
+def _fs_error(message: str) -> FsError:
+    if _contains_text(message, "No such file or directory"):
+        return NotFound
+    if _contains_text(message, "Permission denied"):
+        return PermissionDenied
+    if _contains_text(message, "Is a directory"):
+        return IsDirectory
+    if _contains_text(message, "Not a directory"):
+        return NotDirectory
+    if _contains_text(message, "File exists"):
+        return AlreadyExists
+    if _contains_text(message, "Directory not empty"):
+        return DirectoryNotEmpty
+    if _contains_text(message, "invalid path"):
+        return InvalidPath
+    return Other(message)
+
+def _map_fs_error[T](value: result[T, str]) -> result[T, FsError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_fs_error(message))
+
+-- Read a whole file as text. Expected failures are Err(FsError).
 #[privileges(filesystem.read)]
-def read_file_secret(path: str) -> result[Secret[str], str]:
+def read_file(path: str) -> result[str, FsError]:
+    return _map_fs_error(__read_file(path))
+
+-- Read a file in chunks of at most chunk_size bytes (last chunk may be shorter).
+#[privileges(filesystem.read)]
+def read_chunks(path: str, chunk_size: int) -> result[list[str], FsError]:
+    return _map_fs_error(__read_file_chunks(path, chunk_size))
+
+-- Like read_file, but the content is labeled Secret[str].
+#[privileges(filesystem.read)]
+def read_file_secret(path: str) -> result[Secret[str], FsError]:
     match __read_file(path):
         case Ok(content):
             return Ok(secret(content))
-        case Err(error):
-            return Err(error)
+        case Err(message):
+            return Err(_fs_error(message))
 
+-- Write text to a file, truncating or creating it. Expected failures are Err(FsError).
 #[privileges(filesystem.write)]
-def write_file(path: str, content: str) -> result[unit, str]:
-    __write_file(path, content)
+def write_file(path: str, content: str) -> result[unit, FsError]:
+    return _map_fs_error(__write_file(path, content))
 
+-- read_file through a confined FilePathSafe path. The runtime opens
+-- the path component-by-component with O_NOFOLLOW (fd-pinned
+-- ancestors), so a symlink swapped in after confine() — including
+-- the final component — fails instead of escaping the root.
 #[privileges(filesystem.read)]
-def read_file_safe(path: FilePathSafe) -> result[str, str]:
-    return __read_file(__file_path_text(path))
+def read_file_safe(path: FilePathSafe) -> result[str, FsError]:
+    return _map_fs_error(__read_file_safe(path))
 
+-- write_file through a confined FilePathSafe path (same fd-confined
+-- open; O_NOFOLLOW also refuses to write through a swapped-in link).
 #[privileges(filesystem.write)]
-def write_file_safe(path: FilePathSafe, content: str) -> result[unit, str]:
-    return __write_file(__file_path_text(path), content)
+def write_file_safe(path: FilePathSafe, content: str) -> result[unit, FsError]:
+    return _map_fs_error(__write_file_safe(path, content))
 
+-- File metadata: size in bytes, is_dir, modified_unix_ms (ms since epoch).
 record FileInfo:
     size: int
     is_dir: bool
     modified_unix_ms: int
 
+-- True when the path exists (file or directory).
 #[privileges(filesystem.read)]
 def exists(path: str) -> bool:
     __file_exists(path)
 
+-- True when the path exists and is a directory.
 #[privileges(filesystem.read)]
 def is_dir(path: str) -> bool:
     __is_dir(path)
 
+-- List directory entry names. Expected failures are Err(FsError).
 #[privileges(filesystem.read)]
-def list_dir(path: str) -> result[list[str], str]:
-    __list_dir(path)
+def list_dir(path: str) -> result[list[str], FsError]:
+    return _map_fs_error(__list_dir(path))
 
+-- Create a directory (parents must exist). Expected failures are Err(FsError).
 #[privileges(filesystem.write)]
-def make_dir(path: str) -> result[unit, str]:
-    __make_dir(path)
+def make_dir(path: str) -> result[unit, FsError]:
+    return _map_fs_error(__make_dir(path))
 
+-- Remove a file or an empty directory. Expected failures are Err(FsError).
 #[privileges(filesystem.write)]
-def remove(path: str) -> result[unit, str]:
-    __remove_path(path)
+def remove(path: str) -> result[unit, FsError]:
+    return _map_fs_error(__remove_path(path))
 
+-- Rename from_path to to_path. Expected failures are Err(FsError).
 #[privileges(filesystem.write)]
-def rename(from_path: str, to_path: str) -> result[unit, str]:
-    __rename_path(from_path, to_path)
+def rename(from_path: str, to_path: str) -> result[unit, FsError]:
+    return _map_fs_error(__rename_path(from_path, to_path))
 
+-- Append text to a file, creating it when missing.
 #[privileges(filesystem.write)]
-def append(path: str, content: str) -> result[unit, str]:
-    __append_file(path, content)
+def append(path: str, content: str) -> result[unit, FsError]:
+    return _map_fs_error(__append_file(path, content))
 
+-- Read a whole file as bytes. Expected failures are Err(FsError).
 #[privileges(filesystem.read)]
-def read_bytes(path: str) -> result[bytes, str]:
-    __read_file_bytes(path)
+def read_bytes(path: str) -> result[bytes, FsError]:
+    return _map_fs_error(__read_file_bytes(path))
 
+-- Stat a path into FileInfo{size, is_dir, modified_unix_ms}.
 #[privileges(filesystem.read)]
-def stat(path: str) -> result[FileInfo, str]:
-    __file_stat(path)
+def stat(path: str) -> result[FileInfo, FsError]:
+    match __file_stat(path):
+        case Ok(info):
+            return Ok(info)
+        case Err(message):
+            return Err(_fs_error(message))

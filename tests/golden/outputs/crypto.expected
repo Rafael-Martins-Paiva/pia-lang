@@ -2,4 +2,4 @@ cce6630a4894a148982e2822d7b7197dd5c8df7f29b9181e43b03716c85fd8e9
 true
 false
 Ok(secret message)
-Err(authentication failed)
+Err(AuthenticationFailed)

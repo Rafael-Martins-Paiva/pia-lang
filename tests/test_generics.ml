@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -51,7 +50,8 @@ let test_checked_integer_arithmetic () =
   in
   let positive_status, positive_output =
     run_source "positive.pia"
-      "from std_io import print\n\ndef main() -> unit:\n\
+      "from std_io import print\n\n\
+       def main() -> unit:\n\
       \    print(1 + 2)\n\
       \    print(5 - 3)\n\
       \    print(4 * 3)\n\
@@ -64,7 +64,8 @@ let test_checked_integer_arithmetic () =
     (String.concat "\n" [ "3"; "2"; "12"; "4"; "2"; "-1"; "" ])
     positive_output;
   let overflow_source =
-    "from std_io import print\n\ndef main() -> unit:\n\
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
     \    let value = 4611686018427387903\n\
     \    print(value * value)"
   in
@@ -148,7 +149,8 @@ def main() -> unit:
     int64_output;
   let valid_status, valid_output =
     run_case "valid_numeric"
-      "from std_io import print\n\ndef main() -> unit:\n\
+      "from std_io import print\n\n\
+       def main() -> unit:\n\
       \    print(to_int(\"+1\"))\n\
       \    print(to_int(\"-1\"))\n\
       \    print(to_float(\"1e3\"))\n\
@@ -360,7 +362,8 @@ def main() -> unit:
     \    let x: Box[int] = Box(\"x\")\n\
     \    unit";
   expect_error "generic construction conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\nenum Box[T]:\n\
+    "from std_io import print\n\n\
+     enum Box[T]:\n\
     \    One(T)\n\
     \    Two(T)\n\n\
      def main() -> unit:\n\
@@ -370,7 +373,8 @@ def main() -> unit:
     \        case Two(value):\n\
     \            print(value + \"x\")";
   expect_error "generic matching conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\nenum Box[T]:\n\
+    "from std_io import print\n\n\
+     enum Box[T]:\n\
     \    One(T)\n\n\
      def main() -> unit:\n\
     \    match One(1):\n\
@@ -400,13 +404,15 @@ def main() -> unit:
     \        case Empty:\n\
     \            unit";
   expect_error "generic record field type" "E_TYPE_MISMATCH"
-    "from std_io import print\n\nrecord Box[T]:\n\
+    "from std_io import print\n\n\
+     record Box[T]:\n\
     \    value: T\n\n\
      def main() -> unit:\n\
     \    let x = Box(1)\n\
     \    print(x.value + \"x\")";
   expect_error "generic record field unknown" "E_TYPE_FIELD_UNKNOWN"
-    "from std_io import print\n\nrecord Box[T]:\n\
+    "from std_io import print\n\n\
+     record Box[T]:\n\
     \    value: T\n\n\
      def main() -> unit:\n\
     \    let x = Box(1)\n\
@@ -450,8 +456,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic C backend builds" false;
@@ -505,7 +510,8 @@ def wrap[T](value: T) -> option[T]:
         (string_contains rendered "\"name\":\"id\""
         && string_contains rendered "\"type_signature\":\"(T) -> T\""
         && string_contains rendered "\"type_params\":[\"T\"]"
-        && string_contains rendered "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
+        && string_contains rendered
+             "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
         && string_contains rendered "\"type_signature\":\"(T) -> option[T]\"")
   | Error diagnostics ->
       check "generic contract type params rendering" false;
@@ -554,8 +560,7 @@ def main() -> unit:
     ~finally:(fun () -> close_out_noerr source_channel)
     (fun () -> output_string source_channel source);
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic record enum C backend builds" false;
@@ -601,7 +606,8 @@ enum Choice[T]:
         (string_contains rendered "\"name\":\"Box\""
         && string_contains rendered "\"type_signature\":\"Box[T]\""
         && string_contains rendered "\"type_params\":[\"T\"]"
-        && string_contains rendered "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
+        && string_contains rendered
+             "\"name\":\"value\",\"type\":{\"kind\":\"var\",\"name\":\"T\"}"
         && string_contains rendered "\"name\":\"Choice\""
         && string_contains rendered "\"type_signature\":\"Choice[T]\""
         && string_contains rendered
@@ -665,44 +671,52 @@ def main() -> unit:
     print(mixed(1, "x"))
 |pia};
   check_ok "where clauses can extend inline constraints without conflict"
-    "from std_io import print\n\ndef id[T: Ordered](a: T, b: T) -> T where T: Eq:\n\
+    "from std_io import print\n\n\
+     def id[T: Ordered](a: T, b: T) -> T where T: Eq:\n\
     \    return a if a < b and a == b else b\n\n\
      def main()->unit:\n\
     \    print(id(1, 1))";
   expect_error "where rejects concrete type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef equal[T](a: T, b: T) -> bool where T: Eq:\n\
+    "from std_io import print\n\n\
+     def equal[T](a: T, b: T) -> bool where T: Eq:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
     \    print(equal(1, \"x\"))";
   expect_error "where rejects concrete invalid type" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef equal[T](a: T, b: T) -> bool where T: Eq:\n\
+    "from std_io import print\n\n\
+     def equal[T](a: T, b: T) -> bool where T: Eq:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
     \    print(equal(f, f))";
   expect_error "where rejects type argument conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef render_if_same[T](a: T, b: T) -> str where T: Eq, T: Show:\n\
+    "from std_io import print\n\n\
+     def render_if_same[T](a: T, b: T) -> str where T: Eq, T: Show:\n\
     \    return to_str(a) if a == b else to_str(b)\n\n\
      def main()->unit:\n\
     \    print(render_if_same(1, \"x\"))";
   expect_error "where rejects ordered invalid concrete" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef min[T](a: T, b: T) -> T where T: Ordered:\n\
+    "from std_io import print\n\n\
+     def min[T](a: T, b: T) -> T where T: Ordered:\n\
     \    return a if a < b else b\n\n\
      def main()->unit:\n\
     \    print(min(unit, unit))";
   expect_error "where rejects num invalid concrete" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef add[T](a: T, b: T) -> T where T: Num:\n\
+    "from std_io import print\n\n\
+     def add[T](a: T, b: T) -> T where T: Num:\n\
     \    return a + b\n\n\
      def main()->unit:\n\
     \    print(add(\"x\", \"y\"))";
   expect_error "where rejects show invalid concrete" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef render[T](value: T) -> str where T: Show:\n\
+    "from std_io import print\n\n\
+     def render[T](value: T) -> str where T: Show:\n\
     \    return to_str(value)\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
     \    print(render(f))";
   expect_error "where rejects clone invalid concrete" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ndef duplicate[T](value: T) -> T where T: Clone:\n\
+    "from std_io import print\n\n\
+     def duplicate[T](value: T) -> T where T: Clone:\n\
     \    return clone(value)\n\n\
      def main()->unit:\n\
     \    let f = fn(a: int): a\n\
@@ -718,7 +732,8 @@ def main() -> unit:
      def caller[T](a: T, b: T) -> bool where T: Show:\n\
     \    return equal(a, b)";
   check_ok "where caller propagation accepted separately checked above"
-    "from std_io import print\n\ndef equal[T](a: T, b: T) -> bool where T: Eq:\n\
+    "from std_io import print\n\n\
+     def equal[T](a: T, b: T) -> bool where T: Eq:\n\
     \    return a == b\n\
      def caller[T](a: T, b: T) -> bool where T: Eq:\n\
     \    return equal(a, b)\n\
@@ -735,7 +750,8 @@ def main() -> unit:
   expect_error "where rejects inline and where duplicate" "E_TYPE_CONSTRAINT"
     "def id[T: Eq](a: T) -> T where T: Eq:\n    return a";
   expect_error "where rejects arity conflict" "E_TYPE_ARITY"
-    "from std_io import print\n\ndef equal[T](a: T, b: T) -> bool where T: Eq:\n\
+    "from std_io import print\n\n\
+     def equal[T](a: T, b: T) -> bool where T: Eq:\n\
     \    return a == b\n\n\
      def main()->unit:\n\
     \    print(equal(1, 1, 1))";
@@ -808,8 +824,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "where C backend builds" false;
@@ -847,7 +862,6 @@ def main() -> unit:
         output;
       if status <> 0 then prerr_endline output
 
-
 let test_annotated_empty_list_in_generic_body () =
   check_ok "annotated empty list does not constrain generic parameter"
     {pia|
@@ -882,16 +896,17 @@ def f[T, U](a: T, b: U) -> T:
 |pia}
 
 let () =
-  Harness.finish [
-    test_checked_integer_arithmetic;
-    test_int64_and_checked_conversion;
-    test_user_defined_generics;
-    test_generic_records_enums;
-    test_user_defined_generic_c_backend;
-    test_generic_record_enum_c_backend;
-    test_user_defined_generic_contract;
-    test_generic_record_enum_contract;
-    test_where_clauses;
-    test_where_c_backend;
-    test_annotated_empty_list_in_generic_body;
-  ]
+  Harness.finish
+    [
+      test_checked_integer_arithmetic;
+      test_int64_and_checked_conversion;
+      test_user_defined_generics;
+      test_generic_records_enums;
+      test_user_defined_generic_c_backend;
+      test_generic_record_enum_c_backend;
+      test_user_defined_generic_contract;
+      test_generic_record_enum_contract;
+      test_where_clauses;
+      test_where_c_backend;
+      test_annotated_empty_list_in_generic_body;
+    ]

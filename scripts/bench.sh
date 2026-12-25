@@ -63,6 +63,21 @@ for example in hello basics; do
     check_phase "run.$example" $(( $(now_ms) - start ))
 done
 
+# Stdlib hot paths (string builder, JSON round-trip, list sort/map,
+# SHA-256 chain): deterministic work compiled once by the C backend.
+start=$(now_ms)
+timeout 300 dune exec bin/main.exe -- run bench/stdlib_bench.pia >"$tmp/stdlib_bench.out" 2>&1 || {
+    echo "bench: FAIL run stdlib_bench exited nonzero"
+    cat "$tmp/stdlib_bench.out"
+    exit 1
+}
+grep -qx "stdlib bench ok" "$tmp/stdlib_bench.out" || {
+    echo "bench: FAIL stdlib_bench missing ok marker"
+    cat "$tmp/stdlib_bench.out"
+    exit 1
+}
+check_phase "run.stdlib_bench" $(( $(now_ms) - start ))
+
 if [ "$failures" -ne 0 ]; then
     echo "bench: $failures phase(s) over budget"
     exit 1

@@ -14,7 +14,8 @@ let constructor_arity registry constructor =
   match constructor.Check_patterns.ctor_kind with
   | Check_patterns.RecordConstructor -> (
       match find_in registry.Check_registry.types constructor.ctor_type with
-      | Some { kind = Check_patterns.RecordType fields; _ } -> List.length fields
+      | Some { kind = Check_patterns.RecordType fields; _ } ->
+          List.length fields
       | _ -> 0)
   | Check_patterns.EnumConstructor -> (
       match find_in registry.Check_registry.types constructor.ctor_type with
@@ -52,62 +53,67 @@ let emit_constructor_definitions emitter registry ~skip_prefixes =
   in
   List.iter
     (fun constructor ->
-      let name = constructor_name constructor.Check_patterns.ctor_qualified_name in
+      let name =
+        constructor_name constructor.Check_patterns.ctor_qualified_name
+      in
       let count = constructor_arity registry constructor in
       if is_skipped constructor.Check_patterns.ctor_qualified_name then
         (* Contract-only module: the definition lives in the linked
            object; declare it so importer code can call it. *)
         emitf emitter "PValue %s(%s);" name (c_params count)
       else
-      let short_name = constructor.ctor_short_name in
-      emitf emitter "PValue %s(%s);" name (c_params count);
-      match constructor.ctor_kind with
-      | Check_patterns.RecordConstructor ->
-          let field_names =
-            match find_in registry.Check_registry.types constructor.ctor_type with
-            | Some { kind = Check_patterns.RecordType fields; _ } ->
-                List.map (fun field -> field.Check_patterns.field_name) fields
-            | _ -> []
-          in
-          let type_short_name = constructor.ctor_short_name in
-          emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
-          (if count = 0 then
-             emitf emitter "return pia_record_new(%s, 0, NULL, NULL);"
-               (c_string type_short_name)
-           else
-             let rendered_field_names =
-               String.concat ", " (List.map c_string field_names)
-             in
-             let rendered_args =
-               String.concat ", "
-                 (List.init count (fun index -> Printf.sprintf "a%d" index))
-             in
-             emitf emitter "PValue items[%d] = { %s };" count rendered_args;
-             emitf emitter "const char *field_names[%d] = { %s };" count
-               rendered_field_names;
-             emitf emitter "return pia_record_new(%s, %d, field_names, items);"
-               (c_string type_short_name) count);
-          emit emitter "}"
-      | Check_patterns.EnumConstructor ->
-          emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
-          if count = 0 then
-            emitf emitter "return pia_enum_new(%s, 0, NULL);"
-              (c_string short_name)
-          else (
-            emitf emitter "PValue items[%d] = { %s };" count (c_args count);
-            emitf emitter "return pia_enum_new(%s, %d, items);"
-              (c_string short_name) count);
-          emit emitter "}"
-      | Check_patterns.ExceptionConstructor ->
-          emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
-          if count = 0 then
-            emitf emitter "return pia_exception_new(%s, 0, NULL);"
-              (c_string short_name)
-          else (
-            emitf emitter "PValue items[%d] = { %s };" count (c_args count);
-            emitf emitter "return pia_exception_new(%s, %d, items);"
-              (c_string short_name) count);
-          emit emitter "}")
+        let short_name = constructor.ctor_short_name in
+        emitf emitter "PValue %s(%s);" name (c_params count);
+        match constructor.ctor_kind with
+        | Check_patterns.RecordConstructor ->
+            let field_names =
+              match
+                find_in registry.Check_registry.types constructor.ctor_type
+              with
+              | Some { kind = Check_patterns.RecordType fields; _ } ->
+                  List.map (fun field -> field.Check_patterns.field_name) fields
+              | _ -> []
+            in
+            let type_short_name = constructor.ctor_short_name in
+            emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
+            (if count = 0 then
+               emitf emitter "return pia_record_new(%s, 0, NULL, NULL);"
+                 (c_string type_short_name)
+             else
+               let rendered_field_names =
+                 String.concat ", " (List.map c_string field_names)
+               in
+               let rendered_args =
+                 String.concat ", "
+                   (List.init count (fun index -> Printf.sprintf "a%d" index))
+               in
+               emitf emitter "PValue items[%d] = { %s };" count rendered_args;
+               emitf emitter "const char *field_names[%d] = { %s };" count
+                 rendered_field_names;
+               emitf emitter
+                 "return pia_record_new(%s, %d, field_names, items);"
+                 (c_string type_short_name) count);
+            emit emitter "}"
+        | Check_patterns.EnumConstructor ->
+            emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
+            if count = 0 then
+              emitf emitter "return pia_enum_new(%s, 0, NULL);"
+                (c_string short_name)
+            else (
+              emitf emitter "PValue items[%d] = { %s };" count (c_args count);
+              emitf emitter "return pia_enum_new(%s, %d, items);"
+                (c_string short_name) count);
+            emit emitter "}"
+        | Check_patterns.ExceptionConstructor ->
+            emitf emitter "PIA_WEAK PValue %s(%s) {" name (c_params count);
+            if count = 0 then
+              emitf emitter "return pia_exception_new(%s, 0, NULL);"
+                (c_string short_name)
+            else (
+              emitf emitter "PValue items[%d] = { %s };" count (c_args count);
+              emitf emitter "return pia_exception_new(%s, %d, items);"
+                (c_string short_name) count);
+            emit emitter "}")
     constructors
 
 let emit_function_prototypes emitter registry =
@@ -130,7 +136,8 @@ let emit_function_prototypes emitter registry =
       List.iter
         (fun suffix ->
           emitf emitter "PValue %s(%s);"
-            (func_name (func.Check_registry.func_qualified_name ^ "__mono_" ^ suffix))
+            (func_name
+               (func.Check_registry.func_qualified_name ^ "__mono_" ^ suffix))
             (c_params (List.length func.func_params + dictionary_count)))
         (clone_suffixes_for emitter func.Check_registry.func_qualified_name);
       emitf emitter "PValue %s(PValue *pia_args, void *pia_env);"
@@ -145,4 +152,3 @@ let emit_function_prototypes emitter registry =
               (function_pointer_name clone_name))
         (clone_suffixes_for emitter func.Check_registry.func_qualified_name))
     functions
-

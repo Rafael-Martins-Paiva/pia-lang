@@ -37,7 +37,9 @@ let checked_kind_dictionary_keys registry checked_modules =
     | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
     | Ast.ConstructorValue _ ->
         ()
-    | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+    | Ast.List items
+    | Ast.Tuple items
+    | Ast.SetLiteral items
     | Ast.ArrayLiteral items ->
         List.iter (scan_expression aliases) items
     | Ast.MapLiteral entries ->
@@ -148,8 +150,10 @@ let checked_kind_dictionary_keys registry checked_modules =
         scan_expression aliases collection;
         let inner_aliases = List.remove_assoc name aliases in
         scan_block inner_aliases body
-    | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
-    | Ast.SpawnScope (body, _) | Ast.Errdefer body ->
+    | Ast.With (_, body, _)
+    | Ast.Borrow (_, _, _, body, _)
+    | Ast.SpawnScope (body, _)
+    | Ast.Errdefer body ->
         scan_block aliases body
     | Ast.Break | Ast.Continue -> ()
     | Ast.Select (cases, _) ->
@@ -173,8 +177,8 @@ let checked_kind_dictionary_keys registry checked_modules =
                     | Some source -> source
                     | None -> name
                   in
-                  if find_in registry.Check_registry.functions source <> None then
-                    Some source
+                  if find_in registry.Check_registry.functions source <> None
+                  then Some source
                   else None
               | _ -> None
             in
@@ -223,8 +227,7 @@ let checked_kind_dictionary_keys registry checked_modules =
                     (fun (_, constraints) ->
                       List.filter
                         (fun cname ->
-                          List.mem cname
-                            Check_traits.known_type_constraints)
+                          List.mem cname Check_traits.known_type_constraints)
                         constraints)
                     trait_method.trait_method_type_constraints
                 in
@@ -237,8 +240,7 @@ let checked_kind_dictionary_keys registry checked_modules =
                   List.iter2
                     (fun kind (argument : Ast.argument) ->
                       match argument.value with
-                      | Ast.Literal (Ast.StringLiteral key) ->
-                          add_key kind key
+                      | Ast.Literal (Ast.StringLiteral key) -> add_key kind key
                       | _ -> ())
                     kind_requirements suffix)
             trait.trait_methods)

@@ -1,0 +1,39 @@
+#[expose(ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
+#[cap(crypto, rng)]
+#[effect(crypto, fail, rng)]
+
+from std_crypto_error import CryptoError, _map_crypto_error, _classify_crypto_error
+
+-- Derive the Ed25519 public key from a 32-byte secret.
+#[privileges(crypto.sign)]
+def ed25519_public(secret: str) -> result[str, CryptoError]:
+    _map_crypto_error(__ed25519_public(secret))
+-- Sign a message with a 32-byte Ed25519 secret.
+#[privileges(crypto.sign)]
+def ed25519_sign(secret: str, message: str) -> result[str, CryptoError]:
+    _map_crypto_error(__ed25519_sign(secret, message))
+-- Verify an Ed25519 signature; false on any failure.
+#[privileges(crypto.verify)]
+def ed25519_verify(public: str, message: str, signature: str) -> bool:
+    __ed25519_verify(public, message, signature)
+-- Fresh (secret, public) Ed25519 keypair from OS randomness.
+#[privileges(crypto.sign, rng.bytes)]
+def ed25519_new_keypair() -> result[(str, str), CryptoError]:
+    match __random_bytes(32):
+        case Err(error):
+            return Err(_classify_crypto_error(error))
+        case Ok(secret):
+            match __ed25519_public(secret):
+                case Err(error):
+                    return Err(_classify_crypto_error(error))
+                case Ok(public):
+                    return Ok((secret, public))
+-- Derive the X25519 public key from a 32-byte secret.
+#[privileges(crypto.key_exchange)]
+def x25519_public(secret: str) -> result[str, CryptoError]:
+    _map_crypto_error(__x25519_public(secret))
+-- X25519 shared secret with a peer public key.
+#[privileges(crypto.key_exchange)]
+def x25519_shared(secret: str, peer_public: str) -> result[str, CryptoError]:
+    _map_crypto_error(__x25519_shared(secret, peer_public))

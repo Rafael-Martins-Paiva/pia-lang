@@ -87,8 +87,7 @@ let rec trait_dictionary_type_has_vars type_ =
         (fun (_, type_, _) -> trait_dictionary_type_has_vars type_)
         generic.generic_named_params
       || List.exists
-           (fun (_, _, tys) ->
-             List.exists trait_dictionary_type_has_vars tys)
+           (fun (_, _, tys) -> List.exists trait_dictionary_type_has_vars tys)
            generic.generic_constraint_args
       || trait_dictionary_type_has_vars generic.generic_return
   | TUnit | TBool | TInt | TFloat | TStr | TBytes | TError -> false
@@ -323,7 +322,6 @@ let checked_kind_dictionary_arguments current_function func type_args =
         checked_kinds)
     func.func_type_constraints
 
-
 let scheme_var_has_type_constraint current_function (var : tyvar)
     constraint_name type_args =
   List.exists
@@ -405,7 +403,11 @@ let infer_trait_type_args type_args impls =
 (* Freshen every named type variable in [tys] by name, returning the
    freshened types and the name->fresh replacements used. *)
 let freshen_named_types tys =
-  let vars = List.fold_left (fun accumulated type_ -> trait_inference_vars type_ accumulated) [] tys in
+  let vars =
+    List.fold_left
+      (fun accumulated type_ -> trait_inference_vars type_ accumulated)
+      [] tys
+  in
   let replacements = ref [] in
   List.iter
     (fun var ->
@@ -416,7 +418,11 @@ let freshen_named_types tys =
   (List.map (substitute_type !replacements) tys, !replacements)
 
 let save_var_links tys =
-  let vars = List.fold_left (fun accumulated type_ -> trait_inference_vars type_ accumulated) [] tys in
+  let vars =
+    List.fold_left
+      (fun accumulated type_ -> trait_inference_vars type_ accumulated)
+      [] tys
+  in
   List.map (fun var -> (var, var.link)) vars
 
 let restore_var_links saved =
@@ -436,16 +442,20 @@ type impl_match = {
   impl_match_constraint_checks : (string * string * ty list * ty) list;
 }
 
-let impl_pattern_tys impl =
-  impl.impl_target_type :: impl.impl_trait_type_args
+let impl_pattern_tys impl = impl.impl_target_type :: impl.impl_trait_type_args
 
 let impl_specificity_score impl =
   let tys = impl_pattern_tys impl in
-  let vars = List.fold_left (fun accumulated type_ -> trait_inference_vars type_ accumulated) [] tys in
+  let vars =
+    List.fold_left
+      (fun accumulated type_ -> trait_inference_vars type_ accumulated)
+      [] tys
+  in
   let distinct =
     List.fold_left
       (fun accumulated var ->
-        if List.mem var.name accumulated then accumulated else var.name :: accumulated)
+        if List.mem var.name accumulated then accumulated
+        else var.name :: accumulated)
       [] vars
     |> List.length
   in
@@ -454,15 +464,20 @@ let impl_specificity_score impl =
     | TVar _ -> 1
     | TList item | TOption item -> count_occurrences item
     | TTuple items | TNamed (_, items) ->
-        List.fold_left (fun total item -> total + count_occurrences item) 0 items
+        List.fold_left
+          (fun total item -> total + count_occurrences item)
+          0 items
     | TResult (ok, error) -> count_occurrences ok + count_occurrences error
     | TFun (params, return_) ->
-        List.fold_left (fun total item -> total + count_occurrences item)
-          (count_occurrences return_) params
+        List.fold_left
+          (fun total item -> total + count_occurrences item)
+          (count_occurrences return_)
+          params
     | TFunNamed (params, return_) ->
         List.fold_left
           (fun total (_, type_, _) -> total + count_occurrences type_)
-          (count_occurrences return_) params
+          (count_occurrences return_)
+          params
     | TFunGeneric generic ->
         List.fold_left
           (fun total (_, type_, _) -> total + count_occurrences type_)
@@ -476,17 +491,22 @@ let impl_specificity_score impl =
     | TList item -> 1 + count_concrete item
     | TOption item -> 1 + count_concrete item
     | TTuple items ->
-        List.fold_left (fun total item -> total + 1 + count_concrete item) 1 items
+        List.fold_left
+          (fun total item -> total + 1 + count_concrete item)
+          1 items
     | TNamed (_, items) ->
         List.fold_left (fun total item -> total + count_concrete item) 1 items
     | TResult (ok, error) -> 1 + count_concrete ok + count_concrete error
     | TFun (params, return_) ->
-        List.fold_left (fun total item -> total + count_concrete item)
-          (1 + count_concrete return_) params
+        List.fold_left
+          (fun total item -> total + count_concrete item)
+          (1 + count_concrete return_)
+          params
     | TFunNamed (params, return_) ->
         List.fold_left
           (fun total (_, type_, _) -> total + count_concrete type_)
-          (1 + count_concrete return_) params
+          (1 + count_concrete return_)
+          params
     | TFunGeneric generic ->
         List.fold_left
           (fun total (_, type_, _) -> total + count_concrete type_)
@@ -536,19 +556,15 @@ let dummy_current_function : function_info =
    when unification succeeds, does not narrow the target's variables,
    and the instantiated trait arguments render as required. *)
 let impl_covers candidate target_ty required_rendered =
-  let all =
-    candidate.impl_target_type :: candidate.impl_trait_type_args
-  in
+  let all = candidate.impl_target_type :: candidate.impl_trait_type_args in
   let freshened, _replacements = freshen_named_types all in
   let saved = save_var_links [ target_ty ] in
   let covers =
     try
-      (match freshened with
+      match freshened with
       | target_fresh :: args_fresh ->
           unify target_fresh target_ty;
-          let rendered =
-            rendered_type_args (List.map prune args_fresh)
-          in
+          let rendered = rendered_type_args (List.map prune args_fresh) in
           let unchanged =
             List.for_all
               (fun (var, link) ->
@@ -559,7 +575,7 @@ let impl_covers candidate target_ty required_rendered =
               saved
           in
           unchanged && rendered = required_rendered
-      | [] -> false)
+      | [] -> false
     with Check_error _ -> false
   in
   restore_var_links saved;
@@ -572,7 +588,7 @@ let rec constraint_implies_supertrait registry visited subtrait_key
   else if
     subtrait_key = target_key
     && (rendered_type_args subtrait_args = rendered_type_args target_args
-        || try_match_trait_impl_args target_args subtrait_args)
+       || try_match_trait_impl_args target_args subtrait_args)
   then true
   else
     match Hashtbl.find_opt registry.traits subtrait_key with
@@ -594,13 +610,12 @@ let rec constraint_implies_supertrait registry visited subtrait_key
             let super_args =
               List.map (substitute_type replacements) super_tys
             in
-            constraint_implies_supertrait registry
-              (visit_key :: visited) super_key super_args target_key
-              target_args self_ty)
+            constraint_implies_supertrait registry (visit_key :: visited)
+              super_key super_args target_key target_args self_ty)
           trait.trait_supertraits
 
-let rec scheme_var_has_or_infers_type_constraint registry current_function
-    var constraint_name type_args =
+let rec scheme_var_has_or_infers_type_constraint registry current_function var
+    constraint_name type_args =
   if
     scheme_var_has_type_constraint current_function var constraint_name
       type_args
@@ -610,8 +625,9 @@ let rec scheme_var_has_or_infers_type_constraint registry current_function
       match remaining with
       | [] -> false
       | (type_param, name, checked_args) :: rest ->
-          if type_param = var.name && name = constraint_name
-             && try_match_trait_impl_args type_args checked_args
+          if
+            type_param = var.name && name = constraint_name
+            && try_match_trait_impl_args type_args checked_args
           then true
           else if
             type_param = var.name
@@ -634,8 +650,8 @@ and check_type_satisfies_with_args registry current_function type_param_name
   let ok =
     match type_ with
     | TVar var ->
-        scheme_var_has_or_infers_type_constraint registry current_function
-          var constraint_name type_args
+        scheme_var_has_or_infers_type_constraint registry current_function var
+          constraint_name type_args
     | TError -> true
     | type_ -> (
         match constraint_name with
@@ -678,8 +694,7 @@ and check_type_satisfies_with_args registry current_function type_param_name
                     (try_impl_match registry impl type_))
                 impls
               |> List.filter (fun (_, matched) ->
-                     impl_match_constraints_ok registry current_function
-                       matched)
+                     impl_match_constraints_ok registry current_function matched)
             in
             let matching_rendered =
               List.filter_map
@@ -725,7 +740,7 @@ and check_type_satisfies_with_args registry current_function type_param_name
 and try_impl_match registry impl receiver =
   match prune receiver with
   | TVar _ -> None
-  | _ ->
+  | _ -> (
       let assoc_tys =
         List.map (fun (_, _, type_) -> type_) impl.impl_associated_types
       in
@@ -739,73 +754,71 @@ and try_impl_match registry impl receiver =
       let freshened, replacements = freshen_named_types all in
       let pattern_args, _ = freshen_named_types impl.impl_trait_type_args in
       let saved = save_var_links [ receiver ] in
-      (try
-         (match freshened with
-         | target_fresh :: rest ->
-             unify target_fresh receiver;
-             let trait_args_fresh =
-               List.filteri
-                 (fun index _ -> index < List.length impl.impl_trait_type_args)
-                 rest
-             in
-             let assoc_fresh =
-               List.filteri
-                 (fun index _ -> index >= List.length impl.impl_trait_type_args)
-                 rest
-             in
-             let constraint_checks =
-               List.filter_map
-                 (fun (param, cname, stored_tys) ->
-                   match List.assoc_opt param replacements with
-                   | None -> None
-                   | Some fresh_ty ->
-                       Some
-                         ( param,
-                           cname,
-                           List.map
-                             (fun ty ->
-                               prune (substitute_type replacements ty))
-                             stored_tys,
-                           prune fresh_ty ))
-                 impl.impl_constraints
-             in
-             let constraints_ok =
-               List.for_all
-                 (fun (param, cname, arg_tys, param_ty) ->
-                   match param_ty with
-                   | TVar _ -> true
-                   | _ -> (
-                       try
-                         check_type_satisfies_with_args registry
-                           dummy_current_function param cname arg_tys
-                           param_ty;
-                         true
-                       with Check_error _ -> false))
-                 constraint_checks
-             in
-             let trait_args = List.map prune trait_args_fresh in
-             let assoc_types =
-               List.map2
-                 (fun (name, params, _) type_ -> (name, params, prune type_))
-                 impl.impl_associated_types assoc_fresh
-             in
-             restore_var_links saved;
-             (if constraints_ok then
-                Some
-                  {
-                    impl_match_impl = impl;
-                    impl_match_pattern_args = pattern_args;
-                    impl_match_trait_args = trait_args;
-                    impl_match_assoc_types = assoc_types;
-                    impl_match_constraint_checks = constraint_checks;
-                  }
-              else None)
-         | [] ->
-             restore_var_links saved;
-             None)
-       with Check_error _ ->
-         restore_var_links saved;
-         None)
+      try
+        match freshened with
+        | target_fresh :: rest ->
+            unify target_fresh receiver;
+            let trait_args_fresh =
+              List.filteri
+                (fun index _ -> index < List.length impl.impl_trait_type_args)
+                rest
+            in
+            let assoc_fresh =
+              List.filteri
+                (fun index _ -> index >= List.length impl.impl_trait_type_args)
+                rest
+            in
+            let constraint_checks =
+              List.filter_map
+                (fun (param, cname, stored_tys) ->
+                  match List.assoc_opt param replacements with
+                  | None -> None
+                  | Some fresh_ty ->
+                      Some
+                        ( param,
+                          cname,
+                          List.map
+                            (fun ty -> prune (substitute_type replacements ty))
+                            stored_tys,
+                          prune fresh_ty ))
+                impl.impl_constraints
+            in
+            let constraints_ok =
+              List.for_all
+                (fun (param, cname, arg_tys, param_ty) ->
+                  match param_ty with
+                  | TVar _ -> true
+                  | _ -> (
+                      try
+                        check_type_satisfies_with_args registry
+                          dummy_current_function param cname arg_tys param_ty;
+                        true
+                      with Check_error _ -> false))
+                constraint_checks
+            in
+            let trait_args = List.map prune trait_args_fresh in
+            let assoc_types =
+              List.map2
+                (fun (name, params, _) type_ -> (name, params, prune type_))
+                impl.impl_associated_types assoc_fresh
+            in
+            restore_var_links saved;
+            if constraints_ok then
+              Some
+                {
+                  impl_match_impl = impl;
+                  impl_match_pattern_args = pattern_args;
+                  impl_match_trait_args = trait_args;
+                  impl_match_assoc_types = assoc_types;
+                  impl_match_constraint_checks = constraint_checks;
+                }
+            else None
+        | [] ->
+            restore_var_links saved;
+            None
+      with Check_error _ ->
+        restore_var_links saved;
+        None)
 
 (* Select the most specific impl whose target pattern matches the
    receiver (specialization). Equally specific matching impls are an
@@ -814,7 +827,7 @@ and select_impl_match registry trait_key receiver ~method_name
     ~expected_rendered =
   match prune receiver with
   | TVar _ -> None
-  | _ ->
+  | _ -> (
       let impls =
         match Hashtbl.find_opt registry.trait_impls trait_key with
         | Some impls -> impls
@@ -827,7 +840,9 @@ and select_impl_match registry trait_key receiver ~method_name
             List.filter (fun impl -> impl.impl_method_name = name) impls
       in
       let candidates =
-        List.filter_map (fun impl -> try_impl_match registry impl receiver) impls
+        List.filter_map
+          (fun impl -> try_impl_match registry impl receiver)
+          impls
       in
       let candidates =
         match expected_rendered with
@@ -862,7 +877,7 @@ and select_impl_match registry trait_key receiver ~method_name
               (impl_specificity_score right.impl_match_impl))
           candidates
       in
-      (match sorted with
+      match sorted with
       | [] -> None
       | [ best ] -> Some best
       | best :: second :: _ ->
@@ -893,8 +908,8 @@ and impl_match_constraints_ok registry current_function matched =
       | TVar var when var.name = "_" -> true
       | _ -> (
           try
-            check_type_satisfies_with_args registry current_function param
-              cname arg_tys param_ty;
+            check_type_satisfies_with_args registry current_function param cname
+              arg_tys param_ty;
             true
           with Check_error _ -> false))
     matched.impl_match_constraint_checks
@@ -938,13 +953,13 @@ let user_trait_dictionary_arguments registry func type_args =
              dictionary construction picks that impl. *)
           let concrete_dispatch_name =
             match
-              select_impl_match registry
-                requirement.dictionary_trait_name receiver_type
-                ~method_name:None ~expected_rendered:(Some rendered_args)
+              select_impl_match registry requirement.dictionary_trait_name
+                receiver_type ~method_name:None
+                ~expected_rendered:(Some rendered_args)
             with
             | Some matched ->
-                concrete_dispatch_name
-                ^ "|" ^ matched.impl_match_impl.impl_type_key
+                concrete_dispatch_name ^ "|"
+                ^ matched.impl_match_impl.impl_type_key
             | None -> concrete_dispatch_name
           in
           Ast.Literal (Ast.StringLiteral concrete_dispatch_name)
@@ -1031,12 +1046,11 @@ let check_named_type_constraints registry current_function type_ =
                    after the constructor expression is checked, e.g.
                    a payload-free enum case like `Nothing`. Named
                    scheme variables still propagate-check below. *)
-                (match prune type_arg with
+                match prune type_arg with
                 | TVar var when var.name = "_" -> ()
                 | _ ->
-                    check_type_satisfies_with_args registry
-                      current_function type_param_name constraint_name
-                      checked_args type_arg))
+                    check_type_satisfies_with_args registry current_function
+                      type_param_name constraint_name checked_args type_arg)
               constraints)
           info.type_param_constraints
   in
@@ -1057,7 +1071,9 @@ let check_named_type_constraints registry current_function type_ =
         List.iter (fun (_, type_, _) -> visit type_) params;
         visit return_
     | TFunGeneric generic ->
-        List.iter (fun (_, type_, _) -> visit type_) generic.generic_named_params;
+        List.iter
+          (fun (_, type_, _) -> visit type_)
+          generic.generic_named_params;
         List.iter
           (fun (_, _, tys) -> List.iter visit tys)
           generic.generic_constraint_args;
@@ -1065,7 +1081,6 @@ let check_named_type_constraints registry current_function type_ =
     | _ -> ()
   in
   visit type_
-
 
 (* Serializable shapes for the safe-serialization slice: primitive,
    list/array/set/map/tuple/option/result composites, and named
@@ -1086,11 +1101,11 @@ let serializable_type ~forbidden_labels registry type_ =
         go visited element
     | TTuple items -> List.for_all (go visited) items
     | TResult (ok, error) -> go visited ok && go visited error
-    | TNamed (name, args) ->
+    | TNamed (name, args) -> (
         let visit_key = (name, rendered_type_args args) in
         if List.mem visit_key visited then true
         else
-          (match Hashtbl.find_opt registry.types name with
+          match Hashtbl.find_opt registry.types name with
           | None -> false
           | Some info ->
               let has_attr attribute_name =
@@ -1115,9 +1130,7 @@ let serializable_type ~forbidden_labels registry type_ =
               if has_attr "opaque" || has_attr "linear" || forbidden then false
               else
                 let visited = visit_key :: visited in
-                let replacements =
-                  List.combine info.type_params args
-                in
+                let replacements = List.combine info.type_params args in
                 let component_tys =
                   match info.kind with
                   | RecordType fields ->
@@ -1154,7 +1167,8 @@ let forbidden_data_labels ~strict =
 let check_serializable ~strict registry type_ =
   if
     not
-      (serializable_type ~forbidden_labels:(forbidden_data_labels ~strict)
+      (serializable_type
+         ~forbidden_labels:(forbidden_data_labels ~strict)
          registry type_)
   then
     fail ~code:"E_SERIALIZE"
@@ -1187,10 +1201,9 @@ let expand_named_projections self_base assoc_map type_ =
         match String.split_on_char ':' key with
         | [ base; ""; associated ] when base = "Self" -> (
             match List.assoc_opt associated assoc_map with
-            | Some (params, assoc_ty)
-              when List.length params = List.length args ->
-                go
-                  (substitute_type (List.combine params args) assoc_ty)
+            | Some (params, assoc_ty) when List.length params = List.length args
+              ->
+                go (substitute_type (List.combine params args) assoc_ty)
             | _ -> (
                 match self_base with
                 | Some renamed_base ->
@@ -1201,8 +1214,7 @@ let expand_named_projections self_base assoc_map type_ =
     | TOption item -> TOption (go item)
     | TResult (ok, error) -> TResult (go ok, go error)
     | TTuple items -> TTuple (List.map go items)
-    | TFun (params, return_type) ->
-        TFun (List.map go params, go return_type)
+    | TFun (params, return_type) -> TFun (List.map go params, go return_type)
     | TFunNamed (params, return_type) ->
         TFunNamed
           ( List.map

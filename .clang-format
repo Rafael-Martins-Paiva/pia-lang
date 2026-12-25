@@ -1,0 +1,23 @@
+# Pia runtime (C99) style — see docs/STYLE.md.
+# Tuned to the conventions already used in runtime/*.c and runtime/*.h:
+# 4-space indent, K&R braces, pointers attached to the name, one-liner
+# helpers/if-statements kept on a single line, includes never reordered.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+IndentCaseLabels: true
+PointerAlignment: Right
+SpaceAfterCStyleCast: false
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+BreakStringLiterals: false
+BinPackArguments: false
+BinPackParameters: false
+MaxEmptyLinesToKeep: 1

@@ -1,6 +1,5 @@
 module Driver = Pia.Driver
 module Diagnostic = Pia.Diagnostic
-
 open Cli_common
 
 let run_repl () =
@@ -8,15 +7,6 @@ let run_repl () =
   (try Sys.remove directory with Sys_error _ -> ());
   (try Sys.mkdir directory 0o700 with Sys_error _ -> ());
   let source_name = Filename.concat directory "repl.pia" in
-  let contains_substring haystack needle =
-    let needle_length = String.length needle in
-    let rec search index =
-      if index + needle_length > String.length haystack then false
-      else if String.sub haystack index needle_length = needle then true
-      else search (index + 1)
-    in
-    needle_length = 0 || search 0
-  in
   let rtrim line =
     let rec last index =
       if index < 0 then -1
@@ -28,14 +18,7 @@ let run_repl () =
     let end_index = last (String.length line - 1) in
     if end_index < 0 then "" else String.sub line 0 (end_index + 1)
   in
-  let remove_if_exists path =
-    if Sys.file_exists path then try Sys.remove path with Sys_error _ -> ()
-  in
-  let artifact =
-    match Filename.chop_suffix_opt ~suffix:".pia" source_name with
-    | Some base -> base ^ ".exe"
-    | None -> source_name ^ ".exe"
-  in
+  let artifact = artifact_base source_name in
   let write_source source =
     remove_if_exists source_name;
     let channel = open_out_bin source_name in
@@ -55,8 +38,7 @@ let run_repl () =
     let body =
       String.concat "\n"
         (List.map
-           (fun line ->
-             if String.trim line = "" then "" else "    " ^ line)
+           (fun line -> if String.trim line = "" then "" else "    " ^ line)
            body_lines)
     in
     stdio_import ^ decls ^ "\ndef main() -> unit:\n" ^ body ^ "\n"
@@ -65,7 +47,9 @@ let run_repl () =
     let source = program_source ~decls ~body_lines in
     match
       Pia.check_source ~source_name ~contents:source
-        ~options:{ Driver.default_options with Pia__Check_session.strict = false } ()
+        ~options:
+          { Driver.default_options with Pia__Check_session.strict = false }
+        ()
     with
     | Ok () -> true
     | Error diagnostics ->
@@ -81,7 +65,8 @@ let run_repl () =
     let ran =
       match
         Pia.build_source ~source_name ~contents:source
-          ~options:{ Driver.default_options with Pia__Check_session.strict = false }
+          ~options:
+            { Driver.default_options with Pia__Check_session.strict = false }
           ()
       with
       | Error diagnostics ->
@@ -93,13 +78,10 @@ let run_repl () =
               Filename.concat Filename.current_dir_name artifact
             else artifact
           in
-          let status = Sys.command (Filename.quote executable) in
+          let status = exec_and_wait executable [] in
           if status <> 0 then (
             print_diagnostics
-              [
-                Diagnostic.error ~code:"E_RUN"
-                  ~message:"expression evaluation failed" ();
-              ];
+              [ Diagnostic.error ~code:"E_RUN" ~message:"evaluation failed" () ];
             false)
           else true
     in
@@ -113,7 +95,6 @@ let run_repl () =
     let is_ident_start c =
       (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
     in
-    let is_ident_char c = is_ident_start c || (c >= '0' && c <= '9') in
     if length = 0 || not (is_ident_start line.[0]) then false
     else
       let rec scan index =
@@ -177,7 +158,7 @@ let run_repl () =
           let descriptor =
             Unix.openfile path
               [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ]
-              0o666
+              0o600
           in
           ignore
             (Unix.write_substring descriptor (line ^ "\n") 0
@@ -187,15 +168,13 @@ let run_repl () =
   in
   let history_entries = ref (load_history ()) in
   let record_history line =
-    if String.trim line <> "" then begin
+    if String.trim line <> "" then (
       let trimmed = rtrim line in
       history_entries :=
-        (if List.length !history_entries >= 1000 then
-           List.tl !history_entries
+        (if List.length !history_entries >= 1000 then List.tl !history_entries
          else !history_entries)
         @ [ trimmed ];
-      append_history_entry trimmed
-    end
+      append_history_entry trimmed)
   in
   let ident_words text =
     let words = ref [] in
@@ -203,24 +182,21 @@ let run_repl () =
     let is_start c =
       (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
     in
-    let is_char c = is_start c || (c >= '0' && c <= '9') in
     let index = ref 0 in
     while !index < length do
-      if is_start text.[!index] then begin
+      if is_start text.[!index] then (
         let start = !index in
-        while !index < length && is_char text.[!index] do
+        while !index < length && is_ident_char text.[!index] do
           incr index
         done;
-        words :=
-          String.sub text start (!index - start) :: !words
-      end else incr index
+        words := String.sub text start (!index - start) :: !words)
+      else incr index
     done;
     !words
   in
   let completion_candidates decls =
     let words =
-      Pia__Token.keywords
-      @ ident_words decls
+      Pia__Token.keywords @ ident_words decls
       @ List.concat_map ident_words !history_entries
     in
     List.sort_uniq String.compare words
@@ -231,8 +207,8 @@ let run_repl () =
      history words. *)
   let read_line_raw ~prompt ~candidates () =
     if not (Unix.isatty Unix.stdin) then
-      (try Some (input_line stdin) with End_of_file -> None)
-    else begin
+      try Some (input_line stdin) with End_of_file -> None
+    else
       let saved = Unix.tcgetattr Unix.stdin in
       let raw =
         {
@@ -277,11 +253,11 @@ let run_repl () =
         let text = Buffer.contents buffer in
         let pos = !cursor in
         let new_text =
-          String.sub text 0 pos
-          ^ String.make 1 c
-          ^ (if pos < String.length text then
-               String.sub text pos (String.length text - pos)
-             else "")
+          String.sub text 0 pos ^ String.make 1 c
+          ^
+          if pos < String.length text then
+            String.sub text pos (String.length text - pos)
+          else ""
         in
         Buffer.clear buffer;
         Buffer.add_string buffer new_text;
@@ -289,44 +265,42 @@ let run_repl () =
         redraw ()
       in
       let backspace () =
-        if !cursor > 0 then begin
+        if !cursor > 0 then (
           let text = Buffer.contents buffer in
           let pos = !cursor in
           let new_text =
             String.sub text 0 (pos - 1)
-            ^ (if pos < String.length text then
-                 String.sub text pos (String.length text - pos)
-               else "")
+            ^
+            if pos < String.length text then
+              String.sub text pos (String.length text - pos)
+            else ""
           in
           Buffer.clear buffer;
           Buffer.add_string buffer new_text;
           cursor := pos - 1;
-          redraw ()
-        end
+          redraw ())
       in
       let history_move step =
         let entries = !history_entries in
         if entries <> [] then
           match !history_index with
           | None ->
-              if step < 0 then begin
+              if step < 0 then (
                 stash := Buffer.contents buffer;
                 let idx = List.length entries - 1 in
                 history_index := Some idx;
-                set_buffer (List.nth entries idx)
-              end
+                set_buffer (List.nth entries idx))
           | Some idx ->
               let next = idx + step in
-              if next < 0 then begin
+              if next < 0 then (
                 history_index := Some 0;
-                set_buffer (List.nth entries 0)
-              end else if next >= List.length entries then begin
+                set_buffer (List.nth entries 0))
+              else if next >= List.length entries then (
                 history_index := None;
-                set_buffer !stash
-              end else begin
+                set_buffer !stash)
+              else (
                 history_index := Some next;
-                set_buffer (List.nth entries next)
-              end
+                set_buffer (List.nth entries next))
       in
       let common_prefix words =
         match words with
@@ -352,34 +326,27 @@ let run_repl () =
       let complete () =
         let text = Buffer.contents buffer in
         let pos = !cursor in
-        let is_char c =
-          (c >= 'a' && c <= 'z')
-          || (c >= 'A' && c <= 'Z')
-          || (c >= '0' && c <= '9')
-          || c = '_'
-        in
         let rec start_of i =
-          if i <= 0 || not (is_char text.[i - 1]) then i
+          if i <= 0 || not (is_ident_char text.[i - 1]) then i
           else start_of (i - 1)
         in
         let start = start_of pos in
         let prefix = String.sub text start (pos - start) in
-        if prefix <> "" then begin
+        if prefix <> "" then
           let matches =
             List.filter
-              (fun word ->
-                String.starts_with ~prefix word && word <> prefix)
+              (fun word -> String.starts_with ~prefix word && word <> prefix)
               candidates
           in
           match matches with
           | [] -> ()
           | [ one ] ->
               let new_text =
-                String.sub text 0 start
-                ^ one
-                ^ (if pos < String.length text then
-                     String.sub text pos (String.length text - pos)
-                   else "")
+                String.sub text 0 start ^ one
+                ^
+                if pos < String.length text then
+                  String.sub text pos (String.length text - pos)
+                else ""
               in
               Buffer.clear buffer;
               Buffer.add_string buffer new_text;
@@ -387,31 +354,27 @@ let run_repl () =
               redraw ()
           | _ ->
               let common = common_prefix (prefix :: matches) in
-              if String.length common > String.length prefix then begin
+              if String.length common > String.length prefix then (
                 let new_text =
-                  String.sub text 0 start
-                  ^ common
-                  ^ (if pos < String.length text then
-                       String.sub text pos (String.length text - pos)
-                     else "")
+                  String.sub text 0 start ^ common
+                  ^
+                  if pos < String.length text then
+                    String.sub text pos (String.length text - pos)
+                  else ""
                 in
                 Buffer.clear buffer;
                 Buffer.add_string buffer new_text;
                 cursor := start + String.length common;
-                redraw ()
-              end else begin
+                redraw ())
+              else (
                 Printf.fprintf stdout "\n%s\n" (String.concat "  " matches);
                 output_string stdout prompt;
                 output_string stdout (Buffer.contents buffer);
-                let backspaces =
-                  Buffer.length buffer - !cursor
-                in
+                let backspaces = Buffer.length buffer - !cursor in
                 for _ = 1 to backspaces do
                   output_char stdout '\b'
                 done;
-                flush stdout
-              end
-        end
+                flush stdout)
       in
       let handle_escape () =
         match read_byte () with
@@ -420,17 +383,26 @@ let run_repl () =
             | Some 'A' -> history_move (-1)
             | Some 'B' -> history_move 1
             | Some 'C' ->
-                if !cursor < Buffer.length buffer then begin
+                if !cursor < Buffer.length buffer then (
                   incr cursor;
                   output_string stdout "\027[C";
-                  flush stdout
-                end
+                  flush stdout)
             | Some 'D' ->
-                if !cursor > 0 then begin
+                if !cursor > 0 then (
                   decr cursor;
                   output_char stdout '\b';
-                  flush stdout
-                end
+                  flush stdout)
+            | Some c when c >= '0' && c <= '9' ->
+                (* Other CSI sequences (e.g. Delete `[3~`): consume up
+                   to and including the final byte instead of letting
+                   the tail be inserted as input. *)
+                let rec consume_final () =
+                  match read_byte () with
+                  | Some final when final < '@' || final > '~' ->
+                      consume_final ()
+                  | _ -> ()
+                in
+                consume_final ()
             | _ -> ())
         | _ -> ()
       in
@@ -465,11 +437,10 @@ let run_repl () =
         | Some _ -> loop ()
       in
       Unix.tcsetattr Unix.stdin Unix.TCSANOW raw;
-      (try loop ()
-       with exn ->
-         restore ();
-         raise exn)
-    end
+      try loop ()
+      with exn ->
+        restore ();
+        raise exn
   in
   (* Multiline continuation is decided by scanning the accumulated
      lines, never by parsing: unbalanced brackets, an open string,
@@ -491,9 +462,8 @@ let run_repl () =
           else if c = '"' then scan (index + 1) false false
           else scan (index + 1) true false
         else if c = '"' then scan (index + 1) true false
-        else if
-          c = '-' && index + 1 < length && line.[index + 1] = '-'
-        then index
+        else if c = '-' && index + 1 < length && line.[index + 1] = '-' then
+          index
         else if c = '*' && index + 1 < length && line.[index + 1] = '-' then
           let rec find_close cursor =
             if cursor + 1 >= length then length
@@ -522,8 +492,7 @@ let run_repl () =
           else if c = '"' then scan (index + 1) depth false false in_comment
           else scan (index + 1) depth true false in_comment
         else if in_comment then
-          if at index '-' then
-            scan (index + 2) depth false false false
+          if at index '-' then scan (index + 2) depth false false false
           else scan (index + 1) depth false false true
         else
           match c with
@@ -532,8 +501,7 @@ let run_repl () =
                 if i >= length || text.[i] = '\n' then i else to_eol (i + 1)
               in
               scan (to_eol index) depth false false false
-          | '*' when at index '-' ->
-              scan (index + 2) depth false false true
+          | '*' when at index '-' -> scan (index + 2) depth false false true
           | '"' -> scan (index + 1) depth true false false
           | '(' | '[' | '{' -> scan (index + 1) (depth + 1) false false false
           | ')' | ']' | '}' ->
@@ -551,9 +519,9 @@ let run_repl () =
     let before = line.[llen - wlen - 1] in
     not
       ((before >= 'a' && before <= 'z')
-       || (before >= 'A' && before <= 'Z')
-       || (before >= '0' && before <= '9')
-       || before = '_')
+      || (before >= 'A' && before <= 'Z')
+      || (before >= '0' && before <= '9')
+      || before = '_')
   in
   let trailing_continuation lines =
     let rec last_code = function
@@ -570,9 +538,8 @@ let run_repl () =
         let ends suffix = String.ends_with ~suffix code in
         code <> ""
         && (List.exists ends [ ","; "+"; "-"; "*"; "/"; "%" ]
-            || List.exists ends [ "=="; "!="; "<="; ">="; "="; "." ]
-            || ends_with_word "and" code
-            || ends_with_word "or" code)
+           || List.exists ends [ "=="; "!="; "<="; ">="; "="; "." ]
+           || ends_with_word "and" code || ends_with_word "or" code)
   in
   let bracket_or_string lines =
     let depth, in_string, in_comment = scan_state lines in
@@ -612,7 +579,14 @@ let run_repl () =
   let is_statement_start first =
     List.mem (first_word first)
       [
-        "if"; "while"; "for"; "match"; "try"; "with"; "borrow"; "select";
+        "if";
+        "while";
+        "for";
+        "match";
+        "try";
+        "with";
+        "borrow";
+        "select";
         "errdefer";
       ]
   in
@@ -622,28 +596,29 @@ let run_repl () =
       else "from std_io import print\n"
     in
     let source =
-      stdio_import ^ decls
-      ^ "\ndef __repl_probe():\n    return (" ^ expression ^ ")\n"
+      stdio_import ^ decls ^ "\ndef __repl_probe():\n    return (" ^ expression
+      ^ ")\n"
     in
     match
       Pia.check_source_checked ~source_name ~contents:source
-        ~options:{ Driver.default_options with Pia__Check_session.strict = false } ()
+        ~options:
+          { Driver.default_options with Pia__Check_session.strict = false }
+        ()
     with
-    | Ok checked ->
+    | Ok checked -> (
         let probes =
           List.concat_map
             (fun (m : Pia__Checker.checked_module) ->
               m.Pia__Checker.checked_functions)
             checked.Pia__Checker.modules
         in
-        (match
-           List.find_opt
-             (fun (f : Pia__Checker.checked_function) ->
-               f.Pia__Checker.checked_function_info
-                 .Pia__Check_registry.func_short_name
-               = "__repl_probe")
-             probes
-         with
+        match
+          List.find_opt
+            (fun (f : Pia__Checker.checked_function) ->
+              f.Pia__Checker.checked_function_info
+                .Pia__Check_registry.func_short_name = "__repl_probe")
+            probes
+        with
         | Some probe ->
             print_endline
               (Pia__Check_types.type_name
@@ -660,6 +635,8 @@ let run_repl () =
         "quit / exit    leave the REPL";
         "Up/down arrows recall history; TAB completes identifiers";
         "               (history persists in ~/.pia_repl_history)";
+        "Note: declarations are replayed on every entry, so their";
+        "      side effects (e.g. print calls) run again each time.";
       ]
   in
   let rec loop decls =
@@ -680,7 +657,7 @@ let run_repl () =
             (String.trim (String.sub first 6 (String.length first - 6)));
           loop decls)
         else if first = "" then loop decls
-        else (
+        else
           let rec collect acc =
             if not (incomplete acc) then acc
             else (
@@ -717,19 +694,18 @@ let run_repl () =
                   join_continuations seen
                     ((rtrim first ^ " " ^ String.trim second) :: rest)
                 else
-                  first :: join_continuations (seen @ [ first ])
-                               (second :: rest)
+                  first :: join_continuations (seen @ [ first ]) (second :: rest)
           in
           let trimmed_lines = join_continuations [] trimmed_lines in
           let block = String.concat "\n" trimmed_lines ^ "\n" in
-          if is_declaration_start first || is_assignment first then (
+          if is_declaration_start first || is_assignment first then
             let candidate = decls ^ block in
             if check_program candidate [ "unit" ] then loop candidate
-            else loop decls)
-          else if is_statement_start first then (
+            else loop decls
+          else if is_statement_start first then
             let _ = build_and_run decls trimmed_lines in
-            loop decls)
-          else if List.length trimmed_lines > 1 then (
+            loop decls
+          else if List.length trimmed_lines > 1 then
             (* A multiline expression keeps its own indentation under
                the wrapping print call; the closing paren gets its
                own line so block-shaped expressions stay aligned. *)
@@ -752,11 +728,11 @@ let run_repl () =
                   ("print(" ^ first_line) :: (init @ [ last ^ ")" ])
             in
             let _ = build_and_run decls body in
-            loop decls)
+            loop decls
           else
             let _ = build_and_run decls [ "print(" ^ first ^ ")" ] in
-            loop decls)
+            loop decls
   in
   loop "";
   remove_if_exists source_name;
-  (try Unix.rmdir directory with Unix.Unix_error _ -> ())
+  try Unix.rmdir directory with Unix.Unix_error _ -> ()

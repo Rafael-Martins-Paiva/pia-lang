@@ -105,7 +105,9 @@ let verify_release registry ~release ~no_expose_all ~unseal ~module_name
   let _ = registry in
   let _ = module_name in
   let confirmations = Check_attributes.validate_confirm module_attributes in
-  let policies = Check_attributes.attribute_payload "policy" module_attributes in
+  let policies =
+    Check_attributes.attribute_payload "policy" module_attributes
+  in
   let no_expose_all = no_expose_all || List.mem "no_expose_all" policies in
   let no_expose_all_in_release = List.mem "no_expose_all_in_release" policies in
   if exposed_all then (

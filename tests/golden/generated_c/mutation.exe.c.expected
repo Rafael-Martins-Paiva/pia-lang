@@ -247,6 +247,7 @@ void pia_init_std_security(void);
 void pia_init_std_io(void);
 void pia_init_mutation(void);
 PIA_WEAK PValue pia_fn_std_security__secret(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -261,6 +262,7 @@ pia_t0_result = pia_unit();
 return pia_t0_result;
 }
 PIA_WEAK PValue pia_fn_std_security__untrusted(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -275,6 +277,7 @@ pia_t3_result = pia_unit();
 return pia_t3_result;
 }
 PIA_WEAK PValue pia_fn_std_security__untrusted__mono_str(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -289,6 +292,7 @@ pia_t6_result = pia_unit();
 return pia_t6_result;
 }
 PIA_WEAK PValue pia_fn_std_security__tenant_scoped(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -303,6 +307,7 @@ pia_t9_result = pia_unit();
 return pia_t9_result;
 }
 PIA_WEAK PValue pia_fn_std_security__trusted(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -317,6 +322,7 @@ pia_t12_result = pia_unit();
 return pia_t12_result;
 }
 PIA_WEAK PValue pia_fn_std_security__tenant_id(PValue pia_var_name_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_name = pia_alloc();
 *pia_var_name = pia_var_name_arg;
@@ -331,6 +337,7 @@ pia_t15_result = pia_unit();
 return pia_t15_result;
 }
 PIA_WEAK PValue pia_fn_std_security__tenant_same(PValue pia_var_left_arg, PValue pia_var_right_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_left = pia_alloc();
 *pia_var_left = pia_var_left_arg;
@@ -359,6 +366,7 @@ pia_t18_result = pia_unit();
 return pia_t18_result;
 }
 PIA_WEAK PValue pia_fn_std_security__tenant_scoped_for(PValue pia_var_tenant_arg, PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_tenant = pia_alloc();
 *pia_var_tenant = pia_var_tenant_arg;
@@ -377,6 +385,7 @@ pia_t26_result = pia_unit();
 return pia_t26_result;
 }
 PIA_WEAK PValue pia_fn_std_security__open_for_tenant(PValue pia_var_value_arg, PValue pia_var_tenant_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -396,6 +405,7 @@ pia_t30_result = pia_unit();
 return pia_t30_result;
 }
 PIA_WEAK PValue pia_fn_std_security__has_grant(PValue pia_var_verb_arg, PValue pia_var_scope_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_verb = pia_alloc();
 *pia_var_verb = pia_var_verb_arg;
@@ -414,6 +424,7 @@ pia_t35_result = pia_unit();
 return pia_t35_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -427,6 +438,7 @@ pia_t39_result = pia_t41_call;
 return pia_t39_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_list__int(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -440,6 +452,7 @@ pia_t42_result = pia_t44_call;
 return pia_t42_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print__mono_mutation__Outer(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -453,6 +466,7 @@ pia_t45_result = pia_t47_call;
 return pia_t45_result;
 }
 PIA_WEAK PValue pia_fn_std_io__secure_log(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -466,6 +480,7 @@ pia_t48_result = pia_t50_call;
 return pia_t48_result;
 }
 PIA_WEAK PValue pia_fn_std_io__eprint(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -479,6 +494,7 @@ pia_t51_result = pia_t53_call;
 return pia_t51_result;
 }
 PIA_WEAK PValue pia_fn_std_io__print_html(PValue pia_var_value_arg) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue *pia_var_value = pia_alloc();
 *pia_var_value = pia_var_value_arg;
@@ -492,6 +508,7 @@ pia_t54_result = pia_t56_call;
 return pia_t54_result;
 }
 PIA_WEAK PValue pia_fn_std_io__read_line(void) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue pia_t57_result = pia_unit();
 {
@@ -501,6 +518,7 @@ pia_t57_result = pia_t58_call;
 return pia_t57_result;
 }
 PIA_WEAK PValue pia_fn_std_io__read_all(void) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue pia_t59_result = pia_unit();
 {
@@ -510,6 +528,7 @@ pia_t59_result = pia_t60_call;
 return pia_t59_result;
 }
 PIA_WEAK PValue pia_fn_std_io__read_line_untrusted(void) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue pia_t61_result = pia_unit();
 {
@@ -552,6 +571,7 @@ pia_t61_result = pia_t63_match;
 return pia_t61_result;
 }
 PIA_WEAK PValue pia_fn_mutation__main(void) {
+pia_stack_check();
 pia_gc_safepoint();
 PValue pia_t71_result = pia_unit();
 {
@@ -633,6 +653,7 @@ PIA_WEAK void pia_init_mutation(void) {
 
 int main(int argc, char **argv) {
 pia_gc_init();
+pia_stack_set_base();
 pia_init_std_security();
 pia_init_std_io();
 pia_init_mutation();

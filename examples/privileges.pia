@@ -16,16 +16,16 @@ module FileSystem:
         filesystem.read,
         filesystem.write(max_bytes=1048576)
     )]
-    from std_fs import read_file, write_file
+    from std_fs import read_file, write_file, FsError
 
-    def read_config(path: str) -> result[str, str]:
+    def read_config(path: str) -> result[str, FsError]:
         return read_file(path)
 
     #[privileges(
         filesystem.read,
         filesystem.write(max_bytes=4096)
     )]
-    def update_config(path: str, content: str) -> result[unit, str]:
+    def update_config(path: str, content: str) -> result[unit, FsError]:
         return write_file(path, content)
 
 def main() -> unit:

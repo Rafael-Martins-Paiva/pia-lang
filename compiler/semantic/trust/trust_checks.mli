@@ -1,4 +1,6 @@
-val has_signed : ?key:string option -> Check_attributes.trust_clause list -> bool
+val has_signed :
+  ?key:string option -> Check_attributes.trust_clause list -> bool
+
 val has_hash : Check_attributes.trust_clause list -> bool
 val has_root : Check_attributes.trust_clause list -> bool
 val has_allow : Check_attributes.trust_clause list -> bool
@@ -24,7 +26,8 @@ val check_call :
   Ast.expression ->
   unit
 
-val module_trust : Check_registry.registry -> string -> Check_attributes.trust_clause list
+val module_trust :
+  Check_registry.registry -> string -> Check_attributes.trust_clause list
 
 val scan_block :
   Check_registry.registry ->
@@ -33,4 +36,5 @@ val scan_block :
   Ast.statement list ->
   unit
 
-val check : registry:Check_registry.registry -> Checker.checked_module list -> unit
+val check :
+  registry:Check_registry.registry -> Checker.checked_module list -> unit

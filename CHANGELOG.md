@@ -8,6 +8,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Formatting gate for all sources: `scripts/check_fmt.sh` enforces
+  ocamlformat 0.26.1 (`.ocamlformat`) on OCaml, clang-format
+  (`.clang-format`) on the C runtime, `pia fmt --check` on every
+  `.pia` source, and shellcheck on `scripts/`; wired into
+  `scripts/verify.sh` and CI, with conventions in `docs/STYLE.md`.
+  All OCaml and runtime C sources were reformatted (layout only —
+  no generated C, contract, or output goldens change, except the
+  `operators` contract hash after reindenting two comment lines).
+- Stdlib professionalization (ADR 0007): `std_cli` now ships in
+  `dune install`; committed `.piai` contracts for every shipped
+  module under `stdlib/contracts/`, enforced by
+  `scripts/check_stdlib.sh` (fmt + `check --strict` + contract drift,
+  wired into `scripts/verify.sh`); uniform module headers
+  (`#[cap]`/`#[effect]` ceilings) on `std_env`, `std_fs`, `std_io`,
+  `std_rng`, `std_time`, `std_process`; stability tiers and the
+  error model documented in `docs/adr/0007-stdlib-stability.md`;
+  new `std_env`/`std_rng` tests and expanded `std_fs`/`std_io` tests.
+  `std_process.CaptureResult` is now a transparent alias of
+  `ProcessOutput` (one record, both names — docs previously disagreed
+  on which type `run_capture` returns). Breaking: `Socket`,
+  `TlsSocket`, `TlsListener`, `Sha256Ctx` and `AeadStream` are now
+  opaque handles (the gated primitives were re-typed in the checker;
+  forging one is `E_CONSTRUCTOR_UNEXPOSED`) — code that constructed
+  them or touched `.fd`/`.handle` must use the constructors instead.
+  Breaking: every public `result[T, str]` in the shipped libraries
+  is now typed — `FsError`, `JsonError`, `CryptoError`, `NetError`,
+  `ProcessError`, `PathError`, `SqlError`, `UnicodeError`, each with
+  a `<module>_error_text` renderer (ADR 0007 §2); code that matched
+  error strings or concatenated them must switch to the variants /
+  renderers. Version aligned to 0.1.0 (binary, `.piai` `version`, and
+  `pia.opam` previously disagreed). Contract loader synthesizes
+  imports for external types referenced in contract signatures
+  (e.g. `std_fs::FsError`), so contract-only checking resolves
+  cross-module signature types. Stdlib documentation pages are
+  generated into `docs/stdlib/` from `pia doc` (signatures plus
+  source comments; every exposed item is documented) and are
+  drift-checked alongside contracts by `scripts/check_stdlib.sh`.
+  A stdlib hot-path benchmark (`bench/stdlib_bench.pia`) joined
+  `scripts/bench.sh`. Breaking (internal): `std_net`, `std_crypto`,
+  `std_string` and `std_json` are now split into `std_<lib>_<part>.pia`
+  submodules behind facades (public imports unchanged; dune install
+  flattens directories, so flat submodule files are used); opaque
+  handle types moved accordingly (`std_net_socket::Socket`,
+  `std_crypto_hash::Sha256Ctx`, `std_string_builder::StringBuilder`).
+  Fixed: cross-module type-mismatch diagnostics anchored inside
+  stdlib modules instead of the call site (physical span-table keys
+  + unrestored current span + unregistered Expr/assert statements);
+  regression test in `test_backend_cli`.
+
+
 - Package-root module resolution with folder modules: imports now
   resolve from the project import root first — the manifest directory
   by convention, or `[package] src` in `pia.toml` as an override
@@ -24,6 +74,81 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   identity is now the anchor-relative logical path; the same logical
   module defined by two files is `E_IMPORT_DUPLICATE_MODULE`.
   `pia new` scaffolds `pia.toml` + an empty `pia.lock`.
+
+### Security
+
+- Supply-chain/build hardening: the C runtime and stdlib are no
+  longer searched in the working directory (`cwd/runtime`,
+  `cwd/stdlib` could substitute the compiler TCB from a cloned
+  project); manifest dependency names/git URLs/revs are validated at
+  load time before any git/curl invocation (leading-dash options and
+  `ext::` transports rejected, git transports allowlisted via
+  `GIT_ALLOW_PROTOCOL`, clone uses `--`); http:// registries are
+  refused (HTTPS-only fetching with `--proto '=https'`, TLS ≥1.2 and a
+  download size cap); the build/runtime-object caches no longer fall
+  back to a project-local `.pia/cache`, cache dirs are `0700`, cached
+  runtime objects are trusted only against a per-object sha256
+  manifest, and cache restore writes via unique temp files.
+- `#[trust(hash "…")]` pins are now verified against the module
+  source (normalized form with the pin literal zeroed; mismatch is
+  `E_TRUST_HASH_MISMATCH`); `#[extern(symbol)]` symbols must be plain
+  C identifiers (previously emitted verbatim into generated C — a
+  code-injection vector from source or `.piai` contracts).
+- Runtime boundaries: `PIA_GRANTS` path scopes are lexically
+  normalized on both sides before matching (`data/../secret` no
+  longer satisfies a `data/*` grant); SQLite execution runs under an
+  authorizer denying `ATTACH`/`DETACH`/`PRAGMA`/`load_extension`;
+  `trust_url` rejects numeric IPv4 forms (`2130706433`, `0x7f.1`,
+  octal, `::ffff:`-mapped) resolving to non-public addresses;
+  `confine` returns the resolved absolute path instead of the
+  caller's text. Breaking: `FilePathSafe` values are now canonical
+  absolute paths.
+- Robustness: parser and JSON nesting depth limits (512) turn
+  stack-overflow crashes on hostile input into diagnostics
+  (`E_PARSE_TOO_DEEP` / JSON parse errors); `pia test` is bounded by
+  a default 120s timeout (`--timeout 0` disables); Ed25519 scalar
+  multiplication in the compiler is constant-time (no secret-dependent
+  branch or zero-limb skip); X25519 rejects all-zero shared secrets;
+  ChaCha20-Poly1305 (one-shot and streaming) now runs through
+  libcrypto EVP instead of the hand-rolled implementation (no
+  fallback: without libcrypto these primitives report
+  `LibraryUnavailable`);
+  Argon2id memory and PBKDF2 iteration caps tightened; the debug
+  adapter socket lives in a private `0700` directory instead of a
+  predictable `$TMPDIR` path; `tcp_recv_all`/`tls_recv_all`
+  accumulate chunks linearly instead of quadratic concatenation.
+- `FilePathSafe` reads/writes (`read_file_safe`/`write_file_safe`)
+  now open through the runtime's fd-confined walk (`openat` +
+  `O_NOFOLLOW` per component, final component `O_NOFOLLOW`) instead
+  of re-opening the resolved path string, so a symlink swapped in
+  after `confine()` — including the final component — fails closed
+  rather than escaping the confined root.
+- More boundaries: `http_get_trusted` now connects via the new
+  `tcp_connect_public`, which refuses non-public resolved addresses
+  (loopback/private/link-local/documentation), closing DNS-rebinding
+  from hostname allowlists; the HTTP server caps header blocks at
+  1 MiB and rejects declared `Content-Length` bodies over 64 MiB up
+  front (chunked bodies capped likewise); captured process output
+  no longer waits for EOF from grandchildren holding the pipe after
+  the direct child exits; attribute-secret flows are rejected at
+  the `eprint`/`panic` diagnostic sinks (previously only `print`
+  was checked), and attribute-secret flows are now also rejected at
+  the export sinks (filesystem writes/appends, TCP/TLS/UDP sends,
+  HTTP/HTTPS requests, process command builders, SQL
+  prepare/execute) unless explicitly declassified; the
+  unauthenticated `tls_connect` was removed from
+  `std_net` entirely (breaking — only `tls_connect_verified` with
+  system-CA + hostname verification remains, at the wrapper,
+  checker-primitive, codegen and runtime levels); generated
+  functions now check a per-thread stack bound on entry
+  (`pia_stack_check`, limit from the real main/worker stack bounds),
+  so unbounded call recursion fails cleanly instead of segfaulting
+  (tail calls are unaffected); spawn/spawn_value/pool_submit thunks
+  and channel-sent closures may not capture `let mut`/`&mut`
+  variables they actually reference (`E_SPAWN_SHARED_MUT`) unless
+  the module declares `#[policy(allow_spawn_shared_mut)]`, closing
+  the shared-cell data race by default; CI sanitizers now compile every
+  runtime unit and also exercise the crypto/security examples.
 
 ### Changed (breaking)
 

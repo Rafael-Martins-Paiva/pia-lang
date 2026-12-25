@@ -40,7 +40,8 @@ and mir_case = {
 and mir_closure_decl = {
   closure_type_params : Ast.ident list;
   closure_type_constraints : (Ast.ident * Ast.ident list) list;
-  closure_type_constraint_args : (Ast.ident * Ast.ident * Check_types.ty list) list;
+  closure_type_constraint_args :
+    (Ast.ident * Ast.ident * Check_types.ty list) list;
   closure_params : (Ast.ident * Ast.type_expr * mir_expression option) list;
   closure_mutable_params : Ast.ident list;
   closure_return : Ast.type_expr option;
@@ -65,7 +66,8 @@ and mir_statement =
   | For of Ast.ident * mir_expression * mir_statement list * Span.t option
   | With of
       (Ast.ident * Ast.type_expr) list * mir_statement list * Span.t option
-  | Borrow of Ast.ident * bool * Ast.ident option * mir_statement list * Span.t option
+  | Borrow of
+      Ast.ident * bool * Ast.ident option * mir_statement list * Span.t option
   | SpawnScope of mir_statement list * Span.t option
   | Select of mir_select_case list * Span.t option
   | Errdefer of mir_statement list
@@ -142,7 +144,6 @@ type event =
   | FString_expression
   | Index_collection
   | Index_value
-
 
 let bool_literal value : mir_expression =
   { type_ = None; node = Literal (Ast.BoolLiteral value) }

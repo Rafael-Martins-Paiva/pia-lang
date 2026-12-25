@@ -80,9 +80,24 @@ module Make (P : S) = struct
           | "Some" | "None" | "Ok" | "Err" -> `Enum
           | _ -> (
               match constructor with
-              | Some { Check_patterns.ctor_kind = Check_patterns.RecordConstructor; _ } -> `Record
-              | Some { Check_patterns.ctor_kind = Check_patterns.EnumConstructor; _ } -> `Enum
-              | Some { Check_patterns.ctor_kind = Check_patterns.ExceptionConstructor; _ } ->
+              | Some
+                  {
+                    Check_patterns.ctor_kind = Check_patterns.RecordConstructor;
+                    _;
+                  } ->
+                  `Record
+              | Some
+                  {
+                    Check_patterns.ctor_kind = Check_patterns.EnumConstructor;
+                    _;
+                  } ->
+                  `Enum
+              | Some
+                  {
+                    Check_patterns.ctor_kind =
+                      Check_patterns.ExceptionConstructor;
+                    _;
+                  } ->
                   `Exception
               | None ->
                   Check_error.fail ~code:"E_MATCH_PATTERN_CONSTRUCTOR"
@@ -97,7 +112,8 @@ module Make (P : S) = struct
         in
         let expected_name =
           match (kind, constructor) with
-          | `Record, Some { Check_patterns.ctor_short_name; _ } -> ctor_short_name
+          | `Record, Some { Check_patterns.ctor_short_name; _ } ->
+              ctor_short_name
           | _ -> short_name
         in
         let count_check =
@@ -140,8 +156,7 @@ module Make (P : S) = struct
                   emitf emitter "PValue *%s = pia_alloc();" cell;
                   emitf emitter "*%s = pia_list_rest(%s, %d);" cell scrut
                     prefix_length;
-                  emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));"
-                    cell;
+                  emitf emitter "pia_gc_write_barrier(%s, sizeof(PValue));" cell;
                   success ())
           | pattern :: rest ->
               let nested_scut = Printf.sprintf "%s.items[%d]" scrut index in

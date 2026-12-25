@@ -1,6 +1,7 @@
 #[expose(is_ok, is_err, unwrap_or, map, map_err, flatten, ok, err, expect, recover_or)]
 #[effect(fail)]
 
+-- True when the result is Ok.
 def is_ok[T, E](value: result[T, E]) -> bool:
     match value:
         case Ok(_):
@@ -8,9 +9,11 @@ def is_ok[T, E](value: result[T, E]) -> bool:
         case Err(_):
             return false
 
+-- True when the result is Err.
 def is_err[T, E](value: result[T, E]) -> bool:
     return not is_ok(value)
 
+-- The Ok value, or default when Err.
 def unwrap_or[T, E](value: result[T, E], default: T) -> T:
     match value:
         case Ok(inner):
@@ -18,6 +21,7 @@ def unwrap_or[T, E](value: result[T, E], default: T) -> T:
         case Err(_):
             return default
 
+-- The Ok value; panics with message when Err.
 def expect[T, E](value: result[T, E], message: str) -> T:
     match value:
         case Ok(inner):
@@ -25,6 +29,7 @@ def expect[T, E](value: result[T, E], message: str) -> T:
         case Err(_):
             panic(message)
 
+-- The Ok value, or fallback when Err.
 def recover_or[T, E](value: result[T, E], fallback: T) -> T:
     match value:
         case Ok(inner):
@@ -32,6 +37,7 @@ def recover_or[T, E](value: result[T, E], fallback: T) -> T:
         case Err(_):
             return fallback
 
+-- Apply transform to the Ok value, if any.
 def map[T, U, E](transform: T -> U, value: result[T, E]) -> result[U, E]:
     match value:
         case Ok(inner):
@@ -39,6 +45,7 @@ def map[T, U, E](transform: T -> U, value: result[T, E]) -> result[U, E]:
         case Err(error):
             return Err(error)
 
+-- Apply transform to the Err value, if any.
 def map_err[T, E, U](transform: E -> U, value: result[T, E]) -> result[T, U]:
     match value:
         case Ok(inner):
@@ -46,6 +53,7 @@ def map_err[T, E, U](transform: E -> U, value: result[T, E]) -> result[T, U]:
         case Err(error):
             return Err(transform(error))
 
+-- Collapse result[result[T, E], E] into result[T, E].
 def flatten[T, E](value: result[result[T, E], E]) -> result[T, E]:
     match value:
         case Ok(inner):
@@ -53,6 +61,7 @@ def flatten[T, E](value: result[result[T, E], E]) -> result[T, E]:
         case Err(error):
             return Err(error)
 
+-- Project to option[T]: Some on Ok, None on Err.
 def ok[T, E](value: result[T, E]) -> option[T]:
     match value:
         case Ok(inner):
@@ -60,6 +69,7 @@ def ok[T, E](value: result[T, E]) -> option[T]:
         case Err(_):
             return None
 
+-- Project to option[E]: Some on Err, None on Ok.
 def err[T, E](value: result[T, E]) -> option[E]:
     match value:
         case Ok(_):

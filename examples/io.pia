@@ -8,7 +8,7 @@ from std_fs import read_file
 from std_env import get_env
 from std_time import now_unix
 from std_rng import random_int
-from std_process import command, run
+from std_process import command, run, process_error_text
 
 def main() -> unit:
     match read_file("pia-io-example-missing.txt"):
@@ -28,10 +28,10 @@ def main() -> unit:
 
     match command("/bin/true", []):
         case Err(error):
-            print("process: " + error)
+            print("process: " + process_error_text(error))
         case Ok(cmd):
             match run(cmd):
                 case Ok(code):
                     print(code == 0)
                 case Err(error):
-                    print("process: " + error)
+                    print("process: " + process_error_text(error))

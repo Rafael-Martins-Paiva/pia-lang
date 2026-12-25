@@ -38,16 +38,31 @@ val payload : Ast.ident -> Ast.attribute list -> string list
 val expose_spec : Ast.attribute list -> bool * string list
 
 val type_of :
-  Check_registry.registry -> string -> Check_types.aliases -> Ast.type_expr -> Check_types.ty
+  Check_registry.registry ->
+  string ->
+  Check_types.aliases ->
+  Ast.type_expr ->
+  Check_types.ty
 
 val check_known :
-  Check_registry.registry -> string -> Check_types.aliases -> Ast.type_expr -> unit
+  Check_registry.registry ->
+  string ->
+  Check_types.aliases ->
+  Ast.type_expr ->
+  unit
 
 val register_module_shell :
-  Check_registry.registry -> string -> string -> Ast.module_ -> Check_registry.module_info
+  Check_registry.registry ->
+  string ->
+  string ->
+  Ast.module_ ->
+  Check_registry.module_info
 
 val check_duplicate_names : code:string -> kind:string -> string list -> unit
-val register_type_shells : Check_registry.registry -> string -> Ast.module_ -> unit
+
+val register_type_shells :
+  Check_registry.registry -> string -> Ast.module_ -> unit
+
 val scheme_vars : string list -> Check_types.tyvar list
 val scheme_env : 'a list -> Check_types.tyvar list -> ('a * Check_types.ty) list
 
@@ -68,16 +83,17 @@ val type_of_with_params :
   Check_types.ty
 
 val complete_type_defs :
-  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
+  Check_registry.registry ->
+  string ->
+  Ast.module_ ->
+  Check_types.aliases ->
+  unit
 
 val check_item_attributes : Ast.attribute list -> unit
 val known_type_constraints : string list
+
 val canonical_type_constraint :
-  Check_registry.registry ->
-  string ->
-  Check_types.aliases ->
-  string ->
-  string
+  Check_registry.registry -> string -> Check_types.aliases -> string -> string
 
 val validate_type_param_constraints :
   Check_registry.registry ->
@@ -99,7 +115,11 @@ val resolve_supertraits :
 val validate_supertrait_impls : Check_registry.registry -> unit
 
 val checked_impl_type :
-  string -> Check_types.aliases -> Check_registry.registry -> Ast.type_expr -> Check_types.ty
+  string ->
+  Check_types.aliases ->
+  Check_registry.registry ->
+  Ast.type_expr ->
+  Check_types.ty
 
 val checked_associated_type :
   string ->
@@ -119,8 +139,7 @@ val find_trait_method :
 val checked_type_to_ast : Check_types.ty -> Ast.type_expr
 
 val expand_async_defs :
-  (string * 'a * 'b * Ast.module_) list ->
-  (string * 'a * 'b * Ast.module_) list
+  (string * 'a * 'b * Ast.module_) list -> (string * 'a * 'b * Ast.module_) list
 
 val expand_trait_impls :
   Check_registry.registry ->
@@ -147,7 +166,11 @@ val register_functions :
   unit
 
 val register_values :
-  Check_registry.registry -> string -> Ast.module_ -> Check_types.aliases -> unit
+  Check_registry.registry ->
+  string ->
+  Ast.module_ ->
+  Check_types.aliases ->
+  unit
 
 val register_reexports :
   Check_registry.registry -> string -> Ast.module_ -> unit
@@ -186,10 +209,20 @@ val verify_exposed :
   unit
 
 val check_exposed_signature :
-  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry ->
+  string ->
+  string list ->
+  bool ->
+  Check_types.ty ->
+  unit
 
 val verify_exposed_signature :
-  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry ->
+  string ->
+  string list ->
+  bool ->
+  Check_types.ty ->
+  unit
 
 val verify_exposed_types :
   Check_registry.registry -> string -> string list -> bool -> unit
@@ -216,8 +249,7 @@ val register_import :
 type expanded_module = string * string * string * Ast.module_
 
 val expand_nested_modules :
-  expanded_module list ->
-  (string * string * string * Ast.module_) list
+  expanded_module list -> (string * string * string * Ast.module_) list
 
 val check_modules :
   registry:Check_registry.registry ->

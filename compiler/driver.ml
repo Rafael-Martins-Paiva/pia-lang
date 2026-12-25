@@ -1,8 +1,7 @@
 type options = Check_session.options
 
 let default_options = Check_session.default_options
-
-let version = "0.0.1"
+let version = "0.1.0"
 
 (* Typed pipeline: each stage (check, contract, compile) is a function
    returning a stage_result; stages compose with bind/map and no
@@ -53,7 +52,8 @@ let diagnostic_of_exception source exception_ =
 
 (* The single exception-to-result conversion point for a stage. *)
 let stage source run =
-  try Ok (run ()) with exception_ -> Error (diagnostic_of_exception source exception_)
+  try Ok (run ())
+  with exception_ -> Error (diagnostic_of_exception source exception_)
 
 let fail1 code message source =
   Error [ Diagnostic.error ~code ~message ~span:(source_span source) () ]
@@ -75,8 +75,7 @@ let check_stage source ~options : Checker.result stage_result =
            (fun diagnostic ->
              match diagnostic.Diagnostic.span with
              | Some _ -> diagnostic
-             | None ->
-                 { diagnostic with span = Some (source_span source) })
+             | None -> { diagnostic with span = Some (source_span source) })
            diagnostics)
 
 let checked_with_warnings_stage source ~options :
@@ -106,8 +105,7 @@ let root_module_stage source (checked : Checker.result) :
   let root_name =
     if source.Source_file.name = "" then "_"
     else
-      Check_registry.module_key
-        (module_name_from_path source.Source_file.name)
+      Check_registry.module_key (module_name_from_path source.Source_file.name)
   in
   (* The loader names the root module by its logical dotted path
      (e.g. a folder entry src/auth/users.pia is auth.users), and
@@ -171,7 +169,8 @@ let contract_with_warnings source ~options =
   bind_stage (checked_with_warnings_stage source ~options)
     (fun (checked, warnings) ->
       bind_stage (root_module_stage source checked) (fun checked_module ->
-          map_stage (fun rendered -> (rendered, warnings))
+          map_stage
+            (fun rendered -> (rendered, warnings))
             (contract_stage source checked checked_module ~options)))
 
 let contract source ~options =
@@ -184,8 +183,7 @@ let artifact_path source_name =
   | Some base -> base ^ ".exe"
   | None -> source_name ^ ".exe"
 
-let compile_c checked ~output_path ~object_mode ~extra_objects
-    ~debug_hooks =
+let compile_c checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
   Cgen.build checked ~output_path ~object_mode ~extra_objects ~debug_hooks
 
 let object_path_for source_name =
@@ -224,7 +222,7 @@ let runtime_fingerprint () =
            |> List.filter (fun name ->
                   String.starts_with ~prefix:"pia_runtime" name
                   && (Filename.check_suffix name ".c"
-                      || Filename.check_suffix name ".h"))
+                     || Filename.check_suffix name ".h"))
            |> List.sort String.compare
          with Sys_error _ -> []);
       Some (dir ^ "\000" ^ Sha256.hex (Buffer.contents buffer))
@@ -283,35 +281,34 @@ let compile_stage source (checked : Checker.result) warnings ~options :
                 ~debug_hooks:options.Check_session.debug_hooks,
               warnings ))
       in
-      (match (result, fingerprint) with
+      match (result, fingerprint) with
       | Ok _, Some key ->
           let generated_c = output_path ^ ".c" in
           ignore
-            (Build_cache.store cache_config
-               ~source_name:source.Source_file.name key ~object_mode
-               ~artifact:output_path ~generated_c
+            (Build_cache.store cache_config ~source_name:source.Source_file.name
+               key ~object_mode ~artifact:output_path ~generated_c
                ~generated_map:(generated_c ^ ".map.json"));
           result
-      | _ -> result)
+      | _ -> result
   in
   let contract_modules = contract_modules_of checked in
   if options.Check_session.emit_object then
     if options.Check_session.extra_c_files <> [] then
       fail1 "E_BUILD"
-        ("cannot combine --object with --c-file: user C files only link \
-          into a full executable build")
+        "cannot combine --object with --c-file: user C files only link into a \
+         full executable build"
         source
     else
-    match contract_modules with
-    | first :: _ ->
-        fail1 "E_BUILD"
-          ("cannot emit object: module `" ^ first.Checker.checked_module_name
-          ^ "` was loaded from a .piai contract; object compilation needs \
-             .pia sources for every module")
-          source
-    | [] ->
-        compile ~object_mode:true ~extra_objects:[]
-          ~output_path:(object_path_for source.Source_file.name)
+      match contract_modules with
+      | first :: _ ->
+          fail1 "E_BUILD"
+            ("cannot emit object: module `" ^ first.Checker.checked_module_name
+           ^ "` was loaded from a .piai contract; object compilation needs \
+              .pia sources for every module")
+            source
+      | [] ->
+          compile ~object_mode:true ~extra_objects:[]
+            ~output_path:(object_path_for source.Source_file.name)
   else
     match
       List.find_opt
@@ -321,27 +318,29 @@ let compile_stage source (checked : Checker.result) warnings ~options :
     | Some missing ->
         fail1 "E_BUILD"
           ("user C file `" ^ missing
-           ^ "` not found (--c-file); compiled/linked into the executable \
-              alongside the generated C")
+         ^ "` not found (--c-file); compiled/linked into the executable \
+            alongside the generated C")
           source
     | None -> (
-    let objects =
-      options.Check_session.extra_c_files
-      @ List.map
-          (fun checked_module ->
-            contract_object_path checked_module.Checker.checked_module_path)
-          contract_modules
-    in
-    match List.find_opt (fun path -> not (Sys.file_exists path)) objects with
-    | Some missing ->
-        fail1 "E_BUILD"
-          ("separate compilation: object `" ^ missing
-          ^ "` not found; build the dependency first with \
-             `pia build <source>.pia --object`")
-          source
-    | None ->
-        compile ~object_mode:false ~extra_objects:objects
-          ~output_path:(artifact_path source.Source_file.name))
+        let objects =
+          options.Check_session.extra_c_files
+          @ List.map
+              (fun checked_module ->
+                contract_object_path checked_module.Checker.checked_module_path)
+              contract_modules
+        in
+        match
+          List.find_opt (fun path -> not (Sys.file_exists path)) objects
+        with
+        | Some missing ->
+            fail1 "E_BUILD"
+              ("separate compilation: object `" ^ missing
+             ^ "` not found; build the dependency first with `pia build \
+                <source>.pia --object`")
+              source
+        | None ->
+            compile ~object_mode:false ~extra_objects:objects
+              ~output_path:(artifact_path source.Source_file.name))
 
 let build_with_warnings source ~options =
   bind_stage (checked_with_warnings_stage source ~options)

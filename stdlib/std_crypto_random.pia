@@ -1,0 +1,33 @@
+#[expose(random_bytes, new_key, secure_eq, wipe_text, wipe_bytes)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
+#[cap(crypto, rng)]
+#[effect(crypto, fail, rng)]
+
+from std_crypto_error import CryptoError, _map_crypto_error
+
+-- count OS-random bytes; Err(RandomUnavailable) when no OS source exists.
+#[privileges(rng.bytes)]
+def random_bytes(count: int) -> result[str, CryptoError]:
+    return _map_crypto_error(__random_bytes(count))
+-- A fresh 32-byte random key.
+#[privileges(rng.bytes)]
+def new_key() -> result[str, CryptoError]:
+    return _map_crypto_error(__random_bytes(32))
+-- Constant-time string equality (pure, no privileges).
+#[privileges()]
+def secure_eq(left: str, right: str) -> bool:
+    return __secure_eq(left, right)
+-- Best-effort zeroization of a buffer in place: aliases sharing
+-- the same str/bytes value observe the wipe; copies made before
+-- the call are unaffected. Variables holding computed secrets
+-- (call results) are wiped in place; literal lets may be
+-- substituted by the compiler at the use site, in which case the
+-- wipe applies to that temporary.
+-- Best-effort in-place zeroization of a str buffer (aliases observe it; copies do not).
+#[privileges()]
+def wipe_text(value: str) -> unit:
+    __wipe_buffer(value)
+-- Best-effort in-place zeroization of a bytes buffer (aliases observe it; copies do not).
+#[privileges()]
+def wipe_bytes(value: bytes) -> unit:
+    __wipe_buffer(value)

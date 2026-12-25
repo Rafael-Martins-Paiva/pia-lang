@@ -40,9 +40,12 @@ keep the goldens in `tests/golden/` in sync (outputs, generated C, and
 
 ## Style
 
-- OCaml: formatted with ocamlformat (`.ocamlformat`, profile
-  `conventional`, version pinned there). Run `dune fmt` if you have
-  ocamlformat 0.26.1 installed.
+- Every language is formatted by its tool and gated by
+  `scripts/check_fmt.sh` (also in `scripts/verify.sh` and CI); see
+  [`docs/STYLE.md`](docs/STYLE.md) for the per-language conventions
+  and fix commands. OCaml uses ocamlformat (`.ocamlformat`, profile
+  `conventional`, version pinned there — `opam install
+  ocamlformat.0.26.1`); run `dune fmt` or `ocamlformat -i <file>`.
 - Comments explain **why**, never **what**; keep them concise.
 - Pia sources: readable names, small functions, immutable `let` unless
   `mut` is required, explicit `#[expose]`, no `print(secret)`.

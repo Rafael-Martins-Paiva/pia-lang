@@ -49,8 +49,7 @@ let decode_hex text =
     in
     loop 0
 
-let key_id_of_public public =
-  String.sub (Sha256.hex public) 0 16
+let key_id_of_public public = String.sub (Sha256.hex public) 0 16
 
 let env_paths variable paths =
   if paths <> [] then paths
@@ -58,14 +57,10 @@ let env_paths variable paths =
     match Sys.getenv_opt variable with
     | None -> []
     | Some value ->
-        List.filter
-          (fun path -> path <> "")
-          (String.split_on_char ':' value)
+        List.filter (fun path -> path <> "") (String.split_on_char ':' value)
 
 let load_roots_file path =
-  match
-    (try Ok (read_file path) with Sys_error message -> Error message)
-  with
+  match try Ok (read_file path) with Sys_error message -> Error message with
   | Error message ->
       Error
         (make_error "E_TRUST_CONFIG"
@@ -76,24 +71,25 @@ let load_roots_file path =
         | [] -> Ok (List.rev accumulated)
         | line :: rest -> (
             match tokens_of_line line with
-            | [] | _ :: _ :: _ :: _ when line = "" || String.starts_with ~prefix:"#" line ->
+            | ([] | _ :: _ :: _ :: _)
+              when line = "" || String.starts_with ~prefix:"#" line ->
                 loop rest accumulated
             | [ key_id; pubkey_hex ] -> (
                 match decode_hex pubkey_hex with
-                | Some pubkey when String.length pubkey = 32 ->
-                    (match List.assoc_opt key_id accumulated with
+                | Some pubkey when String.length pubkey = 32 -> (
+                    match List.assoc_opt key_id accumulated with
                     | Some existing when existing <> pubkey ->
                         Error
                           (make_error "E_TRUST_CONFIG"
                              ("conflicting trust root for key `" ^ key_id
-                             ^ "` in `" ^ path ^ "`"))
+                            ^ "` in `" ^ path ^ "`"))
                     | Some _ -> loop rest accumulated
                     | None -> loop rest ((key_id, pubkey) :: accumulated))
                 | _ ->
                     Error
                       (make_error "E_TRUST_CONFIG"
-                         ("invalid public key for `" ^ key_id ^ "` in `"
-                         ^ path ^ "`; expected 64 hex digits")))
+                         ("invalid public key for `" ^ key_id ^ "` in `" ^ path
+                        ^ "`; expected 64 hex digits")))
             | _ ->
                 if line = "" || String.starts_with ~prefix:"#" line then
                   loop rest accumulated
@@ -101,7 +97,7 @@ let load_roots_file path =
                   Error
                     (make_error "E_TRUST_CONFIG"
                        ("malformed trust root line in `" ^ path
-                       ^ "`; expected `<key_id> <pubkey_hex>`")))
+                      ^ "`; expected `<key_id> <pubkey_hex>`")))
       in
       loop (split_lines contents) []
 
@@ -111,9 +107,7 @@ let strip_hash_prefix text =
   else text
 
 let load_revocations_file path =
-  match
-    (try Ok (read_file path) with Sys_error message -> Error message)
-  with
+  match try Ok (read_file path) with Sys_error message -> Error message with
   | Error message ->
       Error
         (make_error "E_TRUST_CONFIG"
@@ -134,15 +128,13 @@ let load_revocations_file path =
                 Error
                   (make_error "E_TRUST_CONFIG"
                      ("malformed revocation line in `" ^ path
-                     ^ "`; expected `key <key_id>` or `hash <sha256>`")))
+                    ^ "`; expected `key <key_id>` or `hash <sha256>`")))
       in
       loop (split_lines contents) [] []
 
 let load_config ~trust_roots ~trust_revocations ~require_signed =
   let root_paths = env_paths "PIA_TRUST_ROOTS" trust_roots in
-  let revoke_paths =
-    env_paths "PIA_TRUST_REVOCATIONS" trust_revocations
-  in
+  let revoke_paths = env_paths "PIA_TRUST_REVOCATIONS" trust_revocations in
   let merge_roots results =
     List.fold_left
       (fun accumulated result ->
@@ -174,44 +166,45 @@ let load_config ~trust_roots ~trust_revocations ~require_signed =
             match load_revocations_file path with
             | Error _ as failure -> failure
             | Ok (file_keys, file_hashes) ->
-                merge_revocations rest (file_keys @ keys) (file_hashes @ hashes))
+                merge_revocations rest (file_keys @ keys) (file_hashes @ hashes)
+            )
       in
       match merge_revocations revoke_paths [] [] with
       | Error _ as failure -> failure
       | Ok (revoked_keys, revoked_hashes) ->
           Ok { roots; revoked_keys; revoked_hashes; require_signed })
 
-let map_module_fields f =
-  function
+let map_module_fields f = function
   | Json.Obj fields ->
       Json.Obj
         (List.map
-           (fun (key, value) -> if key = "module" then (key, f value) else (key, value))
+           (fun (key, value) ->
+             if key = "module" then (key, f value) else (key, value))
            fields)
   | other -> other
 
 let without_provenance json =
   map_module_fields
     (function
-     | Json.Obj fields ->
-         Json.Obj
-           (List.filter (fun (key, _) -> key <> "provenance_signature") fields)
-     | other -> other)
+      | Json.Obj fields ->
+          Json.Obj
+            (List.filter (fun (key, _) -> key <> "provenance_signature") fields)
+      | other -> other)
     json
 
 let with_provenance json signature =
   map_module_fields
     (function
-     | Json.Obj fields ->
-         if List.mem_assoc "provenance_signature" fields then
-           Json.Obj
-             (List.map
-                (fun (key, value) ->
-                  if key = "provenance_signature" then (key, signature)
-                  else (key, value))
-                fields)
-         else Json.Obj (fields @ [ ("provenance_signature", signature) ])
-     | other -> other)
+      | Json.Obj fields ->
+          if List.mem_assoc "provenance_signature" fields then
+            Json.Obj
+              (List.map
+                 (fun (key, value) ->
+                   if key = "provenance_signature" then (key, signature)
+                   else (key, value))
+                 fields)
+          else Json.Obj (fields @ [ ("provenance_signature", signature) ])
+      | other -> other)
     json
 
 let provenance_signature_of json =
@@ -220,13 +213,14 @@ let provenance_signature_of json =
   | _ -> None
 
 let field_string obj name =
-  match Json.get name obj with Some value -> Json.as_string value | None -> None
+  match Json.get name obj with
+  | Some value -> Json.as_string value
+  | None -> None
 
 let verify_contents config ~path ~contents =
   let contents =
     if
-      String.length contents > 0
-      && contents.[String.length contents - 1] = '\n'
+      String.length contents > 0 && contents.[String.length contents - 1] = '\n'
     then String.sub contents 0 (String.length contents - 1)
     else contents
   in
@@ -241,7 +235,9 @@ let verify_contents config ~path ~contents =
            ("invalid contract json in `" ^ path ^ "`: " ^ message))
   | Ok json -> (
       let module_object =
-        match Json.get "module" json with Some value -> value | None -> Json.Null
+        match Json.get "module" json with
+        | Some value -> value
+        | None -> Json.Null
       in
       let module_name =
         Option.value ~default:"?" (field_string module_object "name")
@@ -259,8 +255,8 @@ let verify_contents config ~path ~contents =
           Error
             (make_error "E_TRUST_UNSIGNED_CONTRACT"
                ("contract `" ^ module_name
-              ^ "` is unsigned but a verified signature is \
-                 required (trust roots configured or strict mode)"))
+              ^ "` is unsigned but a verified signature is required (trust \
+                 roots configured or strict mode)"))
         in
         match provenance_signature_of json with
         | None | Some Json.Null ->
@@ -276,17 +272,16 @@ let verify_contents config ~path ~contents =
                 if List.mem key_id config.revoked_keys then
                   Error
                     (make_error "E_TRUST_REVOKED"
-                       ("signing key `" ^ key_id
-                      ^ "` for contract `" ^ module_name
-                      ^ "` is revoked"))
+                       ("signing key `" ^ key_id ^ "` for contract `"
+                      ^ module_name ^ "` is revoked"))
                 else if config.roots = [] then
                   if config.require_signed then
                     Error
                       (make_error "E_TRUST_UNSIGNED_CONTRACT"
-                         ("contract `" ^ module_name
-                        ^ "` is signed by `" ^ key_id
-                        ^ "` but strict mode requires configured \
-                           trust roots to verify it against"))
+                         ("contract `" ^ module_name ^ "` is signed by `"
+                        ^ key_id
+                        ^ "` but strict mode requires configured trust roots \
+                           to verify it against"))
                   else Ok ()
                 else
                   match List.assoc_opt key_id config.roots with
@@ -298,8 +293,7 @@ let verify_contents config ~path ~contents =
                           ^ "` (not in trust roots)"))
                   | Some public -> (
                       match decode_hex signature_hex with
-                      | Some signature
-                        when String.length signature = 64 ->
+                      | Some signature when String.length signature = 64 ->
                           let canonical =
                             Json.canonical_render (without_provenance json)
                           in
@@ -308,34 +302,33 @@ let verify_contents config ~path ~contents =
                           else
                             Error
                               (make_error "E_TRUST_SIGNATURE"
-                                 ("invalid Ed25519 signature on \
-                                    contract `" ^ module_name ^ "`"))
+                                 ("invalid Ed25519 signature on contract `"
+                                ^ module_name ^ "`"))
                       | _ ->
                           Error
                             (make_error "E_TRUST_SIGNATURE"
-                               ("malformed signature encoding in `" ^ path
-                               ^ "`"))))
+                               ("malformed signature encoding in `" ^ path ^ "`"))
+                      ))
             | _ ->
                 Error
                   (make_error "E_TRUST_SIGNATURE"
                      ("unsupported provenance signature in `" ^ path
-                    ^ "`; expected ed25519 algorithm, key_id, \
-                       signature"))))
+                    ^ "`; expected ed25519 algorithm, key_id, signature"))))
 
 let read_seed_file path =
-  match
-    (try Ok (read_file path) with Sys_error message -> Error message)
-  with
+  match try Ok (read_file path) with Sys_error message -> Error message with
   | Error message ->
       Error
         (make_error "E_TRUST_CONFIG"
            ("cannot read signing key `" ^ path ^ "`: " ^ message))
-  | Ok contents ->
+  | Ok contents -> (
       let tokens =
         List.filter
           (fun token -> token <> "")
           (String.split_on_char ' '
-             (String.map (fun c -> if c = '\n' || c = '\t' || c = '\r' then ' ' else c) contents))
+             (String.map
+                (fun c -> if c = '\n' || c = '\t' || c = '\r' then ' ' else c)
+                contents))
       in
       let hex =
         match tokens with
@@ -343,7 +336,7 @@ let read_seed_file path =
         | [ hex ] -> Some hex
         | _ -> None
       in
-      (match hex with
+      match hex with
       | Some hex -> (
           match decode_hex hex with
           | Some seed when String.length seed = 32 -> Ok seed

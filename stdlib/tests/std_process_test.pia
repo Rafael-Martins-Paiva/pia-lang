@@ -1,53 +1,53 @@
-from std_process import command, command_with_cwd, command_with_env, run, run_capture
+from std_process import command, command_with_cwd, command_with_env, run, run_capture, process_error_text, InvalidProgram
 
 def main() -> unit:
     match command("/bin/echo", ["hello-from-std-process"]):
         case Err(error):
-            panic("command failed: " + error)
+            panic("command failed: " + process_error_text(error))
             assert false
         case Ok(cmd):
             match run(cmd):
                 case Err(error):
-                    panic("run failed: " + error)
+                    panic("run failed: " + process_error_text(error))
                     assert false
                 case Ok(code):
                     assert code == 0
     match command_with_cwd("/bin/pwd", [], "/tmp"):
         case Err(error):
-            panic("command_with_cwd failed: " + error)
+            panic("command_with_cwd failed: " + process_error_text(error))
             assert false
         case Ok(cmd):
             match run_capture(cmd):
                 case Err(error):
-                    panic("run_capture cwd failed: " + error)
+                    panic("run_capture cwd failed: " + process_error_text(error))
                     assert false
                 case Ok(output):
                     assert output.status == 0
     match command_with_env("/usr/bin/env", [], [("PIA_TEST_VAR", "hello-env")]):
         case Err(error):
-            panic("command_with_env failed: " + error)
+            panic("command_with_env failed: " + process_error_text(error))
             assert false
         case Ok(cmd):
             match run_capture(cmd):
                 case Err(error):
-                    panic("run_capture env failed: " + error)
+                    panic("run_capture env failed: " + process_error_text(error))
                     assert false
                 case Ok(output):
                     assert output.status == 0
     match command("/bin/false", []):
         case Err(error):
-            panic("command failed: " + error)
+            panic("command failed: " + process_error_text(error))
             assert false
         case Ok(cmd):
             match run(cmd):
                 case Err(error):
-                    panic("run failed: " + error)
+                    panic("run failed: " + process_error_text(error))
                     assert false
                 case Ok(code):
                     assert code == 1
     match command("/nonexistent-program-pia-xyz", []):
         case Err(error):
-            panic("command construction is not execution: " + error)
+            panic("command construction is not execution: " + process_error_text(error))
             assert false
         case Ok(cmd):
             match run(cmd):
@@ -56,11 +56,11 @@ def main() -> unit:
                     assert false
                 case Err(_error):
                     assert true
-    assert command("", []) == Err("invalid program")
-    assert command("echo hi", []) == Err("invalid program")
+    assert command("", []) == Err(InvalidProgram)
+    assert command("echo hi", []) == Err(InvalidProgram)
     match command("/bin/echo", ["a\tb"]):
         case Ok(_cmd):
             assert true
         case Err(error):
-            panic("tab in argument is data, not syntax: " + error)
+            panic("tab in argument is data, not syntax: " + process_error_text(error))
             assert false

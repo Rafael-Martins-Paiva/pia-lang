@@ -1,0 +1,309 @@
+#[expose(HttpRequest, HttpResponse, http_request, http_get, http_post, http_get_url, http_post_url, trust_url, trust_url_text, http_get_trusted, https_request, https_get, https_post, _parse_headers, _decode_chunked, _has_chunked, _is_chunked, _response_body, _parse_status_line)]
+#[privileges(net.accept, net.close, net.connect, net.listen, net.local_port, net.recv, net.send, net.tls, net.udp)]
+#[cap(net)]
+#[effect(fail, net)]
+
+from std_net_socket import NetError, InvalidRequest, MalformedHttp, TruncatedBody, _map_net_error, _net_error, tcp_connect, tcp_connect_public, tcp_send, tcp_recv_all, tcp_close
+from std_net_tls import tls_connect_verified, tls_send, tls_recv_all, tls_close
+from std_net_url import Url, parse_url, header_value, _parse_uint, _parse_hex, _find_char, _find_text, _contains_char
+from std_string import slice, split, join, trim, lower, starts_with
+
+-- HTTP request data; headers/body default to empty.
+record HttpRequest:
+    method: str
+    host: str
+    port: int
+    path: str
+    headers: list[(str, str)] = []
+    body: str = ""
+-- HTTP response: numeric status, reason phrase, headers, body.
+record HttpResponse:
+    status: int
+    status_text: str
+    headers: list[(str, str)]
+    body: str
+def _is_chunked(encoding: str) -> bool:
+    let parts = split(encoding, ",")
+    let mut index = 0
+    while index < len(parts):
+        if lower(trim(parts[index])) == "chunked":
+            return true
+        index = index + 1
+    return false
+def _has_chunked(headers: list[(str, str)]) -> bool:
+    let mut index = 0
+    while index < len(headers):
+        match headers[index]:
+            case (entry_name, entry_value):
+                if lower(entry_name) == "transfer-encoding" and _is_chunked(entry_value):
+                    return true
+        index = index + 1
+    return false
+def _decode_chunked(text: str) -> result[str, NetError]:
+    let mut output = ""
+    let mut pos = 0
+    let mut done = false
+    while not done:
+        let line_end = _find_text(text, "\r\n", pos)
+        if line_end < 0:
+            return Err(TruncatedBody)
+        let size_line = slice(text, pos, line_end)
+        let mut size_text = ""
+        match split(size_line, ";"):
+            case [first, ..._rest]:
+                size_text = trim(first)
+            case []:
+                return Err(MalformedHttp)
+        match _parse_hex(size_text):
+            case None:
+                return Err(MalformedHttp)
+            case Some(size):
+                pos = line_end + 2
+                if size == 0:
+                    return Ok(output)
+                if pos + size > len(text):
+                    return Err(TruncatedBody)
+                output = output + slice(text, pos, pos + size)
+                pos = pos + size
+                if slice(text, pos, pos + 2) != "\r\n":
+                    return Err(MalformedHttp)
+                pos = pos + 2
+    return Ok(output)
+def _response_body(headers: list[(str, str)], rest: str) -> result[str, NetError]:
+    if _has_chunked(headers):
+        return _decode_chunked(rest)
+    match header_value(headers, "content-length"):
+        case None:
+            return Ok(rest)
+        case Some(text):
+            match _parse_uint(trim(text)):
+                case None:
+                    return Err(MalformedHttp)
+                case Some(expected):
+                    if len(rest) < expected:
+                        return Err(TruncatedBody)
+                    return Ok(slice(rest, 0, expected))
+def _parse_status_line(line: str) -> result[(int, str), NetError]:
+    let parts = split(line, " ")
+    if len(parts) < 2:
+        return Err(MalformedHttp)
+    if not starts_with(parts[0], "HTTP/"):
+        return Err(MalformedHttp)
+    match _parse_uint(parts[1]):
+        case None:
+            return Err(MalformedHttp)
+        case Some(status):
+            let mut status_text = ""
+            match parts:
+                case [_version, _code, ...rest]:
+                    status_text = join(rest, " ")
+                case _:
+                    status_text = ""
+            return Ok((status, status_text))
+def _parse_headers(lines: list[str], start: int) -> result[list[(str, str)], NetError]:
+    let mut headers: list[(str, str)] = []
+    let mut index = start
+    while index < len(lines):
+        let line = lines[index]
+        if starts_with(line, " ") or starts_with(line, "\t"):
+            if len(headers) == 0:
+                return Err(MalformedHttp)
+            let last = len(headers) - 1
+            match headers[last]:
+                case (name, value):
+                    headers[last] = (name, value + " " + trim(line))
+        else:
+            let colon = _find_char(line, ":", 0)
+            if colon < 0:
+                return Err(MalformedHttp)
+            let name = trim(slice(line, 0, colon))
+            let value = trim(slice(line, colon + 1, len(line)))
+            if name == "":
+                return Err(MalformedHttp)
+            headers = headers + [(name, value)]
+        index = index + 1
+    return Ok(headers)
+def _parse_response(raw: str) -> result[HttpResponse, NetError]:
+    let split_at = _find_text(raw, "\r\n\r\n", 0)
+    if split_at < 0:
+        return Err(MalformedHttp)
+    let head = slice(raw, 0, split_at)
+    let rest = slice(raw, split_at + 4, len(raw))
+    let lines = split(head, "\r\n")
+    match _parse_status_line(lines[0]):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            match parsed:
+                case (status, status_text):
+                    match _parse_headers(lines, 1):
+                        case Err(error):
+                            return Err(error)
+                        case Ok(headers):
+                            match _response_body(headers, rest):
+                                case Err(error):
+                                    return Err(error)
+                                case Ok(body):
+                                    return Ok(HttpResponse(status=status, status_text=status_text, headers=headers, body=body))
+def _build_request(request: HttpRequest) -> result[str, NetError]:
+    let mut path = request.path
+    if path == "":
+        path = "/"
+    if not starts_with(path, "/"):
+        return Err(InvalidRequest)
+    if _contains_char(path, " ") or _contains_char(path, "\r") or _contains_char(path, "\n"):
+        return Err(InvalidRequest)
+    if request.method == "" or _contains_char(request.method, " ") or _contains_char(request.method, "\r") or _contains_char(request.method, "\n"):
+        return Err(InvalidRequest)
+    let mut has_host = false
+    let mut has_length = false
+    let mut index = 0
+    while index < len(request.headers):
+        match request.headers[index]:
+            case (name, value):
+                if name == "" or _contains_char(name, ":") or _contains_char(name, " ") or _contains_char(name, "\r") or _contains_char(name, "\n"):
+                    return Err(InvalidRequest)
+                if _contains_char(value, "\r") or _contains_char(value, "\n"):
+                    return Err(InvalidRequest)
+                if lower(name) == "host":
+                    has_host = true
+                if lower(name) == "content-length":
+                    has_length = true
+        index = index + 1
+    let mut host_header = request.host
+    if _contains_char(host_header, ":") and not starts_with(host_header, "["):
+        host_header = "[" + host_header + "]"
+    if request.port != 80:
+        host_header = host_header + ":" + to_str(request.port)
+    let mut output = request.method + " " + path + " HTTP/1.1\r\n"
+    if not has_host:
+        output = output + "Host: " + host_header + "\r\n"
+    let mut header_index = 0
+    while header_index < len(request.headers):
+        match request.headers[header_index]:
+            case (name, value):
+                output = output + name + ": " + value + "\r\n"
+        header_index = header_index + 1
+    let needs_length = len(request.body) > 0 or request.method == "POST" or request.method == "PUT" or request.method == "PATCH"
+    if needs_length and not has_length:
+        output = output + "Content-Length: " + to_str(len(request.body)) + "\r\n"
+    match header_value(request.headers, "connection"):
+        case None:
+            output = output + "Connection: close\r\n"
+        case Some(_given):
+            output = output
+    output = output + "\r\n" + request.body
+    return Ok(output)
+-- Send one HTTP/1.1 request (Connection: close) and parse the response.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def _http_request(request: HttpRequest, public_only: bool) -> result[HttpResponse, NetError]:
+    match _build_request(request):
+        case Err(error):
+            return Err(error)
+        case Ok(built):
+            let connected = tcp_connect_public(request.host, request.port) if public_only else tcp_connect(request.host, request.port)
+            match connected:
+                case Err(error):
+                    return Err(error)
+                case Ok(socket):
+                    match tcp_send(socket, built):
+                        case Err(error):
+                            tcp_close(socket)
+                            return Err(error)
+                        case Ok(_sent):
+                            match tcp_recv_all(socket):
+                                case Err(error):
+                                    tcp_close(socket)
+                                    return Err(error)
+                                case Ok(raw):
+                                    tcp_close(socket)
+                                    return _parse_response(raw)
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_request(request: HttpRequest) -> result[HttpResponse, NetError]:
+    return _http_request(request, false)
+-- GET path from host:port.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_get(host: str, port: int, path: str) -> result[HttpResponse, NetError]:
+    return http_request(HttpRequest(method="GET", host=host, port=port, path=path))
+-- POST body to path on host:port with a Content-Type header.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, NetError]:
+    let mut headers: list[(str, str)] = []
+    if content_type != "":
+        headers = headers + [("Content-Type", content_type)]
+    return http_request(HttpRequest(method="POST", host=host, port=port, path=path, headers=headers, body=body))
+-- GET an http:// URL string.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_get_url(url: str) -> result[HttpResponse, NetError]:
+    match parse_url(url):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return http_get(parsed.host, parsed.port, parsed.path)
+-- POST to an http:// URL string.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_post_url(url: str, body: str, content_type: str = "application/json") -> result[HttpResponse, NetError]:
+    match parse_url(url):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return http_post(parsed.host, parsed.port, parsed.path, body, content_type)
+-- Validate a Url against an exact-host allowlist (plus scheme/port sanity), yielding UrlTrusted for http_get_trusted.
+#[privileges()]
+def trust_url(url: Url, allowed_hosts: list[str]) -> result[UrlTrusted, NetError]:
+    return _map_net_error(__trust_url(url.host, url.port, url.path, allowed_hosts))
+-- Parse then trust a URL string in one step.
+#[privileges()]
+def trust_url_text(text: str, allowed_hosts: list[str]) -> result[UrlTrusted, NetError]:
+    match parse_url(text):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            return trust_url(parsed, allowed_hosts)
+-- GET a previously trusted UrlTrusted URL.
+#[privileges(net.close, net.connect, net.recv, net.send)]
+def http_get_trusted(url: UrlTrusted) -> result[HttpResponse, NetError]:
+    match parse_url(__url_trusted_text(url)):
+        case Err(error):
+            return Err(error)
+        case Ok(parsed):
+            -- public_only: the resolved address actually connected to
+            -- must be public, so an allowlisted hostname that resolves
+            -- (or rebinds) to a private/loopback address is refused.
+            return _http_request(HttpRequest(method="GET", host=parsed.host, port=parsed.port, path=parsed.path), true)
+-- https_request authenticates the peer (system CA store +
+-- hostname verification via tls_connect_verified): a server
+-- with a self-signed or mismatched certificate is rejected.
+-- For deliberately unauthenticated channels use tls_connect
+-- directly and build the request by hand.
+-- HTTPS request with verified TLS (system CA + hostname).
+#[privileges(net.tls)]
+def https_request(request: HttpRequest) -> result[HttpResponse, NetError]:
+    match _build_request(request):
+        case Err(error):
+            return Err(error)
+        case Ok(built):
+            match tls_connect_verified(request.host, request.port):
+                case Err(error):
+                    return Err(error)
+                case Ok(socket):
+                    match tls_send(socket, built):
+                        case Err(error):
+                            tls_close(socket)
+                            return Err(error)
+                        case Ok(_sent):
+                            match tls_recv_all(socket):
+                                case Err(error):
+                                    tls_close(socket)
+                                    return Err(error)
+                                case Ok(raw):
+                                    tls_close(socket)
+                                    return _parse_response(raw)
+-- Verified HTTPS GET.
+#[privileges(net.tls)]
+def https_get(host: str, port: int, path: str) -> result[HttpResponse, NetError]:
+    return https_request(HttpRequest(method="GET", host=host, port=port, path=path))
+-- Verified HTTPS POST.
+#[privileges(net.tls)]
+def https_post(host: str, port: int, path: str, body: str, content_type: str = "application/json") -> result[HttpResponse, NetError]:
+    return https_request(HttpRequest(method="POST", host=host, port=port, path=path, body=body, headers=[("Content-Type", content_type)]))

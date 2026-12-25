@@ -1,11 +1,13 @@
-#[expose(join, basename, dirname, extension, is_absolute, normalize, is_within, confine)]
+#[expose(PathError, AbsoluteNotAllowed, EscapesRoot, InvalidPath, Other, path_error_text, join, basename, dirname, extension, is_absolute, normalize, is_within, confine)]
 #[effect(fail)]
 
 from std_string import slice, split, starts_with, ends_with, join as join_parts
 
+-- True when the path starts with '/'.
 def is_absolute(path: str) -> bool:
     return starts_with(path, "/")
 
+-- Join base and part with '/', unless part is absolute (then part wins) or either side is empty.
 def join(base: str, part: str) -> str:
     if part == "":
         return base
@@ -26,6 +28,7 @@ def _last_slash(path: str) -> int:
         index = index - 1
     return found
 
+-- Final component of a path ("" for the empty path).
 def basename(path: str) -> str:
     if path == "":
         return ""
@@ -34,6 +37,7 @@ def basename(path: str) -> str:
         return path
     return slice(path, slash + 1, len(path))
 
+-- Parent component of a path ("." when there is none).
 def dirname(path: str) -> str:
     if path == "":
         return "."
@@ -44,6 +48,7 @@ def dirname(path: str) -> str:
         return "/"
     return slice(path, 0, slash)
 
+-- Extension including the dot ("a.tar.gz" -> ".gz"), or "" when none.
 def extension(path: str) -> str:
     let slash = _last_slash(path)
     let mut start = 0
@@ -66,6 +71,7 @@ def _drop_last(items: list[str]) -> list[str]:
         index = index + 1
     return output
 
+-- Lexically normalize redundant slashes and '.'/'..' segments (no symlink resolution).
 def normalize(path: str) -> str:
     if path == "":
         return "."
@@ -91,18 +97,64 @@ def normalize(path: str) -> str:
         return "."
     return joined
 
-def confine(root: str, path: str) -> result[FilePathSafe, str]:
+-- Typed confinement errors (ADR 0007 section 2).
+#[derive(show, eq)]
+enum PathError:
+    AbsoluteNotAllowed
+    EscapesRoot
+    InvalidPath
+    Other(message: str)
+
+-- Canonical message for a PathError.
+def path_error_text(error: PathError) -> str:
+    match error:
+        case AbsoluteNotAllowed:
+            return "absolute paths are not allowed"
+        case EscapesRoot:
+            return "path escapes root"
+        case InvalidPath:
+            return "invalid path"
+        case Other(message):
+            return message
+
+def _path_contains(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return true
+        index = index + 1
+    return false
+
+def _path_error(message: str) -> PathError:
+    if _path_contains(message, "absolute"):
+        return AbsoluteNotAllowed
+    if _path_contains(message, "escapes"):
+        return EscapesRoot
+    if _path_contains(message, "invalid path"):
+        return InvalidPath
+    return Other(message)
+
+def _map_path_error[T](value: result[T, str]) -> result[T, PathError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_path_error(message))
+
+-- Join root and a relative path, rejecting absolute paths and escapes (Err(PathError)); the result is a FilePathSafe.
+def confine(root: str, path: str) -> result[FilePathSafe, PathError]:
     if is_absolute(path):
-        return Err("absolute paths are not allowed")
+        return Err(AbsoluteNotAllowed)
     let normalized = normalize(path)
     if normalized == ".." or starts_with(normalized, "../"):
-        return Err("path escapes root")
+        return Err(EscapesRoot)
     let clean_root = normalize(root)
     let combined = normalize(join(clean_root, normalized))
     if not is_within(clean_root, combined):
-        return Err("path escapes root")
-    return __file_path_safe(clean_root, combined)
+        return Err(EscapesRoot)
+    return _map_path_error(__file_path_safe(clean_root, combined))
 
+-- True when path is root itself or lexically under root.
 def is_within(root: str, path: str) -> bool:
     let clean_root = normalize(root)
     let clean_path = normalize(path)

@@ -41,7 +41,22 @@ extern const int pia_runtime_abi_version;
 #define PIA_WEAK
 #endif
 
-typedef enum { P_UNIT, P_BOOL, P_INT, P_FLOAT, P_STR, P_BYTES, P_LIST, P_TUPLE, P_RECORD, P_ENUM, P_EXCEPTION, P_FUNCTION, P_DICTIONARY, P_BUILDER } PiaTag;
+typedef enum {
+    P_UNIT,
+    P_BOOL,
+    P_INT,
+    P_FLOAT,
+    P_STR,
+    P_BYTES,
+    P_LIST,
+    P_TUPLE,
+    P_RECORD,
+    P_ENUM,
+    P_EXCEPTION,
+    P_FUNCTION,
+    P_DICTIONARY,
+    P_BUILDER
+} PiaTag;
 
 typedef struct PValue PValue;
 typedef PValue (*PFn)(PValue *, void *);
@@ -84,6 +99,8 @@ struct PiaExnFrame {
 extern PIA_THREAD_LOCAL PiaExnFrame *pia_exn_top;
 
 void pia_gc_init(void);
+void pia_stack_set_base(void);
+void pia_stack_check(void);
 void pia_gc_register_root(void *slot, size_t size);
 void *pia_xmalloc(size_t size);
 PIA_NORETURN void pia_fail(const char *message);
@@ -176,6 +193,8 @@ PValue pia_eprint(PValue value);
 PValue pia_read_file(PValue path);
 PValue pia_read_file_chunks(PValue path, PValue chunk_size);
 PValue pia_write_file(PValue path, PValue content);
+PValue pia_read_file_safe(PValue path);
+PValue pia_write_file_safe(PValue path, PValue content);
 PValue pia_file_exists(PValue path);
 PValue pia_is_dir(PValue path);
 PValue pia_list_dir(PValue path);
@@ -191,13 +210,13 @@ PValue pia_now_monotonic_ms(void);
 PValue pia_sleep_ms(PValue value);
 PValue pia_random_int(PValue minimum, PValue maximum);
 PValue pia_tcp_connect(PValue host, PValue port);
+PValue pia_tcp_connect_public(PValue host, PValue port);
 PValue pia_tcp_listen(PValue host, PValue port);
 PValue pia_tcp_accept(PValue fd);
 PValue pia_tcp_send(PValue fd, PValue data);
 PValue pia_tcp_recv(PValue fd, PValue max_bytes);
 PValue pia_tcp_close(PValue fd);
 PValue pia_tcp_local_port(PValue fd);
-PValue pia_tls_connect(PValue host, PValue port);
 PValue pia_tls_connect_verified(PValue host, PValue port);
 PValue pia_tls_send(PValue handle, PValue data);
 PValue pia_tls_recv(PValue handle, PValue max_bytes);
@@ -220,13 +239,10 @@ PValue pia_aead_stream_update(PValue handle, PValue data);
 PValue pia_aead_enc_final(PValue handle);
 PValue pia_aead_dec_final(PValue handle, PValue tag);
 PValue pia_hmac_sha256(PValue key, PValue data);
-PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations,
-                         PValue dklen);
+PValue pia_pbkdf2_sha256(PValue password, PValue salt, PValue iterations, PValue dklen);
 PValue pia_crypto_random_bytes(PValue count);
-PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce,
-                                     PValue plaintext, PValue aad);
-PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce,
-                                     PValue ciphertext, PValue aad);
+PValue pia_chacha20_poly1305_encrypt(PValue key, PValue nonce, PValue plaintext, PValue aad);
+PValue pia_chacha20_poly1305_decrypt(PValue key, PValue nonce, PValue ciphertext, PValue aad);
 PValue pia_secret_wrap(PValue value);
 PValue pia_untrusted_wrap(PValue value);
 PValue pia_tenant_wrap(PValue value);
@@ -255,8 +271,7 @@ PValue pia_ed25519_sign(PValue secret, PValue message);
 PValue pia_ed25519_verify(PValue public_key, PValue message, PValue signature);
 PValue pia_x25519_public(PValue secret);
 PValue pia_x25519_shared(PValue secret, PValue peer_public);
-PValue pia_argon2id(PValue password, PValue salt, PValue out_len,
-                    PValue opslimit, PValue memlimit);
+PValue pia_argon2id(PValue password, PValue salt, PValue out_len, PValue opslimit, PValue memlimit);
 PValue pia_sql_exec(PValue db_path, PValue sql, PValue params);
 PValue pia_sql_exec_typed(PValue db_path, PValue sql, PValue params);
 PValue pia_sql_query(PValue db_path, PValue sql, PValue params);

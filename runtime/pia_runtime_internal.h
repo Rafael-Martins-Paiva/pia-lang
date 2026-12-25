@@ -34,16 +34,13 @@ void *pia_dlopen_fallback(const char *first, const char *second);
 void pia_require_grant(const char *verb, PValue scope);
 void pia_require_str(PValue value, const char *operation);
 int pia_contains_byte(const char *data, size_t len, char needle);
-int pia_contains_pair(const char *data, size_t len, char first,
-                      char second);
+int pia_contains_pair(const char *data, size_t len, char first, char second);
 int pia_fill_random(unsigned char *out, size_t len);
 PValue pia_invalid_socket(void);
 int pia_net_unregister_and_close(int fd);
 int pia_net_port_of(PValue value, const char *operation, int allow_zero);
-PValue pia_tcp_connect_inner(PValue host, PValue port_value,
-                             int enforce_grant);
-PValue pia_tcp_listen_inner(PValue host, PValue port_value,
-                            int enforce_grant);
+PValue pia_tcp_connect_inner(PValue host, PValue port_value, int enforce_grant);
+PValue pia_tcp_listen_inner(PValue host, PValue port_value, int enforce_grant);
 
 size_t pia_checked_size_add(size_t left, size_t right);
 size_t pia_checked_size_mul(size_t left, size_t right);

@@ -274,13 +274,11 @@ deps `path` e `git` pinadas, suíte de testes extensa.
   *Estado:* servidor HTTP reutilizável (`http_serve`), UDP
   completo (bind/send_to/recv_from/close), timeouts de socket
   (`set_timeout` em ms; 0 = sem timeout), TLS cliente E servidor
-  (`tls_connect`/`tls_listen`/`tls_accept`, `https_get/post`,
-  `https_serve`) via libssl carregada por `dlopen`. Sem
-  verificação de certificado configurada (canal criptografado
-  (corrigido: `tls_connect_verified` com CA do sistema +
-  verificação de hostname/SNI — rejeita self-signed; o
-  `tls_connect` original segue documentado como não
-  autenticado). Roteamento: `http_serve_routes`/`http_dispatch`
+  (`tls_connect_verified`/`tls_listen`/`tls_accept`,
+  `https_get/post`, `https_serve`) via libssl carregada por
+  `dlopen`, sempre com verificação de certificado (CA do sistema +
+  hostname/SNI — rejeita self-signed; não há variante
+  não-autenticada exposta). Roteamento: `http_serve_routes`/`http_dispatch`
   em `std_net` (rotas exatas/prefixo `*`/método ou `*`, 404
   fallback). I/O não-bloqueante: `poll_readable` (poll(2)
   gated) para loops de prontidão; e caso de socket no

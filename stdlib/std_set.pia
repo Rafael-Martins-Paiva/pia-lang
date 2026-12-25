@@ -4,9 +4,11 @@
 -- index); iteration order is insertion order.
 type Set[T] = set[T]
 
+-- The empty set.
 def empty[T]() -> Set[T]:
     return set[]
 
+-- Set of the list's items (duplicates dropped, first occurrence wins).
 def from_list[T](items: list[T]) -> Set[T] where T: Eq:
     let mut output: Set[T] = set[]
     for item in items:
@@ -14,17 +16,21 @@ def from_list[T](items: list[T]) -> Set[T] where T: Eq:
             output = output + set[item]
     return output
 
+-- Items as a list, in insertion order.
 def to_list[T](value: Set[T]) -> list[T]:
     return [item for item in value]
 
+-- True when item is in the set.
 def contains[T](value: Set[T], item: T) -> bool where T: Eq:
     return item in value
 
+-- Set with item added (unchanged when already present).
 def insert[T](value: Set[T], item: T) -> Set[T] where T: Eq:
     if item in value:
         return value
     return value + set[item]
 
+-- Set without item (unchanged when absent).
 def remove[T](value: Set[T], item: T) -> Set[T] where T: Eq:
     let mut output: Set[T] = set[]
     for entry in value:
@@ -32,9 +38,11 @@ def remove[T](value: Set[T], item: T) -> Set[T] where T: Eq:
             output = output + set[entry]
     return output
 
+-- All items of left and right (left order first).
 def union[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
     return left + right
 
+-- Items present in both sets, in left's order.
 def intersect[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
     let mut output: Set[T] = set[]
     for item in left:
@@ -42,6 +50,7 @@ def intersect[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
             output = output + set[item]
     return output
 
+-- Items of left that are not in right, in left's order.
 def difference[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
     let mut output: Set[T] = set[]
     for item in left:
@@ -49,14 +58,17 @@ def difference[T](left: Set[T], right: Set[T]) -> Set[T] where T: Eq:
             output = output + set[item]
     return output
 
+-- True when every item of left is in right.
 def is_subset[T](left: Set[T], right: Set[T]) -> bool where T: Eq:
     for item in left:
         if not (item in right):
             return false
     return true
 
+-- Number of elements.
 def size[T](value: Set[T]) -> int:
     return len(value)
 
+-- True when the set has no elements.
 def is_empty[T](value: Set[T]) -> bool:
     return len(value) == 0

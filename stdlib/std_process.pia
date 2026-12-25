@@ -1,36 +1,105 @@
-#[expose(ProcessOutput, CaptureResult, command, command_with_cwd, command_with_env, run, run_capture)]
+#[expose(ProcessOutput, CaptureResult, ProcessError, InvalidProgram, InvalidArgument, EmptyCommand, ProgramNotFound, OutputTooLarge, CommandDidNotExit, Other, process_error_text, command, command_with_cwd, command_with_env, run, run_capture)]
 #[privileges(process.exec)]
+#[cap(process)]
+#[effect(process)]
 
+from std_string import slice
+
+-- Captured process result: exit status and stdout (stderr is inherited).
 record ProcessOutput:
     status: int
     stdout: str
 
-record CaptureResult:
-    status: int
-    stdout: str
+-- `CaptureResult` is the historical name of the same record;
+-- it stays as a transparent alias so both names denote one type.
+type CaptureResult = ProcessOutput
 
-#[privileges(process.exec)]
-def command(program: str, args: list[str]) -> result[ShellCommand, str]:
-    __shell_command(program, args)
+-- Typed process errors (ADR 0007 section 2).
+#[derive(show, eq)]
+enum ProcessError:
+    InvalidProgram
+    InvalidArgument
+    EmptyCommand
+    ProgramNotFound
+    OutputTooLarge
+    CommandDidNotExit
+    Other(message: str)
 
-#[privileges(process.exec)]
-def command_with_cwd(program: str, args: list[str], cwd: str) -> result[ShellCommand, str]:
-    __shell_command_with_cwd(program, args, cwd)
+-- Canonical message for a ProcessError.
+def process_error_text(error: ProcessError) -> str:
+    match error:
+        case InvalidProgram:
+            return "invalid program"
+        case InvalidArgument:
+            return "invalid argument"
+        case EmptyCommand:
+            return "empty command"
+        case ProgramNotFound:
+            return "No such file or directory"
+        case OutputTooLarge:
+            return "capture output too large"
+        case CommandDidNotExit:
+            return "command did not exit"
+        case Other(message):
+            return message
 
-#[privileges(process.exec)]
-def command_with_env(program: str, args: list[str], env: list[(str, str)]) -> result[ShellCommand, str]:
-    __shell_command_with_env(program, args, env)
+def _process_contains(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return true
+        index = index + 1
+    return false
 
-#[privileges(process.exec)]
-def run(cmd: ShellCommand) -> result[int, str]:
-    __exec_argv(cmd)
+def _process_error(message: str) -> ProcessError:
+    if _process_contains(message, "invalid program"):
+        return InvalidProgram
+    if _process_contains(message, "empty command"):
+        return EmptyCommand
+    if _process_contains(message, "command did not exit"):
+        return CommandDidNotExit
+    if _process_contains(message, "capture output too large"):
+        return OutputTooLarge
+    if _process_contains(message, "No such file or directory"):
+        return ProgramNotFound
+    if _process_contains(message, "invalid"):
+        return InvalidArgument
+    return Other(message)
 
+def _map_process_error[T](value: result[T, str]) -> result[T, ProcessError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_process_error(message))
+
+-- Build a ShellCommand from a program and argv (no shell). Validation failures are Err(ProcessError).
 #[privileges(process.exec)]
-def run_capture(cmd: ShellCommand) -> result[ProcessOutput, str]:
+def command(program: str, args: list[str]) -> result[ShellCommand, ProcessError]:
+    return _map_process_error(__shell_command(program, args))
+
+-- command with an explicit working directory.
+#[privileges(process.exec)]
+def command_with_cwd(program: str, args: list[str], cwd: str) -> result[ShellCommand, ProcessError]:
+    return _map_process_error(__shell_command_with_cwd(program, args, cwd))
+
+-- command with explicit KEY=value environment additions.
+#[privileges(process.exec)]
+def command_with_env(program: str, args: list[str], env: list[(str, str)]) -> result[ShellCommand, ProcessError]:
+    return _map_process_error(__shell_command_with_env(program, args, env))
+
+-- Run a ShellCommand inheriting stdout/stderr; Ok(exit status) or Err(ProcessError).
+#[privileges(process.exec)]
+def run(cmd: ShellCommand) -> result[int, ProcessError]:
+    return _map_process_error(__exec_argv(cmd))
+
+-- Run and capture stdout into CaptureResult{status, stdout}; stderr is inherited.
+#[privileges(process.exec)]
+def run_capture(cmd: ShellCommand) -> result[CaptureResult, ProcessError]:
     match __exec_argv_capture(cmd):
         case Ok(pair):
             match pair:
                 case (status, stdout):
                     return Ok(ProcessOutput(status=status, stdout=stdout))
-        case Err(error):
-            return Err(error)
+        case Err(message):
+            return Err(_process_error(message))

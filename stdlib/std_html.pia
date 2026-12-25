@@ -1,4 +1,5 @@
 #[expose(escape_html)]
 
+-- Escape text for an HTML body context, producing SafeHtml.
 def escape_html(text: str) -> SafeHtml:
     return __html_escape(text)

@@ -97,7 +97,9 @@ module type GEN_MATCH_S = sig
   val gen_expression : Mir_types.mir_expression -> string
   val temp : string -> string
   val emitf : ('a, unit, string, unit) format4 -> 'a
-  val gen_match_cases : string -> string -> string -> mir_guard_case list -> unit
+
+  val gen_match_cases :
+    string -> string -> string -> mir_guard_case list -> unit
 end
 
 module MakeGenMatch (P : GEN_MATCH_S) = struct

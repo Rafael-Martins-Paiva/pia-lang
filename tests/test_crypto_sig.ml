@@ -26,12 +26,10 @@ let test_sha512 () =
 let test_ed25519 () =
   (* RFC 8032 TEST 1: empty message. *)
   let seed =
-    from_hex
-      "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+    from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
   in
   let public =
-    from_hex
-      "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
   in
   let signature =
     from_hex
@@ -50,8 +48,7 @@ let test_ed25519 () =
   check "ed25519 verify rejects wrong message"
     (not (Pia__Ed25519.verify public "x" signature));
   let tampered = Bytes.of_string signature in
-  Bytes.set tampered 63
-    (Char.chr (Char.code (Bytes.get tampered 63) lxor 1));
+  Bytes.set tampered 63 (Char.chr (Char.code (Bytes.get tampered 63) lxor 1));
   check "ed25519 verify rejects tampered signature"
     (not (Pia__Ed25519.verify public "" (Bytes.to_string tampered)));
   check "ed25519 verify rejects short signature"
@@ -59,12 +56,10 @@ let test_ed25519 () =
   check "ed25519 verify rejects short public key"
     (not (Pia__Ed25519.verify (String.sub public 0 16) "" signature));
   let seed2 =
-    from_hex
-      "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+    from_hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
   in
   let public2 =
-    from_hex
-      "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+    from_hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
   in
   check_string "ed25519 public key RFC8032 TEST 2"
     "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"

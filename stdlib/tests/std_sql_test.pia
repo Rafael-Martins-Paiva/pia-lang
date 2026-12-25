@@ -1,17 +1,17 @@
-from std_sql import prepare, execute, query, prepare_typed, execute_typed, query_typed, SqlInt, SqlReal, SqlText, SqlNull
+from std_sql import prepare, execute, query, prepare_typed, execute_typed, query_typed, SqlInt, SqlReal, SqlText, SqlNull, sql_error_text, PlaceholderMismatch, MultipleStatements, CommentsNotAllowed
 from std_fs import remove
 
 def main() -> unit:
     match prepare("SELECT name FROM users WHERE id = ?", ["42"]):
         case Err(error):
-            panic("prepare failed: " + error)
+            panic("prepare failed: " + sql_error_text(error))
             assert false
         case Ok(query):
             assert to_str(query.sql) == "SELECT name FROM users WHERE id = ?"
             assert query.params == ["42"]
     match prepare("SELECT * FROM t WHERE a = ? AND b = ?", ["1", "2"]):
         case Err(error):
-            panic("prepare failed: " + error)
+            panic("prepare failed: " + sql_error_text(error))
             assert false
         case Ok(query):
             assert query.params == ["1", "2"]
@@ -20,59 +20,59 @@ def main() -> unit:
             assert to_str(query.sql) == "SELECT * FROM t"
             assert query.params == []
         case Err(error):
-            panic("prepare failed: " + error)
+            panic("prepare failed: " + sql_error_text(error))
             assert false
-    assert prepare("SELECT ?", []) == Err("placeholder count does not match parameter count")
-    assert prepare("SELECT ?", ["1", "2"]) == Err("placeholder count does not match parameter count")
-    assert prepare("DELETE FROM users; DROP TABLE users", []) == Err("multiple statements not allowed")
-    assert prepare("SELECT name -- comment", []) == Err("sql comments not allowed")
+    assert prepare("SELECT ?", []) == Err(PlaceholderMismatch)
+    assert prepare("SELECT ?", ["1", "2"]) == Err(PlaceholderMismatch)
+    assert prepare("DELETE FROM users; DROP TABLE users", []) == Err(MultipleStatements)
+    assert prepare("SELECT name -- comment", []) == Err(CommentsNotAllowed)
     match prepare("SELECT ?; DROP TABLE users", ["1"]):
         case Ok(_query):
             panic("multi-statement template must be rejected")
             assert false
         case Err(error):
-            assert error == "multiple statements not allowed"
+            assert error == MultipleStatements
     let db_path = "test_exec.db"
     let _stale = remove(db_path)
     match prepare("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)", []):
         case Err(error):
-            panic("create prepare failed: " + error)
+            panic("create prepare failed: " + sql_error_text(error))
             assert false
         case Ok(create_q):
             assert execute(db_path, create_q) == Ok(0)
     match prepare("INSERT INTO t (id, name) VALUES (?, ?)", ["7", "ada"]):
         case Err(error):
-            panic("insert prepare failed: " + error)
+            panic("insert prepare failed: " + sql_error_text(error))
             assert false
         case Ok(insert_q):
             assert execute(db_path, insert_q) == Ok(1)
     match prepare("INSERT INTO t (id, name) VALUES (?, ?)", ["8", "grace"]):
         case Err(error):
-            panic("insert prepare failed: " + error)
+            panic("insert prepare failed: " + sql_error_text(error))
             assert false
         case Ok(insert_q):
             assert execute(db_path, insert_q) == Ok(1)
     match prepare("SELECT name FROM t WHERE id = ?", ["7"]):
         case Err(error):
-            panic("select prepare failed: " + error)
+            panic("select prepare failed: " + sql_error_text(error))
             assert false
         case Ok(select_q):
             assert query(db_path, select_q) == Ok([["ada"]])
     match prepare("SELECT name FROM t ORDER BY id", []):
         case Err(error):
-            panic("select all prepare failed: " + error)
+            panic("select all prepare failed: " + sql_error_text(error))
             assert false
         case Ok(select_q):
             assert query(db_path, select_q) == Ok([["ada"], ["grace"]])
     match prepare("UPDATE t SET name = ? WHERE id = ?", ["ada lovelace", "7"]):
         case Err(error):
-            panic("update prepare failed: " + error)
+            panic("update prepare failed: " + sql_error_text(error))
             assert false
         case Ok(update_q):
             assert execute(db_path, update_q) == Ok(1)
     match prepare("SELEC oops FROM t", []):
         case Err(error):
-            panic("bad sql prepare failed: " + error)
+            panic("bad sql prepare failed: " + sql_error_text(error))
             assert false
         case Ok(bad_q):
             match execute(db_path, bad_q):
@@ -83,19 +83,19 @@ def main() -> unit:
                     assert true
     match prepare_typed("CREATE TABLE typed(a, b, c, d)", []):
         case Err(error):
-            panic("typed create prepare failed: " + error)
+            panic("typed create prepare failed: " + sql_error_text(error))
             assert false
         case Ok(ddl):
             assert execute_typed(db_path, ddl) == Ok(0)
     match prepare_typed("INSERT INTO typed VALUES (?, ?, ?, ?)", [SqlInt(42), SqlReal(2.5), SqlText("hi"), SqlNull]):
         case Err(error):
-            panic("typed insert prepare failed: " + error)
+            panic("typed insert prepare failed: " + sql_error_text(error))
             assert false
         case Ok(insert_q):
             assert execute_typed(db_path, insert_q) == Ok(1)
     match prepare_typed("SELECT typeof(a), a, typeof(b), b, typeof(c), c, typeof(d), d FROM typed", []):
         case Err(error):
-            panic("typed select prepare failed: " + error)
+            panic("typed select prepare failed: " + sql_error_text(error))
             assert false
         case Ok(select_q):
             assert query_typed(db_path, select_q) == Ok([["integer", "42", "real", "2.5", "text", "hi", "null", ""]])

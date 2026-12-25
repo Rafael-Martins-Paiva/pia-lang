@@ -1,4 +1,4 @@
-from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, argon2id, sha256_new, sha256_update, sha256_final, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final
+from std_crypto import sha256, sha256_hex, hmac_sha256, random_bytes, new_key, pbkdf2_sha256, derive_key, encrypt, decrypt, encrypt_with_nonce, decrypt_with_nonce, hash_password, verify_password, secure_eq, to_hex, from_hex, to_base64, from_base64, hkdf, wipe_bytes, wipe_text, ed25519_public, ed25519_sign, ed25519_verify, ed25519_new_keypair, x25519_public, x25519_shared, argon2id, sha256_new, sha256_update, sha256_final, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, crypto_error_text, InvalidLength, InvalidBase64, InvalidBase64Padding, InvalidHex, AuthenticationFailed, InvalidNonceSize, InvalidKeySize, CiphertextTooShort, LibraryUnavailable
 from std_string import repeat, starts_with, slice
 
 def main() -> unit:
@@ -16,7 +16,7 @@ def main() -> unit:
     assert to_hex(hmac_sha256("key", "The quick brown fox jumps over the lazy dog")) == "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
     match from_hex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"):
         case Err(error):
-            panic("from_hex failed: " + error)
+            panic("from_hex failed: " + crypto_error_text(error))
             assert false
         case Ok(key20):
             assert len(key20) == 20
@@ -26,28 +26,28 @@ def main() -> unit:
         case Ok(derived):
             assert to_hex(derived) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
         case Err(error):
-            panic("pbkdf2 failed: " + error)
+            panic("pbkdf2 failed: " + crypto_error_text(error))
             assert false
     match pbkdf2_sha256("password", "salt", 2, 32):
         case Ok(derived):
             assert to_hex(derived) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
         case Err(error):
-            panic("pbkdf2 failed: " + error)
+            panic("pbkdf2 failed: " + crypto_error_text(error))
             assert false
     match pbkdf2_sha256("password", "salt", 4096, 32):
         case Ok(derived):
             assert to_hex(derived) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
         case Err(error):
-            panic("pbkdf2 failed: " + error)
+            panic("pbkdf2 failed: " + crypto_error_text(error))
             assert false
-    assert pbkdf2_sha256("password", "salt", 0, 32) == Err("invalid iteration count")
-    assert pbkdf2_sha256("password", "salt", 1, 0) == Err("invalid derived key length")
-    assert pbkdf2_sha256("password", "salt", 10000001, 32) == Err("invalid iteration count")
+    assert pbkdf2_sha256("password", "salt", 0, 32) == Err(InvalidLength)
+    assert pbkdf2_sha256("password", "salt", 1, 0) == Err(InvalidLength)
+    assert pbkdf2_sha256("password", "salt", 10000001, 32) == Err(InvalidLength)
     match derive_key("password", "salt", 4096):
         case Ok(derived):
             assert to_hex(derived) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
         case Err(error):
-            panic("derive_key failed: " + error)
+            panic("derive_key failed: " + crypto_error_text(error))
             assert false
 
     assert to_hex("") == ""
@@ -62,21 +62,21 @@ def main() -> unit:
     assert from_base64("aGVsbG8=") == Ok("hello")
     assert from_base64("aGVsbG8") == Ok("hello")
     assert from_base64("aGk") == Ok("hi")
-    assert from_base64("a") == Err("invalid base64 length")
-    assert from_base64("####") == Err("invalid base64 character")
-    assert from_base64("a===") == Err("invalid base64 character")
-    assert from_base64("ab=c") == Err("invalid base64 padding")
-    assert from_base64("aGk=aGk=") == Err("base64 padding in middle of input")
+    assert from_base64("a") == Err(InvalidBase64)
+    assert from_base64("####") == Err(InvalidBase64)
+    assert from_base64("a===") == Err(InvalidBase64)
+    assert from_base64("ab=c") == Err(InvalidBase64Padding)
+    assert from_base64("aGk=aGk=") == Err(InvalidBase64Padding)
     match from_hex("00ff41"):
         case Ok(bytes3):
             assert to_base64(bytes3) == "AP9B"
             assert from_base64("AP9B") == Ok(bytes3)
         case Err(error):
-            panic("from_hex failed: " + error)
+            panic("from_hex failed: " + crypto_error_text(error))
             assert false
     assert from_hex("AB") == Ok(_byte_char_ab())
-    assert from_hex("abc") == Err("odd-length hex string")
-    assert from_hex("zz") == Err("invalid hex character")
+    assert from_hex("abc") == Err(InvalidHex)
+    assert from_hex("zz") == Err(InvalidHex)
 
     assert secure_eq("abc", "abc")
     assert secure_eq("", "")
@@ -92,70 +92,70 @@ def main() -> unit:
                     assert len(second) == 16
                     assert first != second
                 case Err(error):
-                    panic("random_bytes failed: " + error)
+                    panic("random_bytes failed: " + crypto_error_text(error))
                     assert false
         case Err(error):
-            panic("random_bytes failed: " + error)
+            panic("random_bytes failed: " + crypto_error_text(error))
             assert false
     assert random_bytes(0) == Ok("")
-    assert random_bytes(-1) == Err("invalid random byte count")
+    assert random_bytes(-1) == Err(InvalidLength)
 
     match from_hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"):
         case Err(error):
-            panic("key from_hex failed: " + error)
+            panic("key from_hex failed: " + crypto_error_text(error))
             assert false
         case Ok(key):
             match from_hex("070000004041424344454647"):
                 case Err(error):
-                    panic("nonce from_hex failed: " + error)
+                    panic("nonce from_hex failed: " + crypto_error_text(error))
                     assert false
                 case Ok(nonce):
                     match from_hex("50515253c0c1c2c3c4c5c6c7"):
                         case Err(error):
-                            panic("aad from_hex failed: " + error)
+                            panic("aad from_hex failed: " + crypto_error_text(error))
                             assert false
                         case Ok(aad):
                             let plaintext = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it."
                             match encrypt_with_nonce(key, nonce, plaintext, aad):
                                 case Err(error):
-                                    panic("encrypt_with_nonce failed: " + error)
+                                    panic("encrypt_with_nonce failed: " + crypto_error_text(error))
                                     assert false
                                 case Ok(ciphertext):
                                     assert to_hex(ciphertext) == "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691"
                                     assert decrypt_with_nonce(key, nonce, ciphertext, aad) == Ok(plaintext)
-                                    assert decrypt_with_nonce(key, nonce, ciphertext, "") == Err("authentication failed")
-                                    assert decrypt_with_nonce(key, nonce, slice(ciphertext, 0, len(ciphertext) - 1), aad) == Err("authentication failed")
-                            assert decrypt_with_nonce(key, "shortnonce", plaintext, aad) == Err("nonce must be 12 bytes")
-                            assert encrypt_with_nonce("shortkey", nonce, plaintext, aad) == Err("key must be 32 bytes")
+                                    assert decrypt_with_nonce(key, nonce, ciphertext, "") == Err(AuthenticationFailed)
+                                    assert decrypt_with_nonce(key, nonce, slice(ciphertext, 0, len(ciphertext) - 1), aad) == Err(AuthenticationFailed)
+                            assert decrypt_with_nonce(key, "shortnonce", plaintext, aad) == Err(InvalidNonceSize)
+                            assert encrypt_with_nonce("shortkey", nonce, plaintext, aad) == Err(InvalidKeySize)
 
     match new_key():
         case Err(error):
-            panic("new_key failed: " + error)
+            panic("new_key failed: " + crypto_error_text(error))
             assert false
         case Ok(key):
             assert len(key) == 32
             match encrypt(key, "secret message", "context"):
                 case Err(error):
-                    panic("encrypt failed: " + error)
+                    panic("encrypt failed: " + crypto_error_text(error))
                     assert false
                 case Ok(blob):
                     assert len(blob) == 28 + 14
                     assert decrypt(key, blob, "context") == Ok("secret message")
-                    assert decrypt(key, blob) == Err("authentication failed")
-                    assert decrypt(key, blob, "other context") == Err("authentication failed")
+                    assert decrypt(key, blob) == Err(AuthenticationFailed)
+                    assert decrypt(key, blob, "other context") == Err(AuthenticationFailed)
                     match encrypt(key, "secret message", "context"):
                         case Ok(blob2):
                             assert blob != blob2
                             assert decrypt(key, blob2, "context") == Ok("secret message")
                         case Err(error):
-                            panic("encrypt failed: " + error)
+                            panic("encrypt failed: " + crypto_error_text(error))
                             assert false
-            assert decrypt(key, "short") == Err("ciphertext too short")
-            assert encrypt("shortkey", "x") == Err("key must be 32 bytes")
+            assert decrypt(key, "short") == Err(CiphertextTooShort)
+            assert encrypt("shortkey", "x") == Err(InvalidKeySize)
 
     match hash_password("hunter2", 1000):
         case Err(error):
-            panic("hash_password failed: " + error)
+            panic("hash_password failed: " + crypto_error_text(error))
             assert false
         case Ok(encoded):
             assert starts_with(encoded, "pbkdf2-sha256$1000$")
@@ -168,25 +168,25 @@ def main() -> unit:
             assert not verify_password("hunter2", "pbkdf2-sha256$99999999$00$00")
             assert not verify_password("hunter2", "pbkdf2-sha256$1000$zz$00")
             assert not verify_password("hunter2", "pbkdf2-sha256$1000$00$00$extra")
-    assert hash_password("hunter2", 0) == Err("invalid iteration count")
+    assert hash_password("hunter2", 0) == Err(InvalidLength)
     match hkdf("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c", repeat("\x0b", 22), "\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9", 42):
         case Err(error):
-            panic("hkdf failed: " + error)
+            panic("hkdf failed: " + crypto_error_text(error))
             assert false
         case Ok(okm):
             assert to_hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
-    assert hkdf("salt", "ikm", "info", 0) == Err("invalid hkdf length")
+    assert hkdf("salt", "ikm", "info", 0) == Err(InvalidLength)
     match argon2id("password", "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f", 32, 2, 67108864):
         case Ok(derived):
             assert to_hex(derived) == "3fde0023e9c90652edac14784971e4258e084751bce00b5965d995c639b15cff"
-        case Err("crypto library unavailable (libsodium)"):
+        case Err(LibraryUnavailable):
             assert true
         case Err(error):
-            panic("argon2id failed: " + error)
+            panic("argon2id failed: " + crypto_error_text(error))
             assert false
     match sha256_new():
         case Err(error):
-            panic("sha256_new failed: " + error)
+            panic("sha256_new failed: " + crypto_error_text(error))
             assert false
         case Ok(ctx):
             assert sha256_update(ctx, "ab") == Ok(unit)
@@ -200,56 +200,56 @@ def main() -> unit:
                     assert false
     match encrypt_with_nonce("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "hello streaming world, this is a longer message!", "aad"):
         case Err(error):
-            panic("one-shot encrypt failed: " + error)
+            panic("one-shot encrypt failed: " + crypto_error_text(error))
             assert false
         case Ok(one_shot):
             match aead_encrypt_new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "aad"):
                 case Err(error):
-                    panic("aead_encrypt_new failed: " + error)
+                    panic("aead_encrypt_new failed: " + crypto_error_text(error))
                     assert false
                 case Ok(enc_stream):
                     match aead_update(enc_stream, "hello streaming "):
                         case Err(error):
-                            panic("aead_update failed: " + error)
+                            panic("aead_update failed: " + crypto_error_text(error))
                             assert false
                         case Ok(chunk1):
                             match aead_update(enc_stream, "world, this is a longer message!"):
                                 case Err(error):
-                                    panic("aead_update failed: " + error)
+                                    panic("aead_update failed: " + crypto_error_text(error))
                                     assert false
                                 case Ok(chunk2):
                                     match aead_encrypt_final(enc_stream):
                                         case Err(error):
-                                            panic("aead_encrypt_final failed: " + error)
+                                            panic("aead_encrypt_final failed: " + crypto_error_text(error))
                                             assert false
                                         case Ok(tag):
                                             assert chunk1 + chunk2 + tag == one_shot
                                             match aead_decrypt_new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "AAAAAAAAAAAA", "aad"):
                                                 case Err(error):
-                                                    panic("aead_decrypt_new failed: " + error)
+                                                    panic("aead_decrypt_new failed: " + crypto_error_text(error))
                                                     assert false
                                                 case Ok(dec_stream):
                                                     match aead_update(dec_stream, chunk1 + chunk2):
                                                         case Err(error):
-                                                            panic("aead decrypt update failed: " + error)
+                                                            panic("aead decrypt update failed: " + crypto_error_text(error))
                                                             assert false
                                                         case Ok(plain):
                                                             assert plain == "hello streaming world, this is a longer message!"
                                                             assert aead_decrypt_final(dec_stream, tag) == Ok(unit)
     match from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"):
         case Err(error):
-            panic("seed hex failed: " + error)
+            panic("seed hex failed: " + crypto_error_text(error))
             assert false
         case Ok(seed):
             match ed25519_public(seed):
                 case Err(error):
-                    panic("ed25519_public failed: " + error)
+                    panic("ed25519_public failed: " + crypto_error_text(error))
                     assert false
                 case Ok(public):
                     assert to_hex(public) == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
                     match ed25519_sign(seed, ""):
                         case Err(error):
-                            panic("ed25519_sign failed: " + error)
+                            panic("ed25519_sign failed: " + crypto_error_text(error))
                             assert false
                         case Ok(signature):
                             assert to_hex(signature) == "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
@@ -257,31 +257,31 @@ def main() -> unit:
                             assert not ed25519_verify(public, "tampered", signature)
             match x25519_public(seed):
                 case Err(error):
-                    panic("x25519_public failed: " + error)
+                    panic("x25519_public failed: " + crypto_error_text(error))
                     assert false
                 case Ok(xpub):
                     assert to_hex(xpub) == "b755ced64d4a27ce32afcf199f18a3ed1f31897028b0ff6e55191ea449db2644"
                     match from_hex("ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59"):
                         case Err(error):
-                            panic("peer hex failed: " + error)
+                            panic("peer hex failed: " + crypto_error_text(error))
                             assert false
                         case Ok(peer):
                             match x25519_shared(seed, peer):
                                 case Err(error):
-                                    panic("x25519_shared failed: " + error)
+                                    panic("x25519_shared failed: " + crypto_error_text(error))
                                     assert false
                                 case Ok(shared):
                                     assert to_hex(shared) == "7d711e168edd5654e99aceaedc293048176172ccff565a271fd93378ed7efe1c"
     match ed25519_new_keypair():
         case Err(error):
-            panic("ed25519_new_keypair failed: " + error)
+            panic("ed25519_new_keypair failed: " + crypto_error_text(error))
             assert false
         case Ok(pair):
             match pair:
                 case (secret, public):
                     match ed25519_sign(secret, "msg"):
                         case Err(error):
-                            panic("keypair sign failed: " + error)
+                            panic("keypair sign failed: " + crypto_error_text(error))
                             assert false
                         case Ok(signature):
                             assert ed25519_verify(public, "msg", signature)

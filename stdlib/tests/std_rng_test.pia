@@ -1,0 +1,16 @@
+-- Randomness itself is untestable; the inclusive bounds and the
+-- degenerate range are the contract.
+from std_rng import random_int
+from std_io import print
+
+def main() -> unit:
+    assert random_int(5, 5) == 5
+    assert random_int(-3, -3) == -3
+    let mut index = 0
+    while index < 200:
+        let value = random_int(0, 10)
+        assert value >= 0 and value <= 10
+        let negative = random_int(-20, -5)
+        assert negative >= -20 and negative <= -5
+        index = index + 1
+    print("rng ok")

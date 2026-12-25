@@ -1,19 +1,79 @@
-#[expose(SqlQuery, prepare, execute, query, SqlParam, SqlText, SqlInt, SqlReal, SqlNull, TypedSqlQuery, prepare_typed, execute_typed, query_typed)]
+#[expose(SqlError, InvalidTemplate, MultipleStatements, CommentsNotAllowed, PlaceholderMismatch, Other, sql_error_text, SqlQuery, prepare, execute, query, SqlParam, SqlText, SqlInt, SqlReal, SqlNull, TypedSqlQuery, prepare_typed, execute_typed, query_typed)]
 #[privileges(db.execute)]
 
+-- A validated template plus TEXT parameters, ready to execute/query.
 record SqlQuery:
     sql: TrustedSqlString
     params: list[str]
 
+-- One typed SQL parameter: SqlText, SqlInt, SqlReal, or SqlNull.
 enum SqlParam:
     SqlText(value: str)
     SqlInt(value: int)
     SqlReal(value: float)
     SqlNull
 
+-- A validated template plus typed SqlParam parameters.
 record TypedSqlQuery:
     sql: TrustedSqlString
     params: list[SqlParam]
+
+-- Typed SQL errors (ADR 0007 section 2). SQLite's own messages
+-- are preserved verbatim in Other.
+#[derive(show, eq)]
+enum SqlError:
+    InvalidTemplate
+    MultipleStatements
+    CommentsNotAllowed
+    PlaceholderMismatch
+    Other(message: str)
+
+-- Canonical message for a SqlError (Other passes the SQLite message through).
+def sql_error_text(error: SqlError) -> str:
+    match error:
+        case InvalidTemplate:
+            return "invalid sql template"
+        case MultipleStatements:
+            return "multiple statements not allowed"
+        case CommentsNotAllowed:
+            return "sql comments not allowed"
+        case PlaceholderMismatch:
+            return "placeholder count does not match parameter count"
+        case Other(message):
+            return message
+
+def _sql_contains(text: str, needle: str) -> bool:
+    let mut index = 0
+    while index + len(needle) <= len(text):
+        if text[index] == needle[0]:
+            let mut matched = true
+            let mut j = 0
+            while j < len(needle):
+                if text[index + j] != needle[j]:
+                    matched = false
+                j = j + 1
+            if matched:
+                return true
+        index = index + 1
+    return false
+
+def _sql_error(message: str) -> SqlError:
+    if _sql_contains(message, "multiple statements not allowed"):
+        return MultipleStatements
+    if _sql_contains(message, "sql comments not allowed"):
+        return CommentsNotAllowed
+    if _sql_contains(message, "invalid sql template"):
+        return InvalidTemplate
+    if _sql_contains(message, "placeholder count"):
+        return PlaceholderMismatch
+    return Other(message)
+
+def _map_sql_error[T](value: result[T, str]) -> result[T, SqlError]:
+    match value:
+        case Ok(content):
+            return Ok(content)
+        case Err(message):
+            return Err(_sql_error(message))
 
 def _count_placeholders(template: str) -> int:
     let mut count = 0
@@ -24,46 +84,52 @@ def _count_placeholders(template: str) -> int:
         index = index + 1
     return count
 
+-- Validate a single statement template with ? placeholders and bind TEXT params. Placeholder/statement errors are Err(SqlError).
 #[privileges()]
-def prepare(template: str, params: list[str]) -> result[SqlQuery, str]:
+def prepare(template: str, params: list[str]) -> result[SqlQuery, SqlError]:
     match __sql_template(template):
         case Err(error):
-            return Err(error)
+            return Err(_sql_error(error))
         case Ok(sql):
             if _count_placeholders(template) != len(params):
-                return Err("placeholder count does not match parameter count")
+                return Err(PlaceholderMismatch)
             return Ok(SqlQuery(sql=sql, params=params))
 
+-- Like prepare, but params keep their SQLite storage types (SqlText/SqlInt/SqlReal/SqlNull).
 #[privileges()]
-def prepare_typed(template: str, params: list[SqlParam]) -> result[TypedSqlQuery, str]:
+def prepare_typed(template: str, params: list[SqlParam]) -> result[TypedSqlQuery, SqlError]:
     match __sql_template(template):
         case Err(error):
-            return Err(error)
+            return Err(_sql_error(error))
         case Ok(sql):
             if _count_placeholders(template) != len(params):
-                return Err("placeholder count does not match parameter count")
+                return Err(PlaceholderMismatch)
             return Ok(TypedSqlQuery(sql=sql, params=params))
 
 -- Execute a prepared statement against the SQLite database at
 -- `db_path` (created when missing). Returns the number of rows
 -- changed by INSERT/UPDATE/DELETE (0 for DDL/SELECT). Parameters
 -- bind as TEXT; SQLite column affinity applies storage conversion.
+-- Execute against the SQLite file at db_path; Ok(rows changed). SQLite messages come back as Other(SqlError).
 #[privileges(db.execute)]
-def execute(db_path: str, query: SqlQuery) -> result[int, str]:
-    __sql_exec(db_path, query.sql, query.params)
+def execute(db_path: str, query: SqlQuery) -> result[int, SqlError]:
+    _map_sql_error(__sql_exec(db_path, query.sql, query.params))
 
 -- Typed variant: parameters bind with their SQLite storage types
 -- (INTEGER/REAL/TEXT/NULL) instead of TEXT.
+-- execute for typed params (storage types preserved).
 #[privileges(db.execute)]
-def execute_typed(db_path: str, query: TypedSqlQuery) -> result[int, str]:
-    __sql_exec_typed(db_path, query.sql, query.params)
+def execute_typed(db_path: str, query: TypedSqlQuery) -> result[int, SqlError]:
+    _map_sql_error(__sql_exec_typed(db_path, query.sql, query.params))
 
 -- Run a prepared statement and collect every row as TEXT cells
 -- (numbers render via sqlite3_column_text; SQL NULL becomes "").
+-- Run a query and collect all rows as TEXT cells (SQL NULL becomes "").
 #[privileges(db.execute)]
-def query(db_path: str, query: SqlQuery) -> result[list[list[str]], str]:
-    __sql_query(db_path, query.sql, query.params)
+def query(db_path: str, query: SqlQuery) -> result[list[list[str]], SqlError]:
+    _map_sql_error(__sql_query(db_path, query.sql, query.params))
 
+-- query for typed params (storage types preserved).
 #[privileges(db.execute)]
-def query_typed(db_path: str, query: TypedSqlQuery) -> result[list[list[str]], str]:
-    __sql_query_typed(db_path, query.sql, query.params)
+def query_typed(db_path: str, query: TypedSqlQuery) -> result[list[list[str]], SqlError]:
+    _map_sql_error(__sql_query_typed(db_path, query.sql, query.params))

@@ -1,0 +1,39 @@
+#[expose(StringBuilder, new_builder, builder_push, builder_build, builder_len, slice)]
+#[effect(fail)]
+
+-- Linear-time string assembly. The builder wraps a runtime buffer:
+-- pushes are amortized linear (no quadratic re-copying), and
+-- `builder_build` snapshots the accumulated text without clearing
+-- the builder — it stays usable for further pushes.
+opaque StringBuilder
+-- New empty StringBuilder (amortized-linear pushes).
+def new_builder() -> StringBuilder:
+    __builder_new()
+-- Append a chunk to the builder.
+def builder_push(builder: StringBuilder, chunk: str) -> unit:
+    __builder_push(builder, chunk)
+-- Snapshot the accumulated text; the builder stays usable afterwards.
+def builder_build(builder: StringBuilder) -> str:
+    __builder_build(builder)
+-- Current accumulated length in bytes.
+def builder_len(builder: StringBuilder) -> int:
+    __builder_len(builder)
+
+-- --- UTF-8 / Unicode helpers (byte-oriented core, codepoint API) ---
+
+-- Byte substring value[start:stop], clamped to bounds (negative start becomes 0).
+def slice(value: str, start: int, stop: int) -> str:
+    let mut lower = start
+    let mut upper = stop
+    if lower < 0:
+        lower = 0
+    if upper > len(value):
+        upper = len(value)
+    if upper < lower:
+        upper = lower
+    let output = new_builder()
+    let mut index = lower
+    while index < upper:
+        builder_push(output, value[index])
+        index = index + 1
+    return builder_build(output)

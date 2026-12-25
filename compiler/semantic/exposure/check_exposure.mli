@@ -8,7 +8,12 @@ val verify_exposed :
   unit
 
 val check_exposed_signature :
-  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry ->
+  string ->
+  string list ->
+  bool ->
+  Check_types.ty ->
+  unit
 
 val verify_exposed_types :
   Check_registry.registry -> string -> string list -> bool -> unit
@@ -24,4 +29,9 @@ val verify_release :
   unit
 
 val verify_exposed_signature :
-  Check_registry.registry -> string -> string list -> bool -> Check_types.ty -> unit
+  Check_registry.registry ->
+  string ->
+  string list ->
+  bool ->
+  Check_types.ty ->
+  unit

@@ -9,12 +9,54 @@ let has_signed ?(key = None) clauses =
 
 let has_hash clauses =
   List.exists
-    (fun clause -> match clause with Check_attributes.THash _ -> true | _ -> false)
+    (fun clause ->
+      match clause with Check_attributes.THash _ -> true | _ -> false)
     clauses
+
+let strip_sha256_prefix text =
+  if String.starts_with ~prefix:"sha256:" text then
+    String.sub text 7 (String.length text - 7)
+  else text
+
+(* A module cannot embed the hash of its own source verbatim (inserting
+   the pin changes the hash), so pin verification hashes a normalized
+   source in which every `hash "…"` trust literal is replaced by the
+   all-zeros digest. Authors compute the pin over that normalized form
+   (starting from a zeros placeholder); any later edit to the source —
+   other than the pin value itself — breaks the pin. *)
+let normalize_hash_pin_literals source =
+  let len = String.length source in
+  let zeros = String.make 64 '0' in
+  let buffer = Buffer.create (len + 64) in
+  let rec find_quote i =
+    if i >= len then len else if source.[i] = '"' then i else find_quote (i + 1)
+  in
+  let rec loop i =
+    if i >= len then Buffer.contents buffer
+    else if i + 6 <= len && String.sub source i 6 = "hash \"" then (
+      Buffer.add_string buffer "hash \"";
+      let close = find_quote (i + 6) in
+      if close >= len then (
+        Buffer.add_substring buffer source (i + 6) (len - (i + 6));
+        Buffer.contents buffer)
+      else (
+        let inner = String.sub source (i + 6) (close - (i + 6)) in
+        Buffer.add_string buffer
+          (if String.starts_with ~prefix:"sha256:" inner then
+             "sha256:" ^ zeros
+           else zeros);
+        Buffer.add_char buffer '"';
+        loop (close + 1)))
+    else (
+      Buffer.add_char buffer source.[i];
+      loop (i + 1))
+  in
+  loop 0
 
 let has_root clauses =
   List.exists
-    (fun clause -> match clause with Check_attributes.TRoot _ -> true | _ -> false)
+    (fun clause ->
+      match clause with Check_attributes.TRoot _ -> true | _ -> false)
     clauses
 
 let has_root_key ~key clauses =
@@ -37,7 +79,8 @@ let allow_pattern_matches pattern module_name =
 
 let has_allow clauses =
   List.exists
-    (fun clause -> match clause with Check_attributes.TAllow _ -> true | _ -> false)
+    (fun clause ->
+      match clause with Check_attributes.TAllow _ -> true | _ -> false)
     clauses
 
 let check_caller_requirements ~caller_trust ~callee_trust ~callee_module
@@ -93,7 +136,9 @@ let rec scan_expression registry checked_module checked_function expression =
   | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
     ->
       ()
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.List items
+  | Ast.Tuple items
+  | Ast.SetLiteral items
   | Ast.ArrayLiteral items ->
       List.iter (scan_expression registry checked_module checked_function) items
   | Ast.MapLiteral entries ->
@@ -252,7 +297,8 @@ and scan_block registry (checked_module : Checker.checked_module)
       | Ast.For (_, iterable, body, _) ->
           scan_expression registry checked_module checked_function iterable;
           scan_block registry checked_module checked_function body
-      | Ast.With (_, body, _) | Ast.Borrow (_, _, _, body, _)
+      | Ast.With (_, body, _)
+      | Ast.Borrow (_, _, _, body, _)
       | Ast.SpawnScope (body, _) ->
           scan_block registry checked_module checked_function body
       | Ast.Select (cases, _) ->
@@ -275,6 +321,34 @@ let check ~registry checked_modules =
       let module_trust =
         module_trust registry checked_module.checked_module_name
       in
+      (* SECURITY: a declared `hash` pin must actually match the module
+         source (over the normalized form — see
+         normalize_hash_pin_literals). Previously the clause was only
+         format-checked, so any module could claim any digest.
+         Contract-loaded modules (.piai) are skipped: their integrity
+         comes from the lock checksum / provenance signature instead. *)
+      (if Filename.check_suffix checked_module.checked_module_path ".pia" then
+         let actual =
+           Sha256.sha256_hex
+             (normalize_hash_pin_literals
+                checked_module.checked_module_source)
+         in
+         List.iter
+           (fun clause ->
+             match clause with
+             | Check_attributes.THash pin ->
+                 if strip_sha256_prefix pin <> actual then
+                   Check_error.fail ~code:"E_TRUST_HASH_MISMATCH"
+                     ~message:
+                       ("`hash` pin for module `"
+                      ^ checked_module.checked_module_name
+                      ^ "` does not match the module source hash (sha256:"
+                      ^ actual
+                      ^ "); recompute the pin over the normalized source or \
+                         remove the clause")
+                     ()
+             | _ -> ())
+           module_trust);
       List.iter
         (fun (checked_function : Checker.checked_function) ->
           List.iter

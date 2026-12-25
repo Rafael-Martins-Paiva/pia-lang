@@ -1,32 +1,41 @@
 #[expose(print, secure_log, eprint, read_line, read_line_untrusted, read_all, print_html)]
 #[privileges(stdio.print, stdio.read)]
+#[cap(stdio)]
+#[effect(stdio)]
 
 from std_security import untrusted
 
+-- Write a value to stdout (secret-labeled values are rejected by the checker).
 #[privileges(stdio.print)]
 def print[T](value: T) -> unit:
     __print(value)
 
+-- Log a plain string to the audit sink accepted for confidential data.
 #[privileges(stdio.print)]
 def secure_log(value: str) -> unit:
     __secure_log(value)
 
+-- Write a value to stderr, with the same sink rules as print.
 #[privileges(stdio.print)]
 def eprint[T](value: T) -> unit:
     __eprint(value)
 
+-- Write escaped HTML (SafeHtml from std_html) to stdout.
 #[privileges(stdio.print)]
 def print_html(value: SafeHtml) -> unit:
     __print(value)
 
+-- Read one stdin line without its newline; None at EOF.
 #[privileges(stdio.read)]
 def read_line() -> option[str]:
     __read_line()
 
+-- Read stdin to EOF (64 MiB cap, same as file reads).
 #[privileges(stdio.read)]
 def read_all() -> str:
     __read_all()
 
+-- read_line labeled Untrusted[str] for tainted input handling.
 #[privileges(stdio.read)]
 def read_line_untrusted() -> option[Untrusted[str]]:
     match __read_line():

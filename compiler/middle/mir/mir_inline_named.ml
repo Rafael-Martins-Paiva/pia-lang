@@ -375,4 +375,3 @@ let inline_named_expression ~current_module named expression =
 
 let inline_named_case ~current_module named case =
   inline_named_case_rec [] named current_module case
-

@@ -21,8 +21,7 @@ let rec free_expression bound (expression : mir_expression) =
       List.concat_map (free_expression bound) items
   | MapLiteral entries ->
       List.concat_map
-        (fun (k, v) ->
-          free_expression bound k @ free_expression bound v)
+        (fun (k, v) -> free_expression bound k @ free_expression bound v)
         entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       free_expression bound callee
@@ -121,8 +120,7 @@ and free_statement bound = function
       (free_expression bound collection @ free_block (name :: bound) body, bound)
   | With (_, body, _) -> (free_block bound body, bound)
   | Borrow (name, _, _, body, _) ->
-      ( (if List.mem name bound then [] else [ name ])
-        @ free_block bound body,
+      ( (if List.mem name bound then [] else [ name ]) @ free_block bound body,
         bound )
   | SpawnScope (body, _) -> (free_block bound body, bound)
   | Select (cases, _) ->
@@ -179,7 +177,6 @@ let closure_environment ?(dictionary_captures = []) (closure : mir_closure_decl)
   List.sort_uniq String.compare
     (List.filter (fun name -> List.mem name used) scoped)
 
-
 let rec pure_expression (expression : mir_expression) =
   match expression.node with
   | Literal _ | Variable _ | Constructor _ | ConstructorValue _ -> true
@@ -223,8 +220,11 @@ and bound_names_statement = function
       match if_stmt.else_body with
       | None -> []
       | Some body -> bound_names_block body)
-  | While (_, body, _) | With (_, body, _) | Borrow (_, _, _, body, _)
-  | SpawnScope (body, _) | Errdefer body ->
+  | While (_, body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
+  | Errdefer body ->
       bound_names_block body
   | Select (cases, _) ->
       List.concat_map
@@ -253,7 +253,7 @@ let rec expression_order expression =
       own
       @ concat_map
           (fun (k, v) ->
-            List_item :: expression_order k @ (List_item :: expression_order v))
+            (List_item :: expression_order k) @ (List_item :: expression_order v))
           entries
   | Hir.SetLiteral items ->
       own @ concat_map (fun item -> List_item :: expression_order item) items

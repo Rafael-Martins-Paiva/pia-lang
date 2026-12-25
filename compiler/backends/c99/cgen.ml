@@ -25,8 +25,7 @@ module Calls = Cgen_calls.Make (struct
   let gen_mir_expression ctx expression =
     !gen_mir_expression_cell ctx expression
 
-  let literal_string emitter text =
-    Literals.literal_string emitter text
+  let literal_string emitter text = Literals.literal_string emitter text
 end)
 
 module Statements = Cgen_statements.Make (struct
@@ -47,8 +46,7 @@ module Expressions = Cgen_expressions.Make (struct
   let gen_mir_indirect_call ctx callee arguments =
     Calls.gen_mir_indirect_call ctx callee arguments
 
-  let prepare_mir_cases ctx cases =
-    Statements.prepare_mir_cases ctx cases
+  let prepare_mir_cases ctx cases = Statements.prepare_mir_cases ctx cases
 
   let gen_match_ast ctx scrutinee cases =
     Statements.gen_match_ast ctx scrutinee cases
@@ -65,11 +63,8 @@ module Expressions = Cgen_expressions.Make (struct
   let finish_mir_block ctx statements =
     Statements.finish_mir_block ctx statements
 
-  let gen_literal emitter literal =
-    Literals.gen_literal emitter literal
-
-  let literal_string emitter text =
-    Literals.literal_string emitter text
+  let gen_literal emitter literal = Literals.gen_literal emitter literal
+  let literal_string emitter text = Literals.literal_string emitter text
 end)
 
 let gen_expression (ctx : Cgen_context.t) expression =
@@ -86,13 +81,11 @@ let gen_expression (ctx : Cgen_context.t) expression =
   Expressions.gen_mir_expression ctx expression
 
 let () = gen_mir_expression_cell := Expressions.gen_mir_expression
-
 let emit_pattern = Patterns.emit_pattern
 let _ = emit_pattern
 let literal_string = Literals.literal_string
 let gen_literal = Literals.gen_literal
 let _ = (literal_string, gen_literal)
-
 
 let checked_kind_dispatch_name kind method_name =
   "__trait_dispatch_" ^ kind ^ "_" ^ method_name
@@ -157,7 +150,9 @@ let checked_kind_keys_for keys kind =
     keys
 
 let derive_payload_of type_info =
-  match Check_attributes.attribute "derive" type_info.Check_patterns.type_attributes with
+  match
+    Check_attributes.attribute "derive" type_info.Check_patterns.type_attributes
+  with
   | Some attribute -> attribute.payload
   | None -> []
 
@@ -183,14 +178,14 @@ let emit_derived_show_functions emitter registry =
       (fun qualified_name type_info accumulated ->
         if
           List.mem "show" (derive_payload_of type_info)
-          && not
-               (List.exists
-                  (fun (attribute : Ast.attribute) ->
-                    attribute.Ast.name = "opaque")
-                  type_info.Check_patterns.type_attributes)
-          && (match type_info.Check_patterns.kind with
-              | Check_patterns.RecordType _ | Check_patterns.EnumType _ ->
-                  true)
+          && (not
+                (List.exists
+                   (fun (attribute : Ast.attribute) ->
+                     attribute.Ast.name = "opaque")
+                   type_info.Check_patterns.type_attributes))
+          &&
+          match type_info.Check_patterns.kind with
+          | Check_patterns.RecordType _ | Check_patterns.EnumType _ -> true
         then (qualified_name, type_info) :: accumulated
         else accumulated)
       registry.Check_registry.types []
@@ -225,7 +220,8 @@ let emit_derived_show_functions emitter registry =
                 (c_string (field.Check_patterns.field_name ^ "="));
               emitf emitter "%s = pia_add(%s, %s);" result result
                 (render_field_expr field.Check_patterns.field_type
-                   ("pia_field(a0, " ^ c_string field.Check_patterns.field_name
+                   ("pia_field(a0, "
+                   ^ c_string field.Check_patterns.field_name
                    ^ ")")))
             fields;
           emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
@@ -239,7 +235,7 @@ let emit_derived_show_functions emitter registry =
               if case.Check_patterns.enum_payload = [] then
                 emitf emitter "return pia_str(%s);"
                   (c_string case.Check_patterns.enum_case_name)
-              else begin
+              else (
                 emitf emitter "PValue %s = pia_str(%s);" result
                   (c_string (case.Check_patterns.enum_case_name ^ "("));
                 List.iteri
@@ -253,8 +249,7 @@ let emit_derived_show_functions emitter registry =
                   case.Check_patterns.enum_payload;
                 emitf emitter "%s = pia_add(%s, pia_str(%s));" result result
                   (c_string ")");
-                emitf emitter "return %s;" result
-              end;
+                emitf emitter "return %s;" result);
               emit emitter "}")
             cases;
           emitf emitter "return pia_to_str(a0);");
@@ -304,7 +299,9 @@ let emit_trait_dispatch emitter registry =
         List.fold_left
           (fun accumulated (trait_method : Check_registry.trait_method_info) ->
             let method_impls =
-              match Hashtbl.find_opt registry.Check_registry.trait_impls trait_key with
+              match
+                Hashtbl.find_opt registry.Check_registry.trait_impls trait_key
+              with
               | Some impls ->
                   List.filter
                     (fun impl ->
@@ -343,8 +340,7 @@ let emit_trait_dispatch emitter registry =
                           = trait_key
                         then Some requirement.dictionary_type_args
                         else None)
-                      (Check_traits.trait_dictionary_requirements registry
-                         func)
+                      (Check_traits.trait_dictionary_requirements registry func)
                     @ accumulated)
                   registry.Check_registry.functions []
               in
@@ -366,7 +362,8 @@ let emit_trait_dispatch emitter registry =
                   match
                     List.find_opt
                       (fun type_args ->
-                        Check_traits.rendered_type_args type_args = rendered_args)
+                        Check_traits.rendered_type_args type_args
+                        = rendered_args)
                       requested_type_args
                   with
                   | Some type_args -> type_args
@@ -401,7 +398,8 @@ let emit_trait_dispatch emitter registry =
                   |> List.length > 1
                 in
                 let dictionary_enabled =
-                  List.exists Check_traits.trait_dictionary_type_has_vars type_args
+                  List.exists Check_traits.trait_dictionary_type_has_vars
+                    type_args
                   || competing
                 in
                 let dictionary_impls =
@@ -409,8 +407,8 @@ let emit_trait_dispatch emitter registry =
                     List.map
                       (fun impl ->
                         ( Check_traits.trait_dispatch_name
-                            ~type_args:impl.Check_registry.impl_trait_type_args trait_key
-                            trait_method.trait_method_name,
+                            ~type_args:impl.Check_registry.impl_trait_type_args
+                            trait_key trait_method.trait_method_name,
                           impl ))
                       method_impls
                   else []
@@ -426,8 +424,8 @@ let emit_trait_dispatch emitter registry =
                         trait_method.trait_method_type_constraint_args
                     with
                     | Some (_, _, tys) ->
-                        List.exists
-                          Check_traits.trait_dictionary_type_has_vars tys
+                        List.exists Check_traits.trait_dictionary_type_has_vars
+                          tys
                     | None -> false
                   in
                   let user_dicts =
@@ -435,9 +433,7 @@ let emit_trait_dispatch emitter registry =
                       (fun (param, constraints) ->
                         List.filter_map
                           (fun cname ->
-                            if
-                              (not (is_kind cname))
-                              && has_vars_for param cname
+                            if (not (is_kind cname)) && has_vars_for param cname
                             then Some ()
                             else None)
                           constraints)
@@ -447,14 +443,12 @@ let emit_trait_dispatch emitter registry =
                     List.concat_map
                       (fun (_, constraints) ->
                         List.filter_map
-                          (fun cname ->
-                            if is_kind cname then Some () else None)
+                          (fun cname -> if is_kind cname then Some () else None)
                           constraints)
                       trait_method.trait_method_type_constraints
                   in
                   List.mapi
-                    (fun index _ ->
-                      "pia_method_dict_" ^ string_of_int index)
+                    (fun index _ -> "pia_method_dict_" ^ string_of_int index)
                     (user_dicts @ kind_dicts)
                 in
                 ( dispatch_name,
@@ -505,7 +499,8 @@ let emit_trait_dispatch emitter registry =
         dispatch_arg_names;
       let emit_impl_call impl =
         let call =
-          func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
+          func_name impl.Check_registry.impl_func_name
+          ^ "(" ^ rendered_call_args ^ ")"
         in
         match impl.Check_registry.impl_runtime_tag with
         | "P_RECORD" | "P_ENUM" | "P_EXCEPTION" ->
@@ -520,14 +515,15 @@ let emit_trait_dispatch emitter registry =
       in
       let emit_dictionary_impl_call (concrete_dispatch_name, impl) =
         let call =
-          func_name impl.Check_registry.impl_func_name ^ "(" ^ rendered_call_args ^ ")"
+          func_name impl.Check_registry.impl_func_name
+          ^ "(" ^ rendered_call_args ^ ")"
         in
         (* Competing impls can share a dispatch target name; the
            dictionary key (the selected impl's target key, set at
            dictionary construction) disambiguates them. *)
         emitf emitter
-          "if (pia_dictionary_has_target(pia_dict_key, %s) \
-           && pia_dictionary_key_is(pia_dict_key, %s)) return %s;"
+          "if (pia_dictionary_has_target(pia_dict_key, %s) && \
+           pia_dictionary_key_is(pia_dict_key, %s)) return %s;"
           (c_string concrete_dispatch_name)
           (c_string impl.Check_registry.impl_type_key)
           call
@@ -567,7 +563,8 @@ let emit_function_ptr_wrappers emitter registry =
       in
       let total_count = count + dictionary_count in
       let wrapper_name = function_pointer_name name in
-      emitf emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {" wrapper_name;
+      emitf emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {"
+        wrapper_name;
       emit emitter "    (void)pia_env;";
       if total_count = 0 then emit emitter "    (void)pia_args;";
       let arguments =
@@ -580,7 +577,8 @@ let emit_function_ptr_wrappers emitter registry =
         (fun suffix ->
           let clone_name = name ^ "__mono_" ^ suffix in
           if Hashtbl.mem emitter.mono_value_clones clone_name then (
-            emitf emitter "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {"
+            emitf emitter
+              "PIA_WEAK PValue %s(PValue *pia_args, void *pia_env) {"
               (function_pointer_name clone_name);
             emit emitter "    (void)pia_env;";
             if total_count = 0 then emit emitter "    (void)pia_args;";
@@ -594,8 +592,7 @@ module Driver = Cgen_driver.Make (struct
   let emit_block_value_hir ctx statements result =
     Statements.emit_block_value_hir ctx statements result
 
-  let gen_expression ctx expression =
-    gen_expression ctx expression
+  let gen_expression ctx expression = gen_expression ctx expression
 
   let emit_checked_kind_dispatch emitter registry keys =
     emit_checked_kind_dispatch emitter registry keys
@@ -646,9 +643,14 @@ let find_runtime_dir () =
         Filename.dirname
           (Filename.dirname (Filename.dirname canonical_executable_dir))
       in
+      (* SECURITY: the working directory is deliberately NOT searched for
+         the C runtime. A checked-out project carrying its own
+         runtime/pia_runtime.c must not be able to substitute the TCB
+         that every built program links, merely because the victim ran
+         `pia build` inside it. The runtime comes from the installed
+         compiler location or PIA_RUNTIME_DIR (explicit opt-in). *)
       let candidates =
         [
-          Filename.concat (Sys.getcwd ()) "runtime";
           Filename.concat repo_root "runtime";
           Filename.concat canonical_executable_dir "runtime";
           Filename.concat (Filename.dirname canonical_executable_dir) "runtime";
@@ -659,9 +661,7 @@ let find_runtime_dir () =
           Filename.concat
             (Filename.dirname canonical_executable_dir)
             "share/pia";
-          Filename.concat
-            (Filename.dirname canonical_executable_dir)
-            "include";
+          Filename.concat (Filename.dirname canonical_executable_dir) "include";
           "/usr/local/share/pia/runtime";
           "/usr/share/pia/runtime";
         ]
@@ -712,25 +712,28 @@ let runtime_cache_mkdir_p path =
     else if Sys.file_exists path then ()
     else (
       mkdir_p (Filename.dirname path);
-      try Unix.mkdir path 0o755 with Sys_error _ -> ())
+      try Unix.mkdir path 0o700 with Sys_error _ -> ())
   in
   mkdir_p path
 
+(* SECURITY: like the whole-artifact cache, there is no
+   <cwd>/.pia/cache fallback — a cache directory shipped inside a
+   cloned project is attacker-controlled and its objects would be
+   linked into every binary built from it. No user cache dir means
+   no runtime-object cache (sources compile directly). *)
 let runtime_cache_dir () =
   let non_empty = function Some v when v <> "" -> Some v | _ -> None in
   let from_env var = non_empty (Sys.getenv_opt var) in
   match from_env "PIA_CACHE_DIR" with
-  | Some dir -> dir
+  | Some dir -> Some dir
   | None -> (
       match from_env "XDG_CACHE_HOME" with
-      | Some base -> Filename.concat base "pia"
+      | Some base -> Some (Filename.concat base "pia")
       | None -> (
           match from_env "HOME" with
-          | Some home -> Filename.concat (Filename.concat home ".cache") "pia"
-          | None ->
-              Filename.concat
-                (Filename.concat (Sys.getcwd ()) ".pia")
-                "cache"))
+          | Some home ->
+              Some (Filename.concat (Filename.concat home ".cache") "pia")
+          | None -> None))
 
 (* Runtime sources by convention: every pia_runtime*.c file in the
    runtime directory, sorted. Adding a runtime file needs no list
@@ -746,6 +749,9 @@ let runtime_source_paths runtime_dir =
 let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
   if runtime_cache_flag "PIA_NO_CACHE" then None
   else
+  match runtime_cache_dir () with
+  | None -> None
+  | Some cache_base ->
     let headers =
       [
         Filename.concat runtime_dir "pia_runtime.h";
@@ -755,8 +761,7 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
     let inputs = runtime_sources @ headers in
     let contents =
       List.map
-        (fun path ->
-          match read_file path with Some text -> text | None -> "")
+        (fun path -> match read_file path with Some text -> text | None -> "")
         inputs
     in
     if List.exists (fun text -> text = "") contents then None
@@ -765,22 +770,47 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
         Sha256.hex
           (String.concat "\n"
              ([ c_compiler; runtime_dir; Sys.getcwd () ]
-              @ List.map2
-                  (fun path text ->
-                    Filename.basename path ^ "\n" ^ text ^ "\n")
-                  inputs contents))
+             @ List.map2
+                 (fun path text -> Filename.basename path ^ "\n" ^ text ^ "\n")
+                 inputs contents))
       in
       let dir =
-        Filename.concat
-          (Filename.concat (runtime_cache_dir ()) "runtime-objects")
-          key
+        Filename.concat (Filename.concat cache_base "runtime-objects") key
       in
       let dest_of source =
         Filename.concat dir
           (Filename.chop_extension (Filename.basename source) ^ ".o")
       in
       let dests = List.map dest_of runtime_sources in
-      if List.for_all Sys.file_exists dests then Some dests
+      (* SECURITY: cached objects are trusted only when a manifest
+         written at compile time hashes to the exact object bytes on
+         disk. Existence alone (the previous check) let anyone who
+         could write the cache dir — or ship a prepared cache —
+         substitute a trojaned runtime object into every link. *)
+      let manifest_path = Filename.concat dir "manifest.json" in
+      let file_content_hash path =
+        match read_file path with Some c -> Sha256.hex c | None -> ""
+      in
+      let manifest_ok =
+        match read_file manifest_path with
+        | None -> false
+        | Some contents ->
+            let expected =
+              List.filter_map
+                (fun line ->
+                  match String.split_on_char ' ' (String.trim line) with
+                  | [ name; hash ] -> Some (name, hash)
+                  | _ -> None)
+                (String.split_on_char '\n' contents)
+            in
+            expected <> []
+            && List.for_all
+                 (fun dest ->
+                   List.assoc_opt (Filename.basename dest) expected
+                   = Some (file_content_hash dest))
+                 dests
+      in
+      if manifest_ok then Some dests
       else
         let () = runtime_cache_mkdir_p dir in
         let compile_one source dest =
@@ -794,10 +824,8 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
                 "-O2";
                 "-Wdate-time";
                 shell_quote ("-ffile-prefix-map=" ^ Sys.getcwd () ^ "=.");
-                shell_quote
-                  ("-ffile-prefix-map=" ^ runtime_dir ^ "=pia-runtime");
-                shell_quote
-                  ("-frandom-seed=" ^ Filename.basename source);
+                shell_quote ("-ffile-prefix-map=" ^ runtime_dir ^ "=pia-runtime");
+                shell_quote ("-frandom-seed=" ^ Filename.basename source);
                 "-I" ^ shell_quote runtime_dir;
                 "-c";
                 shell_quote source;
@@ -810,10 +838,10 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
           (try Sys.remove log with Sys_error _ -> ());
           if status = 0 then (
             match
-              (try
-                 Sys.rename tmp dest;
-                 true
-               with Sys_error _ -> false)
+              try
+                Sys.rename tmp dest;
+                true
+              with Sys_error _ -> false
             with
             | true -> true
             | false ->
@@ -823,7 +851,17 @@ let runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources =
             (try Sys.remove tmp with Sys_error _ -> ());
             false)
         in
-        if List.for_all2 compile_one runtime_sources dests then Some dests
+        if List.for_all2 compile_one runtime_sources dests then (
+          let manifest =
+            String.concat ""
+              (List.map
+                 (fun dest ->
+                   Filename.basename dest ^ " " ^ file_content_hash dest
+                   ^ "\n")
+                 dests)
+          in
+          (try write_file manifest_path manifest with Sys_error _ -> ());
+          Some dests)
         else
           let () =
             List.iter
@@ -875,8 +913,7 @@ let build checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
         "-Wdate-time";
         shell_quote ("-ffile-prefix-map=" ^ Sys.getcwd () ^ "=.");
         shell_quote ("-ffile-prefix-map=" ^ runtime_dir ^ "=pia-runtime");
-        shell_quote
-          ("-frandom-seed=" ^ Filename.basename output_path);
+        shell_quote ("-frandom-seed=" ^ Filename.basename output_path);
       ]
   in
   let command =
@@ -907,13 +944,10 @@ let build checked ~output_path ~object_mode ~extra_objects ~debug_hooks =
     else
       let runtime_link =
         match
-          runtime_object_paths ~c_compiler ~runtime_dir
-            ~runtime_sources:runtime_sources
+          runtime_object_paths ~c_compiler ~runtime_dir ~runtime_sources
         with
-        | Some objects ->
-            String.concat " " (List.map shell_quote objects)
-        | None ->
-            String.concat " " (List.map shell_quote runtime_sources)
+        | Some objects -> String.concat " " (List.map shell_quote objects)
+        | None -> String.concat " " (List.map shell_quote runtime_sources)
       in
       String.concat " "
         [

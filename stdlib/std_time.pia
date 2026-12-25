@@ -1,8 +1,11 @@
 #[expose(now_unix, now_monotonic_ms, sleep_ms, DateTime, unix_to_utc, format_iso_utc)]
 #[privileges(time.read, time.sleep)]
+#[cap(time)]
+#[effect(time, fail)]
 
 from std_string import pad_left
 
+-- Broken-down UTC date-time (proleptic Gregorian calendar).
 record DateTime:
     year: int
     month: int
@@ -11,14 +14,17 @@ record DateTime:
     minute: int
     second: int
 
+-- Seconds since the Unix epoch (wall clock).
 #[privileges(time.read)]
 def now_unix() -> int:
     __now()
 
+-- Monotonic clock in milliseconds (never goes backwards).
 #[privileges(time.read)]
 def now_monotonic_ms() -> int:
     __now_monotonic_ms()
 
+-- Sleep for the given number of milliseconds; negative values do not sleep.
 #[privileges(time.sleep)]
 def sleep_ms(milliseconds: int) -> unit:
     __sleep_ms(milliseconds)
@@ -33,6 +39,7 @@ def _floor_div(value: int, divisor: int) -> int:
 -- Proleptic Gregorian calendar conversion (Howard Hinnant's
 -- civil-from-days algorithm), valid for negative timestamps too:
 -- -1 is 1969-12-31T23:59:59Z, not 1970-01-01 minus a truncated day.
+-- Convert Unix seconds to a proleptic Gregorian UTC DateTime (negative timestamps included).
 def unix_to_utc(unix_seconds: int) -> DateTime:
     let days = _floor_div(unix_seconds, 86400)
     let day_seconds = unix_seconds - days * 86400
@@ -55,6 +62,7 @@ def unix_to_utc(unix_seconds: int) -> DateTime:
         full_year = year + 1
     return DateTime(year=full_year, month=month, day=day, hour=hour, minute=minute, second=second)
 
+-- Format Unix seconds as ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ).
 def format_iso_utc(value: DateTime) -> str:
     return (
         pad_left(to_str(value.year), 4, "0")

@@ -1,6 +1,5 @@
 module Driver = Pia.Driver
 module Diagnostic = Pia.Diagnostic
-
 open Cli_common
 open Cli_parse
 open Cli_check
@@ -18,6 +17,13 @@ let json_requested argv =
   | _program :: "check" :: rest -> List.mem "--json" rest
   | _ -> false
 
+let dispatch_unit result =
+  match result with
+  | Ok () -> 0
+  | Error diagnostics ->
+      print_diagnostics diagnostics;
+      1
+
 let main argv =
   match parse_argv argv with
   | Error diagnostics ->
@@ -30,12 +36,7 @@ let main argv =
   | Ok Version ->
       print_endline Pia.version;
       0
-  | Ok (Check request) -> (
-      match run_check request with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
+  | Ok (Check request) -> dispatch_unit (run_check request)
   | Ok (Check_json request) -> (
       match run_check_with_warnings request with
       | Ok warnings ->
@@ -66,70 +67,25 @@ let main argv =
       | Error diagnostics ->
           print_diagnostics diagnostics;
           1)
-  | Ok (Test (request, test_options)) -> (
-      match run_tests request test_options with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Test_snapshot ((request, test_options), update_snapshots)) -> (
-      match run_tests_snapshot request true update_snapshots test_options with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Fmt (source_name, write, check)) -> (
-      match run_format source_name write check with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Doc request) -> (
-      match run_doc request with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (New directory) -> (
-      match run_new directory with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Clean directory) -> (
-      match run_clean directory with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Explain code) -> (
-      match run_explain code with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Keygen path) -> (
-      match run_keygen path with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
+  | Ok (Test (request, test_options)) ->
+      dispatch_unit (run_tests request test_options)
+  | Ok (Test_snapshot ((request, test_options), update_snapshots)) ->
+      dispatch_unit
+        (run_tests_snapshot request true update_snapshots test_options)
+  | Ok (Fmt (source_name, write, check)) ->
+      dispatch_unit (run_format source_name write check)
+  | Ok (Doc request) -> dispatch_unit (run_doc request)
+  | Ok (New directory) -> dispatch_unit (run_new directory)
+  | Ok (Clean directory) -> dispatch_unit (run_clean directory)
+  | Ok (Explain code) -> dispatch_unit (run_explain code)
+  | Ok (Keygen path) -> dispatch_unit (run_keygen path)
   | Ok Repl ->
       run_repl ();
       0
   | Ok Lsp -> run_lsp ()
   | Ok Debug_adapter -> run_debug_adapter ()
-  | Ok (Cache (action, dir)) -> (
-      match run_cache action dir with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
-  | Ok (Watch (request, action, once)) -> (
-      match run_watch request action once with
-      | Ok () -> 0
-      | Error diagnostics ->
-          print_diagnostics diagnostics;
-          1)
+  | Ok (Cache (action, dir)) -> dispatch_unit (run_cache action dir)
+  | Ok (Watch (request, action, once)) ->
+      dispatch_unit (run_watch request action once)
 
 let () = exit (main Sys.argv)

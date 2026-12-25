@@ -2,19 +2,16 @@ module Diagnostic = Pia.Diagnostic
 
 let failures = ref []
 
-
 let check name condition =
   if condition then Printf.printf "ok - %s\n" name
   else (
     failures := name :: !failures;
     Printf.eprintf "not ok - %s\n" name)
 
-
 let check_string name expected actual =
   check name (String.equal expected actual);
   if not (String.equal expected actual) then
     Printf.eprintf "  expected: %s\n  actual:   %s\n" expected actual
-
 
 let string_contains haystack needle =
   let needle_length = String.length needle in
@@ -25,25 +22,26 @@ let string_contains haystack needle =
   in
   if needle_length = 0 then true else contains 0
 
-
 let diagnostic name = Diagnostic.error ~code:"E_TEST" ~message:name ()
-
 
 let check_ok name source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
+      ~options:
+        { Pia.Driver.default_options with Pia__Check_session.strict = false }
+      ()
   with
   | Ok () -> check name true
   | Error diagnostics ->
       check name false;
       prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let expect_error name expected_code source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
+      ~options:
+        { Pia.Driver.default_options with Pia__Check_session.strict = false }
+      ()
   with
   | Ok () ->
       check name false;
@@ -57,11 +55,12 @@ let expect_error name expected_code source =
       check name passed;
       if not passed then prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let expect_errors name expected_codes source =
   match
     Pia.check_source ~source_name:"test.pia" ~contents:source
-      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
+      ~options:
+        { Pia.Driver.default_options with Pia__Check_session.strict = false }
+      ()
   with
   | Ok () ->
       check name false;
@@ -85,11 +84,12 @@ let expect_errors name expected_codes source =
       check name passed;
       if not passed then prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let expect_warning name expected_code source =
   match
     Pia.check_source_with_warnings ~source_name:"test.pia" ~contents:source
-      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
+      ~options:
+        { Pia.Driver.default_options with Pia__Check_session.strict = false }
+      ()
   with
   | Ok warnings ->
       let passed =
@@ -100,17 +100,17 @@ let expect_warning name expected_code source =
           warnings
       in
       check name passed;
-      if not passed then
-        prerr_endline (Diagnostic.render_all warnings)
+      if not passed then prerr_endline (Diagnostic.render_all warnings)
   | Error diagnostics ->
       check name false;
       prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let expect_no_warnings name source =
   match
     Pia.check_source_with_warnings ~source_name:"test.pia" ~contents:source
-      ~options:{ Pia.Driver.default_options with Pia__Check_session.strict = false } ()
+      ~options:
+        { Pia.Driver.default_options with Pia__Check_session.strict = false }
+      ()
   with
   | Ok [] -> check name true
   | Ok warnings ->
@@ -120,11 +120,12 @@ let expect_no_warnings name source =
       check name false;
       prerr_endline (Diagnostic.render_all diagnostics)
 
-
 let finish tests =
-  List.iter (fun run ->
+  List.iter
+    (fun run ->
       (* We cannot easily print the name of the closure, but we can wrap them or print progress *)
-      run ()) tests;
+      run ())
+    tests;
   match !failures with
   | [] -> print_endline "all tests passed"
   | names ->

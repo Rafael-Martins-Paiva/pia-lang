@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -132,17 +131,26 @@ def main() -> unit:
     | None -> "<none>"
   in
   let checked =
-    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
-           ~options:
-             {
-               Pia__Check_session.release = false; strict = false;
-               unseal = [];
-                              no_expose_all = false;
-               emit_object = false;
-               trust_roots = [];
-               trust_revocations = [];
-               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
-             } with Ok checked -> Some checked | Error _ -> None)
+    match
+      Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
+        ~options:
+          {
+            Pia__Check_session.release = false;
+            strict = false;
+            unseal = [];
+            no_expose_all = false;
+            emit_object = false;
+            trust_roots = [];
+            trust_revocations = [];
+            sign_key_path = None;
+            cache_enabled = false;
+            cache_dir = None;
+            debug_hooks = false;
+            extra_c_files = [];
+          }
+    with
+    | Ok checked -> Some checked
+    | Error _ -> None
   in
   match checked with
   | None -> check "typed HIR propagation source checks" false
@@ -252,7 +260,8 @@ def main() -> unit:
           let mir_closure_type =
             match mir_body with
             | Pia__Mir_types.Let let_decl :: _ ->
-                type_name_of let_decl.Pia__Mir_types.let_value.Pia__Mir_types.type_
+                type_name_of
+                  let_decl.Pia__Mir_types.let_value.Pia__Mir_types.type_
             | _ -> "<missing>"
           in
           check_string "typed MIR closure expression type"
@@ -275,9 +284,10 @@ def main() -> unit:
           check_string "typed MIR match scrutinee type" "int"
             mir_match_scrutinee_type;
           let generic_checked =
-            (match Pia__Loader.check_source_stage ~source_name:"test.pia"
-                   ~contents:
-                     {pia|from std_io import print
+            match
+              Pia__Loader.check_source_stage ~source_name:"test.pia"
+                ~contents:
+                  {pia|from std_io import print
 
 
 def identity[T](value: T) -> T:
@@ -287,16 +297,24 @@ def main() -> unit:
     print(identity(1))
     print(identity("x"))
 |pia}
-                   ~options:
-                     {
-                       Pia__Check_session.release = false; strict = false;
-                       unseal = [];
-                                              no_expose_all = false;
-          emit_object = false;
-          trust_roots = [];
-          trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
-                     } with Ok checked -> Some checked | Error _ -> None)
+                ~options:
+                  {
+                    Pia__Check_session.release = false;
+                    strict = false;
+                    unseal = [];
+                    no_expose_all = false;
+                    emit_object = false;
+                    trust_roots = [];
+                    trust_revocations = [];
+                    sign_key_path = None;
+                    cache_enabled = false;
+                    cache_dir = None;
+                    debug_hooks = false;
+                    extra_c_files = [];
+                  }
+            with
+            | Ok checked -> Some checked
+            | Error _ -> None
           in
           match generic_checked with
           | None -> check "generic monomorphization keys source checks" false
@@ -320,8 +338,7 @@ def main() -> unit:
               | Some generic_function -> (
                   let generic_mir_body =
                     Pia__Mir_mono.lower_block
-                      generic_function
-                        .Pia__Checker.checked_function_body_hir
+                      generic_function.Pia__Checker.checked_function_body_hir
                   in
                   check_string
                     "generic monomorphization keys from typed MIR calls"
@@ -343,7 +360,8 @@ def main() -> unit:
                     Filename.concat clone_directory "main.pia"
                   in
                   let clone_source =
-                    "from std_io import print\n\ndef identity[T](value: T) -> T:\n\
+                    "from std_io import print\n\n\
+                     def identity[T](value: T) -> T:\n\
                     \    return value\n\n\
                      def main() -> unit:\n\
                     \    print(identity(1))\n\
@@ -355,8 +373,7 @@ def main() -> unit:
                     (fun () -> output_string clone_channel clone_source);
                   match
                     Pia.build_source ~source_name:clone_source_path
-                      ~contents:clone_source ~options:snippet_options
-                      ()
+                      ~contents:clone_source ~options:snippet_options ()
                   with
                   | Error diagnostics ->
                       check "generic monomorphization clones build" false;
@@ -439,7 +456,9 @@ let test_synthetic_type_coverage () =
       | Hir.Literal _ | Hir.Variable _ | Hir.Constructor _
       | Hir.ConstructorValue _ ->
           []
-      | Hir.List items | Hir.Tuple items | Hir.SetLiteral items
+      | Hir.List items
+      | Hir.Tuple items
+      | Hir.SetLiteral items
       | Hir.ArrayLiteral items ->
           List.fold_left
             (fun total item -> total @ count_missing_expression item)
@@ -447,8 +466,7 @@ let test_synthetic_type_coverage () =
       | Hir.MapLiteral entries ->
           List.fold_left
             (fun total (k, v) ->
-              total @ count_missing_expression k
-              @ count_missing_expression v)
+              total @ count_missing_expression k @ count_missing_expression v)
             [] entries
       | Hir.Call (callee, arguments) | Hir.CallIndirect (callee, arguments) ->
           count_missing_expression callee
@@ -541,7 +559,8 @@ let test_synthetic_type_coverage () =
         count_missing_expression condition @ count_missing_block body
     | Hir.For (_, collection, body, _) ->
         count_missing_expression collection @ count_missing_block body
-    | Hir.With (_, body, _) | Hir.Borrow (_, _, _, body, _)
+    | Hir.With (_, body, _)
+    | Hir.Borrow (_, _, _, body, _)
     | Hir.SpawnScope (body, _) ->
         count_missing_block body
     | Hir.Select (cases, _) ->
@@ -612,17 +631,26 @@ def main() -> unit:
 |pia}
   in
   let checked =
-    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
-           ~options:
-             {
-               Pia__Check_session.release = false; strict = false;
-               unseal = [];
-                              no_expose_all = false;
-               emit_object = false;
-               trust_roots = [];
-               trust_revocations = [];
-               sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
-             } with Ok checked -> Some checked | Error _ -> None)
+    match
+      Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents:source
+        ~options:
+          {
+            Pia__Check_session.release = false;
+            strict = false;
+            unseal = [];
+            no_expose_all = false;
+            emit_object = false;
+            trust_roots = [];
+            trust_revocations = [];
+            sign_key_path = None;
+            cache_enabled = false;
+            cache_dir = None;
+            debug_hooks = false;
+            extra_c_files = [];
+          }
+    with
+    | Ok checked -> Some checked
+    | Error _ -> None
   in
   match checked with
   | None -> check "typed Hir type coverage source checks" false
@@ -652,17 +680,26 @@ let test_typed_hir_interleaved_isolation () =
   let module Hir = Pia__Hir in
   let options =
     {
-      Pia__Check_session.release = false; strict = false;
+      Pia__Check_session.release = false;
+      strict = false;
       unseal = [];
-            no_expose_all = false;
-          emit_object = false;
-          trust_roots = [];
-          trust_revocations = [];
-          sign_key_path = None; cache_enabled = false; cache_dir = None; debug_hooks = false; extra_c_files = [];
+      no_expose_all = false;
+      emit_object = false;
+      trust_roots = [];
+      trust_revocations = [];
+      sign_key_path = None;
+      cache_enabled = false;
+      cache_dir = None;
+      debug_hooks = false;
+      extra_c_files = [];
     }
   in
   let check contents =
-    (match Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents ~options with Ok checked -> Some checked | Error _ -> None)
+    match
+      Pia__Loader.check_source_stage ~source_name:"test.pia" ~contents ~options
+    with
+    | Ok checked -> Some checked
+    | Error _ -> None
   in
   let source_a =
     {pia|from std_io import print
@@ -803,7 +840,11 @@ let test_runtime_extraction () =
   in
   if not (Sys.file_exists directory) then Sys.mkdir directory 0o700;
   let source_path = Filename.concat directory "main.pia" in
-  let source = "from std_io import print\n\ndef main() -> unit:\n    print(\"hello, pia\")\n" in
+  let source =
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    print(\"hello, pia\")\n"
+  in
   let channel = open_out_bin source_path in
   Fun.protect
     ~finally:(fun () -> close_out_noerr channel)
@@ -881,23 +922,61 @@ let test_ast () =
   | Match (_, [ _; _ ]) -> check "ast match construction" true
   | _ -> check "ast match construction" false
 
+let test_depth_limits () =
+  (* Hostile nesting must become a diagnostic, not a stack overflow
+     crashing the compiler/LSP (regression tests for the depth caps). *)
+  let deep_parens =
+    "def main() -> int:\n    return "
+    ^ String.make 600 '(' ^ "1" ^ String.make 600 ')' ^ "\n"
+  in
+  expect_error "deep parenthesized expression rejected" "E_PARSE_TOO_DEEP"
+    deep_parens;
+  let deep_unary =
+    (* Spaced minuses: "--" would start a line comment in Pia. *)
+    "def main() -> int:\n    return "
+    ^ String.concat "" (List.init 600 (fun _ -> "- ")) ^ "1\n"
+  in
+  expect_error "deep unary chain rejected" "E_PARSE_TOO_DEEP" deep_unary;
+  let moderate =
+    "def main() -> int:\n    return "
+    ^ String.make 100 '(' ^ "1" ^ String.make 100 ')' ^ "\n"
+  in
+  check_ok "moderate nesting still parses" moderate;
+  let deep_json = String.make 600 '[' ^ String.make 600 ']' in
+  let json_rejected =
+    try
+      ignore (Pia.Json.parse deep_json);
+      false
+    with Pia.Json.Parse_error _ -> true
+  in
+  check "deep JSON nesting rejected" json_rejected;
+  let shallow_json_rejected =
+    try
+      ignore (Pia.Json.parse "[[1,2],[3]]");
+      false
+    with Pia.Json.Parse_error _ -> true
+  in
+  check "shallow JSON still parses" (not shallow_json_rejected)
+
 let test_sha256 () =
   check_string "sha256 known vector"
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     (Pia__Sha256.sha256_hex "abc")
 
 let () =
-  Harness.finish [
-    test_span;
-    test_source_file;
-    test_diagnostic;
-    test_diagnostic_json;
-    test_check_types;
-    test_typed_hir_propagation;
-    test_synthetic_type_coverage;
-    test_typed_hir_interleaved_isolation;
-    test_complex_monomorphization;
-    test_runtime_extraction;
-    test_ast;
-    test_sha256;
-  ]
+  Harness.finish
+    [
+      test_span;
+      test_source_file;
+      test_diagnostic;
+      test_diagnostic_json;
+      test_check_types;
+      test_typed_hir_propagation;
+      test_synthetic_type_coverage;
+      test_typed_hir_interleaved_isolation;
+      test_complex_monomorphization;
+      test_runtime_extraction;
+      test_ast;
+      test_depth_limits;
+      test_sha256;
+    ]

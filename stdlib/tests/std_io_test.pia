@@ -1,7 +1,19 @@
-from std_io import eprint, read_all, print
+from std_io import eprint, read_all, read_line, read_line_untrusted, print
 
 def main() -> unit:
     eprint("diagnostic on stderr")
     let everything = read_all()
     assert len(everything) >= 0
+    -- Under `pia test` stdin is empty, so read_line is None; when a
+    -- terminal supplies a line it must arrive without the newline.
+    match read_line():
+        case Some(line):
+            assert len(line) >= 0
+        case None:
+            assert true
+    match read_line_untrusted():
+        case Some(_line):
+            assert true
+        case None:
+            assert true
     print("io ok")

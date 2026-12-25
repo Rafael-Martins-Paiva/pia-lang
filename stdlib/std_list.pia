@@ -6,6 +6,7 @@
 -- quadratically with input size. The mergesorts recurse only
 -- over halving splits (depth log n); merges are two-pointer
 -- loops. `find`/`drop` are direct tail calls.
+-- Apply transform to every item (transform first, items second).
 def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
     let source = to_array(items)
     let mut output: array[U] = array[]
@@ -13,6 +14,7 @@ def map[T, U](transform: T -> U, items: list[T]) -> list[U]:
         output = array_push(output, transform(item))
     return array_to_list(output)
 
+-- Keep items satisfying predicate, in order.
 def filter[T](predicate: T -> bool, items: list[T]) -> list[T]:
     let source = to_array(items)
     let mut output: array[T] = array[]
@@ -21,6 +23,7 @@ def filter[T](predicate: T -> bool, items: list[T]) -> list[T]:
             output = array_push(output, item)
     return array_to_list(output)
 
+-- Items in reverse order.
 def reverse[T](items: list[T]) -> list[T]:
     let source = to_array(items)
     let mut output: array[T] = array_reserve(array[], len(source))
@@ -30,11 +33,13 @@ def reverse[T](items: list[T]) -> list[T]:
         index = index - 1
     return array_to_list(output)
 
+-- Concatenation of items and extra.
 def append[T](items: list[T], extra: list[T]) -> list[T]:
     let mut output = items
     output = output + extra
     return output
 
+-- Concatenate a list of lists into one list.
 def flatten[T](items: list[list[T]]) -> list[T]:
     let mut output: array[T] = array[]
     for part in items:
@@ -42,6 +47,7 @@ def flatten[T](items: list[list[T]]) -> list[T]:
             output = array_push(output, item)
     return array_to_list(output)
 
+-- [start, stop) as a list of ints (empty when stop <= start).
 def range(start: int, stop: int) -> list[int]:
     let mut output: array[int] = array[]
     if stop > start:
@@ -52,18 +58,21 @@ def range(start: int, stop: int) -> list[int]:
         value = value + 1
     return array_to_list(output)
 
+-- Sum of int items (0 for empty).
 def sum(items: list[int]) -> int:
     let mut total = 0
     for item in items:
         total = total + item
     return total
 
+-- Product of int items (1 for empty).
 def product(items: list[int]) -> int:
     let mut total = 1
     for item in items:
         total = total * item
     return total
 
+-- True when any item satisfies predicate (short-circuits).
 def any[T](predicate: T -> bool, items: list[T]) -> bool:
     let mut found = false
     for item in items:
@@ -71,6 +80,7 @@ def any[T](predicate: T -> bool, items: list[T]) -> bool:
             found = true
     return found
 
+-- True when every item satisfies predicate (short-circuits; true on empty).
 def every[T](predicate: T -> bool, items: list[T]) -> bool:
     let mut ok = true
     for item in items:
@@ -78,6 +88,7 @@ def every[T](predicate: T -> bool, items: list[T]) -> bool:
             ok = false
     return ok
 
+-- First item satisfying predicate, or None.
 def find[T](predicate: T -> bool, items: list[T]) -> option[T]:
     let mut index = 0
     while index < len(items):
@@ -86,6 +97,7 @@ def find[T](predicate: T -> bool, items: list[T]) -> option[T]:
         index = index + 1
     return None
 
+-- Largest int, or None on empty.
 def max_value(items: list[int]) -> option[int]:
     let mut result: option[int] = None
     for item in items:
@@ -98,6 +110,7 @@ def max_value(items: list[int]) -> option[int]:
                 unit
     return result
 
+-- Smallest int, or None on empty.
 def min_value(items: list[int]) -> option[int]:
     let mut result: option[int] = None
     for item in items:
@@ -110,6 +123,7 @@ def min_value(items: list[int]) -> option[int]:
                 unit
     return result
 
+-- First count items (fewer when the list is shorter; negative counts take none).
 def take[T](items: list[T], count: int) -> list[T]:
     let source = to_array(items)
     let mut output: array[T] = array[]
@@ -119,6 +133,7 @@ def take[T](items: list[T], count: int) -> list[T]:
         index = index + 1
     return array_to_list(output)
 
+-- Items after the first count items.
 def drop[T](items: list[T], count: int) -> list[T]:
     if count <= 0:
         return items
@@ -130,6 +145,7 @@ def drop[T](items: list[T], count: int) -> list[T]:
         index = index + 1
     return array_to_list(output)
 
+-- Pairs by position, stopping at the shorter list.
 def zip[T, U](left: list[T], right: list[U]) -> list[(T, U)]:
     let mut output: array[(T, U)] = array[]
     let mut index = 0
@@ -139,9 +155,11 @@ def zip[T, U](left: list[T], right: list[U]) -> list[(T, U)]:
             index = index + 1
     return array_to_list(output)
 
+-- True when value occurs in items.
 def contains[T](items: list[T], value: T) -> bool:
     return value in items
 
+-- Items with duplicates removed, first occurrence wins.
 def unique[T](items: list[T]) -> list[T]:
     -- Keeps the last occurrence of each value (scan backwards,
     -- then reverse the survivors back into order).
@@ -211,6 +229,7 @@ def _sort_bottom_up[T](source: array[T], descending: bool) -> array[T] where T: 
         width = width * 2
     return current
 
+-- Ascending mergesort (stable, O(n log n)).
 def sort[T](items: list[T]) -> list[T] where T: Ordered:
     let source = to_array(items)
     return array_to_list(_sort_bottom_up(source, false))
@@ -230,6 +249,7 @@ def _insert_sorted_by[T, U](value: T, items: list[T], key: T -> U) -> list[T] wh
         output = array_push(output, value)
     return array_to_list(output)
 
+-- Ascending sort by the key extracted from each item.
 def sort_by[T, U](items: list[T], key: T -> U) -> list[T] where U: Ordered:
     let source = to_array(items)
     let mut current = source
@@ -264,10 +284,12 @@ def sort_by[T, U](items: list[T], key: T -> U) -> list[T] where U: Ordered:
         width = width * 2
     return array_to_list(current)
 
+-- Descending mergesort.
 def sort_descending[T](items: list[T]) -> list[T] where T: Ordered:
     let source = to_array(items)
     return array_to_list(_sort_bottom_up(source, true))
 
+-- True when items are in non-decreasing order.
 def is_sorted[T](items: list[T]) -> bool where T: Ordered:
     let source = to_array(items)
     let mut index = 0

@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -18,11 +17,15 @@ let test_rejections () =
     \        return \"x\"\n\
     \    unit";
   expect_error "closure call type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef main() -> unit:\n    let f = fn(x: int): x + 1\n    print(f(\"x\"))";
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    let f = fn(x: int): x + 1\n\
+    \    print(f(\"x\"))";
   expect_error "generic body cannot constrain type parameter" "E_TYPE_MISMATCH"
     "def id[T](value: T) -> T:\n    return 1";
   expect_error "generic call type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ndef choose[T](left: T, right: T) -> T:\n\
+    "from std_io import print\n\n\
+     def choose[T](left: T, right: T) -> T:\n\
     \    return left\n\n\
      def main() -> unit:\n\
     \    print(choose(1, \"x\"))";
@@ -89,14 +92,19 @@ let test_rejections () =
     \        case _:\n\
     \            return 2";
   expect_error "pure violation" "E_PURE_VIOLATION"
-    "#[effect(pure)]\n\nfrom std_io import print\n\ndef main() -> unit:\n    print(\"x\")";
+    "#[effect(pure)]\n\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    print(\"x\")";
   expect_error "cap outside module" "E_CAP_OUTSIDE_MODULE"
     "#[cap()]\n\n\
-from std_io import print\n\ndef main() -> unit:\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
     \    with stdio: Stdio:\n\
     \        print(\"x\")";
   expect_error "cap missing caller" "E_CAP_MISSING_CALLER"
-    "from std_io import print\n\ndef _placeholder() -> unit:\n\
+    "from std_io import print\n\n\
+     def _placeholder() -> unit:\n\
     \    unit\n\n\
      #[cap(stdio)]\n\
      def inner() -> unit:\n\
@@ -105,7 +113,8 @@ from std_io import print\n\ndef main() -> unit:\n\
      def main() -> unit:\n\
     \    inner()";
   expect_error "secret public" "E_SECRET_PUBLIC"
-    "from std_io import print\n\n#[data(secret)]\n\
+    "from std_io import print\n\n\
+     #[data(secret)]\n\
      API_KEY = \"x\"\n\n\
      def main() -> unit:\n\
     \    print(API_KEY)";
@@ -113,16 +122,13 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def main() -> unit:\n    print(\"x\")";
   expect_error "internal __print primitive outside std_io" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __print(\"x\")";
-  expect_error "lexer attribute disambiguation"
-    "E_LEX_UNTERMINATED_STRING" "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")";
-  check_ok "line comment"
-    "def main() -> unit:\n    -- note\n    unit";
+  expect_error "lexer attribute disambiguation" "E_LEX_UNTERMINATED_STRING"
+    "from std_io import print\n\ndef main() -> unit:\n    print(f\"x={\")";
+  check_ok "line comment" "def main() -> unit:\n    -- note\n    unit";
   check_ok "multiline comment"
     "def main() -> unit:\n    *- note\n    more *-\n    unit";
-  check_ok "multiline comment inline"
-    "def main() -> unit:\n    *- note *- unit";
-  expect_error "unterminated multiline comment"
-    "E_LEX_UNTERMINATED_COMMENT"
+  check_ok "multiline comment inline" "def main() -> unit:\n    *- note *- unit";
+  expect_error "unterminated multiline comment" "E_LEX_UNTERMINATED_COMMENT"
     "def main() -> unit:\n    *- note\n    unit";
   expect_error "hash is not a comment" "E_LEX_INVALID_CHAR"
     "# note\ndef main() -> unit:\n    unit";
@@ -132,16 +138,18 @@ from std_io import print\n\ndef main() -> unit:\n\
     "def main() -> unit:\n    let x = 0x\n    unit";
   expect_error "malformed binary literal" "E_LEX_BAD_NUMBER"
     "def main() -> unit:\n    let x = 0b2\n    unit";
-  check_ok "float exponent without fraction"
-    "def f() -> float:\n    return 1e3";
-  check_ok "hex and binary literals"
-    "def f() -> int:\n    return 0xFF + 0b1010";
+  check_ok "float exponent without fraction" "def f() -> float:\n    return 1e3";
+  check_ok "hex and binary literals" "def f() -> int:\n    return 0xFF + 0b1010";
   check_ok "compound assignment operators"
-    "def f() -> int:\n    let mut x = 1\n    x += 2\n    x <<= 3\n    x |= 1\n    return x";
+    "def f() -> int:\n\
+    \    let mut x = 1\n\
+    \    x += 2\n\
+    \    x <<= 3\n\
+    \    x |= 1\n\
+    \    return x";
   check_ok "bitwise and shift operators"
     "def f(a: int, b: int) -> int:\n    return (a & b) | (a ^ b) << 2 >> 1";
-  check_ok "bitwise not"
-    "def f(a: int) -> int:\n    return ~a";
+  check_ok "bitwise not" "def f(a: int) -> int:\n    return ~a";
   expect_error "bitwise requires int operands" "E_TYPE_MISMATCH"
     "def f() -> int:\n    return \"a\" & 1";
   check_ok "int float promotion in arithmetic"
@@ -151,7 +159,11 @@ from std_io import print\n\ndef main() -> unit:\n\
   expect_error "modulo still requires int operands" "E_TYPE_MISMATCH"
     "def f(a: int, b: float) -> int:\n    return a % b";
   expect_error "two live mutable references rejected" "E_BORROW"
-    "def main() -> unit:\n    let mut n = 1\n    let a = &'a mut n\n    let b = &'a mut n\n    *a = *b";
+    "def main() -> unit:\n\
+    \    let mut n = 1\n\
+    \    let a = &'a mut n\n\
+    \    let b = &'a mut n\n\
+    \    *a = *b";
   check_ok "to_array and array_to_list typing"
     "def f(a: list[int]) -> list[int]:\n    return array_to_list(to_array(a))";
   expect_error "to_array rejects non-list" "E_TYPE_MISMATCH"
@@ -159,45 +171,112 @@ from std_io import print\n\ndef main() -> unit:\n\
   check_ok "trailing comma in list literal"
     "def f() -> list[int]:\n    return [\n        1,\n        2,\n    ]";
   check_ok "trailing comma in map and set literals"
-    "def f() -> int:\n    let m = {\n        \"a\": 1,\n    }\n    let s = set[\n        1,\n    ]\n    return m[\"a\"] + len(s)";
+    "def f() -> int:\n\
+    \    let m = {\n\
+    \        \"a\": 1,\n\
+    \    }\n\
+    \    let s = set[\n\
+    \        1,\n\
+    \    ]\n\
+    \    return m[\"a\"] + len(s)";
   check_ok "array_push typing"
     "def f(a: array[int]) -> array[int]:\n    return array_push(a, 1)";
   check_ok "array_reserve typing"
     "def f(a: array[str]) -> array[str]:\n    return array_reserve(a, 8)";
   expect_error "array_push rejects non-array" "E_TYPE_MISMATCH"
     "def f(a: list[int]) -> array[int]:\n    return array_push(a, 1)";
-  check_ok "char literal has char type"
-    "def f(c: char) -> char:\n    return c";
+  check_ok "char literal has char type" "def f(c: char) -> char:\n    return c";
   check_ok "char literal patterns"
-    "def f(c: char) -> int:\n    match c:\n        case 'a':\n            return 1\n        case _: \n            return 0";
+    "def f(c: char) -> int:\n\
+    \    match c:\n\
+    \        case 'a':\n\
+    \            return 1\n\
+    \        case _: \n\
+    \            return 0";
   expect_error "empty char literal rejected" "E_LEX_BAD_CHAR"
     "def f() -> char:\n    return ''";
   expect_error "invalid char escape rejected" "E_LEX_BAD_CHAR"
     "def f() -> char:\n    return '\\q'";
   check_ok "sequential mutable references in disjoint scopes"
-    "def main() -> unit:\n    let mut n = 1\n    if true:\n        let a = &'a mut n\n        *a = 2\n    let b = &'a mut n\n    *b = 3";
+    "def main() -> unit:\n\
+    \    let mut n = 1\n\
+    \    if true:\n\
+    \        let a = &'a mut n\n\
+    \        *a = 2\n\
+    \    let b = &'a mut n\n\
+    \    *b = 3";
   check_ok "propagate option with ?"
     "def f(x: option[int]) -> option[int]:\n    let v = x?\n    return Some(v)";
   check_ok "propagate result with ?"
-    "def f(x: result[int, str]) -> result[int, str]:\n    let v = x?\n    return Ok(v)";
+    "def f(x: result[int, str]) -> result[int, str]:\n\
+    \    let v = x?\n\
+    \    return Ok(v)";
   expect_error "propagate requires option or result" "E_TYPE_MISMATCH"
     "def f(x: int) -> option[int]:\n    return Some(x?)";
   expect_error "propagate option in int function rejected" "E_TYPE_MISMATCH"
     "def f(x: option[int]) -> int:\n    return x?";
   expect_error "propagate result in option function rejected" "E_TYPE_MISMATCH"
-    "def f(x: result[int, str]) -> option[int]:\n    let v = x?\n    return Some(v)";
+    "def f(x: result[int, str]) -> option[int]:\n\
+    \    let v = x?\n\
+    \    return Some(v)";
   expect_error "break outside loop rejected" "E_LOOP"
     "def main() -> unit:\n    break";
   expect_error "continue outside loop rejected" "E_LOOP"
     "def main() -> unit:\n    continue";
   expect_error "break inside closure in loop rejected" "E_LOOP"
-    "def main() -> unit:\n    while true:\n        let f = fn() -> unit: break\n        f()\n        break";
+    "def main() -> unit:\n\
+    \    while true:\n\
+    \        let f = fn() -> unit: break\n\
+    \        f()\n\
+    \        break";
   expect_error "break inside try finally rejected" "E_LOOP"
-    "def main() -> unit:\n    while true:\n        try:\n            break\n        finally:\n            unit";
+    "def main() -> unit:\n\
+    \    while true:\n\
+    \        try:\n\
+    \            break\n\
+    \        finally:\n\
+    \            unit";
   expect_error "break inside select rejected" "E_LOOP"
-    "def main() -> unit:\n    let ch: channel[int] = channel()\n    while true:\n        select:\n            case v = recv(ch):\n                break\n            case default:\n                break";
+    "def main() -> unit:\n\
+    \    let ch: channel[int] = channel()\n\
+    \    while true:\n\
+    \        select:\n\
+    \            case v = recv(ch):\n\
+    \                break\n\
+    \            case default:\n\
+    \                break";
   expect_error "break inside spawn scope rejected" "E_LOOP"
-    "def main() -> unit:\n    while true:\n        spawn_scope:\n            break"
+    "def main() -> unit:\n\
+    \    while true:\n\
+    \        spawn_scope:\n\
+    \            break";
+  (* Regression: a cross-module type mismatch must anchor at the
+     call site in the importing file, not at a coincidentally
+     matching expression inside the library module (stale
+     physical span keys + unrestored current_span). *)
+  let span_source =
+    "from std_crypto import pbkdf2_sha256\n\n\
+     def main() -> unit:\n\
+    \    assert pbkdf2_sha256(\"password\", \"salt\", 0, 32) == Err(\"invalid \
+     iteration count\")"
+  in
+  match
+    Pia.check_source ~source_name:"span_test.pia" ~contents:span_source
+      ~options:snippet_options ()
+  with
+  | Ok () -> check "cross-module mismatch span at call site" false
+  | Error diagnostics ->
+      let at_call_site =
+        List.exists
+          (fun diagnostic ->
+            match diagnostic.Diagnostic.span with
+            | Some span ->
+                span.Span.file = "span_test.pia" && span.Span.start_pos.line = 4
+            | None -> false)
+          diagnostics
+      in
+      check "cross-module mismatch span at call site" at_call_site;
+      if not at_call_site then prerr_endline (Diagnostic.render_all diagnostics)
 
 let test_cross_module () =
   let directory = Filename.temp_file "pia-modules" ".pia" in
@@ -242,7 +321,8 @@ def _raw_read(path: str) -> bytes:
   let unseal = { snippet_options with unseal = [ "storage" ] } in
   (match
      check_with unseal
-       "from std_io import print\n\nfrom storage import _raw_read\n\n\
+       "from std_io import print\n\n\
+        from storage import _raw_read\n\n\
         def main() -> unit:\n\
        \    print(len(_raw_read(\"x\")))"
    with
@@ -252,7 +332,8 @@ def _raw_read(path: str) -> bytes:
       prerr_endline (Diagnostic.render_all diagnostics));
   (match
      check_default
-       "from std_io import print\n\nfrom storage import public_read as read\n\n\
+       "from std_io import print\n\n\
+        from storage import public_read as read\n\n\
         def main() -> unit:\n\
        \    print(len(read(\"x\")))"
    with
@@ -281,7 +362,7 @@ let test_contract () =
 #[expose(Config, make, version)]
 #[cap(stdio)]
 #[effect(stdio)]
-#[trust(signed "release-key.pub", hash "sha256:0000000000000000000000000000000000000000000000000000000000000000")]
+#[trust(signed "release-key.pub", hash "sha256:98ade91ddee0ed3c675a08c4f4e9ca3cbaaf30efac34358be609267d8e032383")]
 #[policy(no_dynamic_eval)]
 
 record Config:
@@ -337,8 +418,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "C backend builds" false;
@@ -379,8 +459,7 @@ let test_tls_and_routes () =
     let source_name = Filename.concat directory (name ^ ".pia") in
     write source_name source;
     match
-      Pia.build_source ~source_name ~contents:source
-        ~options:snippet_options ()
+      Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
     with
     | Error diagnostics ->
         check (name ^ " builds") false;
@@ -464,14 +543,21 @@ def main() -> unit:
 |pia}
   in
   run_program "http routes" routes_source
-    "200\nhello /hello\n201\necho:data1\nhello /api/users\n404\nnot found\nroutes done\n";
+    "200\n\
+     hello /hello\n\
+     201\n\
+     echo:data1\n\
+     hello /api/users\n\
+     404\n\
+     not found\n\
+     routes done\n";
   let select_source =
     {pia|#[expose(main)]
 #[privileges(net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]
 
 from std_io import print
 from std_time import sleep_ms
-from std_net import tcp_listen, tcp_close, tcp_connect, local_port
+from std_net import tcp_listen, tcp_close, tcp_connect, local_port, net_error_text
 
 def delayed_send(ch: channel[int]) -> unit:
     sleep_ms(300)
@@ -480,20 +566,20 @@ def delayed_send(ch: channel[int]) -> unit:
 def main() -> unit:
     match tcp_listen("127.0.0.1", 0):
         case Err(error):
-            panic("listen failed: " + error)
+            panic("listen failed: " + net_error_text(error))
         case Ok(listener):
             match local_port(listener):
                 case Ok(port):
                     match tcp_connect("127.0.0.1", port):
                         case Err(error):
-                            panic("connect failed: " + error)
+                            panic("connect failed: " + net_error_text(error))
                         case Ok(client):
                             let ch: channel[int] = channel()
                             let sender = spawn(fn() -> unit: delayed_send(ch))
                             select:
                                 case ready = readable(listener):
                                     print("listener readable")
-                                    print(ready.fd == listener.fd)
+                                    print(ready == listener)
                                 case v = recv(ch):
                                     print("channel")
                                     print(v)
@@ -502,126 +588,104 @@ def main() -> unit:
                             let _closed_listener = tcp_close(listener)
                             print("select done")
                 case Err(error):
-                    panic("local_port failed: " + error)
+                    panic("local_port failed: " + net_error_text(error))
 |pia}
   in
   run_program "select readable" select_source
     "listener readable\ntrue\nselect done\n";
-  (* TLS: verified client rejects a self-signed server cert;
-     the unverified client still completes the handshake. *)
+  (* TLS: verified client rejects a self-signed server cert. (There
+     is no unauthenticated tls_connect anymore.) *)
   let cert_path = Filename.concat directory "cert.pem" in
   let key_path = Filename.concat directory "key.pem" in
   let openssl_status =
     Sys.command
       ("openssl req -x509 -newkey rsa:2048 -nodes -keyout "
      ^ Filename.quote key_path ^ " -out " ^ Filename.quote cert_path
-     ^ " -days 1 -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1,DNS:localhost >/dev/null 2>&1")
+     ^ " -days 1 -subj /CN=localhost -addext \
+        subjectAltName=IP:127.0.0.1,DNS:localhost >/dev/null 2>&1")
   in
   if openssl_status <> 0 then
-    check "tls verified rejects self-signed (openssl unavailable, skipped)"
-      true
-  else begin
+    check "tls verified rejects self-signed (openssl unavailable, skipped)" true
+  else
     let tls_source =
       "#[expose(main)]\n"
-      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
-      ^ "from std_io import print\n"
-      ^ "from std_time import sleep_ms\n"
-      ^ "from std_net import TlsListener, tls_listen, tls_accept, tls_listener_close, tls_connect, tls_connect_verified, tls_send, tls_recv, tls_close, tcp_listen, tcp_close, local_port\n\n"
-      ^ "def serve_one(listener: TlsListener) -> unit:\n"
-      ^ "    match tls_accept(listener):\n"
-      ^ "        case Err(_error):\n"
-      ^ "            unit\n"
-      ^ "        case Ok(client):\n"
+      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, \
+         net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
+      ^ "from std_io import print\n" ^ "from std_time import sleep_ms\n"
+      ^ "from std_net import TlsListener, tls_listen, tls_accept, \
+         tls_listener_close, tls_connect_verified, tls_send, \
+         tls_recv, tls_close, tcp_listen, tcp_close, local_port, \
+         net_error_text\n\n" ^ "def serve_one(listener: TlsListener) -> unit:\n"
+      ^ "    match tls_accept(listener):\n" ^ "        case Err(_error):\n"
+      ^ "            unit\n" ^ "        case Ok(client):\n"
       ^ "            match tls_recv(client, 1024):\n"
       ^ "                case Ok(_data):\n"
       ^ "                    let _sent = tls_send(client, \"pong\")\n"
       ^ "                    let _closed = tls_close(client)\n"
-      ^ "                    unit\n"
-      ^ "                case Err(_error):\n"
+      ^ "                    unit\n" ^ "                case Err(_error):\n"
       ^ "                    let _closed = tls_close(client)\n"
-      ^ "                    unit\n\n"
-      ^ "def free_port() -> int:\n"
+      ^ "                    unit\n\n" ^ "def free_port() -> int:\n"
       ^ "    match tcp_listen(\"127.0.0.1\", 0):\n"
-      ^ "        case Err(_error):\n"
-      ^ "            return 0\n"
+      ^ "        case Err(_error):\n" ^ "            return 0\n"
       ^ "        case Ok(listener):\n"
       ^ "            match local_port(listener):\n"
       ^ "                case Ok(port):\n"
       ^ "                    let _closed = tcp_close(listener)\n"
       ^ "                    return port\n"
       ^ "                case Err(_error):\n"
-      ^ "                    return 0\n\n"
-      ^ "def main() -> unit:\n"
-      ^ "    let port = free_port()\n"
-      ^ "    match tls_listen(port, \"" ^ cert_path ^ "\", \"" ^ key_path ^ "\"):\n"
+      ^ "                    return 0\n\n" ^ "def main() -> unit:\n"
+      ^ "    let port = free_port()\n" ^ "    match tls_listen(port, \""
+      ^ cert_path ^ "\", \"" ^ key_path ^ "\"):\n"
       ^ "        case Err(error):\n"
-      ^ "            panic(\"tls_listen failed: \" + error)\n"
+      ^ "            panic(\"tls_listen failed: \" + net_error_text(error))\n"
       ^ "        case Ok(listener):\n"
       ^ "            let first = spawn(fn() -> unit: serve_one(listener))\n"
-      ^ "            let second = spawn(fn() -> unit: serve_one(listener))\n"
       ^ "            sleep_ms(100)\n"
       ^ "            match tls_connect_verified(\"127.0.0.1\", port):\n"
       ^ "                case Ok(_sock):\n"
       ^ "                    print(\"verified-ok\")\n"
       ^ "                case Err(_error):\n"
       ^ "                    print(\"verified-rejected\")\n"
-      ^ "            match tls_connect(\"127.0.0.1\", port):\n"
-      ^ "                case Err(_error):\n"
-      ^ "                    print(\"plain-failed\")\n"
-      ^ "                case Ok(client):\n"
-      ^ "                    let _sent = tls_send(client, \"ping\")\n"
-      ^ "                    match tls_recv(client, 1024):\n"
-      ^ "                        case Ok(data):\n"
-      ^ "                            print(\"plain-got: \" + data)\n"
-      ^ "                        case Err(_error):\n"
-      ^ "                            print(\"plain-recv-failed\")\n"
-      ^ "                    let _closed = tls_close(client)\n"
       ^ "            block_on(first)\n"
-      ^ "            block_on(second)\n"
       ^ "            let _closed = tls_listener_close(listener)\n"
       ^ "            print(\"done\")\n"
     in
-    run_program "tls verified" tls_source
-      "verified-rejected\nplain-got: pong\ndone\n";
+    run_program "tls verified" tls_source "verified-rejected\ndone\n";
     let https_source =
       "#[expose(main)]\n"
-      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
-      ^ "from std_io import print\n"
-      ^ "from std_time import sleep_ms\n"
-      ^ "from std_net import https_get, https_serve, HttpRequest, HttpResponse, tcp_listen, tcp_close, local_port\n\n"
+      ^ "#[privileges(net.tls, net.connect, net.listen, net.accept, net.send, \
+         net.recv, net.close, net.local_port, stdio.print, time.sleep)]\n\n"
+      ^ "from std_io import print\n" ^ "from std_time import sleep_ms\n"
+      ^ "from std_net import https_get, https_serve, HttpRequest, \
+         HttpResponse, tcp_listen, tcp_close, local_port\n\n"
       ^ "def handler(request: HttpRequest) -> HttpResponse:\n"
-      ^ "    return HttpResponse(status=200, status_text=\"OK\", headers=[], body=\"secret-ok\")\n\n"
+      ^ "    return HttpResponse(status=200, status_text=\"OK\", headers=[], \
+         body=\"secret-ok\")\n\n"
       ^ "def serve_https(port: int, cert_path: str, key_path: str) -> unit:\n"
       ^ "    match https_serve(port, cert_path, key_path, handler):\n"
-      ^ "        case Ok(_):\n"
-      ^ "            unit\n"
-      ^ "        case Err(_):\n"
-      ^ "            unit\n\n"
+      ^ "        case Ok(_):\n" ^ "            unit\n"
+      ^ "        case Err(_):\n" ^ "            unit\n\n"
       ^ "def free_port() -> int:\n"
       ^ "    match tcp_listen(\"127.0.0.1\", 0):\n"
-      ^ "        case Err(_error):\n"
-      ^ "            return 0\n"
+      ^ "        case Err(_error):\n" ^ "            return 0\n"
       ^ "        case Ok(listener):\n"
       ^ "            match local_port(listener):\n"
       ^ "                case Ok(port):\n"
       ^ "                    let _closed = tcp_close(listener)\n"
       ^ "                    return port\n"
       ^ "                case Err(_error):\n"
-      ^ "                    return 0\n\n"
-      ^ "def main() -> unit:\n"
+      ^ "                    return 0\n\n" ^ "def main() -> unit:\n"
       ^ "    let port = free_port()\n"
-      ^ "    let server = spawn(fn() -> unit: serve_https(port, \"" ^ cert_path ^ "\", \"" ^ key_path ^ "\"))\n"
-      ^ "    sleep_ms(200)\n"
+      ^ "    let server = spawn(fn() -> unit: serve_https(port, \"" ^ cert_path
+      ^ "\", \"" ^ key_path ^ "\"))\n" ^ "    sleep_ms(200)\n"
       ^ "    match https_get(\"127.0.0.1\", port, \"/x\"):\n"
       ^ "        case Err(_error):\n"
       ^ "            print(\"https-rejected\")\n"
       ^ "        case Ok(_response):\n"
-      ^ "            print(\"https-accepted\")\n"
-      ^ "    print(\"done\")\n"
+      ^ "            print(\"https-accepted\")\n" ^ "    print(\"done\")\n"
     in
     run_program "https verified rejects self-signed" https_source
       "https-rejected\ndone\n"
-  end
 
 let test_runtime_errors_catchable () =
   let directory = Filename.temp_file "pia-runtime-errors" ".pia" in
@@ -655,8 +719,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "runtime errors catchable builds" false;
@@ -676,8 +739,7 @@ def main() -> unit:
       in
       check "runtime errors catchable run" (status = 0);
       check_string "runtime errors catchable output"
-        "caught bounds\ncaught div0\ncaught to_int\ncaught shift\ndone\n"
-        output
+        "caught bounds\ncaught div0\ncaught to_int\ncaught shift\ndone\n" output
 
 let test_extended_c_backend () =
   let directory = Filename.temp_file "pia-extended" ".pia" in
@@ -737,8 +799,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "extended C backend builds" false;
@@ -793,8 +854,10 @@ let test_test_snapshots () =
       ~finally:(fun () -> close_out_noerr channel)
       (fun () ->
         output_string channel
-          ("from std_io import print\n\ndef main() -> unit:\n    print(\"x\")\n    print("
-         ^ string_of_int output ^ ")"))
+          ("from std_io import print\n\n\
+            def main() -> unit:\n\
+           \    print(\"x\")\n\
+           \    print(" ^ string_of_int output ^ ")"))
   in
   let run mode =
     let log = Filename.temp_file "pia-snapshot-test" ".log" in
@@ -827,28 +890,30 @@ let test_test_snapshots () =
     ~finally:(fun () -> close_out_noerr slow_channel)
     (fun () ->
       output_string slow_channel
-        "from std_time import sleep_ms\n\ndef main() -> unit:\n    sleep_ms(3000)\n");
+        "from std_time import sleep_ms\n\n\
+         def main() -> unit:\n\
+        \    sleep_ms(3000)\n");
   let run_full args =
     let log = Filename.temp_file "pia-test-options" ".log" in
     let status =
       Sys.command
-        (Filename.quote executable ^ " test " ^ Filename.quote directory
-         ^ " " ^ args ^ " > " ^ Filename.quote log ^ " 2>&1")
+        (Filename.quote executable ^ " test " ^ Filename.quote directory ^ " "
+       ^ args ^ " > " ^ Filename.quote log ^ " 2>&1")
     in
     let output =
       let channel = open_in_bin log in
       Fun.protect
         ~finally:(fun () -> close_in_noerr channel)
-        (fun () ->
-          really_input_string channel (in_channel_length channel))
+        (fun () -> really_input_string channel (in_channel_length channel))
     in
     (try Sys.remove log with Sys_error _ -> ());
     (status, output)
   in
   let timeout_status, timeout_output = run_full "--timeout 1 --filter slow" in
   check "pia test --timeout kills slow tests"
-    (timeout_status <> 0 && string_contains timeout_output "timed out"
-     && string_contains timeout_output "tests=1 failures=1");
+    (timeout_status <> 0
+    && string_contains timeout_output "timed out"
+    && string_contains timeout_output "tests=1 failures=1");
   let filter_status, filter_output = run_full "--filter sample --timeout 5" in
   check "pia test --filter selects matching tests"
     (filter_status = 0 && string_contains filter_output "tests=1 failures=0");
@@ -857,8 +922,15 @@ let test_test_snapshots () =
     (jobs_status = 0 && string_contains jobs_output "tests=2 failures=0")
 
 let test_formatter () =
-  let source = "from std_io import print\n\ndef main() -> unit:\r\n\r\n\n\tprint(\"x\")   \n\n\n" in
-  let expected = "from std_io import print\n\ndef main() -> unit:\n\n    print(\"x\")\n" in
+  let source =
+    "from std_io import print\n\n\
+     def main() -> unit:\r\n\
+     \r\n\n\
+     \tprint(\"x\")   \n\n\n"
+  in
+  let expected =
+    "from std_io import print\n\ndef main() -> unit:\n\n    print(\"x\")\n"
+  in
   check_string
     "formatter normalizes blank space trailing space tabs final newline"
     expected
@@ -868,10 +940,18 @@ let test_formatter () =
   check_string "formatter empty source" ""
     (Pia.Pia_format.format_source " \n\n");
   let messy =
-    "def main() -> unit:\n  if true:\n        print(\"x\")\n  else:\n            print(\"y\")\n"
+    "def main() -> unit:\n\
+    \  if true:\n\
+    \        print(\"x\")\n\
+    \  else:\n\
+    \            print(\"y\")\n"
   in
   let canonical =
-    "def main() -> unit:\n    if true:\n        print(\"x\")\n    else:\n        print(\"y\")\n"
+    "def main() -> unit:\n\
+    \    if true:\n\
+    \        print(\"x\")\n\
+    \    else:\n\
+    \        print(\"y\")\n"
   in
   check_string "formatter reindents blocks canonically" canonical
     (Pia.Pia_format.format_source messy);
@@ -908,13 +988,14 @@ let test_formatter () =
   let round_trip directory_name =
     let directory = Filename.concat root_directory directory_name in
     if Sys.file_exists directory then
-      Sys.readdir directory
-      |> Array.to_list
+      Sys.readdir directory |> Array.to_list
       |> List.filter (fun name -> Filename.check_suffix name ".pia")
       |> List.sort String.compare
       |> List.iter (fun name ->
              let path = Filename.concat directory name in
-             let label = "formatter round-trip: " ^ directory_name ^ "/" ^ name in
+             let label =
+               "formatter round-trip: " ^ directory_name ^ "/" ^ name
+             in
              if Sys.file_exists path && not (Sys.is_directory path) then
                let contents = read_text path in
                let formatted = Pia.Pia_format.format_source contents in
@@ -980,7 +1061,10 @@ let test_cli_tools () =
       ~finally:(fun () -> close_out_noerr channel)
       (fun () -> output_string channel contents)
   in
-  write source_name "from std_io import print\n\ndef main() -> unit:   \n\n\n    print(\"x\")\n\n\n";
+  write source_name
+    "from std_io import print\n\n\
+     def main() -> unit:   \n\n\n\
+    \    print(\"x\")\n\n\n";
   let fmt_status, _ =
     command ("fmt --write " ^ Filename.quote source_name) ""
   in
@@ -995,7 +1079,8 @@ let test_cli_tools () =
     command ("fmt --check " ^ Filename.quote source_name) ""
   in
   check "pia fmt --check accepts formatted" (check_status = 0);
-  write run_source "from std_io import print\n\ndef main() -> unit:\n    print(\"x\")\n";
+  write run_source
+    "from std_io import print\n\ndef main() -> unit:\n    print(\"x\")\n";
   let doc_status, doc_output =
     command ("doc " ^ Filename.quote run_source) ""
   in
@@ -1005,7 +1090,12 @@ let test_cli_tools () =
     && string_contains doc_output "```json"
     && string_contains doc_output "\"schema_version\":\"0.1\"");
   write run_source
-    "#[expose(inc, main)]\n\n-- Adds one to the input.\ndef inc(value: int) -> int:\n    return value + 1\n\ndef main() -> unit:\n    unit\n";
+    "#[expose(inc, main)]\n\n\
+     -- Adds one to the input.\n\
+     def inc(value: int) -> int:\n\
+    \    return value + 1\n\n\
+     def main() -> unit:\n\
+    \    unit\n";
   let doc_comment_status, doc_comment_output =
     command ("doc " ^ Filename.quote run_source) ""
   in
@@ -1062,8 +1152,7 @@ let test_cli_tools () =
   let watch_dep = Filename.concat directory "dep.pia" in
   let watch_main = Filename.concat directory "watchmain.pia" in
   write watch_dep "#[expose(answer)]\n\ndef answer() -> int:\n    return 1\n";
-  write watch_main
-    "from dep import answer\n\ndef main() -> unit:\n    unit\n";
+  write watch_main "from dep import answer\n\ndef main() -> unit:\n    unit\n";
   let watch_log = Filename.temp_file "pia-watch-loop" ".log" in
   let count_ok_lines () =
     match read_file watch_log with
@@ -1087,8 +1176,7 @@ let test_cli_tools () =
         in
         Unix.dup2 descriptor Unix.stdout;
         Unix.dup2 descriptor Unix.stderr;
-        Unix.execv executable
-          [| executable; "watch"; watch_main; "check" |]
+        Unix.execv executable [| executable; "watch"; watch_main; "check" |]
     | pid -> pid
   in
   Unix.sleepf 2.0;
@@ -1097,10 +1185,9 @@ let test_cli_tools () =
     let rec poll attempts =
       if count_ok_lines () >= 2 then true
       else if attempts <= 0 then false
-      else begin
+      else (
         Unix.sleepf 0.5;
-        poll (attempts - 1)
-      end
+        poll (attempts - 1))
     in
     poll 16
   in
@@ -1109,7 +1196,15 @@ let test_cli_tools () =
   check "pia watch follows import graph dependencies" watch_detected;
   (* Dynamic grants: host-configured via PIA_GRANTS, default deny. *)
   let grant_source =
-    "#[expose(main)]\n#[privileges(stdio.print)]\n\nfrom std_io import print\nfrom std_security import has_grant\n\ndef main() -> unit:\n    print(has_grant(\"net.connect\", \"example.com\"))\n    print(has_grant(\"net.connect\", \"evil.com\"))\n    print(has_grant(\"fs.read\", \"/tmp/data/file.txt\"))\n    print(has_grant(\"process.exec\", \"anything\"))\n"
+    "#[expose(main)]\n\
+     #[privileges(stdio.print)]\n\n\
+     from std_io import print\n\
+     from std_security import has_grant\n\n\
+     def main() -> unit:\n\
+    \    print(has_grant(\"net.connect\", \"example.com\"))\n\
+    \    print(has_grant(\"net.connect\", \"evil.com\"))\n\
+    \    print(has_grant(\"fs.read\", \"/tmp/data/file.txt\"))\n\
+    \    print(has_grant(\"process.exec\", \"anything\"))\n"
   in
   let grant_source_name = Filename.concat directory "grants.pia" in
   write grant_source_name grant_source;
@@ -1123,19 +1218,28 @@ let test_cli_tools () =
     command ("run " ^ Filename.quote grant_source_name) ""
   in
   (match previous_grants with
-   | Some value -> Unix.putenv "PIA_GRANTS" value
-   | None -> Unix.putenv "PIA_GRANTS" "");
+  | Some value -> Unix.putenv "PIA_GRANTS" value
+  | None -> Unix.putenv "PIA_GRANTS" "");
   check "dynamic grants honor PIA_GRANTS entries"
     (grant_status = 0
-     && string_contains grant_output "true\nfalse\ntrue\nfalse\n");
+    && string_contains grant_output "true\nfalse\ntrue\nfalse\n");
   check "dynamic grants default-deny without configuration"
     (grant_deny_status = 0
-     && string_contains grant_deny_output "false\nfalse\nfalse\nfalse\n");
+    && string_contains grant_deny_output "false\nfalse\nfalse\nfalse\n");
   (* Runtime enforcement: with PIA_GRANTS configured, gated
      primitives deny operations outside the granted scope and
      allow the ones inside it. *)
   let grant_write_source =
-    "#[expose(main)]\n#[privileges(filesystem.write, stdio.print)]\n\nfrom std_fs import write_file\nfrom std_io import print\n\ndef main() -> unit:\n    match write_file(\"/tmp/pia-grant-denied.txt\", \"x\"):\n        case Ok(_):\n            print(\"wrote\")\n        case Err(e):\n            print(\"err:\" + e)\n"
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write, stdio.print)]\n\n\
+     from std_fs import write_file, fs_error_text\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    match write_file(\"/tmp/pia-grant-denied.txt\", \"x\"):\n\
+    \        case Ok(_):\n\
+    \            print(\"wrote\")\n\
+    \        case Err(e):\n\
+    \            print(\"err:\" + fs_error_text(e))\n"
   in
   let grant_write_name = Filename.concat directory "grant_write.pia" in
   write grant_write_name grant_write_source;
@@ -1145,9 +1249,18 @@ let test_cli_tools () =
   in
   check "dynamic grants enforce filesystem.write scope at runtime"
     (grant_write_denied_status <> 0
-     && string_contains grant_write_denied_output "privilege denied");
+    && string_contains grant_write_denied_output "privilege denied");
   let grant_write_ok_source =
-    "#[expose(main)]\n#[privileges(filesystem.write, stdio.print)]\n\nfrom std_fs import write_file\nfrom std_io import print\n\ndef main() -> unit:\n    match write_file(\"/tmp/pia-grant-ok-1.txt\", \"x\"):\n        case Ok(_):\n            print(\"wrote\")\n        case Err(e):\n            print(\"err:\" + e)\n"
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write, stdio.print)]\n\n\
+     from std_fs import write_file, fs_error_text\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    match write_file(\"/tmp/pia-grant-ok-1.txt\", \"x\"):\n\
+    \        case Ok(_):\n\
+    \            print(\"wrote\")\n\
+    \        case Err(e):\n\
+    \            print(\"err:\" + fs_error_text(e))\n"
   in
   let grant_write_ok_name = Filename.concat directory "grant_write_ok.pia" in
   write grant_write_ok_name grant_write_ok_source;
@@ -1156,14 +1269,48 @@ let test_cli_tools () =
   in
   Unix.putenv "PIA_GRANTS" "";
   check "dynamic grants allow granted filesystem.write scope"
-    (grant_write_ok_status = 0
-     && string_contains grant_write_ok_output "wrote");
+    (grant_write_ok_status = 0 && string_contains grant_write_ok_output "wrote");
   remove_if_exists "/tmp/pia-grant-ok-1.txt";
   remove_if_exists "/tmp/pia-grant-denied.txt";
   let repl_input = Filename.temp_file "pia-repl-input" ".txt" in
   let repl_output = Filename.temp_file "pia-repl-output" ".txt" in
   write repl_input
-    "1 + 1\n\"x\"\nlet mut counter = 40\ncounter + 2\ncounter = 42\ncounter\ndef double(value: int) -> int:\n    return value * 2\n\ndouble(21)\nlet xs = [1,\n2,\n3]\nxs\nlet total = (10 +\n5)\ntotal\nlet greeting = \"ab\" +\n\"cd\"\ngreeting\nif 1 < 2:\n    print(\"branch-yes\")\n\nmatch 1:\n    case 1:\n        print(\"matched-one\")\n    case _:\n        print(\"other\")\n\ndouble(\n21)\nlet trailing = [\n1,\n2,\n]\ntrailing\n:type counter\n:type [1, 2]\n:help\n";
+    "1 + 1\n\
+     \"x\"\n\
+     let mut counter = 40\n\
+     counter + 2\n\
+     counter = 42\n\
+     counter\n\
+     def double(value: int) -> int:\n\
+    \    return value * 2\n\n\
+     double(21)\n\
+     let xs = [1,\n\
+     2,\n\
+     3]\n\
+     xs\n\
+     let total = (10 +\n\
+     5)\n\
+     total\n\
+     let greeting = \"ab\" +\n\
+     \"cd\"\n\
+     greeting\n\
+     if 1 < 2:\n\
+    \    print(\"branch-yes\")\n\n\
+     match 1:\n\
+    \    case 1:\n\
+    \        print(\"matched-one\")\n\
+    \    case _:\n\
+    \        print(\"other\")\n\n\
+     double(\n\
+     21)\n\
+     let trailing = [\n\
+     1,\n\
+     2,\n\
+     ]\n\
+     trailing\n\
+     :type counter\n\
+     :type [1, 2]\n\
+     :help\n";
   let repl_status =
     Sys.command
       (Filename.quote executable ^ " repl < " ^ Filename.quote repl_input
@@ -1182,16 +1329,16 @@ let test_cli_tools () =
     (string_contains repl_contents "42");
   check "pia repl multiline brackets and trailing operators"
     (string_contains repl_contents "[1, 2, 3]"
-     && string_contains repl_contents "15"
-     && string_contains repl_contents "abcd");
+    && string_contains repl_contents "15"
+    && string_contains repl_contents "abcd");
   check "pia repl multiline trailing comma list"
     (string_contains repl_contents "[1, 2]");
   check "pia repl multiline statement blocks"
     (string_contains repl_contents "branch-yes"
-     && string_contains repl_contents "matched-one");
+    && string_contains repl_contents "matched-one");
   check "pia repl :type prints expression types"
     (string_contains repl_contents "pia> int"
-     && string_contains repl_contents "pia> list[int]");
+    && string_contains repl_contents "pia> list[int]");
   check "pia repl :help prints command help"
     (string_contains repl_contents ":type <expr>")
 
@@ -1268,8 +1415,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "stdlib libraries build" false;
@@ -1326,11 +1472,13 @@ let test_local_module_precedence () =
   let source_name = Filename.concat directory "main.pia" in
   let log_path = directory ^ "/local.log" in
   let source =
-    "from std_io import print\n\nfrom std_list import sum\n\ndef main() -> unit:\n    print(sum([1]))"
+    "from std_io import print\n\n\
+     from std_list import sum\n\n\
+     def main() -> unit:\n\
+    \    print(sum([1]))"
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "local modules shadow shipped stdlib" false;
@@ -1392,8 +1540,7 @@ def main() -> unit:
       else exe_dir
     in
     let repo_root =
-      Filename.dirname
-        (Filename.dirname (Filename.dirname canonical_exe_dir))
+      Filename.dirname (Filename.dirname (Filename.dirname canonical_exe_dir))
     in
     let candidates =
       (match from_env with Some dir when dir <> "" -> [ dir ] | _ -> [])
@@ -1428,19 +1575,18 @@ def main() -> unit:
     in
     let status = Sys.command command in
     check name (status = 0);
-    if status <> 0 then (
+    if status <> 0 then
       let channel = open_in_bin log_path in
       let contents =
         Fun.protect
           ~finally:(fun () -> close_in_noerr channel)
           (fun () -> really_input_string channel (in_channel_length channel))
       in
-      prerr_endline contents)
+      prerr_endline contents
   in
-  (match
-     Pia.build_source ~source_name ~contents:source
-       ~options:snippet_options ()
-   with
+  match
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
+  with
   | Error diagnostics ->
       check "strict generated C compiles" false;
       prerr_endline (Diagnostic.render_all diagnostics)
@@ -1451,46 +1597,28 @@ def main() -> unit:
           "-fsyntax-only";
           Filename.quote (artifact ^ ".c");
         ];
-      strict_compile "strict runtime C compiles"
-        [
-          "-I" ^ Filename.quote runtime_dir;
-          "-c";
-          Filename.quote (Filename.concat runtime_dir "pia_runtime.c");
-          "-o";
-          Filename.quote (Filename.concat directory "pia_runtime.o");
-        ];
-      strict_compile "strict runtime dict C compiles"
-        [
-          "-I" ^ Filename.quote runtime_dir;
-          "-c";
-          Filename.quote (Filename.concat runtime_dir "pia_runtime_dict.c");
-          "-o";
-          Filename.quote (Filename.concat directory "pia_runtime_dict.o");
-        ];
-      strict_compile "strict runtime values C compiles"
-        [
-          "-I" ^ Filename.quote runtime_dir;
-          "-c";
-          Filename.quote (Filename.concat runtime_dir "pia_runtime_values.c");
-          "-o";
-          Filename.quote (Filename.concat directory "pia_runtime_values.o");
-        ];
-      strict_compile "strict runtime strings C compiles"
-        [
-          "-I" ^ Filename.quote runtime_dir;
-          "-c";
-          Filename.quote (Filename.concat runtime_dir "pia_runtime_strings.c");
-          "-o";
-          Filename.quote (Filename.concat directory "pia_runtime_strings.o");
-        ];
-      strict_compile "strict runtime GC C compiles"
-        [
-          "-I" ^ Filename.quote runtime_dir;
-          "-c";
-          Filename.quote (Filename.concat runtime_dir "pia_runtime_gc.c");
-          "-o";
-          Filename.quote (Filename.concat directory "pia_runtime_gc.o");
-        ])
+      (* Every pia_runtime*.c in the runtime directory, by the same
+         convention the compiler and scripts use. *)
+      let runtime_sources =
+        (try Array.to_list (Sys.readdir runtime_dir) with Sys_error _ -> [])
+        |> List.filter (fun name ->
+               String.starts_with ~prefix:"pia_runtime" name
+               && Filename.check_suffix name ".c")
+        |> List.sort String.compare
+      in
+      List.iter
+        (fun name ->
+          let obj = Filename.chop_suffix name ".c" ^ ".o" in
+          strict_compile
+            ("strict runtime C compiles: " ^ name)
+            [
+              "-I" ^ Filename.quote runtime_dir;
+              "-c";
+              Filename.quote (Filename.concat runtime_dir name);
+              "-o";
+              Filename.quote (Filename.concat directory obj);
+            ])
+        runtime_sources
 
 let test_bare_none () =
   check_ok "bare None construction"
@@ -1502,7 +1630,6 @@ let test_bare_none () =
     \        case Some(_):\n\
     \            unit"
 
-
 let test_gated_primitives () =
   expect_error "internal __read_file primitive outside std_fs" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __read_file(\"x\")";
@@ -1510,135 +1637,265 @@ let test_gated_primitives () =
     "def main() -> unit:\n    __get_env(\"X\")";
   expect_error "internal __now primitive outside std_time" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __now()";
-  expect_error "internal __random_int primitive outside std_rng" "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __random_int(1, 6)";
+  expect_error "internal __random_int primitive outside std_rng"
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __random_int(1, 6)";
   expect_error "internal __tcp_connect primitive outside std_net"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __tcp_connect(\"127.0.0.1\", 80)";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __tcp_connect(\"127.0.0.1\", 80)";
   expect_error "tcp_connect under pure effect" "E_PURE_VIOLATION"
-    "#[effect(pure)]\n\nfrom std_net import tcp_connect\n\ndef main() -> unit:\n\
-     \    match tcp_connect(\"127.0.0.1\", 80):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    "#[effect(pure)]\n\n\
+     from std_net import tcp_connect\n\n\
+     def main() -> unit:\n\
+    \    match tcp_connect(\"127.0.0.1\", 80):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   expect_error "tcp_connect wrong argument type" "E_TYPE_MISMATCH"
-    "from std_net import tcp_connect\n\ndef main() -> unit:\n\
-     \    match tcp_connect(\"127.0.0.1\", \"80\"):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
-  expect_error "internal __sha256 primitive outside std_crypto"
-    "E_TYPE_UNKNOWN"
+    "from std_net import tcp_connect\n\n\
+     def main() -> unit:\n\
+    \    match tcp_connect(\"127.0.0.1\", \"80\"):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
+  expect_error "internal __sha256 primitive outside std_crypto" "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __sha256(\"x\")";
   expect_error "internal __random_bytes primitive outside std_crypto"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __random_bytes(32)";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __random_bytes(32)";
   (* Provenance: a local file named std_crypto.pia outside a stdlib
      root must not reach the primitives by name alone. *)
   (match
-     Pia.check_source
-       ~source_name:"/tmp/pia-shadow-check/std_crypto.pia"
+     Pia.check_source ~source_name:"/tmp/pia-shadow-check/std_crypto.pia"
        ~contents:
-         "#[expose(main)]\n\ndef main() -> unit:\n    let _ = __sha256(\"x\")\n    unit\n"
+         "#[expose(main)]\n\n\
+          def main() -> unit:\n\
+         \    let _ = __sha256(\"x\")\n\
+         \    unit\n"
        ~options:snippet_options ()
    with
   | Ok () -> check "shadow std_crypto module cannot call __sha256" false
   | Error diagnostics ->
       check "shadow std_crypto module cannot call __sha256"
         (List.exists
-           (fun diagnostic ->
-             diagnostic.Diagnostic.code = "E_TYPE_UNKNOWN")
+           (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_UNKNOWN")
            diagnostics));
   expect_error "sha256_hex under pure effect" "E_PURE_VIOLATION"
-    "#[effect(pure)]\n\nfrom std_crypto import sha256_hex\n\ndef main() -> unit:\n\
-     \    let _digest = sha256_hex(\"x\")";
+    "#[effect(pure)]\n\n\
+     from std_crypto import sha256_hex\n\n\
+     def main() -> unit:\n\
+    \    let _digest = sha256_hex(\"x\")";
   check_ok "sha256_hex under declared crypto effect"
-    "#[effect(crypto)]\n\nfrom std_crypto import sha256_hex\n\ndef main() -> unit:\n\
-     \    let _digest = sha256_hex(\"x\")";
+    "#[effect(crypto)]\n\n\
+     from std_crypto import sha256_hex\n\n\
+     def main() -> unit:\n\
+    \    let _digest = sha256_hex(\"x\")";
   expect_error "encrypt wrong argument type" "E_TYPE_MISMATCH"
-    "from std_crypto import encrypt\n\ndef main() -> unit:\n\
-     \    match encrypt(\"k\", 1):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    "from std_crypto import encrypt\n\n\
+     def main() -> unit:\n\
+    \    match encrypt(\"k\", 1):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   expect_error "read_file under pure effect" "E_PURE_VIOLATION"
-    "#[effect(pure)]\n\nfrom std_fs import read_file\n\ndef main() -> unit:\n\
-     \    match read_file(\"x\"):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    "#[effect(pure)]\n\n\
+     from std_fs import read_file, fs_error_text\n\n\
+     def main() -> unit:\n\
+    \    match read_file(\"x\"):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   expect_error "read_file wrong argument type" "E_TYPE_MISMATCH"
-    "from std_fs import read_file\n\ndef main() -> unit:\n\
-     \    match read_file(1):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    "from std_fs import read_file, fs_error_text\n\n\
+     def main() -> unit:\n\
+    \    match read_file(1):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   expect_error "internal __secret_wrap primitive outside std_security"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __secret_wrap(1)";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __secret_wrap(1)";
   expect_error "internal __html_escape primitive outside std_html"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __html_escape(\"x\")";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __html_escape(\"x\")";
   expect_error "internal __has_grant primitive outside std_security"
     "E_TYPE_UNKNOWN"
     "def main() -> unit:\n    __has_grant(\"net.connect\", \"example.com\")";
   expect_error "internal __tenant_id primitive outside std_security"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __tenant_id(\"acme\")";
-  expect_error "tenant pairing rejects mismatched literal tenant" "E_TYPE_MISMATCH"
-    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f() -> str:\n    let acme = tenant_id(\"acme\")\n    let globex = tenant_id(\"globex\")\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, globex)";
-  expect_error "tenant pairing rejects dynamic tenant for scoped value" "E_TYPE_MISMATCH"
-    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f(name: str) -> str:\n    let acme = tenant_id(\"acme\")\n    let dynamic = tenant_id(name)\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, dynamic)";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __tenant_id(\"acme\")";
+  expect_error "tenant pairing rejects mismatched literal tenant"
+    "E_TYPE_MISMATCH"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\n\
+     def f() -> str:\n\
+    \    let acme = tenant_id(\"acme\")\n\
+    \    let globex = tenant_id(\"globex\")\n\
+    \    let note = tenant_scoped_for(acme, \"x\")\n\
+    \    return open_for_tenant(note, globex)";
+  expect_error "tenant pairing rejects dynamic tenant for scoped value"
+    "E_TYPE_MISMATCH"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\n\
+     def f(name: str) -> str:\n\
+    \    let acme = tenant_id(\"acme\")\n\
+    \    let dynamic = tenant_id(name)\n\
+    \    let note = tenant_scoped_for(acme, \"x\")\n\
+    \    return open_for_tenant(note, dynamic)";
   check_ok "tenant pairing accepts matching literal tenant"
-    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\ndef f() -> str:\n    let acme = tenant_id(\"acme\")\n    let note = tenant_scoped_for(acme, \"x\")\n    return open_for_tenant(note, acme)";
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\n\
+     def f() -> str:\n\
+    \    let acme = tenant_id(\"acme\")\n\
+    \    let note = tenant_scoped_for(acme, \"x\")\n\
+    \    return open_for_tenant(note, acme)";
+  expect_error "tenant singleton encoding is injective (a/b vs a_b)"
+    "E_TYPE_MISMATCH"
+    "from std_security import tenant_id, tenant_scoped_for, open_for_tenant\n\n\
+     def f() -> str:\n\
+    \    let scoped_tenant = tenant_id(\"a/b\")\n\
+    \    let other_tenant = tenant_id(\"a_b\")\n\
+    \    let note = tenant_scoped_for(scoped_tenant, \"x\")\n\
+    \    return open_for_tenant(note, other_tenant)";
+  expect_error "extern symbol must be a plain C identifier" "E_FFI"
+    "#[privileges(ffi.native)]\n\n\
+     #[extern(foo.bar)]\n\
+     extern def c_foo(values: list[int]) -> int\n\n\
+     def main() -> unit:\n\
+    \    unit";
+  expect_error "trust hash pin must match module source" "E_TRUST_HASH_MISMATCH"
+    "#[trust(hash \"sha256:0000000000000000000000000000000000000000000000000000000000000000\")]\n\n\
+     def main() -> unit:\n\
+    \    unit";
+  expect_error "unauthenticated tls_connect removed from std_net"
+    "E_IMPORT_UNKNOWN_NAME"
+    "from std_net import tls_connect\n\n\
+     def main() -> unit:\n\
+    \    unit";
+  expect_error "spawn capturing let mut variable rejected"
+    "E_SPAWN_SHARED_MUT"
+    "def main() -> unit:\n\
+    \    let mut n = 0\n\
+    \    let task = spawn(fn() -> unit: n = n + 1)\n\
+    \    block_on(task)";
+  expect_error "spawn capturing mutable reference rejected"
+    "E_SPAWN_SHARED_MUT"
+    "record Cell:\n\
+    \    value: int\n\n\
+     def main() -> unit:\n\
+    \    let mut cell = Cell(value = 0)\n\
+    \    let r = &mut cell\n\
+    \    let task = spawn(fn() -> unit: r.value = 42)\n\
+    \    block_on(task)";
+  check_ok "spawn with unrelated mutable local in scope"
+    "def main() -> unit:\n\
+    \    let mut index = 0\n\
+    \    let mut total = 0\n\
+    \    while index < 3:\n\
+    \        let future = spawn_value(fn() -> int: 1)\n\
+    \        total = total + await(future)\n\
+    \        index = index + 1";
+  check_ok "spawn capturing let mut under allow_spawn_shared_mut policy"
+    "#[policy(allow_spawn_shared_mut)]\n\n\
+     def main() -> unit:\n\
+    \    let mut n = 0\n\
+    \    let task = spawn(fn() -> unit: n = n + 1)\n\
+    \    block_on(task)";
   check_ok "tenant id minted and compared via std_security"
-    "from std_security import tenant_id, tenant_same\n\ndef f() -> bool:\n    return tenant_same(tenant_id(\"a\"), tenant_id(\"a\"))";
+    "from std_security import tenant_id, tenant_same\n\n\
+     def f() -> bool:\n\
+    \    return tenant_same(tenant_id(\"a\"), tenant_id(\"a\"))";
   expect_error "internal __exec_argv primitive outside std_process"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __exec_argv(\"x\")";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __exec_argv(\"x\")";
   expect_error "internal __try_parse_int primitive outside std_string"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __try_parse_int(\"1\")";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __try_parse_int(\"1\")";
   expect_error "internal __try_parse_float primitive outside std_string"
-    "E_TYPE_UNKNOWN"
-    "def main() -> unit:\n    __try_parse_float(\"1.5\")";
-  expect_error "print of Secret and TenantScoped combined reject" "E_SECRET_PUBLIC"
-    "from std_io import print\nfrom std_security import secret, tenant_scoped\n\ndef main() -> unit:\n    print(secret(\"ab\") + tenant_scoped(\"cd\"))";
+    "E_TYPE_UNKNOWN" "def main() -> unit:\n    __try_parse_float(\"1.5\")";
+  expect_error "print of Secret and TenantScoped combined reject"
+    "E_SECRET_PUBLIC"
+    "from std_io import print\n\
+     from std_security import secret, tenant_scoped\n\n\
+     def main() -> unit:\n\
+    \    print(secret(\"ab\") + tenant_scoped(\"cd\"))";
   expect_error "print of Secret value" "E_SECRET_PUBLIC"
-    "from std_io import print\nfrom std_security import secret\n\n\
-     def main() -> unit:\n    print(secret(\"x\"))";
+    "from std_io import print\n\
+     from std_security import secret\n\n\
+     def main() -> unit:\n\
+    \    print(secret(\"x\"))";
+  expect_error "eprint of attribute-secret value" "E_SECRET_PUBLIC"
+    "from std_io import eprint\n\n\
+     #[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    eprint(API_KEY)";
+  expect_error "panic message with attribute-secret value" "E_SECRET_PUBLIC"
+    "#[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    panic(API_KEY)";
+  check_ok "assert condition may be secret-derived"
+    "#[data(secret)]\n\
+     KEY_INT = 1\n\n\
+     def main() -> unit:\n\
+    \    assert(KEY_INT == 1, \"equal\")";
+  expect_error "write_file of attribute-secret value" "E_SECRET_PUBLIC"
+    "from std_fs import write_file\n\n\
+     #[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    match write_file(\"out.txt\", API_KEY):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
+  check_ok "write_file of declassified secret value"
+    "from std_fs import write_file\n\n\
+     #[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    match write_file(\"out.txt\", declassify(API_KEY, \"test\", \"self\")):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
+  expect_error "http path with attribute-secret value" "E_SECRET_PUBLIC"
+    "from std_net import http_get\n\n\
+     #[data(secret)]\n\
+     API_KEY = \"x\"\n\n\
+     def main() -> unit:\n\
+    \    match http_get(\"example.com\", 80, \"/\" + API_KEY):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   expect_error "labeled value passed to generic function" "E_IFC"
     "from std_security import secret\n\n\
-     def identity[T](value: T) -> T:\n    return value\n\n\
-     def main() -> unit:\n    let _x = identity(secret(1))";
-  expect_error "print_html rejects raw string" "E_TYPE_MISMATCH"
-    "from std_io import print_html\n\ndef main() -> unit:\n\
-     \    print_html(\"<b>x</b>\")";
-  expect_error "process run under pure effect" "E_PURE_VIOLATION"
-    "#[effect(pure)]\n\nfrom std_process import command, run\n\n\
+     def identity[T](value: T) -> T:\n\
+    \    return value\n\n\
      def main() -> unit:\n\
-     \    match command(\"/bin/echo\", []):\n\
-     \        case Ok(cmd):\n\
-     \            match run(cmd):\n\
-     \                case Ok(_):\n\
-     \                    unit\n\
-     \                case Err(_):\n\
-     \                    unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    \    let _x = identity(secret(1))";
+  expect_error "print_html rejects raw string" "E_TYPE_MISMATCH"
+    "from std_io import print_html\n\n\
+     def main() -> unit:\n\
+    \    print_html(\"<b>x</b>\")";
+  expect_error "process run under pure effect" "E_PURE_VIOLATION"
+    "#[effect(pure)]\n\n\
+     from std_process import command, run\n\n\
+     def main() -> unit:\n\
+    \    match command(\"/bin/echo\", []):\n\
+    \        case Ok(cmd):\n\
+    \            match run(cmd):\n\
+    \                case Ok(_):\n\
+    \                    unit\n\
+    \                case Err(_):\n\
+    \                    unit\n\
+    \        case Err(_):\n\
+    \            unit";
   check_ok "write_file partial application"
-    "from std_fs import write_file\n\ndef main() -> unit:\n\
-     \    let write = write_file(\"x\")\n\
-     \    match write(\"y\"):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit";
+    "from std_fs import write_file, FsError\n\n\
+     def main() -> unit:\n\
+    \    let write = write_file(\"x\")\n\
+    \    match write(\"y\"):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit";
   let directory = Filename.temp_file "pia-primitives" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -1657,7 +1914,7 @@ let test_gated_primitives () =
 #[expose(main)]
 
 from std_io import print, read_line
-from std_fs import read_file, write_file
+from std_fs import read_file, write_file, FsError
 from std_env import get_env
 from std_time import now_unix
 from std_rng import random_int
@@ -1698,7 +1955,9 @@ def main() -> unit:
     let rec loop index accumulated =
       if index + needle_length > String.length haystack then
         String.concat ""
-          (List.rev (String.sub haystack index (String.length haystack - index) :: accumulated))
+          (List.rev
+             (String.sub haystack index (String.length haystack - index)
+             :: accumulated))
       else if String.sub haystack index needle_length = needle then
         loop (index + needle_length) (replacement :: accumulated)
       else loop (index + 1) (String.sub haystack index 1 :: accumulated)
@@ -1706,39 +1965,34 @@ def main() -> unit:
     loop 0 []
   in
   let source =
-    source |> replace_all "__DATA__" data_path
+    source
+    |> replace_all "__DATA__" data_path
     |> replace_all "__MISSING__" (Filename.concat directory "missing.txt")
   in
   (match
-     Pia.build_source ~source_name ~contents:source
-       ~options:snippet_options ()
+     Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
    with
-   | Error diagnostics ->
-       check "gated primitives build" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok artifact ->
-       check "gated primitives build" (Sys.file_exists artifact);
-       let log_path = artifact ^ ".test.log" in
-       let command =
-         "PIA_TEST_ENV=present "
-         ^ Filename.quote artifact
-         ^ " < "
-         ^ Filename.quote input_path
-         ^ " > "
-         ^ Filename.quote log_path
-         ^ " 2>&1"
-       in
-       let status = Sys.command command in
-       let output =
-         let channel = open_in_bin log_path in
-         Fun.protect
-           ~finally:(fun () -> close_in_noerr channel)
-           (fun () -> really_input_string channel (in_channel_length channel))
-       in
-       check "gated primitives run" (status = 0);
-       check "gated primitives output"
-         (string_contains output "write ok"
-           && string_contains output "typed line"));
+  | Error diagnostics ->
+      check "gated primitives build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      check "gated primitives build" (Sys.file_exists artifact);
+      let log_path = artifact ^ ".test.log" in
+      let command =
+        "PIA_TEST_ENV=present " ^ Filename.quote artifact ^ " < "
+        ^ Filename.quote input_path ^ " > " ^ Filename.quote log_path ^ " 2>&1"
+      in
+      let status = Sys.command command in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "gated primitives run" (status = 0);
+      check "gated primitives output"
+        (string_contains output "write ok"
+        && string_contains output "typed line"));
   let argv_source_name = Filename.concat directory "argv.pia" in
   let argv_source =
     {pia|
@@ -1754,60 +2008,59 @@ def main(argv: list[str]) -> unit:
      Pia.build_source ~source_name:argv_source_name ~contents:argv_source
        ~options:snippet_options ()
    with
-   | Error diagnostics ->
-       check "argv main builds" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok artifact ->
-       let log_path = artifact ^ ".test.log" in
-       let status =
-         Sys.command
-           (Filename.quote artifact ^ " hello world > "
-              ^ Filename.quote log_path ^ " 2>&1")
-       in
-       let output =
-         let channel = open_in_bin log_path in
-         Fun.protect
-           ~finally:(fun () -> close_in_noerr channel)
-           (fun () ->
-             really_input_string channel (in_channel_length channel))
-       in
-       check "argv main runs" (status = 0);
-       check_string "argv main output" "[hello, world]\n" output);
-   (* `main -> int` is the process exit code, with or without argv. *)
-   let exit_status_of source_name source =
-     match
-       Pia.build_source ~source_name ~contents:source
-         ~options:snippet_options ()
-     with
-     | Error diagnostics ->
-         prerr_endline (Diagnostic.render_all diagnostics);
-         -1
-     | Ok artifact ->
-         (* Sys.command returns the decoded exit code (negative
-            when the child was killed by a signal). *)
-         Sys.command (Filename.quote artifact)
-   in
-   check "main -> int exit code"
-     (exit_status_of (Filename.concat directory "exit-code.pia")
-        "def main() -> int:\n    return 3\n"
-      = 3);
-   check "argv main -> int exit code"
-     (exit_status_of (Filename.concat directory "argv-exit-code.pia")
-        "def main(argv: list[str]) -> int:\n    return len(argv)\n"
-      = 0);
-   (match
-      Pia.build_source
-        ~source_name:(Filename.concat directory "bad-main.pia")
-        ~contents:"def main() -> str:\n    return \"x\"\n"
-        ~options:snippet_options ()
+  | Error diagnostics ->
+      check "argv main builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " hello world > " ^ Filename.quote log_path
+         ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "argv main runs" (status = 0);
+      check_string "argv main output" "[hello, world]\n" output);
+  (* `main -> int` is the process exit code, with or without argv. *)
+  let exit_status_of source_name source =
+    match
+      Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
     with
     | Error diagnostics ->
-        check "main returning str rejected"
-          (List.exists
-             (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_RETURN")
-             diagnostics)
-    | Ok _ -> check "main returning str rejected" false)
-
+        prerr_endline (Diagnostic.render_all diagnostics);
+        -1
+    | Ok artifact ->
+        (* Sys.command returns the decoded exit code (negative
+           when the child was killed by a signal). *)
+        Sys.command (Filename.quote artifact)
+  in
+  check "main -> int exit code"
+    (exit_status_of
+       (Filename.concat directory "exit-code.pia")
+       "def main() -> int:\n    return 3\n"
+    = 3);
+  check "argv main -> int exit code"
+    (exit_status_of
+       (Filename.concat directory "argv-exit-code.pia")
+       "def main(argv: list[str]) -> int:\n    return len(argv)\n"
+    = 0);
+  match
+    Pia.build_source
+      ~source_name:(Filename.concat directory "bad-main.pia")
+      ~contents:"def main() -> str:\n    return \"x\"\n"
+      ~options:snippet_options ()
+  with
+  | Error diagnostics ->
+      check "main returning str rejected"
+        (List.exists
+           (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_RETURN")
+           diagnostics)
+  | Ok _ -> check "main returning str rejected" false
 
 let test_dap_protocol () =
   let project_root =
@@ -1815,20 +2068,18 @@ let test_dap_protocol () =
     | Some root -> root
     | None -> Sys.getcwd ()
   in
-  let executable =
-    Filename.concat project_root "_build/default/bin/main.exe"
-  in
+  let executable = Filename.concat project_root "_build/default/bin/main.exe" in
   let python_ok = Sys.command "command -v python3 >/dev/null 2>&1" = 0 in
   if not python_ok then
     check "pia debug dap (python3 unavailable, skipped)" true
-  else begin
+  else
     let log_path = Filename.temp_file "pia-dap-test" ".log" in
     let status =
       Sys.command
         ("timeout 300 python3 "
         ^ Filename.quote (Filename.concat project_root "tests/dap_test.py")
-        ^ " " ^ Filename.quote executable ^ " > "
-        ^ Filename.quote log_path ^ " 2>&1")
+        ^ " " ^ Filename.quote executable ^ " > " ^ Filename.quote log_path
+        ^ " 2>&1")
     in
     let output =
       try
@@ -1836,8 +2087,7 @@ let test_dap_protocol () =
         let contents =
           Fun.protect
             ~finally:(fun () -> close_in_noerr channel)
-            (fun () ->
-              really_input_string channel (in_channel_length channel))
+            (fun () -> really_input_string channel (in_channel_length channel))
         in
         contents
       with Sys_error _ -> ""
@@ -1846,7 +2096,6 @@ let test_dap_protocol () =
     check "pia debug dap breakpoint stack output termination"
       (status = 0 && string_contains output "DAP_TEST_OK");
     if status <> 0 then prerr_endline output
-  end
 
 let test_lsp_protocol () =
   let project_root =
@@ -1865,26 +2114,44 @@ let test_lsp_protocol () =
       (fun () -> output_string channel contents)
   in
   let helper_source =
-    "#[expose(add, Config)]\n\nrecord Config:\n    host: str\n    port: int = 443\n\ndef add(left: int, right: int) -> int:\n    return left + right\n"
+    "#[expose(add, Config)]\n\n\
+     record Config:\n\
+    \    host: str\n\
+    \    port: int = 443\n\n\
+     def add(left: int, right: int) -> int:\n\
+    \    return left + right\n"
   in
   let helper_path = Filename.concat directory "helper.pia" in
   write_text helper_path helper_source;
   let main_source =
-    "from std_io import print\nfrom helper import add, Config\n\nmodule Math:\n    #[expose(inc)]\n\n    def inc(value: int) -> int:\n        return value + 1\n\ndef main() -> unit:\n    let cfg = Config(host=\"example\")\n    print(add(1, 2))\n    print(Math.inc(41))\n    print(cfg.host)\n"
+    "from std_io import print\n\
+     from helper import add, Config\n\n\
+     module Math:\n\
+    \    #[expose(inc)]\n\n\
+    \    def inc(value: int) -> int:\n\
+    \        return value + 1\n\n\
+     def main() -> unit:\n\
+    \    let cfg = Config(host=\"example\")\n\
+    \    print(add(1, 2))\n\
+    \    print(Math.inc(41))\n\
+    \    print(cfg.host)\n"
   in
   let main_path = Filename.concat directory "main.pia" in
   write_text main_path main_source;
   let uri = "file://" ^ main_path in
   let bad_uri = "file://" ^ Filename.concat directory "bad.pia" in
   let actions_source =
-    "from std_io import print, eprint\n\ndef main() -> unit:\n    print(\"x\")   \n"
+    "from std_io import print, eprint\n\n\
+     def main() -> unit:\n\
+    \    print(\"x\")   \n"
   in
   let actions_path = Filename.concat directory "actions.pia" in
   write_text actions_path actions_source;
   let actions_uri = "file://" ^ actions_path in
   let bad_source = "def main() -> int:\n    return \"x\"\n" in
   let frame payload =
-    Printf.sprintf "Content-Length: %d\r\n\r\n%s" (String.length payload) payload
+    Printf.sprintf "Content-Length: %d\r\n\r\n%s" (String.length payload)
+      payload
   in
   let json_escape value =
     let buffer = Buffer.create (String.length value) in
@@ -1902,8 +2169,9 @@ let test_lsp_protocol () =
   in
   let request id method_name params =
     frame
-      (Printf.sprintf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}"
-         id method_name params)
+      (Printf.sprintf
+         "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"%s\",\"params\":%s}" id
+         method_name params)
   in
   let notification method_name params =
     frame
@@ -1912,7 +2180,8 @@ let test_lsp_protocol () =
   in
   let messages =
     [
-      frame "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
+      frame
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
       notification "textDocument/didOpen"
         (Printf.sprintf
            "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
@@ -1924,7 +2193,8 @@ let test_lsp_protocol () =
       notification "textDocument/didOpen"
         (Printf.sprintf
            "{\"textDocument\":{\"uri\":\"%s\",\"languageId\":\"pia\",\"version\":1,\"text\":\"%s\"}}"
-           actions_uri (json_escape actions_source));
+           actions_uri
+           (json_escape actions_source));
       (* Incremental edit: replace `"x"` with `1`, fixing the document. *)
       notification "textDocument/didChange"
         (Printf.sprintf
@@ -1978,14 +2248,15 @@ let test_lsp_protocol () =
            "{\"textDocument\":{\"uri\":\"%s\"},\"options\":{\"tabSize\":4,\"insertSpaces\":true}}"
            bad_uri);
       request 14 "textDocument/codeAction"
-         (Printf.sprintf
-            "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":31}},\"context\":{\"diagnostics\":[],\"only\":[\"quickfix\"]}}"
-            actions_uri);
-       request 15 "textDocument/codeAction"
-         (Printf.sprintf
-            "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":3,\"character\":4}},\"context\":{\"diagnostics\":[]}}"
-            actions_uri);
-       frame "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":31}},\"context\":{\"diagnostics\":[],\"only\":[\"quickfix\"]}}"
+           actions_uri);
+      request 15 "textDocument/codeAction"
+        (Printf.sprintf
+           "{\"textDocument\":{\"uri\":\"%s\"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":3,\"character\":4}},\"context\":{\"diagnostics\":[]}}"
+           actions_uri);
+      frame
+        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\",\"params\":null}";
       frame "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
     ]
   in
@@ -1994,8 +2265,8 @@ let test_lsp_protocol () =
   write_text input_path (String.concat "" messages);
   let status =
     Sys.command
-      (Filename.quote executable ^ " lsp < " ^ Filename.quote input_path
-      ^ " > " ^ Filename.quote output_path ^ " 2>&1")
+      (Filename.quote executable ^ " lsp < " ^ Filename.quote input_path ^ " > "
+     ^ Filename.quote output_path ^ " 2>&1")
   in
   let output =
     let channel = open_in_bin output_path in
@@ -2011,39 +2282,38 @@ let test_lsp_protocol () =
   (try Sys.rmdir directory with Sys_error _ -> ());
   check "pia lsp initialize and shutdown lifecycle"
     (status = 0
-     && string_contains output
-          "\"textDocumentSync\":{\"openClose\":true,\"change\":2"
-     && string_contains output "\"definitionProvider\":true"
-     && string_contains output "\"signatureHelpProvider\"");
+    && string_contains output
+         "\"textDocumentSync\":{\"openClose\":true,\"change\":2"
+    && string_contains output "\"definitionProvider\":true"
+    && string_contains output "\"signatureHelpProvider\"");
   check "pia lsp publishes checker diagnostics on open"
     (string_contains output "E_TYPE_MISMATCH");
   check "pia lsp incremental sync clears diagnostics and ignores stale versions"
     (string_contains output "\"diagnostics\":[]");
   check "pia lsp hover returns resolved cross-module signature"
     (string_contains output "def add(left: int, right: int) -> int"
-     && string_contains output "from `helper`");
+    && string_contains output "from `helper`");
   check "pia lsp completion resolves imported signatures"
     (string_contains output "\"label\":\"add\""
-     && string_contains output "def add(left: int, right: int) -> int");
+    && string_contains output "def add(left: int, right: int) -> int");
   check "pia lsp completion offers submodule members"
     (string_contains output "\"label\":\"inc\"");
   check "pia lsp completion offers record fields after dot"
     (string_contains output "\"label\":\"host\""
-     && string_contains output "\"label\":\"port\"");
+    && string_contains output "\"label\":\"port\"");
   check "pia lsp completion lists keywords at empty prefix"
     (string_contains output "\"label\":\"def\"");
   check "pia lsp definition jumps to the imported declaration file"
     (string_contains output "helper.pia"
-     && string_contains output "\"start\":{\"line\":6");
+    && string_contains output "\"start\":{\"line\":6");
   check "pia lsp signature help tracks the active parameter"
     (string_contains output "\"activeParameter\":1"
-     && string_contains output "\"label\":\"left: int\"");
+    && string_contains output "\"label\":\"left: int\"");
   check "pia lsp documentSymbol lists top-level declarations"
     (string_contains output "\"name\":\"main\""
-     && string_contains output "\"selectionRange\"");
+    && string_contains output "\"selectionRange\"");
   check "pia lsp references finds occurrences in the document"
-    (string_contains output "\"id\":11"
-     && string_contains output "\"line\":11");
+    (string_contains output "\"id\":11" && string_contains output "\"line\":11");
   check "pia lsp rename edits all document occurrences"
     (string_contains output "\"newText\":\"sum\"");
   check "pia lsp formatting returns no edits for formatted source"
@@ -2053,8 +2323,7 @@ let test_lsp_protocol () =
       let needle_length = String.length needle in
       let rec loop index =
         if index + needle_length > String.length haystack then None
-        else if String.sub haystack index needle_length = needle then
-          Some index
+        else if String.sub haystack index needle_length = needle then Some index
         else loop (index + 1)
       in
       loop from_index
@@ -2073,12 +2342,12 @@ let test_lsp_protocol () =
   let code_action_all = slice_between "\"id\":15" "\"id\":9" in
   check "pia lsp codeAction offers remove-unused-import quickfix"
     (string_contains code_action_quickfix "Remove unused import `eprint`"
-     && string_contains code_action_quickfix
-          "\"newText\":\"from std_io import print\""
-     && not (string_contains code_action_quickfix "Format document"));
+    && string_contains code_action_quickfix
+         "\"newText\":\"from std_io import print\""
+    && not (string_contains code_action_quickfix "Format document"));
   check "pia lsp codeAction offers format source action"
     (string_contains code_action_all "\"title\":\"Format document\""
-     && string_contains code_action_all "\"kind\":\"source.format\"")
+    && string_contains code_action_all "\"kind\":\"source.format\"")
 
 let test_gc_stress () =
   let directory = Filename.temp_file "pia-gc" ".pia" in
@@ -2125,32 +2394,31 @@ def main() -> unit:
 |pia}
   in
   (match
-     Pia.build_source ~source_name ~contents:source
-       ~options:snippet_options ()
+     Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
    with
-   | Error diagnostics ->
-       check "gc stress builds" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok artifact ->
-       let log_path = artifact ^ ".test.log" in
-       let status =
-         Sys.command
-           (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
-       in
-       let output =
-         let channel = open_in_bin log_path in
-         Fun.protect
-           ~finally:(fun () -> close_in_noerr channel)
-           (fun () -> really_input_string channel (in_channel_length channel))
-       in
-       check "gc stress runs" (status = 0);
-       check_string "gc stress output" "gc ok\n" output);
-   (* Task/channel tables grow dynamically: sequential spawns and
-      channel creation well past the former fixed caps (1024 tasks,
-      256 channels) must keep working in a long-lived program. *)
-   let caps_source_name = Filename.concat directory "caps.pia" in
-   let caps_source =
-     {pia|
+  | Error diagnostics ->
+      check "gc stress builds" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "gc stress runs" (status = 0);
+      check_string "gc stress output" "gc ok\n" output);
+  (* Task/channel tables grow dynamically: sequential spawns and
+     channel creation well past the former fixed caps (1024 tasks,
+     256 channels) must keep working in a long-lived program. *)
+  let caps_source_name = Filename.concat directory "caps.pia" in
+  let caps_source =
+    {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2176,14 +2444,39 @@ def main() -> unit:
             assert(false)
     print("caps ok")
 |pia}
-   in
-   (match
-      Pia.build_source ~source_name:caps_source_name ~contents:caps_source
-        ~options:snippet_options ()
+  in
+  (match
+     Pia.build_source ~source_name:caps_source_name ~contents:caps_source
+       ~options:snippet_options ()
+   with
+  | Error diagnostics ->
+      check "task/channel caps build" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok artifact ->
+      let log_path = artifact ^ ".test.log" in
+      let status =
+        Sys.command
+          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
+      in
+      let output =
+        let channel = open_in_bin log_path in
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr channel)
+          (fun () -> really_input_string channel (in_channel_length channel))
+      in
+      check "task/channel caps run past former fixed tables" (status = 0);
+      check_string "task/channel caps output" "caps ok\n" output);
+  (* An uncaught raise inside a spawned task fails the task, not
+     the process: scope exit joins it silently, while await
+     surfaces the failure as a runtime error at the await point. *)
+  let run_caps_program name source =
+    let source_name = Filename.concat directory name in
+    match
+      Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
     with
     | Error diagnostics ->
-        check "task/channel caps build" false;
-        prerr_endline (Diagnostic.render_all diagnostics)
+        prerr_endline (Diagnostic.render_all diagnostics);
+        (-1, "")
     | Ok artifact ->
         let log_path = artifact ^ ".test.log" in
         let status =
@@ -2194,43 +2487,13 @@ def main() -> unit:
           let channel = open_in_bin log_path in
           Fun.protect
             ~finally:(fun () -> close_in_noerr channel)
-            (fun () ->
-              really_input_string channel (in_channel_length channel))
+            (fun () -> really_input_string channel (in_channel_length channel))
         in
-        check "task/channel caps run past former fixed tables"
-          (status = 0);
-        check_string "task/channel caps output" "caps ok\n" output);
-   (* An uncaught raise inside a spawned task fails the task, not
-      the process: scope exit joins it silently, while await
-      surfaces the failure as a runtime error at the await point. *)
-   let run_caps_program name source =
-     let source_name = Filename.concat directory name in
-     match
-       Pia.build_source ~source_name ~contents:source
-         ~options:snippet_options ()
-     with
-     | Error diagnostics ->
-         prerr_endline (Diagnostic.render_all diagnostics);
-         (-1, "")
-     | Ok artifact ->
-         let log_path = artifact ^ ".test.log" in
-         let status =
-           Sys.command
-             (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-                ^ " 2>&1")
-         in
-         let output =
-           let channel = open_in_bin log_path in
-           Fun.protect
-             ~finally:(fun () -> close_in_noerr channel)
-             (fun () ->
-               really_input_string channel (in_channel_length channel))
-         in
-         (status, output)
-   in
-   let scope_status, scope_output =
-     run_caps_program "raise-scope.pia"
-       {pia|
+        (status, output)
+  in
+  let scope_status, scope_output =
+    run_caps_program "raise-scope.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2247,12 +2510,12 @@ def main() -> unit:
         print(await(fine))
     print("survived scope")
 |pia}
-   in
-   check "raise in spawned task does not kill process at scope exit"
-     (scope_status = 0 && string_contains scope_output "survived scope");
-   let await_status, await_output =
-     run_caps_program "raise-await.pia"
-       {pia|
+  in
+  check "raise in spawned task does not kill process at scope exit"
+    (scope_status = 0 && string_contains scope_output "survived scope");
+  let await_status, await_output =
+    run_caps_program "raise-await.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2268,15 +2531,15 @@ def main() -> unit:
     print(await(doomed))
     print("unreachable")
 |pia}
-   in
-   check "await on failed task fails with task failed"
-     (await_status <> 0
-      && string_contains await_output "spawned"
-      && string_contains await_output "task failed"
-      && not (string_contains await_output "unreachable"));
-   let loops_status, loops_output =
-     run_caps_program "loops.pia"
-       {pia|
+  in
+  check "await on failed task fails with task failed"
+    (await_status <> 0
+    && string_contains await_output "spawned"
+    && string_contains await_output "task failed"
+    && not (string_contains await_output "unreachable"));
+  let loops_status, loops_output =
+    run_caps_program "loops.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2303,13 +2566,12 @@ def main() -> unit:
             continue
         print(y)
 |pia}
-   in
-   check "break and continue in while and for loops"
-     (loops_status = 0
-      && String.equal loops_output "18\n30\n1\n3\n");
-   let bt_status, bt_output =
-     run_caps_program "backtrace.pia"
-       {pia|
+  in
+  check "break and continue in while and for loops"
+    (loops_status = 0 && String.equal loops_output "18\n30\n1\n3\n");
+  let bt_status, bt_output =
+    run_caps_program "backtrace.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2329,10 +2591,10 @@ def middle(x: int) -> int:
 def main() -> unit:
     print(middle(21))
 |pia}
-   in
-   let bounded_status, bounded_output =
-     run_caps_program "bounded.pia"
-       {pia|
+  in
+  let bounded_status, bounded_output =
+    run_caps_program "bounded.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2363,12 +2625,12 @@ def main() -> unit:
             print(0)
     block_on(producer)
 |pia}
-   in
-   check "bounded channel applies backpressure in order"
-     (bounded_status = 0 && String.equal bounded_output "1\n2\n3\n");
-   let tail_status, tail_output =
-     run_caps_program "tailcall.pia"
-       {pia|
+  in
+  check "bounded channel applies backpressure in order"
+    (bounded_status = 0 && String.equal bounded_output "1\n2\n3\n");
+  let tail_status, tail_output =
+    run_caps_program "tailcall.pia"
+      {pia|
 #[expose(main)]
 
 from std_io import print
@@ -2387,17 +2649,30 @@ def main() -> unit:
     print(countdown(1000000, 0))
     print(sum_down(500))
 |pia}
-   in
-   check "self tail calls run in constant stack"
-     (tail_status = 0
-      && String.equal tail_output "500000500000\n125250\n");
-   check "runtime failure prints backtrace with Pia function names"
-     (bt_status <> 0
-      && string_contains bt_output "backtrace:"
-      && string_contains bt_output "::inner"
-      && string_contains bt_output "::middle"
-      && string_contains bt_output "::main")
+  in
+  check "self tail calls run in constant stack"
+    (tail_status = 0 && String.equal tail_output "500000500000\n125250\n");
+  let stack_status, stack_output =
+    run_caps_program "stack-overflow.pia"
+      {pia|
+#[expose(main)]
 
+def boom(n: int) -> int:
+    return boom(n + 1) + 1
+
+def main() -> int:
+    return boom(0)
+|pia}
+  in
+  check "unbounded recursion fails cleanly at the stack bound"
+    (stack_status <> 0 && stack_status <> -1
+     && string_contains stack_output "call stack overflow");
+  check "runtime failure prints backtrace with Pia function names"
+    (bt_status <> 0
+    && string_contains bt_output "backtrace:"
+    && string_contains bt_output "::inner"
+    && string_contains bt_output "::middle"
+    && string_contains bt_output "::main")
 
 let test_contract_roundtrip () =
   (* generate -> load (as importer) -> regenerate must be stable:
@@ -2417,7 +2692,7 @@ let test_contract_roundtrip () =
     {pia|
 #[expose(Config, Shape, One, Pair, identity, describe, apply_twice, read_it, shout_config)]
 
-from std_fs import read_file
+from std_fs import read_file, FsError
 
 record Config:
     host: str
@@ -2462,7 +2737,7 @@ def shout_config(value: Config) -> str:
 
 #[cap(fs)]
 #[effect(fs)]
-def read_it(path: str) -> result[str, str]:
+def read_it(path: str) -> result[str, FsError]:
     return read_file(path)
 |pia}
   in
@@ -2508,39 +2783,37 @@ def main() -> unit:
     in
     go json
   in
-  (match
-     Pia.check_source_checked ~source_name:main_path ~contents:main_source
-       ~options:snippet_options ()
-   with
-   | Error diagnostics ->
-       check "contract roundtrip: importer checks against contract" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok checked -> (
-       check "contract roundtrip: importer checks against contract" true;
-       match
-         List.find_opt
-           (fun (m : Pia__Checker.checked_module) ->
-             m.Pia__Checker.checked_module_name = "roundtrip")
-           checked.Pia__Checker.modules
-       with
-       | None ->
-           check "contract roundtrip: module present after load" false
-       | Some contract_module ->
-           let rendered2 =
-             Pia__Contract.generate ~registry:checked.Pia__Checker.registry
-               ~checked_modules:checked.Pia__Checker.modules contract_module
-           in
-           let normalize text =
-             Pia.Json.render (strip_hashes (Pia.Json.parse text))
-           in
-           let equal = normalize rendered1 = normalize rendered2 in
-           check "contract roundtrip: generate-load-regenerate identical" equal;
-           if not equal then begin
-             prerr_endline "--- original ---";
-             prerr_endline (normalize rendered1);
-             prerr_endline "--- regenerated ---";
-             prerr_endline (normalize rendered2)
-           end))
+  match
+    Pia.check_source_checked ~source_name:main_path ~contents:main_source
+      ~options:snippet_options ()
+  with
+  | Error diagnostics ->
+      check "contract roundtrip: importer checks against contract" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok checked -> (
+      check "contract roundtrip: importer checks against contract" true;
+      match
+        List.find_opt
+          (fun (m : Pia__Checker.checked_module) ->
+            m.Pia__Checker.checked_module_name = "roundtrip")
+          checked.Pia__Checker.modules
+      with
+      | None -> check "contract roundtrip: module present after load" false
+      | Some contract_module ->
+          let rendered2 =
+            Pia__Contract.generate ~registry:checked.Pia__Checker.registry
+              ~checked_modules:checked.Pia__Checker.modules contract_module
+          in
+          let normalize text =
+            Pia.Json.render (strip_hashes (Pia.Json.parse text))
+          in
+          let equal = normalize rendered1 = normalize rendered2 in
+          check "contract roundtrip: generate-load-regenerate identical" equal;
+          if not equal then (
+            prerr_endline "--- original ---";
+            prerr_endline (normalize rendered1);
+            prerr_endline "--- regenerated ---";
+            prerr_endline (normalize rendered2)))
 
 let test_piai_consumable () =
   let directory = Filename.temp_file "pia-piai" ".pia" in
@@ -2556,7 +2829,7 @@ let test_piai_consumable () =
   let dep_source =
     {pia|
 #[expose(Config, Shape, One, make_config, describe, read_it)]
-from std_fs import read_file
+from std_fs import read_file, FsError
 
 record Config:
     host: str
@@ -2578,7 +2851,7 @@ def describe(shape: Shape) -> str:
 
 #[cap(fs)]
 #[effect(fs)]
-def read_it(path: str) -> result[str, str]:
+def read_it(path: str) -> result[str, FsError]:
     return read_file(path)
 |pia}
   in
@@ -2587,12 +2860,12 @@ def read_it(path: str) -> result[str, str]:
      Pia.contract_source ~source_name:dep_path ~contents:dep_source
        ~options:snippet_options ()
    with
-   | Error diagnostics ->
-       check "piai consumable: contract generation" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok rendered ->
-       check "piai consumable: contract generation" true;
-       write_text (Filename.concat directory "dep.piai") rendered);
+  | Error diagnostics ->
+      check "piai consumable: contract generation" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok rendered ->
+      check "piai consumable: contract generation" true;
+      write_text (Filename.concat directory "dep.piai") rendered);
   Sys.remove dep_path;
   let main_path = Filename.concat directory "main.pia" in
   let main_source =
@@ -2617,55 +2890,57 @@ def main() -> unit:
      Pia.check_source ~source_name:main_path ~contents:main_source
        ~options:snippet_options ()
    with
-   | Ok () -> check "piai consumable: check against contract only" true
-   | Error diagnostics ->
-       check "piai consumable: check against contract only" false;
-       prerr_endline (Diagnostic.render_all diagnostics));
+  | Ok () -> check "piai consumable: check against contract only" true
+  | Error diagnostics ->
+      check "piai consumable: check against contract only" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
   let bad_source =
-    "from dep import make_config\n\ndef main() -> unit:\n\
-     \    let cfg = make_config(123)\n    unit\n"
+    "from dep import make_config\n\n\
+     def main() -> unit:\n\
+    \    let cfg = make_config(123)\n\
+    \    unit\n"
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:bad_source
        ~options:snippet_options ()
    with
-   | Ok () -> check "piai consumable: type error through contract" false
-   | Error diagnostics ->
-       check "piai consumable: type error through contract"
-         (List.exists
-            (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_MISMATCH")
-            diagnostics));
+  | Ok () -> check "piai consumable: type error through contract" false
+  | Error diagnostics ->
+      check "piai consumable: type error through contract"
+        (List.exists
+           (fun diagnostic -> diagnostic.Diagnostic.code = "E_TYPE_MISMATCH")
+           diagnostics));
   let pure_source =
-    "#[expose(main)]\n#[effect(pure)]\nfrom dep import read_it\n\n\
+    "#[expose(main)]\n\
+     #[effect(pure)]\n\
+     from dep import read_it\n\n\
      def main() -> unit:\n\
-     \    match read_it(\"x\"):\n\
-     \        case Ok(_):\n\
-     \            unit\n\
-     \        case Err(_):\n\
-     \            unit\n"
+    \    match read_it(\"x\"):\n\
+    \        case Ok(_):\n\
+    \            unit\n\
+    \        case Err(_):\n\
+    \            unit\n"
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:pure_source
        ~options:snippet_options ()
    with
-   | Ok () -> check "piai consumable: contract caps enforced" false
-   | Error diagnostics ->
-       check "piai consumable: contract caps enforced"
-         (List.exists
-            (fun diagnostic ->
-              diagnostic.Diagnostic.code = "E_PURE_VIOLATION")
-            diagnostics));
-  (match
-     Pia.build_source ~source_name:main_path ~contents:main_source
-       ~options:snippet_options ()
-   with
-   | Ok _ -> check "piai consumable: build rejected check-only" false
-   | Error diagnostics ->
-       check "piai consumable: build rejected check-only"
-         (List.exists
-            (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
-            diagnostics))
-
+  | Ok () -> check "piai consumable: contract caps enforced" false
+  | Error diagnostics ->
+      check "piai consumable: contract caps enforced"
+        (List.exists
+           (fun diagnostic -> diagnostic.Diagnostic.code = "E_PURE_VIOLATION")
+           diagnostics));
+  match
+    Pia.build_source ~source_name:main_path ~contents:main_source
+      ~options:snippet_options ()
+  with
+  | Ok _ -> check "piai consumable: build rejected check-only" false
+  | Error diagnostics ->
+      check "piai consumable: build rejected check-only"
+        (List.exists
+           (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
+           diagnostics)
 
 let test_piai_signing () =
   let directory = Filename.temp_file "pia-piai-sign" ".pia" in
@@ -2703,9 +2978,7 @@ let test_piai_signing () =
   let pubkey_hex =
     "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
   in
-  let key_id =
-    String.sub (Pia__Sha256.hex (from_hex pubkey_hex)) 0 16
-  in
+  let key_id = String.sub (Pia__Sha256.hex (from_hex pubkey_hex)) 0 16 in
   let seed_path = Filename.concat directory "sign.seed" in
   write_text seed_path (seed_hex ^ "\n");
   let roots_path = Filename.concat directory "roots.txt" in
@@ -2721,10 +2994,7 @@ def answer() -> int:
   in
   write_text dep_path dep_source;
   let signed_options =
-    {
-      snippet_options with
-      Pia__Check_session.sign_key_path = Some seed_path;
-    }
+    { snippet_options with Pia__Check_session.sign_key_path = Some seed_path }
   in
   let signed_contract =
     match
@@ -2744,7 +3014,10 @@ def answer() -> int:
   Sys.remove dep_path;
   let main_path = Filename.concat directory "main.pia" in
   let main_source =
-    "from dep import answer\n\ndef main() -> unit:\n    let value = answer()\n    unit\n"
+    "from dep import answer\n\n\
+     def main() -> unit:\n\
+    \    let value = answer()\n\
+    \    unit\n"
   in
   write_text main_path main_source;
   let with_trust roots revocations =
@@ -2756,8 +3029,7 @@ def answer() -> int:
   in
   let expect_ok name options =
     match
-      Pia.check_source ~source_name:main_path ~contents:main_source
-        ~options ()
+      Pia.check_source ~source_name:main_path ~contents:main_source ~options ()
     with
     | Ok () -> check name true
     | Error diagnostics ->
@@ -2766,8 +3038,7 @@ def answer() -> int:
   in
   let expect_code name options code =
     match
-      Pia.check_source ~source_name:main_path ~contents:main_source
-        ~options ()
+      Pia.check_source ~source_name:main_path ~contents:main_source ~options ()
     with
     | Ok () -> check name false
     | Error diagnostics ->
@@ -2778,8 +3049,7 @@ def answer() -> int:
   in
   expect_ok "piai signing: signed contract verifies with roots"
     (with_trust [ roots_path ] []);
-  expect_ok "piai signing: signed contract loads without roots"
-    snippet_options;
+  expect_ok "piai signing: signed contract loads without roots" snippet_options;
   let tampered_index =
     let needle = "\"signature\":\"" in
     let needle_length = String.length needle in
@@ -2799,9 +3069,8 @@ def answer() -> int:
     in
     String.sub signed_contract 0 tampered_index
     ^ String.make 1 replacement
-    ^
-    String.sub signed_contract (tampered_index + 1)
-      (String.length signed_contract - tampered_index - 1)
+    ^ String.sub signed_contract (tampered_index + 1)
+        (String.length signed_contract - tampered_index - 1)
   in
   write_text contract_path tampered;
   expect_code "piai signing: tampered signature rejected"
@@ -2827,7 +3096,8 @@ def answer() -> int:
   expect_code "piai signing: unsigned contract rejected when roots configured"
     (with_trust [ roots_path ] [])
     "E_TRUST_UNSIGNED_CONTRACT";
-  expect_ok "piai signing: unsigned contract loads without roots in default mode"
+  expect_ok
+    "piai signing: unsigned contract loads without roots in default mode"
     snippet_options;
   expect_code
     "piai signing: unsigned contract rejected in strict mode without roots"
@@ -2835,10 +3105,7 @@ def answer() -> int:
     "E_TRUST_UNSIGNED_CONTRACT";
   write_text contract_path signed_contract;
   expect_ok "piai signing: signed contract accepted in strict mode with roots"
-    {
-      (with_trust [ roots_path ] []) with
-      Pia__Check_session.strict = true;
-    };
+    { (with_trust [ roots_path ] []) with Pia__Check_session.strict = true };
   expect_code
     "piai signing: signed contract rejected in strict mode without roots"
     { snippet_options with strict = true }
@@ -2884,18 +3151,18 @@ def make_config(host: str) -> Config:
         prerr_endline (Diagnostic.render_all diagnostics);
         None
   in
-  (match object_artifact with
-  | Some artifact ->
+  match object_artifact with
+  | Some artifact -> (
       check "piai linking: object build"
-        (Sys.file_exists artifact
-        && Filename.check_suffix artifact ".o");
-      write_text (Filename.concat directory "dep.piai")
+        (Sys.file_exists artifact && Filename.check_suffix artifact ".o");
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
          with
-         | Ok rendered -> rendered
-         | Error _ -> "");
+        | Ok rendered -> rendered
+        | Error _ -> "");
       Sys.remove dep_path;
       let main_path = Filename.concat directory "main.pia" in
       let main_source =
@@ -2916,39 +3183,39 @@ def main() -> unit:
          Pia.build_source ~source_name:main_path ~contents:main_source
            ~options:snippet_options ()
        with
-       | Error diagnostics ->
-           check "piai linking: separate build links" false;
-           prerr_endline (Diagnostic.render_all diagnostics)
-       | Ok artifact ->
-           let log_path = artifact ^ ".test.log" in
-           let status =
-             Sys.command
-               (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-                ^ " 2>&1")
-           in
-           let output =
-             let channel = open_in_bin log_path in
-             Fun.protect
-               ~finally:(fun () -> close_in_noerr channel)
-               (fun () ->
-                 really_input_string channel (in_channel_length channel))
-           in
-           check "piai linking: separate build links" (status = 0);
-           check_string "piai linking: linked program output"
-             "hello from dep\nexample.com\n443\n" output;
-           Sys.remove artifact);
+      | Error diagnostics ->
+          check "piai linking: separate build links" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact ->
+          let log_path = artifact ^ ".test.log" in
+          let status =
+            Sys.command
+              (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+             ^ " 2>&1")
+          in
+          let output =
+            let channel = open_in_bin log_path in
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () ->
+                really_input_string channel (in_channel_length channel))
+          in
+          check "piai linking: separate build links" (status = 0);
+          check_string "piai linking: linked program output"
+            "hello from dep\nexample.com\n443\n" output;
+          Sys.remove artifact);
       Sys.remove artifact;
-      (match
-         Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:snippet_options ()
-       with
-       | Ok _ -> check "piai linking: missing object rejected" false
-       | Error diagnostics ->
-           check "piai linking: missing object rejected"
-             (List.exists
-                (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
-                diagnostics))
-  | None -> ())
+      match
+        Pia.build_source ~source_name:main_path ~contents:main_source
+          ~options:snippet_options ()
+      with
+      | Ok _ -> check "piai linking: missing object rejected" false
+      | Error diagnostics ->
+          check "piai linking: missing object rejected"
+            (List.exists
+               (fun diagnostic -> diagnostic.Diagnostic.code = "E_BUILD")
+               diagnostics))
+  | None -> ()
 
 let test_piai_v2_linking () =
   let directory = Filename.temp_file "pia-piai-v2" ".pia" in
@@ -2985,16 +3252,17 @@ def defaulted(x: int = 40 + 2) -> int:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:dep_path ~contents:dep_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:dep_path ~contents:dep_source
+      ~options:object_options ()
+  with
   | Error diagnostics ->
       check "piai v2 linking: object build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok _artifact -> (
       check "piai v2 linking: object build" true;
-      write_text (Filename.concat directory "dep.piai")
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
@@ -3027,10 +3295,10 @@ def main() -> unit:
       | Error diagnostics ->
           check "piai v2 linking: check against contract only" false;
           prerr_endline (Diagnostic.render_all diagnostics));
-      (match
-         Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:snippet_options ()
-       with
+      match
+        Pia.build_source ~source_name:main_path ~contents:main_source
+          ~options:snippet_options ()
+      with
       | Error diagnostics ->
           check "piai v2 linking: separate build links" false;
           prerr_endline (Diagnostic.render_all diagnostics)
@@ -3039,7 +3307,7 @@ def main() -> unit:
           let status =
             Sys.command
               (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-              ^ " 2>&1")
+             ^ " 2>&1")
           in
           let output =
             let channel = open_in_bin log_path in
@@ -3051,7 +3319,7 @@ def main() -> unit:
           check "piai v2 linking: separate build links" (status = 0);
           check_string "piai v2 linking: linked program output"
             "int:41\n42\n7\n" output;
-          Sys.remove artifact)))
+          Sys.remove artifact)
 
 let test_piai_generic_linking () =
   let directory = Filename.temp_file "pia-piai-gen" ".pia" in
@@ -3079,15 +3347,16 @@ def use_int() -> int:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:dep_path ~contents:dep_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:dep_path ~contents:dep_source
+      ~options:object_options ()
+  with
   | Error diagnostics ->
       check "piai generic linking: object build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok _artifact -> (
-      write_text (Filename.concat directory "dep.piai")
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
@@ -3115,10 +3384,10 @@ def main() -> unit:
 |pia}
       in
       write_text main_path main_source;
-      (match
-         Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:snippet_options ()
-       with
+      match
+        Pia.build_source ~source_name:main_path ~contents:main_source
+          ~options:snippet_options ()
+      with
       | Error diagnostics ->
           check "piai generic linking: new instantiations link" false;
           prerr_endline (Diagnostic.render_all diagnostics)
@@ -3127,7 +3396,7 @@ def main() -> unit:
           let status =
             Sys.command
               (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-              ^ " 2>&1")
+             ^ " 2>&1")
           in
           let output =
             let channel = open_in_bin log_path in
@@ -3139,7 +3408,7 @@ def main() -> unit:
           check "piai generic linking: new instantiations link" (status = 0);
           check_string "piai generic linking: linked program output"
             "hello\n[1, 2]\n(1, a)\nnested\n42\n" output;
-          Sys.remove artifact)))
+          Sys.remove artifact)
 
 let test_piai_lifetime_linking () =
   let directory = Filename.temp_file "pia-piai-lt" ".pia" in
@@ -3171,15 +3440,16 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:dep_path ~contents:dep_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:dep_path ~contents:dep_source
+      ~options:object_options ()
+  with
   | Error diagnostics ->
       check "piai lifetime linking: object build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
   | Ok _artifact -> (
-      write_text (Filename.concat directory "dep.piai")
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
@@ -3199,10 +3469,10 @@ def main() -> unit:
 |pia}
       in
       write_text main_path main_source;
-      (match
-         Pia.build_source ~source_name:main_path ~contents:main_source
-           ~options:snippet_options ()
-       with
+      match
+        Pia.build_source ~source_name:main_path ~contents:main_source
+          ~options:snippet_options ()
+      with
       | Error diagnostics ->
           check "piai lifetime linking: build against contract only" false;
           prerr_endline (Diagnostic.render_all diagnostics)
@@ -3211,7 +3481,7 @@ def main() -> unit:
           let status =
             Sys.command
               (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-              ^ " 2>&1")
+             ^ " 2>&1")
           in
           let output =
             let channel = open_in_bin log_path in
@@ -3220,11 +3490,10 @@ def main() -> unit:
               (fun () ->
                 really_input_string channel (in_channel_length channel))
           in
-          check "piai lifetime linking: build against contract only"
-            (status = 0);
-          check_string "piai lifetime linking: linked program output"
-            "dep-lt\n" output;
-          Sys.remove artifact)))
+          check "piai lifetime linking: build against contract only" (status = 0);
+          check_string "piai lifetime linking: linked program output" "dep-lt\n"
+            output;
+          Sys.remove artifact)
 
 let test_source_map () =
   let directory = Filename.temp_file "pia-smap" ".pia" in
@@ -3232,8 +3501,12 @@ let test_source_map () =
   Sys.mkdir directory 0o700;
   let main_path = Filename.concat directory "main.pia" in
   let main_source =
-    "from std_io import print\n\ndef main() -> unit:\n    let mut total = \
-     20\n    total = total + 22\n    print(total)\n    return\n"
+    "from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    let mut total = 20\n\
+    \    total = total + 22\n\
+    \    print(total)\n\
+    \    return\n"
   in
   let channel = open_out_bin main_path in
   Fun.protect
@@ -3253,8 +3526,7 @@ let test_source_map () =
         let channel = open_in_bin path in
         Fun.protect
           ~finally:(fun () -> close_in_noerr channel)
-          (fun () ->
-            really_input_string channel (in_channel_length channel))
+          (fun () -> really_input_string channel (in_channel_length channel))
       in
       let c_lines = String.split_on_char '\n' (read_all (artifact ^ ".c")) in
       let entries =
@@ -3283,9 +3555,7 @@ let test_source_map () =
       in
       let generated_lines = List.map entry_line entries in
       let sorted =
-        List.sort_uniq
-          (fun left right -> compare left right)
-          generated_lines
+        List.sort_uniq (fun left right -> compare left right) generated_lines
       in
       check "source map: entries sorted by generated line (values)"
         (generated_lines = sorted && generated_lines <> []);
@@ -3328,34 +3598,48 @@ let test_pia_lockfile () =
   Sys.mkdir dep_dir 0o700;
   let dep_path = Filename.concat dep_dir "dep.pia" in
   let dep_source =
-    "#[expose(read_port)]\nfrom std_fs import read_file\n\n\
-     #[cap(fs)]\n#[effect(fs)]\ndef read_port(path: str) -> str:\n    \
-     match read_file(path):\n        case Ok(contents):\n            \
-     return contents\n        case Err(_):\n            return \"\"\n"
+    "#[expose(read_port)]\n\
+     from std_fs import read_file, fs_error_text\n\n\
+     #[cap(fs)]\n\
+     #[effect(fs)]\n\
+     def read_port(path: str) -> str:\n\
+    \    match read_file(path):\n\
+    \        case Ok(contents):\n\
+    \            return contents\n\
+    \        case Err(_):\n\
+    \            return \"\"\n"
   in
   write_text dep_path dep_source;
   let toml_path = Filename.concat directory "pia.toml" in
   let toml_with_grant =
-    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-     dep = { path = \"deps/dep\" }\n\n[permissions.dep]\n\
+    "[package]\n\
+     name = \"demo\"\n\
+     version = \"0.1.0\"\n\n\
+     [dependencies]\n\
+     dep = { path = \"deps/dep\" }\n\n\
+     [permissions.dep]\n\
      fs.read = [\"data/**\"]\n"
   in
   let toml_without_grant =
-    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+    "[package]\n\
+     name = \"demo\"\n\
+     version = \"0.1.0\"\n\n\
+     [dependencies]\n\
      dep = { path = \"deps/dep\" }\n"
   in
   write_text toml_path toml_with_grant;
   let main_path = Filename.concat directory "main.pia" in
   let main_source =
-    "#[expose(main)]\nfrom dep import read_port\n\ndef main() -> unit:\n    \
-     let _ = read_port(\"data/x.txt\")\n"
+    "#[expose(main)]\n\
+     from dep import read_port\n\n\
+     def main() -> unit:\n\
+    \    let _ = read_port(\"data/x.txt\")\n"
   in
   write_text main_path main_source;
   let has_code code =
-    List.exists
-      (fun diagnostic -> diagnostic.Diagnostic.code = code)
+    List.exists (fun diagnostic -> diagnostic.Diagnostic.code = code)
   in
-  (match Pia.Project.load_project_at directory with
+  match Pia.Project.load_project_at directory with
   | Error diagnostics ->
       check "lockfile: project loads" false;
       prerr_endline (Diagnostic.render_all diagnostics)
@@ -3366,9 +3650,7 @@ let test_pia_lockfile () =
           check "lockfile: lock writes" false;
           prerr_endline (Diagnostic.render_all diagnostics)
       | Ok () ->
-          let lock_contents =
-            read_text project.Pia.Project.lock_path
-          in
+          let lock_contents = read_text project.Pia.Project.lock_path in
           check "lockfile: lock contains dep checksum"
             (string_contains lock_contents "\"name\":\"dep\""
             && string_contains lock_contents "\"checksum\":\"sha256:"));
@@ -3387,7 +3669,8 @@ let test_pia_lockfile () =
        with
       | Ok () -> check "lockfile: tampered dep rejected" false
       | Error diagnostics ->
-          check "lockfile: tampered dep rejected" (has_code "E_LOCK" diagnostics));
+          check "lockfile: tampered dep rejected"
+            (has_code "E_LOCK" diagnostics));
       write_text dep_path dep_source;
       write_text toml_path toml_without_grant;
       (match
@@ -3399,11 +3682,11 @@ let test_pia_lockfile () =
           check "lockfile: ungranted cap rejected"
             (has_code "E_LOCK_CAP_NOT_GRANTED" diagnostics));
       write_text toml_path toml_with_grant;
-      (match Pia.Project.verify_project project with
-       | Ok () -> check "lockfile: verify passes after restore" true
-       | Error diagnostics ->
-           check "lockfile: verify passes after restore" false;
-           prerr_endline (Diagnostic.render_all diagnostics))))
+      match Pia.Project.verify_project project with
+      | Ok () -> check "lockfile: verify passes after restore" true
+      | Error diagnostics ->
+          check "lockfile: verify passes after restore" false;
+          prerr_endline (Diagnostic.render_all diagnostics))
 
 let test_build_cache () =
   let project_root =
@@ -3432,12 +3715,15 @@ let test_build_cache () =
   let helper_path = Filename.concat directory "helper.pia" in
   let main_path = Filename.concat directory "main.pia" in
   let greeting_source greeting =
-    "#[expose(greeting)]\n\ndef greeting() -> str:\n    return \""
-    ^ greeting ^ "\"\n"
+    "#[expose(greeting)]\n\ndef greeting() -> str:\n    return \"" ^ greeting
+    ^ "\"\n"
   in
   write_text helper_path (greeting_source "hello-cache");
   write_text main_path
-    "from std_io import print\nfrom helper import greeting\n\ndef main() -> unit:\n    print(greeting())\n";
+    "from std_io import print\n\
+     from helper import greeting\n\n\
+     def main() -> unit:\n\
+    \    print(greeting())\n";
   let cache_dir = Filename.concat directory "cache" in
   let cc_log = Filename.concat directory "cc.log" in
   let fake_cc = Filename.concat directory "fakecc.sh" in
@@ -3447,30 +3733,26 @@ let test_build_cache () =
     let contents = read_text cc_log in
     let rec count index total =
       if index >= String.length contents then total
-      else count (index + 1) (total + (if contents.[index] = '\n' then 1 else 0))
+      else count (index + 1) (total + if contents.[index] = '\n' then 1 else 0)
     in
     count 0 0
   in
   let output_path = Filename.concat directory "out.txt" in
-  let artifact_path =
-    Filename.concat directory "main.exe"
-  in
+  let artifact_path = Filename.concat directory "main.exe" in
   let generated_c = artifact_path ^ ".c" in
   let run_build extra_args =
     Sys.command
       (Printf.sprintf "CC=%s %s build --cache-dir %s %s %s > %s 2>&1"
          (Filename.quote fake_cc)
          (Filename.quote executable)
-         (Filename.quote cache_dir)
-         extra_args
-         (Filename.quote main_path)
+         (Filename.quote cache_dir) extra_args (Filename.quote main_path)
          (Filename.quote output_path))
   in
   let run_artifact () =
     ignore
       (Sys.command
-         (Filename.quote artifact_path ^ " > " ^ Filename.quote output_path
-          ^ " 2>&1"));
+         (Filename.quote artifact_path
+         ^ " > " ^ Filename.quote output_path ^ " 2>&1"));
     read_text output_path
   in
   let first_status = run_build "" in
@@ -3483,16 +3765,16 @@ let test_build_cache () =
   let second_status = run_build "" in
   check "pia build restores a cache hit without invoking cc"
     (second_status = 0
-     && cc_invocations () = after_first
-     && Sys.file_exists artifact_path
-     && Sys.file_exists generated_c
-     && string_contains (run_artifact ()) "hello-cache");
+    && cc_invocations () = after_first
+    && Sys.file_exists artifact_path
+    && Sys.file_exists generated_c
+    && string_contains (run_artifact ()) "hello-cache");
   write_text helper_path (greeting_source "changed-cache");
   let third_status = run_build "" in
   check "pia build recompiles when a module hash changes"
     (third_status = 0
-     && cc_invocations () > after_first
-     && string_contains (run_artifact ()) "changed-cache");
+    && cc_invocations () > after_first
+    && string_contains (run_artifact ()) "changed-cache");
   let info_status =
     Sys.command
       (Printf.sprintf "%s cache info --cache-dir %s > %s 2>&1"
@@ -3512,7 +3794,7 @@ let test_build_cache () =
   in
   check "pia cache clear removes entries"
     (clear_status = 0
-     && string_contains (read_text output_path) "cache cleared: 2");
+    && string_contains (read_text output_path) "cache cleared: 2");
   let before_no_cache = cc_invocations () in
   (try Sys.remove artifact_path with Sys_error _ -> ());
   let no_cache_status = run_build "--no-cache" in
@@ -3527,7 +3809,7 @@ let test_build_cache () =
   (try Sys.remove generated_c with Sys_error _ -> ());
   (try Sys.remove (generated_c ^ ".map.json") with Sys_error _ -> ());
   (try Sys.rmdir cache_dir with Sys_error _ -> ());
-  (try Sys.rmdir directory with Sys_error _ -> ())
+  try Sys.rmdir directory with Sys_error _ -> ()
 
 let test_user_c_link () =
   let project_root =
@@ -3579,14 +3861,16 @@ def main() -> unit:
     print(UnsafeFFI.triple_len([1, 2, 3]))
 |pia};
   write_text c_path
-    "#include \"pia_runtime.h\"\n\nPValue pia_triple(PValue values) {\n    \
-     PValue n = pia_len_value(values);\n    return pia_int(3 * n.int_value);\n}\n";
+    "#include \"pia_runtime.h\"\n\n\
+     PValue pia_triple(PValue values) {\n\
+    \    PValue n = pia_len_value(values);\n\
+    \    return pia_int(3 * n.int_value);\n\
+     }\n";
   let status =
     Sys.command
       (Printf.sprintf "timeout 120 %s build --no-cache --c-file %s %s > %s 2>&1"
          (Filename.quote executable)
-         (Filename.quote c_path)
-         (Filename.quote main_path)
+         (Filename.quote c_path) (Filename.quote main_path)
          (Filename.quote log_path))
   in
   check "pia build --c-file links user C" (status = 0);
@@ -3596,8 +3880,7 @@ def main() -> unit:
   let run_status =
     if status = 0 then
       Sys.command
-        (Printf.sprintf "timeout 60 %s > %s 2>&1"
-           (Filename.quote artifact)
+        (Printf.sprintf "timeout 60 %s > %s 2>&1" (Filename.quote artifact)
            (Filename.quote run_log))
     else -1
   in
@@ -3608,26 +3891,24 @@ def main() -> unit:
       (Printf.sprintf "timeout 120 %s build --no-cache --c-file %s %s > %s 2>&1"
          (Filename.quote executable)
          (Filename.quote (Filename.concat directory "missing.c"))
-         (Filename.quote main_path)
-         (Filename.quote log_path))
+         (Filename.quote main_path) (Filename.quote log_path))
   in
   check "pia build --c-file missing file rejected"
     (missing_status <> 0
-     && string_contains (read_text log_path) "not found (--c-file)");
+    && string_contains (read_text log_path) "not found (--c-file)");
   let object_status =
     Sys.command
       (Printf.sprintf "timeout 120 %s build --object --c-file %s %s > %s 2>&1"
          (Filename.quote executable)
-         (Filename.quote c_path)
-         (Filename.quote main_path)
+         (Filename.quote c_path) (Filename.quote main_path)
          (Filename.quote log_path))
   in
   check "pia build --object --c-file rejected"
     (object_status <> 0
-     && string_contains (read_text log_path) "cannot combine --object with --c-file");
+    && string_contains (read_text log_path)
+         "cannot combine --object with --c-file");
   List.iter
-    (fun path ->
-      try Sys.remove path with Sys_error _ -> ())
+    (fun path -> try Sys.remove path with Sys_error _ -> ())
     [
       main_path;
       c_path;
@@ -3638,7 +3919,7 @@ def main() -> unit:
       artifact ^ ".c.map.json";
       artifact ^ ".build.log";
     ];
-  (try Sys.rmdir directory with Sys_error _ -> ())
+  try Sys.rmdir directory with Sys_error _ -> ()
 
 let test_pia_pion_program () =
   (* The standalone package manager prototype is written in Pia
@@ -3671,10 +3952,8 @@ let test_pia_pion_program () =
     let log_path = Filename.concat directory log_name in
     let status =
       Sys.command
-        (Printf.sprintf "cd %s && timeout 300 %s > %s 2>&1"
-           (Filename.quote dir)
-           commandline
-           (Filename.quote log_path))
+        (Printf.sprintf "cd %s && timeout 300 %s > %s 2>&1" (Filename.quote dir)
+           commandline (Filename.quote log_path))
     in
     (status, read_text log_path)
   in
@@ -3693,9 +3972,11 @@ let test_pia_pion_program () =
   let pion_bin = Filename.concat directory "main.exe" in
   let dep_dir = Filename.concat directory "dep" in
   Sys.mkdir dep_dir 0o700;
-  write_text (Filename.concat dep_dir "pia.toml")
+  write_text
+    (Filename.concat dep_dir "pia.toml")
     "[package]\nname = \"piondep\"\nversion = \"0.2.0\"\n";
-  write_text (Filename.concat dep_dir "piondep.pia")
+  write_text
+    (Filename.concat dep_dir "piondep.pia")
     "#[expose(answer)]\n\ndef answer() -> int:\n    return 42\n";
   let app_dir = Filename.concat directory "app" in
   let init_status, _ =
@@ -3703,32 +3984,46 @@ let test_pia_pion_program () =
       (Printf.sprintf "%s init app" (Filename.quote pion_bin))
       "pion-init.log"
   in
-  check "pia-written pion init" (init_status = 0
+  check "pia-written pion init"
+    (init_status = 0
     && string_contains
-         (read_text (Filename.concat app_dir "pia.toml")) "strict = true");
+         (read_text (Filename.concat app_dir "pia.toml"))
+         "strict = true");
   let add_status, _ =
     run_in app_dir
       (Printf.sprintf "%s add piondep ../dep" (Filename.quote pion_bin))
       "pion-add.log"
   in
-  check "pia-written pion add writes manifest and lock" (add_status = 0
-    && string_contains (read_text (Filename.concat app_dir "pia.toml"))
+  check "pia-written pion add writes manifest and lock"
+    (add_status = 0
+    && string_contains
+         (read_text (Filename.concat app_dir "pia.toml"))
          "piondep = { path = \"../dep\" }"
-    && string_contains (read_text (Filename.concat app_dir "pia.lock"))
+    && string_contains
+         (read_text (Filename.concat app_dir "pia.lock"))
          "\"kind\":\"path\"");
   let verify_status, verify_log =
     run_in app_dir (Filename.quote pion_bin ^ " verify") "pion-verify.log"
   in
-  check "pia-written pion verify accepts lock" (verify_status = 0
-    && string_contains verify_log "lock ok: 1 dependencies");
+  check "pia-written pion verify accepts lock"
+    (verify_status = 0 && string_contains verify_log "lock ok: 1 dependencies");
   let install_status, _ =
     run_in app_dir (Filename.quote pion_bin ^ " install") "pion-install.log"
   in
-  check "pia-written pion install materializes vendor" (install_status = 0
+  check "pia-written pion install materializes vendor"
+    (install_status = 0
     && Sys.file_exists
          (Filename.concat app_dir ".pion/vendor/piondep/piondep.pia"));
-  write_text (Filename.concat app_dir "main.pia")
-    "#[expose(main)]\n#[privileges(stdio.print)]\n#[cap(stdio)]\n#[effect(stdio)]\n\nfrom std_io import print\nfrom piondep import answer\n\ndef main() -> unit:\n    print(answer())\n";
+  write_text
+    (Filename.concat app_dir "main.pia")
+    "#[expose(main)]\n\
+     #[privileges(stdio.print)]\n\
+     #[cap(stdio)]\n\
+     #[effect(stdio)]\n\n\
+     from std_io import print\n\
+     from piondep import answer\n\n\
+     def main() -> unit:\n\
+    \    print(answer())\n";
   let run_status, run_log =
     run_in app_dir
       (Printf.sprintf "%s run --no-cache %s"
@@ -3743,8 +4038,12 @@ let test_pia_pion_program () =
       (Printf.sprintf "%s remove piondep" (Filename.quote pion_bin))
       "pion-remove.log"
   in
-  check "pia-written pion remove deletes entry" (remove_status = 0
-    && not (string_contains (read_text (Filename.concat app_dir "pia.toml")) "piondep ="));
+  check "pia-written pion remove deletes entry"
+    (remove_status = 0
+    && not
+         (string_contains
+            (read_text (Filename.concat app_dir "pia.toml"))
+            "piondep ="));
   ignore (Sys.command ("rm -rf " ^ Filename.quote directory))
 
 let test_privileges () =
@@ -3759,16 +4058,16 @@ module FileSystem:
         filesystem.read,
         filesystem.write(max_bytes=1048576)
     )]
-    from std_fs import read_file, write_file
+    from std_fs import read_file, write_file, FsError
 
-    def read_config(path: str) -> result[str, str]:
+    def read_config(path: str) -> result[str, FsError]:
         return read_file(path)
 
     #[privileges(
         filesystem.read,
         filesystem.write(max_bytes=4096)
     )]
-    def update_config(path: str, content: str) -> result[unit, str]:
+    def update_config(path: str, content: str) -> result[unit, FsError]:
         return write_file(path, content)
 
 def main() -> unit:
@@ -3785,43 +4084,58 @@ def main() -> unit:
   check_ok "privileges: file-level ceiling and narrower function"
     "#[expose(main)]\n\
      #[privileges(filesystem.write(max_bytes=1048576))]\n\n\
-     from std_fs import write_file\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.write(max_bytes=4096))]\n\
-     def update_config(path: str, content: str) -> result[unit, str]:\n\
-     \    return write_file(path, content)\n\n\
+     def update_config(path: str, content: str) -> result[unit, FsError]:\n\
+    \    return write_file(path, content)\n\n\
      def main() -> unit:\n\
-     \    let _ = update_config(\"x.txt\", \"y\")";
+    \    let _ = update_config(\"x.txt\", \"y\")";
   check_ok "privileges: with fs grants inside empty declaration"
-    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
-     #[privileges()]\ndef main() -> unit:\n    \
-     with fs: Fs:\n        \
-     match write_file(\"x.txt\", \"y\"):\n            \
-     case Ok(_):\n                unit\n            \
-     case Err(_):\n                unit";
+    "#[expose(main)]\n\n\
+     from std_fs import write_file, FsError\n\n\
+     #[privileges()]\n\
+     def main() -> unit:\n\
+    \    with fs: Fs:\n\
+    \        match write_file(\"x.txt\", \"y\"):\n\
+    \            case Ok(_):\n\
+    \                unit\n\
+    \            case Err(_):\n\
+    \                unit";
   check_ok "privileges: domain wildcard"
-    "#[expose(main)]\n\n#[privileges(filesystem.*)]\ndef main() -> unit:\n\
-     \    unit";
+    "#[expose(main)]\n\n\
+     #[privileges(filesystem.*)]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: unknown privilege" "E_PRIVILEGE_UNKNOWN"
-    "#[expose(main)]\n#[privileges(filesystem.nope)]\ndef main() -> unit:\n\
-     \    unit";
+    "#[expose(main)]\n\
+     #[privileges(filesystem.nope)]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: duplicate privilege" "E_PRIVILEGE_DUPLICATE"
     "#[expose(main)]\n\
-     #[privileges(filesystem.read, filesystem.read)]\ndef main() -> unit:\n\
-     \    unit";
+     #[privileges(filesystem.read, filesystem.read)]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: unknown parameter" "E_PRIVILEGE_PARAM"
-    "#[expose(main)]\n#[privileges(filesystem.write(maxbytes=1))]\n\
-     def main() -> unit:\n    unit";
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write(maxbytes=1))]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: non-positive bound" "E_PRIVILEGE_VALUE"
-    "#[expose(main)]\n#[privileges(filesystem.write(max_bytes=0))]\n\
-     def main() -> unit:\n    unit";
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write(max_bytes=0))]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: function exceeds module ceiling"
     "E_PRIVILEGE_OUTSIDE_MODULE"
-    "#[expose(main)]\n#[privileges(filesystem.write(max_bytes=1048576))]\n\n\
-     from std_fs import write_file\n\n\
+    "#[expose(main)]\n\
+     #[privileges(filesystem.write(max_bytes=1048576))]\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.write(max_bytes=2097152))]\n\
-     def update_config(path: str, content: str) -> result[unit, str]:\n\
-     \    return write_file(path, content)\n\n\
-     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")";
+     def update_config(path: str, content: str) -> result[unit, FsError]:\n\
+    \    return write_file(path, content)\n\n\
+     def main() -> unit:\n\
+    \    let _ = update_config(\"x.txt\", \"y\")";
   expect_error "privileges: nested module exceeds library ceiling"
     "E_PRIVILEGE_OUTSIDE_MODULE"
     {pia|#[expose(main, base)]
@@ -3841,39 +4155,53 @@ def main() -> unit:
     unit
 |pia};
   expect_error "privileges: undeclared operation" "E_PRIVILEGE_MISSING_CALLER"
-    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+    "#[expose(main)]\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.read)]\n\
-     def update_config(path: str, content: str) -> result[unit, str]:\n\
-     \    return write_file(path, content)\n\n\
-     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")";
+     def update_config(path: str, content: str) -> result[unit, FsError]:\n\
+    \    return write_file(path, content)\n\n\
+     def main() -> unit:\n\
+    \    let _ = update_config(\"x.txt\", \"y\")";
   expect_error "privileges: caller bound narrower than callee"
     "E_PRIVILEGE_MISSING_CALLER"
-    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+    "#[expose(main)]\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.write(max_bytes=4096))]\n\
-     def update_config(path: str, content: str) -> result[unit, str]:\n\
-     \    return write_file(path, content)\n\n\
+     def update_config(path: str, content: str) -> result[unit, FsError]:\n\
+    \    return write_file(path, content)\n\n\
      #[privileges(filesystem.write(max_bytes=1024))]\n\
-     def caller(path: str, content: str) -> result[unit, str]:\n\
-     \    return update_config(path, content)\n\n\
-     def main() -> unit:\n    let _ = caller(\"x.txt\", \"y\")";
+     def caller(path: str, content: str) -> result[unit, FsError]:\n\
+    \    return update_config(path, content)\n\n\
+     def main() -> unit:\n\
+    \    let _ = caller(\"x.txt\", \"y\")";
   expect_error "privileges: literal exceeds max_bytes" "E_PRIVILEGE_LIMIT"
-    "#[expose(main)]\n\nfrom std_fs import write_file\n\n\
+    "#[expose(main)]\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.write(max_bytes=4))]\n\
-     def update_config(path: str) -> result[unit, str]:\n\
-     \    return write_file(path, \"12345\")\n\n\
-     def main() -> unit:\n    let _ = update_config(\"x.txt\")";
-  expect_error "privileges: literal env name outside names"
-    "E_PRIVILEGE_LIMIT"
-    "#[expose(main)]\n\nfrom std_env import get_env\n\n\
+     def update_config(path: str) -> result[unit, FsError]:\n\
+    \    return write_file(path, \"12345\")\n\n\
+     def main() -> unit:\n\
+    \    let _ = update_config(\"x.txt\")";
+  expect_error "privileges: literal env name outside names" "E_PRIVILEGE_LIMIT"
+    "#[expose(main)]\n\n\
+     from std_env import get_env\n\n\
      #[privileges(env.read(names=[\"HOME\"]))]\n\
-     def home() -> option[str]:\n    return get_env(\"PATH\")\n\n\
-     def main() -> unit:\n    let _ = home()";
+     def home() -> option[str]:\n\
+    \    return get_env(\"PATH\")\n\n\
+     def main() -> unit:\n\
+    \    let _ = home()";
   expect_error "privileges: contradicts declared cap" "E_PRIVILEGE_CONFLICT"
-    "#[expose(main)]\n#[cap(stdio)]\n#[privileges(filesystem.read)]\n\
-     def main() -> unit:\n    unit";
+    "#[expose(main)]\n\
+     #[cap(stdio)]\n\
+     #[privileges(filesystem.read)]\n\
+     def main() -> unit:\n\
+    \    unit";
   expect_error "privileges: contradicts pure effect" "E_PRIVILEGE_CONFLICT"
-    "#[expose(main)]\n#[effect(pure)]\n#[privileges(stdio.print)]\n\
-     def main() -> unit:\n    unit";
+    "#[expose(main)]\n\
+     #[effect(pure)]\n\
+     #[privileges(stdio.print)]\n\
+     def main() -> unit:\n\
+    \    unit";
   (* Contract rendering + consumable boundary *)
   let directory = Filename.temp_file "pia-privileges" ".pia" in
   Sys.remove directory;
@@ -3889,10 +4217,10 @@ def main() -> unit:
     {pia|#[expose(update_config)]
 #[privileges(filesystem.write(max_bytes=1048576))]
 
-from std_fs import write_file
+from std_fs import write_file, FsError
 
 #[privileges(filesystem.write(max_bytes=4096))]
-def update_config(path: str, content: str) -> result[unit, str]:
+def update_config(path: str, content: str) -> result[unit, FsError]:
     return write_file(path, content)
 |pia}
   in
@@ -3914,9 +4242,12 @@ def update_config(path: str, content: str) -> result[unit, str]:
   Sys.remove dep_path;
   let main_path = Filename.concat directory "main.pia" in
   let narrow_source =
-    "#[expose(main)]\nfrom dep import update_config\n\n\
+    "#[expose(main)]\n\
+     from dep import update_config\n\n\
      #[privileges(filesystem.write(max_bytes=1024))]\n\
-     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+     def main() -> unit:\n\
+    \    let _ = update_config(\"x.txt\", \"y\")\n\
+    \    unit\n"
   in
   write_text main_path narrow_source;
   (match
@@ -3931,9 +4262,12 @@ def update_config(path: str, content: str) -> result[unit, str]:
              diagnostic.Diagnostic.code = "E_PRIVILEGE_MISSING_CALLER")
            diagnostics));
   let wide_source =
-    "#[expose(main)]\nfrom dep import update_config\n\n\
+    "#[expose(main)]\n\
+     from dep import update_config\n\n\
      #[privileges(filesystem.write(max_bytes=8192))]\n\
-     def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+     def main() -> unit:\n\
+    \    let _ = update_config(\"x.txt\", \"y\")\n\
+    \    unit\n"
   in
   (match
      Pia.check_source ~source_name:main_path ~contents:wide_source
@@ -3953,7 +4287,7 @@ def update_config(path: str, content: str) -> result[unit, str]:
         String.concat ""
           (List.rev
              (String.sub haystack index (String.length haystack - index)
-              :: accumulated))
+             :: accumulated))
       else if String.sub haystack index needle_length = needle then
         loop (index + needle_length) (replacement :: accumulated)
       else loop (index + 1) (String.sub haystack index 1 :: accumulated)
@@ -3961,25 +4295,21 @@ def update_config(path: str, content: str) -> result[unit, str]:
     loop 0 []
   in
   let dep_contract =
-    let channel =
-      open_in_bin (Filename.concat directory "dep.piai")
-    in
+    let channel = open_in_bin (Filename.concat directory "dep.piai") in
     Fun.protect
       ~finally:(fun () -> close_in_noerr channel)
       (fun () -> really_input_string channel (in_channel_length channel))
   in
   let tampered =
     replace_all "\"name\":\"max_bytes\",\"value\":{\"kind\":\"int\""
-      "\"name\":\"max_bytes\",\"value\":{\"kind\":\"bogus\""
-      dep_contract
+      "\"name\":\"max_bytes\",\"value\":{\"kind\":\"bogus\"" dep_contract
   in
   write_text (Filename.concat directory "dep.piai") tampered;
   (match
      Pia.check_source ~source_name:main_path ~contents:wide_source
        ~options:snippet_options ()
    with
-  | Ok () ->
-      check "privileges: malformed contract privilege rejected" false
+  | Ok () -> check "privileges: malformed contract privilege rejected" false
   | Error diagnostics ->
       check "privileges: malformed contract privilege rejected"
         (List.exists
@@ -3998,25 +4328,31 @@ def update_config(path: str, content: str) -> result[unit, str]:
   let toml_path = Filename.concat project_dir "pia.toml" in
   let write_toml verb =
     write_text toml_path
-      ("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
-        [dependencies]\ndep = { path = \"deps/dep\" }\n\n\
+      ("[package]\n\
+        name = \"demo\"\n\
+        version = \"0.1.0\"\n\n\
+        [dependencies]\n\
+        dep = { path = \"deps/dep\" }\n\n\
         [permissions.dep]\n" ^ verb ^ " = []\n")
   in
   write_toml "filesystem.write";
-  (match Pia.Project.load_project_at project_dir with
+  match Pia.Project.load_project_at project_dir with
   | Error diagnostics ->
       check "privileges: project loads for grants" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok project ->
+  | Ok project -> (
       (match Pia.Project.write_lock project with
-       | Ok () -> check "privileges: lock writes for grants" true
-       | Error diagnostics ->
-           check "privileges: lock writes for grants" false;
-           prerr_endline (Diagnostic.render_all diagnostics));
+      | Ok () -> check "privileges: lock writes for grants" true
+      | Error diagnostics ->
+          check "privileges: lock writes for grants" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
       let grant_main = Filename.concat project_dir "main.pia" in
       let grant_source =
-        "#[expose(main)]\nfrom dep import update_config\n\n\
-         def main() -> unit:\n    let _ = update_config(\"x.txt\", \"y\")\n    unit\n"
+        "#[expose(main)]\n\
+         from dep import update_config\n\n\
+         def main() -> unit:\n\
+        \    let _ = update_config(\"x.txt\", \"y\")\n\
+        \    unit\n"
       in
       (match
          Pia.check_source ~source_name:grant_main ~contents:grant_source
@@ -4027,22 +4363,21 @@ def update_config(path: str, content: str) -> result[unit, str]:
           check "privileges: library grant file-level covers dep" false;
           prerr_endline (Diagnostic.render_all diagnostics));
       write_toml "\"filesystem.write(max_bytes=1024)\"";
-      (match
-         Pia.check_source ~source_name:grant_main ~contents:grant_source
-           ~options:snippet_options ()
-       with
-      | Ok () -> check "privileges: bounded library grant rejects wider dep" false
+      match
+        Pia.check_source ~source_name:grant_main ~contents:grant_source
+          ~options:snippet_options ()
+      with
+      | Ok () ->
+          check "privileges: bounded library grant rejects wider dep" false
       | Error diagnostics ->
           check "privileges: bounded library grant rejects wider dep"
             (List.exists
                (fun diagnostic ->
                  diagnostic.Diagnostic.code = "E_PRIVILEGE_NOT_GRANTED")
-               diagnostics)))
+               diagnostics))
 
 let test_strict_and_transitive_lock () =
-  let strict_options =
-    { snippet_options with strict = true }
-  in
+  let strict_options = { snippet_options with strict = true } in
   let has_code code diagnostics =
     List.exists (fun d -> d.Diagnostic.code = code) diagnostics
   in
@@ -4066,101 +4401,142 @@ let test_strict_and_transitive_lock () =
   in
   expect_strict_error "strict: undeclared exposed main rejected"
     "E_STRICT_UNDECLARED"
-    "#[expose(main)]\nfrom std_io import print\n\n\
-     def main() -> unit:\n    print(\"hi\")\n";
+    "#[expose(main)]\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    print(\"hi\")\n";
   check_strict "strict: declared exposed main accepted"
-    "#[expose(main)]\n#[cap(stdio)]\n#[effect(stdio)]\n\
-     #[privileges(stdio.print)]\nfrom std_io import print\n\n\
-     def main() -> unit:\n    print(\"hi\")\n";
+    "#[expose(main)]\n\
+     #[cap(stdio)]\n\
+     #[effect(stdio)]\n\
+     #[privileges(stdio.print)]\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    print(\"hi\")\n";
   check_strict "strict: pure exposed function needs no declaration"
     "#[expose(inc)]\n\ndef inc(x: int) -> int:\n    return x + 1\n";
   (match
      Pia.check_source ~source_name:"test.pia"
        ~contents:
-         "#[expose(main)]\nfrom std_io import print\n\n\
-          def main() -> unit:\n    print(\"hi\")\n"
-       ~options:{ snippet_options with release = true } ()
+         "#[expose(main)]\n\
+          from std_io import print\n\n\
+          def main() -> unit:\n\
+         \    print(\"hi\")\n"
+       ~options:{ snippet_options with release = true }
+       ()
    with
-   | Ok () -> check "strict: --release implies strict" false
-   | Error diagnostics ->
-       check "strict: --release implies strict"
-         (has_code "E_STRICT_UNDECLARED" diagnostics));
+  | Ok () -> check "strict: --release implies strict" false
+  | Error diagnostics ->
+      check "strict: --release implies strict"
+        (has_code "E_STRICT_UNDECLARED" diagnostics));
   (* Privilege path scopes *)
   check_ok "privileges: literal path in scope accepted"
-    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs, stdio)]\n\
+     #[effect(fs, stdio)]\n\
      #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
-     from std_fs import read_file\nfrom std_io import print\n\n\
+     from std_fs import read_file, fs_error_text\n\
+     from std_io import print\n\n\
      def main() -> unit:\n\
-     \    match read_file(\"data/ok.txt\"):\n\
-     \        case Ok(t):\n            print(t)\n\
-     \        case Err(e):\n            print(e)\n";
+    \    match read_file(\"data/ok.txt\"):\n\
+    \        case Ok(t):\n\
+    \            print(t)\n\
+    \        case Err(e):\n\
+    \            print(fs_error_text(e))\n";
   expect_error "privileges: literal path out of scope rejected"
     "E_PRIVILEGE_LIMIT"
-    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs, stdio)]\n\
+     #[effect(fs, stdio)]\n\
      #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
-     from std_fs import read_file\nfrom std_io import print\n\n\
+     from std_fs import read_file, fs_error_text\n\
+     from std_io import print\n\n\
      def main() -> unit:\n\
-     \    match read_file(\"secret/key.txt\"):\n\
-     \        case Ok(t):\n            print(t)\n\
-     \        case Err(e):\n            print(e)\n";
+    \    match read_file(\"secret/key.txt\"):\n\
+    \        case Ok(t):\n\
+    \            print(t)\n\
+    \        case Err(e):\n\
+    \            print(fs_error_text(e))\n";
   expect_error "privileges: invalid path scope rejected" "E_PRIVILEGE_VALUE"
-    "#[expose(main)]\n#[cap(fs)]\n#[effect(fs)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs)]\n\
+     #[effect(fs)]\n\
      #[privileges(filesystem.read(paths=[\"../x\"]))]\n\n\
-     from std_fs import read_file\n\n\
+     from std_fs import read_file, fs_error_text\n\n\
      def main() -> unit:\n\
-     \    match read_file(\"x\"):\n\
-     \        case Ok(_t):\n            unit\n\
-     \        case Err(_e):\n            unit\n";
+    \    match read_file(\"x\"):\n\
+    \        case Ok(_t):\n\
+    \            unit\n\
+    \        case Err(_e):\n\
+    \            unit\n";
   expect_error "privileges: path scope widening rejected"
     "E_PRIVILEGE_OUTSIDE_MODULE"
-    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs, stdio)]\n\
+     #[effect(fs, stdio)]\n\
      #[privileges(filesystem.write(paths=[\"data/**\"]), stdio.print)]\n\n\
-     from std_fs import write_file\nfrom std_io import print\n\n\
+     from std_fs import write_file, FsError\n\
+     from std_io import print\n\n\
      #[privileges(filesystem.write(paths=[\"data/out.txt\", \"other.txt\"]))]\n\
-     def save(content: str) -> result[unit, str]:\n\
-     \    return write_file(\"data/out.txt\", content)\n\n\
-     def main() -> unit:\n    print(\"x\")\n";
+     def save(content: str) -> result[unit, FsError]:\n\
+    \    return write_file(\"data/out.txt\", content)\n\n\
+     def main() -> unit:\n\
+    \    print(\"x\")\n";
   expect_error "privileges: literal path with .. escapes scope rejected"
     "E_PRIVILEGE_LIMIT"
-    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs, stdio)]\n\
+     #[effect(fs, stdio)]\n\
      #[privileges(filesystem.read(paths=[\"data/**\"]), stdio.print)]\n\n\
-     from std_fs import read_file\nfrom std_io import print\n\n\
+     from std_fs import read_file, fs_error_text\n\
+     from std_io import print\n\n\
      def main() -> unit:\n\
     \    match read_file(\"data/../secret.txt\"):\n\
-    \        case Ok(t):\n            print(t)\n\
-    \        case Err(e):\n            print(e)\n";
+    \        case Ok(t):\n\
+    \            print(t)\n\
+    \        case Err(e):\n\
+    \            print(fs_error_text(e))\n";
   expect_error "privileges: absolute literal path escapes ** scope rejected"
     "E_PRIVILEGE_LIMIT"
-    "#[expose(main)]\n#[cap(fs, stdio)]\n#[effect(fs, stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(fs, stdio)]\n\
+     #[effect(fs, stdio)]\n\
      #[privileges(filesystem.read(paths=[\"**\"]), stdio.print)]\n\n\
-     from std_fs import read_file\nfrom std_io import print\n\n\
+     from std_fs import read_file, fs_error_text\n\
+     from std_io import print\n\n\
      def main() -> unit:\n\
     \    match read_file(\"/etc/passwd\"):\n\
-    \        case Ok(t):\n            print(t)\n\
-    \        case Err(e):\n            print(e)\n";
+    \        case Ok(t):\n\
+    \            print(t)\n\
+    \        case Err(e):\n\
+    \            print(fs_error_text(e))\n";
   expect_error "privileges: bound laundering through undeclared helper rejected"
     "E_PRIVILEGE_MISSING_CALLER"
     "#[expose(main)]\n\n\
-     from std_fs import write_file\n\n\
+     from std_fs import write_file, FsError\n\n\
      #[privileges(filesystem.write(max_bytes=4096))]\n\
-     def inner(path: str, content: str) -> result[unit, str]:\n\
+     def inner(path: str, content: str) -> result[unit, FsError]:\n\
     \    return write_file(path, content)\n\n\
-     def middle(path: str, content: str) -> result[unit, str]:\n\
+     def middle(path: str, content: str) -> result[unit, FsError]:\n\
     \    return inner(path, content)\n\n\
      #[privileges(filesystem.write(max_bytes=1024))]\n\
      def main() -> unit:\n\
-    \    let _ = middle(\"x.txt\", \"y\")\n    unit\n";
+    \    let _ = middle(\"x.txt\", \"y\")\n\
+    \    unit\n";
   expect_error "privileges: crypto.verify is not crypto.sign"
     "E_PRIVILEGE_MISSING_CALLER"
     "#[expose(main)]\n\n\
      from std_crypto import ed25519_verify\n\n\
      #[privileges(crypto.sign)]\n\
      def main() -> unit:\n\
-    \    let _ = ed25519_verify(\"k\", \"m\", \"s\")\n    unit\n";
+    \    let _ = ed25519_verify(\"k\", \"m\", \"s\")\n\
+    \    unit\n";
   expect_error "privileges: removed filesystem.max_open_files is unknown"
     "E_PRIVILEGE_UNKNOWN"
-    "#[expose(main)]\n#[privileges(filesystem.max_open_files(10))]\n\n\
-     def main() -> unit:\n    unit\n";
+    "#[expose(main)]\n\
+     #[privileges(filesystem.max_open_files(10))]\n\n\
+     def main() -> unit:\n\
+    \    unit\n";
   (* Temp project: app -> mid -> leaf, plus an orphan-impl fixture. *)
   let directory = Filename.temp_file "pia-strict-proj" ".pia" in
   Sys.remove directory;
@@ -4185,124 +4561,144 @@ let test_strict_and_transitive_lock () =
   let mid_dir = mkdir_all directory "mid" in
   let leaf_dir = mkdir_all directory "leaf" in
   let leaf_path = Filename.concat leaf_dir "leaf.pia" in
-  let leaf_source = "#[expose(value)]\n\ndef value() -> int:\n    return 42\n" in
+  let leaf_source =
+    "#[expose(value)]\n\ndef value() -> int:\n    return 42\n"
+  in
   write_text leaf_path leaf_source;
-  write_text (Filename.concat leaf_dir "pia.toml")
+  write_text
+    (Filename.concat leaf_dir "pia.toml")
     "[package]\nname = \"leaf\"\nversion = \"1.0.0\"\n";
-  write_text (Filename.concat mid_dir "mid.pia")
-    "#[expose(mid_value)]\n\nfrom leaf import value\n\n\
-     def mid_value() -> int:\n    return value() + 1\n";
-  write_text (Filename.concat mid_dir "pia.toml")
-    "[package]\nname = \"mid\"\nversion = \"0.2.0\"\n\n[dependencies]\n\
+  write_text
+    (Filename.concat mid_dir "mid.pia")
+    "#[expose(mid_value)]\n\n\
+     from leaf import value\n\n\
+     def mid_value() -> int:\n\
+    \    return value() + 1\n";
+  write_text
+    (Filename.concat mid_dir "pia.toml")
+    "[package]\n\
+     name = \"mid\"\n\
+     version = \"0.2.0\"\n\n\
+     [dependencies]\n\
      leaf = { path = \"../leaf\" }\n";
   let app_main_path = Filename.concat app_dir "main.pia" in
   let app_main_source =
-    "#[expose(main)]\nfrom mid import mid_value\nfrom std_io import print\n\n\
-     def main() -> unit:\n    print(to_str(mid_value()))\n"
+    "#[expose(main)]\n\
+     from mid import mid_value\n\
+     from std_io import print\n\n\
+     def main() -> unit:\n\
+    \    print(to_str(mid_value()))\n"
   in
   write_text app_main_path app_main_source;
   let app_toml strict =
-    "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-     mid = { path = \"../mid\" }\n\n[policy]\nstrict = "
-    ^ (if strict then "true" else "false") ^ "\n"
+    "[package]\n\
+     name = \"app\"\n\
+     version = \"0.1.0\"\n\n\
+     [dependencies]\n\
+     mid = { path = \"../mid\" }\n\n\
+     [policy]\n\
+     strict = "
+    ^ (if strict then "true" else "false")
+    ^ "\n"
   in
   write_text (Filename.concat app_dir "pia.toml") (app_toml false);
   (match Pia.Project.load_project_at app_dir with
-   | Error diagnostics ->
-       check "transitive lock: project loads" false;
-       prerr_endline (Diagnostic.render_all diagnostics)
-   | Ok project -> (
-       check "transitive lock: project loads" true;
-       (match Pia.Project.write_lock project with
-        | Error diagnostics ->
-            check "transitive lock: lock writes" false;
-            prerr_endline (Diagnostic.render_all diagnostics)
-        | Ok () ->
-            let lock_contents = read_text project.Pia.Project.lock_path in
-            check "transitive lock: leaf pinned transitively"
-              (string_contains lock_contents "\"name\":\"leaf\"");
-            check "transitive lock: contract_sha256 recorded"
-              (string_contains lock_contents "\"contract_sha256\":\"sha256:"));
-       (match Pia.Project.verify_project project with
-        | Ok () -> check "transitive lock: verify ok" true
-        | Error diagnostics ->
-            check "transitive lock: verify ok" false;
-            prerr_endline (Diagnostic.render_all diagnostics));
-       (match Pia.Project.install_project project with
-        | Error diagnostics ->
-            check "transitive lock: install vendors deps" false;
-            prerr_endline (Diagnostic.render_all diagnostics)
-        | Ok vendor_root ->
-            check "transitive lock: install vendors deps"
-              (Sys.file_exists
-                 (Filename.concat vendor_root "mid/mid.pia")
-               && Sys.file_exists
-                    (Filename.concat vendor_root "leaf/leaf.pia")));
-       (match
-          Pia.check_source ~source_name:app_main_path
-            ~contents:app_main_source
-            ~options:snippet_options ()
-        with
-        | Ok () -> check "transitive lock: app->mid->leaf resolves" true
-        | Error diagnostics ->
-            check "transitive lock: app->mid->leaf resolves" false;
-            prerr_endline (Diagnostic.render_all diagnostics));
-       write_text (Filename.concat app_dir "pia.toml") (app_toml true);
-       (match
-          Pia.check_source ~source_name:app_main_path
-            ~contents:app_main_source
-            ~options:snippet_options ()
-        with
-        | Ok () -> check "strict: project policy strict rejected undeclared" false
-        | Error diagnostics ->
-            check "strict: project policy strict rejected undeclared"
-              (has_code "E_STRICT_UNDECLARED" diagnostics));
-       write_text (Filename.concat app_dir "pia.toml") (app_toml false);
-       write_text leaf_path (leaf_source ^ "\n");
-       (match
-          Pia.check_source ~source_name:app_main_path
-            ~contents:app_main_source
-            ~options:snippet_options ()
-        with
-        | Ok () -> check "transitive lock: tampered leaf rejected" false
-        | Error diagnostics ->
-            check "transitive lock: tampered leaf rejected"
-              (has_code "E_LOCK" diagnostics));
-       write_text leaf_path leaf_source));
+  | Error diagnostics ->
+      check "transitive lock: project loads" false;
+      prerr_endline (Diagnostic.render_all diagnostics)
+  | Ok project ->
+      check "transitive lock: project loads" true;
+      (match Pia.Project.write_lock project with
+      | Error diagnostics ->
+          check "transitive lock: lock writes" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok () ->
+          let lock_contents = read_text project.Pia.Project.lock_path in
+          check "transitive lock: leaf pinned transitively"
+            (string_contains lock_contents "\"name\":\"leaf\"");
+          check "transitive lock: contract_sha256 recorded"
+            (string_contains lock_contents "\"contract_sha256\":\"sha256:"));
+      (match Pia.Project.verify_project project with
+      | Ok () -> check "transitive lock: verify ok" true
+      | Error diagnostics ->
+          check "transitive lock: verify ok" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
+      (match Pia.Project.install_project project with
+      | Error diagnostics ->
+          check "transitive lock: install vendors deps" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok vendor_root ->
+          check "transitive lock: install vendors deps"
+            (Sys.file_exists (Filename.concat vendor_root "mid/mid.pia")
+            && Sys.file_exists (Filename.concat vendor_root "leaf/leaf.pia")));
+      (match
+         Pia.check_source ~source_name:app_main_path ~contents:app_main_source
+           ~options:snippet_options ()
+       with
+      | Ok () -> check "transitive lock: app->mid->leaf resolves" true
+      | Error diagnostics ->
+          check "transitive lock: app->mid->leaf resolves" false;
+          prerr_endline (Diagnostic.render_all diagnostics));
+      write_text (Filename.concat app_dir "pia.toml") (app_toml true);
+      (match
+         Pia.check_source ~source_name:app_main_path ~contents:app_main_source
+           ~options:snippet_options ()
+       with
+      | Ok () -> check "strict: project policy strict rejected undeclared" false
+      | Error diagnostics ->
+          check "strict: project policy strict rejected undeclared"
+            (has_code "E_STRICT_UNDECLARED" diagnostics));
+      write_text (Filename.concat app_dir "pia.toml") (app_toml false);
+      write_text leaf_path (leaf_source ^ "\n");
+      (match
+         Pia.check_source ~source_name:app_main_path ~contents:app_main_source
+           ~options:snippet_options ()
+       with
+      | Ok () -> check "transitive lock: tampered leaf rejected" false
+      | Error diagnostics ->
+          check "transitive lock: tampered leaf rejected"
+            (has_code "E_LOCK" diagnostics));
+      write_text leaf_path leaf_source);
   (* Orphan impl fixture. *)
   let orphan_dir = mkdir_all directory "orphan" in
-  write_text (Filename.concat orphan_dir "render.pia")
+  write_text
+    (Filename.concat orphan_dir "render.pia")
     "#[expose(Render)]\n\ntrait Render:\n    def render(value: Self) -> str\n";
-  write_text (Filename.concat orphan_dir "point.pia")
+  write_text
+    (Filename.concat orphan_dir "point.pia")
     "#[expose(Point)]\n\nrecord Point:\n    x: int\n";
   let orphan_main_path = Filename.concat orphan_dir "main.pia" in
   let orphan_main =
-    "#[expose(main)]\n#[cap(stdio)]\n#[effect(stdio)]\n\
+    "#[expose(main)]\n\
+     #[cap(stdio)]\n\
+     #[effect(stdio)]\n\
      #[privileges(stdio.print)]\n\n\
-     from render import Render\nfrom point import Point\n\
+     from render import Render\n\
+     from point import Point\n\
      from std_io import print\n\n\
      impl Render for Point:\n\
-     \    def render(value: Point) -> str:\n\
-     \        return \"p\"\n\n\
-     def main() -> unit:\n    print(render(Point(x=1)))\n"
+    \    def render(value: Point) -> str:\n\
+    \        return \"p\"\n\n\
+     def main() -> unit:\n\
+    \    print(render(Point(x=1)))\n"
   in
   write_text orphan_main_path orphan_main;
   (match
      Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
        ~options:snippet_options ()
    with
-   | Ok () -> check "orphan: allowed in default mode" true
-   | Error diagnostics ->
-       check "orphan: allowed in default mode" false;
-       prerr_endline (Diagnostic.render_all diagnostics));
-  (match
-     Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
-       ~options:strict_options ()
-   with
-   | Ok () -> check "orphan: rejected in strict mode" false
-   | Error diagnostics ->
-       check "orphan: rejected in strict mode"
-         (has_code "E_TRAIT_ORPHAN" diagnostics))
+  | Ok () -> check "orphan: allowed in default mode" true
+  | Error diagnostics ->
+      check "orphan: allowed in default mode" false;
+      prerr_endline (Diagnostic.render_all diagnostics));
+  match
+    Pia.check_source ~source_name:orphan_main_path ~contents:orphan_main
+      ~options:strict_options ()
+  with
+  | Ok () -> check "orphan: rejected in strict mode" false
+  | Error diagnostics ->
+      check "orphan: rejected in strict mode"
+        (has_code "E_TRAIT_ORPHAN" diagnostics)
 
 let test_dep_package_src () =
   let directory = Filename.temp_file "pia-dep-src" ".pia" in
@@ -4330,15 +4726,20 @@ let test_dep_package_src () =
     "#[expose(greeting)]\n\ndef greeting() -> str:\n    return \"hi\"\n";
   write_text
     (Filename.concat directory "pia.toml")
-    "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+    "[package]\n\
+     name = \"demo\"\n\
+     version = \"0.1.0\"\n\n\
+     [dependencies]\n\
      dep = { path = \"deps/dep\" }\n";
   let main_path = Filename.concat directory "main.pia" in
   let main_source =
-    "from std_io import print\nfrom dep import greeting\n\n\
-     def main() -> unit:\n    print(greeting())\n"
+    "from std_io import print\n\
+     from dep import greeting\n\n\
+     def main() -> unit:\n\
+    \    print(greeting())\n"
   in
   write_text main_path main_source;
-  (match Pia.Project.load_project_at directory with
+  match Pia.Project.load_project_at directory with
   | Error diagnostics ->
       check "dep src: project loads" false;
       prerr_endline (Diagnostic.render_all diagnostics)
@@ -4353,67 +4754,68 @@ let test_dep_package_src () =
               ~options:snippet_options ()
           with
           | Ok () -> check "dep src: import resolves under dep src" true
-          | Error diagnostics ->
+          | Error diagnostics -> (
               check "dep src: import resolves under dep src" false;
               prerr_endline (Diagnostic.render_all diagnostics);
-          (match
-             Pia.build_source ~source_name:main_path ~contents:main_source
-               ~options:snippet_options ()
-           with
-          | Error diagnostics ->
-              check "dep src: builds" false;
-              prerr_endline (Diagnostic.render_all diagnostics)
-          | Ok artifact ->
-              let log_path = artifact ^ ".test.log" in
-              let status =
-                Sys.command
-                  (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-                  ^ " 2>&1")
-              in
-              let output =
-                let channel = open_in_bin log_path in
-                Fun.protect
-                  ~finally:(fun () -> close_in_noerr channel)
-                  (fun () ->
-                    really_input_string channel (in_channel_length channel))
-              in
-              check "dep src: runs" (status = 0);
-              check_string "dep src: output" "hi\n" output))))
+              match
+                Pia.build_source ~source_name:main_path ~contents:main_source
+                  ~options:snippet_options ()
+              with
+              | Error diagnostics ->
+                  check "dep src: builds" false;
+                  prerr_endline (Diagnostic.render_all diagnostics)
+              | Ok artifact ->
+                  let log_path = artifact ^ ".test.log" in
+                  let status =
+                    Sys.command
+                      (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+                     ^ " 2>&1")
+                  in
+                  let output =
+                    let channel = open_in_bin log_path in
+                    Fun.protect
+                      ~finally:(fun () -> close_in_noerr channel)
+                      (fun () ->
+                        really_input_string channel (in_channel_length channel))
+                  in
+                  check "dep src: runs" (status = 0);
+                  check_string "dep src: output" "hi\n" output)))
 
 let () =
-  Harness.finish [
-    test_rejections;
-    test_cross_module;
-    test_contract;
-    test_test_snapshots;
-    test_formatter;
-    test_cli_tools;
-    test_c_backend;
-    test_extended_c_backend;
-    test_runtime_errors_catchable;
-    test_tls_and_routes;
-    test_generic_stdlib;
-    test_stdlib_libraries;
-    test_local_module_precedence;
-    test_strict_c_warnings;
-    test_bare_none;
-    test_gated_primitives;
-    test_lsp_protocol;
-    test_dap_protocol;
-    test_build_cache;
-    test_user_c_link;
-    test_pia_pion_program;
-    test_gc_stress;
-    test_piai_consumable;
-    test_contract_roundtrip;
-    test_piai_signing;
-    test_piai_linking;
-    test_piai_v2_linking;
-    test_piai_generic_linking;
-    test_piai_lifetime_linking;
-    test_pia_lockfile;
-    test_source_map;
-    test_privileges;
-    test_strict_and_transitive_lock;
-    test_dep_package_src;
-  ]
+  Harness.finish
+    [
+      test_rejections;
+      test_cross_module;
+      test_contract;
+      test_test_snapshots;
+      test_formatter;
+      test_cli_tools;
+      test_c_backend;
+      test_extended_c_backend;
+      test_runtime_errors_catchable;
+      test_tls_and_routes;
+      test_generic_stdlib;
+      test_stdlib_libraries;
+      test_local_module_precedence;
+      test_strict_c_warnings;
+      test_bare_none;
+      test_gated_primitives;
+      test_lsp_protocol;
+      test_dap_protocol;
+      test_build_cache;
+      test_user_c_link;
+      test_pia_pion_program;
+      test_gc_stress;
+      test_piai_consumable;
+      test_contract_roundtrip;
+      test_piai_signing;
+      test_piai_linking;
+      test_piai_v2_linking;
+      test_piai_generic_linking;
+      test_piai_lifetime_linking;
+      test_pia_lockfile;
+      test_source_map;
+      test_privileges;
+      test_strict_and_transitive_lock;
+      test_dep_package_src;
+    ]

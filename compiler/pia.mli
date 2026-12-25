@@ -9,6 +9,7 @@ module Ed25519 : sig
   val sign : string -> string -> string
   val verify : string -> string -> string -> bool
 end
+
 module Pia_format = Pia_format
 module Source_file = Source_file
 module Span = Span
@@ -55,11 +56,11 @@ val contract_source_with_warnings :
   contents:string ->
   ?options:Driver.options ->
   unit ->
-  ((string * Diagnostic.t list), Diagnostic.t list) result
+  (string * Diagnostic.t list, Diagnostic.t list) result
 
 val build_source_with_warnings :
   source_name:string ->
   contents:string ->
   ?options:Driver.options ->
   unit ->
-  ((string * Diagnostic.t list), Diagnostic.t list) result
+  (string * Diagnostic.t list, Diagnostic.t list) result

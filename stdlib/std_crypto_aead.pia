@@ -1,0 +1,59 @@
+#[expose(AeadStream, aead_encrypt_new, aead_decrypt_new, aead_update, aead_encrypt_final, aead_decrypt_final, encrypt_with_nonce, decrypt_with_nonce, encrypt, decrypt)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
+#[cap(crypto, rng)]
+#[effect(crypto, fail, rng)]
+
+from std_crypto_error import CryptoError, CiphertextTooShort, _map_crypto_error, _classify_crypto_error
+from std_crypto_random import random_bytes
+from std_string import slice
+
+-- Opaque streaming AEAD context (encrypt or decrypt direction fixed at creation).
+opaque AeadStream
+-- Start a streaming AEAD encryption (key 32 bytes, nonce 12 bytes).
+#[privileges(crypto.encrypt)]
+def aead_encrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, CryptoError]:
+    _map_crypto_error(__aead_enc_new(key, nonce, aad))
+-- Start a streaming AEAD decryption (key 32 bytes, nonce 12 bytes).
+#[privileges(crypto.decrypt)]
+def aead_decrypt_new(key: str, nonce: str, aad: str) -> result[AeadStream, CryptoError]:
+    _map_crypto_error(__aead_dec_new(key, nonce, aad))
+-- Process one chunk; decrypt streams release plaintext before tag verification at final.
+#[privileges(crypto.encrypt, crypto.decrypt)]
+def aead_update(stream: AeadStream, chunk: str) -> result[str, CryptoError]:
+    _map_crypto_error(__aead_stream_update(stream, chunk))
+-- Finish encryption, returning the Poly1305 tag.
+#[privileges(crypto.encrypt)]
+def aead_encrypt_final(stream: AeadStream) -> result[str, CryptoError]:
+    _map_crypto_error(__aead_enc_final(stream))
+-- Finish decryption, verifying the 16-byte tag (Err(AuthenticationFailed) on mismatch).
+#[privileges(crypto.decrypt)]
+def aead_decrypt_final(stream: AeadStream, tag: str) -> result[unit, CryptoError]:
+    _map_crypto_error(__aead_dec_final(stream, tag))
+-- AEAD with a caller nonce (12 bytes); prefer encrypt unless determinism is required.
+#[privileges(crypto.encrypt)]
+def encrypt_with_nonce(key: str, nonce: str, plaintext: str, aad: str = "") -> result[str, CryptoError]:
+    return _map_crypto_error(__chacha20_poly1305_encrypt(key, nonce, plaintext, aad))
+-- AEAD decrypt with a caller nonce; tag mismatch is Err(AuthenticationFailed).
+#[privileges(crypto.decrypt)]
+def decrypt_with_nonce(key: str, nonce: str, ciphertext: str, aad: str = "") -> result[str, CryptoError]:
+    return _map_crypto_error(__chacha20_poly1305_decrypt(key, nonce, ciphertext, aad))
+-- ChaCha20-Poly1305 AEAD with a fresh random nonce prepended to the ciphertext.
+#[privileges(crypto.encrypt, rng.bytes)]
+def encrypt(key: str, plaintext: str, aad: str = "") -> result[str, CryptoError]:
+    match __random_bytes(12):
+        case Err(error):
+            return Err(_classify_crypto_error(error))
+        case Ok(nonce):
+            match __chacha20_poly1305_encrypt(key, nonce, plaintext, aad):
+                case Err(error):
+                    return Err(_classify_crypto_error(error))
+                case Ok(ciphertext):
+                    return Ok(nonce + ciphertext)
+-- Reverse encrypt; Err(AuthenticationFailed) on tag mismatch, Err(CiphertextTooShort) under 28 bytes.
+#[privileges(crypto.decrypt)]
+def decrypt(key: str, data: str, aad: str = "") -> result[str, CryptoError]:
+    if len(data) < 28:
+        return Err(CiphertextTooShort)
+    let nonce = slice(data, 0, 12)
+    let ciphertext = slice(data, 12, len(data))
+    return _map_crypto_error(__chacha20_poly1305_decrypt(key, nonce, ciphertext, aad))

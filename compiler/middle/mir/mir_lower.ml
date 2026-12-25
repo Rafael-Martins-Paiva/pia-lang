@@ -6,8 +6,7 @@ let with_fresh_counter = Check_session.with_fresh_counter
 
 (* Loop back-edge safepoint: lets compute-only loops observe task
    cancellation and stop-the-world collection requests. *)
-let safepoint_statement =
-  Expr (mir_call (mir_var "pia_gc_safepoint") [])
+let safepoint_statement = Expr (mir_call (mir_var "pia_gc_safepoint") [])
 
 let rec lower_mir_expression (expression : mir_expression) =
   match expression.node with
@@ -36,7 +35,8 @@ let rec lower_mir_expression (expression : mir_expression) =
         | MapLiteral entries ->
             MapLiteral
               (List.map
-                 (fun (k, v) -> (lower_mir_expression k, lower_mir_expression v))
+                 (fun (k, v) ->
+                   (lower_mir_expression k, lower_mir_expression v))
                  entries)
         | SetLiteral items -> SetLiteral (List.map lower_mir_expression items)
         | ArrayLiteral items ->
@@ -153,8 +153,7 @@ and lower_mir_statement = function
             (fun (case : mir_select_case) ->
               {
                 case with
-                select_expr =
-                  Option.map lower_mir_expression case.select_expr;
+                select_expr = Option.map lower_mir_expression case.select_expr;
                 select_body = lower_mir_block case.select_body;
               })
             cases,
@@ -229,8 +228,7 @@ and desugar_mir_for name collection body span =
        jumps straight to the loop head) still advances the index;
        the index is synthetic and unobservable in the body, whose
        element binding is read before the increment. *)
-    While
-      (condition, safepoint_statement :: item :: increment :: body, span);
+    While (condition, safepoint_statement :: item :: increment :: body, span);
   ]
 
 and is_simple (expression : mir_expression) =
@@ -287,9 +285,7 @@ and hoist_expression (expression : mir_expression) =
       let prefix, items = hoist_many items in
       (prefix, { expression with node = List items })
   | MapLiteral entries ->
-      let flattened =
-        List.concat_map (fun (k, v) -> [ k; v ]) entries
-      in
+      let flattened = List.concat_map (fun (k, v) -> [ k; v ]) entries in
       let prefix, flattened = hoist_many flattened in
       let rec regroup = function
         | k :: v :: rest -> (k, v) :: regroup rest
@@ -388,6 +384,3 @@ and normalize_statement = function
 and lower_mir_block statements =
   with_fresh_counter (fun () ->
       List.concat_map lower_mir_statement_or_for statements)
-
-
-

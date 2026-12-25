@@ -1,0 +1,59 @@
+-- Stdlib hot-path smoke benchmark (see scripts/bench.sh): linear
+-- string assembly, JSON encode/decode round-trip, list sort/map,
+-- and a SHA-256 chain. Deterministic work with checksum asserts so
+-- the phases cannot silently become no-ops.
+#[expose(main)]
+#[privileges(crypto.hash, stdio.print)]
+#[cap(crypto, stdio)]
+#[effect(crypto, fail, stdio)]
+
+from std_crypto import sha256_hex
+from std_io import print
+from std_json import Int, List, Json, dumps, parse
+from std_list import map, range, reverse, sort, sum
+from std_string import join, new_builder, builder_push, builder_build, split, repeat
+
+def inc(value: int) -> int:
+    return value + 1
+
+def main() -> unit:
+    -- StringBuilder: amortized-linear assembly of 3000 chunks.
+    let builder = new_builder()
+    let mut i = 0
+    while i < 3000:
+        builder_push(builder, "abcdefghij")
+        i = i + 1
+    let assembled = builder_build(builder)
+    assert len(assembled) == 30000
+
+    -- split/join over a large comma-separated text.
+    let joined = join(split(repeat("abcdefghij", 1000), "abcdefghij"), ",")
+    assert len(joined) == 1000
+
+    -- JSON: encode 300 ints, parse back, re-encode identically.
+    let mut values: list[Json] = []
+    let mut j = 0
+    while j < 300:
+        values = values + [Int(j)]
+        j = j + 1
+    let text = dumps(List(values))
+    match parse(text):
+        case Ok(parsed):
+            assert dumps(parsed) == text
+        case Err(error):
+            panic("json round-trip failed: " + to_str(error))
+
+    -- List: sort a reversed range and map a function over it.
+    let sorted = sort(reverse(range(0, 2000)))
+    assert sum(sorted) == 1999000
+    assert sum(map(inc, sorted)) == 2001000
+
+    -- SHA-256 chain: each round hashes the previous hex digest.
+    let mut digest = sha256_hex("pia-bench-seed")
+    let mut k = 0
+    while k < 1000:
+        digest = sha256_hex(digest)
+        k = k + 1
+    assert len(digest) == 64
+
+    print("stdlib bench ok")

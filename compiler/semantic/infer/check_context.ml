@@ -55,8 +55,7 @@ let create module_name function_info aliases registry =
     ref_origins = ref [];
   }
 
-let with_function_info context function_info =
-  { context with function_info }
+let with_function_info context function_info = { context with function_info }
 
 let is_linear_type registry type_ =
   match Check_types.prune type_ with
@@ -69,8 +68,7 @@ let is_linear_type registry type_ =
       | None -> false)
   | _ -> false
 
-let linear_fail message =
-  Check_error.fail ~code:"E_LINEAR" ~message ()
+let linear_fail message = Check_error.fail ~code:"E_LINEAR" ~message ()
 
 (* Innermost borrow mode for a variable, if any. *)
 let innermost_borrow_mode ctx name =
@@ -81,15 +79,10 @@ let innermost_borrow_mode ctx name =
   in
   search ctx.borrows
 
-let is_mut_borrowed ctx name =
-  innermost_borrow_mode ctx name = Some Mut
-
+let is_mut_borrowed ctx name = innermost_borrow_mode ctx name = Some Mut
 let linear_snapshot ctx = !(ctx.linear_frames)
-
 let linear_restore ctx snapshot = ctx.linear_frames := snapshot
-
-let linear_push_frame ctx =
-  ctx.linear_frames := [] :: !(ctx.linear_frames)
+let linear_push_frame ctx = ctx.linear_frames := [] :: !(ctx.linear_frames)
 
 let linear_pop_frame ctx =
   match !(ctx.linear_frames) with
@@ -105,8 +98,8 @@ let linear_pop_frame ctx =
           else if count < 0 then
             linear_fail
               ("linear value `" ^ name
-             ^ "` is moved on some paths only; it may be dropped unused \
-                or used after being moved"))
+             ^ "` is moved on some paths only; it may be dropped unused or \
+                used after being moved"))
         frame
 
 (* Join per-path frame stacks (same shape, derived from one snapshot):
@@ -117,9 +110,7 @@ let linear_join ctx snapshots =
   | [] -> ()
   | [ only ] -> ctx.linear_frames := only
   | _ ->
-      let frame_count =
-        List.length (List.hd snapshots)
-      in
+      let frame_count = List.length (List.hd snapshots) in
       let joined_frames =
         List.init frame_count (fun frame_index ->
             let base_frame = List.nth (List.hd snapshots) frame_index in
@@ -128,7 +119,9 @@ let linear_join ctx snapshots =
                 let counts =
                   List.map
                     (fun snapshot ->
-                      match List.assoc_opt name (List.nth snapshot frame_index) with
+                      match
+                        List.assoc_opt name (List.nth snapshot frame_index)
+                      with
                       | Some count -> count
                       | None -> 0)
                     snapshots
@@ -153,8 +146,7 @@ let linear_find frames name =
   in
   search frames
 
-let linear_binding_count ctx name =
-  linear_find !(ctx.linear_frames) name
+let linear_binding_count ctx name = linear_find !(ctx.linear_frames) name
 
 let linear_set_count frames name count =
   let rec search = function
@@ -162,10 +154,10 @@ let linear_set_count frames name count =
     | frame :: rest ->
         if List.mem_assoc name frame then
           (let rec update = function
-            | [] -> []
-            | (candidate, current) :: entries ->
-                if candidate = name then (candidate, count) :: entries
-                else (candidate, current) :: update entries
+             | [] -> []
+             | (candidate, current) :: entries ->
+                 if candidate = name then (candidate, count) :: entries
+                 else (candidate, current) :: update entries
            in
            update frame)
           :: rest
@@ -181,7 +173,7 @@ let linear_bind ctx name type_ =
 
 let linear_use ctx name type_ =
   if List.exists (fun (candidate, _, _) -> candidate = name) ctx.borrows then ()
-  else if is_linear_type ctx.registry type_ then begin
+  else if is_linear_type ctx.registry type_ then (
     if ctx.in_loop then
       linear_fail
         ("linear value `" ^ name
@@ -191,29 +183,27 @@ let linear_use ctx name type_ =
     | Some 1 ->
         linear_fail
           ("linear value `" ^ name
-         ^ "` is used more than once; linear values must be used exactly \
-            once (use `clone` or a `borrow` block to borrow explicitly)")
+         ^ "` is used more than once; linear values must be used exactly once \
+            (use `clone` or a `borrow` block to borrow explicitly)")
     | Some count when count < 0 ->
         linear_fail
           ("linear value `" ^ name
          ^ "` may already have been moved on another path")
     | Some _ ->
-        ctx.linear_frames :=
-          linear_set_count !(ctx.linear_frames) name 1
-  end
+        ctx.linear_frames := linear_set_count !(ctx.linear_frames) name 1)
 
 let linear_release ctx name type_ =
   if is_linear_type ctx.registry type_ then
     match linear_find !(ctx.linear_frames) name with
-    | Some 1 -> ctx.linear_frames := linear_set_count !(ctx.linear_frames) name 0
+    | Some 1 ->
+        ctx.linear_frames := linear_set_count !(ctx.linear_frames) name 0
     | _ -> ()
 
 let linear_assign ctx name type_ =
   if is_linear_type ctx.registry type_ then
     match linear_find !(ctx.linear_frames) name with
     | Some _ ->
-        ctx.linear_frames :=
-          linear_set_count !(ctx.linear_frames) name 0
+        ctx.linear_frames := linear_set_count !(ctx.linear_frames) name 0
     | None -> linear_bind ctx name type_
 
 let is_future_type type_ =
@@ -252,8 +242,7 @@ let rec expr_references_var name expression =
   | Ast.Variable var_name -> var_name = name
   | Ast.Closure closure ->
       List.exists
-        (fun (_, _, default) ->
-          opt_exists (expr_references_var name) default)
+        (fun (_, _, default) -> opt_exists (expr_references_var name) default)
         closure.closure_params
       || List.exists (stmt_references_var name) closure.closure_body
   | Ast.Call (callee, arguments) | Ast.CallIndirect (callee, arguments) ->
@@ -262,7 +251,9 @@ let rec expr_references_var name expression =
            (fun (argument : Ast.argument) ->
              expr_references_var name argument.Ast.value)
            arguments
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.List items
+  | Ast.Tuple items
+  | Ast.SetLiteral items
   | Ast.ArrayLiteral items ->
       List.exists (expr_references_var name) items
   | Ast.MapLiteral entries ->
@@ -318,12 +309,10 @@ and stmt_references_var name statement =
   | Ast.Let let_decl -> expr_references_var name let_decl.Ast.let_value
   | Ast.Assign (_, value, _) -> expr_references_var name value
   | Ast.FieldAssign (_, _, value, _) -> expr_references_var name value
-  | Ast.NestedFieldAssign (_, _, value, _) ->
-      expr_references_var name value
+  | Ast.NestedFieldAssign (_, _, value, _) -> expr_references_var name value
   | Ast.IndexAssign (_, index, value, _) ->
       expr_references_var name index || expr_references_var name value
-  | Ast.Return (value, _) ->
-      opt_exists (expr_references_var name) value
+  | Ast.Return (value, _) -> opt_exists (expr_references_var name) value
   | Ast.If if_stmt ->
       expr_references_var name if_stmt.Ast.condition
       || List.exists (stmt_references_var name) if_stmt.Ast.then_body
@@ -342,8 +331,7 @@ and stmt_references_var name statement =
       expr_references_var name collection
       || List.exists (stmt_references_var name) body
   | Ast.With (_, body, _) -> List.exists (stmt_references_var name) body
-  | Ast.Borrow (_, _, _, body, _) ->
-      List.exists (stmt_references_var name) body
+  | Ast.Borrow (_, _, _, body, _) -> List.exists (stmt_references_var name) body
   | Ast.SpawnScope (body, _) -> List.exists (stmt_references_var name) body
   | Ast.Select (cases, _) ->
       List.exists
@@ -372,7 +360,9 @@ let rec expr_contains_escaping_closure typed_borrowed_vars expression =
              expr_contains_escaping_closure typed_borrowed_vars
                argument.Ast.value)
            arguments
-  | Ast.List items | Ast.Tuple items | Ast.SetLiteral items
+  | Ast.List items
+  | Ast.Tuple items
+  | Ast.SetLiteral items
   | Ast.ArrayLiteral items ->
       List.exists (expr_contains_escaping_closure typed_borrowed_vars) items
   | Ast.MapLiteral entries ->
@@ -403,8 +393,7 @@ let rec expr_contains_escaping_closure typed_borrowed_vars expression =
                   (stmt_contains_escaping_closure typed_borrowed_vars)
                   case.Ast.body)
            cases
-  | Ast.Raise value ->
-      expr_contains_escaping_closure typed_borrowed_vars value
+  | Ast.Raise value -> expr_contains_escaping_closure typed_borrowed_vars value
   | Ast.Try (body, cases) ->
       List.exists (stmt_contains_escaping_closure typed_borrowed_vars) body
       || List.exists
@@ -442,8 +431,8 @@ let rec expr_contains_escaping_closure typed_borrowed_vars expression =
       || expr_contains_escaping_closure typed_borrowed_vars index
   | Ast.Propagate expr ->
       expr_contains_escaping_closure typed_borrowed_vars expr
-  | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _
-  | Ast.ConstructorValue _ ->
+  | Ast.Literal _ | Ast.Variable _ | Ast.Constructor _ | Ast.ConstructorValue _
+    ->
       false
 
 and stmt_contains_escaping_closure typed_borrowed_vars statement =
@@ -451,8 +440,7 @@ and stmt_contains_escaping_closure typed_borrowed_vars statement =
   | Ast.Expr expression ->
       expr_contains_escaping_closure typed_borrowed_vars expression
   | Ast.Let let_decl ->
-      expr_contains_escaping_closure typed_borrowed_vars
-        let_decl.Ast.let_value
+      expr_contains_escaping_closure typed_borrowed_vars let_decl.Ast.let_value
   | Ast.Assign (_, value, _) ->
       expr_contains_escaping_closure typed_borrowed_vars value
   | Ast.FieldAssign (_, _, value, _) ->
@@ -463,9 +451,7 @@ and stmt_contains_escaping_closure typed_borrowed_vars statement =
       expr_contains_escaping_closure typed_borrowed_vars index
       || expr_contains_escaping_closure typed_borrowed_vars value
   | Ast.Return (value, _) ->
-      opt_exists
-        (expr_contains_escaping_closure typed_borrowed_vars)
-        value
+      opt_exists (expr_contains_escaping_closure typed_borrowed_vars) value
   | Ast.If if_stmt ->
       expr_contains_escaping_closure typed_borrowed_vars if_stmt.Ast.condition
       || List.exists
@@ -521,8 +507,7 @@ let rec type_contains_undeclared_ref lifetimes type_ =
           lifetime <> "" && not (List.mem lifetime lifetimes)
         else false
       in
-      undeclared
-      || List.exists (type_contains_undeclared_ref lifetimes) args
+      undeclared || List.exists (type_contains_undeclared_ref lifetimes) args
   | Check_types.TList element | Check_types.TOption element ->
       type_contains_undeclared_ref lifetimes element
   | Check_types.TTuple items ->
@@ -546,7 +531,8 @@ let rec type_contains_undeclared_ref lifetimes type_ =
            (fun (_, _, tys) ->
              List.exists (type_contains_undeclared_ref lifetimes) tys)
            generic.Check_types.generic_constraint_args
-      || type_contains_undeclared_ref lifetimes generic.Check_types.generic_return
+      || type_contains_undeclared_ref lifetimes
+           generic.Check_types.generic_return
   | Check_types.TVar var ->
       String.starts_with ~prefix:"'" var.name
       && not (List.mem var.name lifetimes)
@@ -569,12 +555,11 @@ let lifetime_outlives bounds a b =
 let ref_type_lifetime type_ =
   match Check_types.prune type_ with
   | Check_types.TNamed (name, [ element ])
-    when String.starts_with ~prefix:"&" name ->
+    when String.starts_with ~prefix:"&" name -> (
       let raw = String.sub name 1 (String.length name - 1) in
       let parts = String.split_on_char ' ' raw in
-      (match parts with
-      | lifetime :: rest ->
-          Some (lifetime, List.mem "mut" rest, name, element)
+      match parts with
+      | lifetime :: rest -> Some (lifetime, List.mem "mut" rest, name, element)
       | [] -> None)
   | _ -> None
 
@@ -582,15 +567,14 @@ let ref_type_lifetime type_ =
    actual &'a T to the expected &'b T when 'a outlives 'b under
    [bounds] (mutability identical); otherwise unchanged. *)
 let coerce_ref_lifetime bounds actual expected =
-  match
-    (ref_type_lifetime actual, ref_type_lifetime expected)
-  with
-  | Some (actual_lt, actual_mut, _, element), Some (expected_lt, expected_mut, expected_name, _) ->
+  match (ref_type_lifetime actual, ref_type_lifetime expected) with
+  | ( Some (actual_lt, actual_mut, _, element),
+      Some (expected_lt, expected_mut, expected_name, _) ) ->
       if
         actual_mut = expected_mut
         && (lifetime_outlives bounds actual_lt expected_lt
-            || String.starts_with ~prefix:"'__elided" actual_lt
-            || String.starts_with ~prefix:"'__elided" expected_lt)
+           || String.starts_with ~prefix:"'__elided" actual_lt
+           || String.starts_with ~prefix:"'__elided" expected_lt)
       then Check_types.TNamed (expected_name, [ element ])
       else actual
   | _ -> actual
@@ -606,13 +590,13 @@ let rec coerce_lifetime_types bounds actual expected =
   let actual = Check_types.prune actual in
   let expected = Check_types.prune expected in
   match (ref_type_lifetime actual, ref_type_lifetime expected) with
-  | Some (actual_lt, actual_mut, _, element),
-    Some (expected_lt, expected_mut, expected_name, expected_element) ->
+  | ( Some (actual_lt, actual_mut, _, element),
+      Some (expected_lt, expected_mut, expected_name, expected_element) ) ->
       if
         actual_mut = expected_mut
         && (lifetime_outlives bounds actual_lt expected_lt
-            || String.starts_with ~prefix:"'__elided" actual_lt
-            || String.starts_with ~prefix:"'__elided" expected_lt)
+           || String.starts_with ~prefix:"'__elided" actual_lt
+           || String.starts_with ~prefix:"'__elided" expected_lt)
       then
         Check_types.TNamed
           ( expected_name,
@@ -624,18 +608,17 @@ let rec coerce_lifetime_types bounds actual expected =
         when is_lifetime_var_name actual_var.name
              && is_lifetime_var_name expected_var.name
              && (lifetime_outlives bounds actual_var.name expected_var.name
-                 || String.starts_with ~prefix:"'__elided" actual_var.name
-                 || String.starts_with ~prefix:"'__elided" expected_var.name) ->
+                || String.starts_with ~prefix:"'__elided" actual_var.name
+                || String.starts_with ~prefix:"'__elided" expected_var.name) ->
           expected
-      | Check_types.TNamed (actual_name, actual_args),
-        Check_types.TNamed (expected_name, expected_args)
+      | ( Check_types.TNamed (actual_name, actual_args),
+          Check_types.TNamed (expected_name, expected_args) )
         when actual_name = expected_name
              && List.length actual_args = List.length expected_args ->
           Check_types.TNamed
             ( actual_name,
-              List.map2
-                (coerce_lifetime_types bounds)
-                actual_args expected_args )
+              List.map2 (coerce_lifetime_types bounds) actual_args expected_args
+            )
       | Check_types.TList actual_item, Check_types.TList expected_item ->
           Check_types.TList
             (coerce_lifetime_types bounds actual_item expected_item)
@@ -648,8 +631,8 @@ let rec coerce_lifetime_types bounds actual expected =
             (List.map2
                (coerce_lifetime_types bounds)
                actual_items expected_items)
-      | Check_types.TResult (actual_ok, actual_err),
-        Check_types.TResult (expected_ok, expected_err) ->
+      | ( Check_types.TResult (actual_ok, actual_err),
+          Check_types.TResult (expected_ok, expected_err) ) ->
           Check_types.TResult
             ( coerce_lifetime_types bounds actual_ok expected_ok,
               coerce_lifetime_types bounds actual_err expected_err )
@@ -668,8 +651,8 @@ let rec check_lifetime_types bounds actual expected =
     Check_error.fail ~code:"E_BORROW"
       ~message:
         ("lifetime `" ^ actual_lt ^ "` does not outlive `" ^ expected_lt
-       ^ "`; declare a lifetime bound `" ^ actual_lt ^ ": "
-       ^ expected_lt ^ "`")
+       ^ "`; declare a lifetime bound `" ^ actual_lt ^ ": " ^ expected_lt ^ "`"
+        )
       ()
   in
   (* Reference heads are left to unification/coercion above (their
@@ -677,32 +660,28 @@ let rec check_lifetime_types bounds actual expected =
      for declared lifetime variables in named/structural types,
      whose phantom variables would otherwise unify freely. *)
   match (actual, expected) with
-      | Check_types.TVar actual_var, Check_types.TVar expected_var
-        when is_lifetime_var_name actual_var.name
-             && is_lifetime_var_name expected_var.name
-             && not (lifetime_outlives bounds actual_var.name expected_var.name) ->
-          fail_bound actual_var.name expected_var.name
-      | Check_types.TNamed (actual_name, actual_args),
-        Check_types.TNamed (expected_name, expected_args)
-        when actual_name = expected_name
-             && List.length actual_args = List.length expected_args ->
-          List.iter2
-            (check_lifetime_types bounds)
-            actual_args expected_args
-      | Check_types.TList actual_item, Check_types.TList expected_item ->
-          check_lifetime_types bounds actual_item expected_item
-      | Check_types.TOption actual_item, Check_types.TOption expected_item ->
-          check_lifetime_types bounds actual_item expected_item
-      | Check_types.TTuple actual_items, Check_types.TTuple expected_items
-        when List.length actual_items = List.length expected_items ->
-          List.iter2
-            (check_lifetime_types bounds)
-            actual_items expected_items
-      | Check_types.TResult (actual_ok, actual_err),
-        Check_types.TResult (expected_ok, expected_err) ->
-          check_lifetime_types bounds actual_ok expected_ok;
-          check_lifetime_types bounds actual_err expected_err
-      | _ -> ()
+  | Check_types.TVar actual_var, Check_types.TVar expected_var
+    when is_lifetime_var_name actual_var.name
+         && is_lifetime_var_name expected_var.name
+         && not (lifetime_outlives bounds actual_var.name expected_var.name) ->
+      fail_bound actual_var.name expected_var.name
+  | ( Check_types.TNamed (actual_name, actual_args),
+      Check_types.TNamed (expected_name, expected_args) )
+    when actual_name = expected_name
+         && List.length actual_args = List.length expected_args ->
+      List.iter2 (check_lifetime_types bounds) actual_args expected_args
+  | Check_types.TList actual_item, Check_types.TList expected_item ->
+      check_lifetime_types bounds actual_item expected_item
+  | Check_types.TOption actual_item, Check_types.TOption expected_item ->
+      check_lifetime_types bounds actual_item expected_item
+  | Check_types.TTuple actual_items, Check_types.TTuple expected_items
+    when List.length actual_items = List.length expected_items ->
+      List.iter2 (check_lifetime_types bounds) actual_items expected_items
+  | ( Check_types.TResult (actual_ok, actual_err),
+      Check_types.TResult (expected_ok, expected_err) ) ->
+      check_lifetime_types bounds actual_ok expected_ok;
+      check_lifetime_types bounds actual_err expected_err
+  | _ -> ()
 
 let typed_borrowed_vars (ctx : t) =
   List.filter_map
@@ -715,12 +694,7 @@ let typed_borrowed_vars (ctx : t) =
 
 let check_no_typed_borrow_escape (ctx : t) expression ?span () =
   let borrowed = typed_borrowed_vars ctx in
-  if
-    borrowed <> []
-    && expr_contains_escaping_closure borrowed expression
-  then
+  if borrowed <> [] && expr_contains_escaping_closure borrowed expression then
     Check_error.fail ~code:"E_BORROW"
-      ~message:
-        "closure capturing a borrowed value escapes its borrow region"
+      ~message:"closure capturing a borrowed value escapes its borrow region"
       ?span ()
-

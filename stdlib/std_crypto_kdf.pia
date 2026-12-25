@@ -1,0 +1,107 @@
+#[expose(pbkdf2_sha256, derive_key, hkdf, argon2id, hash_password, verify_password)]
+#[privileges(crypto.decrypt, crypto.encrypt, crypto.hash, crypto.key_exchange, crypto.kdf, crypto.mac, crypto.sign, crypto.verify, rng.bytes)]
+#[cap(crypto, rng)]
+#[effect(crypto, fail, rng)]
+
+from std_crypto_error import CryptoError, InvalidLength, _map_crypto_error, _classify_crypto_error
+from std_crypto_hash import hmac_sha256
+from std_crypto_codecs import to_hex, from_hex, _byte_at, _byte_value
+from std_crypto_random import random_bytes, secure_eq
+from std_string import slice, split, trim
+
+def _is_digit(character: str) -> bool:
+    return character >= "0" and character <= "9"
+def _parse_uint(text: str) -> option[int]:
+    if len(text) == 0:
+        return None
+    let mut value = 0
+    let mut index = 0
+    while index < len(text):
+        let character = text[index]
+        if not _is_digit(character):
+            return None
+        let digit = _byte_value(character) - 48
+        if value > (9223372036854775807 - digit) / 10:
+            return None
+        value = value * 10 + digit
+        index = index + 1
+    return Some(value)
+-- PBKDF2-HMAC-SHA256 derived key of dklen bytes.
+#[privileges(crypto.kdf)]
+def pbkdf2_sha256(password: str, salt: str, iterations: int, dklen: int) -> result[str, CryptoError]:
+    return _map_crypto_error(__pbkdf2_sha256(password, salt, iterations, dklen))
+-- pbkdf2_sha256 with a 32-byte output.
+#[privileges(crypto.kdf)]
+def derive_key(password: str, salt: str, iterations: int) -> result[str, CryptoError]:
+    return _map_crypto_error(__pbkdf2_sha256(password, salt, iterations, 32))
+-- HKDF (RFC 5869): extract with HMAC(salt, ikm), expand in
+-- 32-byte blocks T(i) = HMAC(PRK, T(i-1) || info || i).
+-- HKDF-SHA256 (RFC 5869) expand to length bytes (1..8160, else Err(InvalidLength)).
+#[privileges(crypto.mac)]
+def hkdf(salt: str, ikm: str, info: str, length: int) -> result[str, CryptoError]:
+    if length <= 0 or length > 8160:
+        return Err(InvalidLength)
+    let prk = hmac_sha256(salt, ikm)
+    let mut output = ""
+    let mut previous = ""
+    let mut block = 1
+    while len(output) < length:
+        previous = hmac_sha256(prk, previous + info + _byte_at(block))
+        output = output + previous
+        block = block + 1
+    return Ok(slice(output, 0, length))
+-- Argon2id (via libsodium crypto_pwhash when available):
+-- salt must be 16 bytes; opslimit/memlimit are passed through to
+-- the library (typical interactive values: ops=2, mem=64MiB).
+-- Argon2id (libsodium when available): 16-byte salt, caller ops/memory limits; Err(LibraryUnavailable) without libsodium.
+#[privileges(crypto.kdf)]
+def argon2id(password: str, salt: str, out_len: int, opslimit: int, memlimit: int) -> result[str, CryptoError]:
+    _map_crypto_error(__argon2id(password, salt, out_len, opslimit, memlimit))
+-- Iteration counts are capped well below the denial-of-service
+-- range: `verify_password` takes the count from the (possibly
+-- attacker-supplied) encoded string, so an unbounded value there
+-- is a CPU exhaustion vector at login endpoints.
+-- Encode a password hash as pbkdf2-sha256$iterations$salt_hex$dk_hex (iterations 1..2000000).
+#[privileges(crypto.kdf, rng.bytes)]
+def hash_password(password: str, iterations: int = 600000) -> result[str, CryptoError]:
+    if iterations < 1 or iterations > 2000000:
+        return Err(InvalidLength)
+    match __random_bytes(16):
+        case Err(error):
+            return Err(_classify_crypto_error(error))
+        case Ok(salt):
+            match __pbkdf2_sha256(password, salt, iterations, 32):
+                case Err(error):
+                    return Err(_classify_crypto_error(error))
+                case Ok(derived):
+                    return Ok("pbkdf2-sha256$" + to_str(iterations) + "$" + to_hex(salt) + "$" + to_hex(derived))
+-- Constant-time verify against hash_password output; false on malformed encodings.
+#[privileges(crypto.kdf)]
+def verify_password(password: str, encoded: str) -> bool:
+    match split(encoded, "$"):
+        case [algorithm, iter_text, salt_hex, dk_hex, ...extra]:
+            if len(extra) > 0 or algorithm != "pbkdf2-sha256":
+                return false
+            match _parse_uint(trim(iter_text)):
+                case None:
+                    return false
+                case Some(iterations):
+                    if iterations < 1 or iterations > 2000000:
+                        return false
+                    match from_hex(salt_hex):
+                        case Err(_error):
+                            return false
+                        case Ok(salt):
+                            match from_hex(dk_hex):
+                                case Err(_error):
+                                    return false
+                                case Ok(expected):
+                                    if len(expected) == 0 or len(expected) > 256:
+                                        return false
+                                    match __pbkdf2_sha256(password, salt, iterations, len(expected)):
+                                        case Err(_error):
+                                            return false
+                                        case Ok(actual):
+                                            return secure_eq(actual, expected)
+        case _:
+            return false

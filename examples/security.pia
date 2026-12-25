@@ -6,9 +6,9 @@
 from std_io import print, print_html, secure_log
 from std_security import secret, untrusted
 from std_html import escape_html
-from std_net import trust_url_text
-from std_sql import prepare
-from std_path import confine
+from std_net import trust_url_text, net_error_text
+from std_sql import prepare, sql_error_text
+from std_path import confine, path_error_text
 
 def main() -> unit:
     let api_key = secret("s3cr3t-key")
@@ -21,14 +21,14 @@ def main() -> unit:
             print(to_str(query.sql))
             print(query.params)
         case Err(error):
-            print("sql: " + error)
+            print("sql: " + sql_error_text(error))
     match trust_url_text("http://127.0.0.1/admin", ["127.0.0.1"]):
         case Ok(_url):
             print("trusted loopback (unexpected)")
         case Err(error):
-            print("blocked: " + error)
+            print("blocked: " + net_error_text(error))
     match confine("/srv/app", "static/index.html"):
         case Ok(safe_path):
             print(to_str(safe_path))
         case Err(error):
-            print("confine: " + error)
+            print("confine: " + path_error_text(error))

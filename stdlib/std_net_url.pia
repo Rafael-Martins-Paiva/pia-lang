@@ -1,0 +1,190 @@
+#[expose(Url, parse_url, header_value, _parse_uint, _parse_hex, _find_char, _contains_char, _find_text)]
+#[effect(fail)]
+
+from std_net_socket import NetError, InvalidUrl
+from std_string import slice, split, join, trim, lower, starts_with
+
+-- Parsed http URL: host, port (default 80), and path (default '/').
+record Url:
+    host: str
+    port: int
+    path: str
+def _is_digit(character: str) -> bool:
+    return character >= "0" and character <= "9"
+def _digit_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case _:
+            return -1
+def _hex_value(character: str) -> int:
+    match character:
+        case "0":
+            return 0
+        case "1":
+            return 1
+        case "2":
+            return 2
+        case "3":
+            return 3
+        case "4":
+            return 4
+        case "5":
+            return 5
+        case "6":
+            return 6
+        case "7":
+            return 7
+        case "8":
+            return 8
+        case "9":
+            return 9
+        case "a":
+            return 10
+        case "A":
+            return 10
+        case "b":
+            return 11
+        case "B":
+            return 11
+        case "c":
+            return 12
+        case "C":
+            return 12
+        case "d":
+            return 13
+        case "D":
+            return 13
+        case "e":
+            return 14
+        case "E":
+            return 14
+        case "f":
+            return 15
+        case "F":
+            return 15
+        case _:
+            return -1
+def _parse_uint(text: str) -> option[int]:
+    if len(text) == 0:
+        return None
+    let mut value = 0
+    let mut index = 0
+    while index < len(text):
+        let character = text[index]
+        if not _is_digit(character):
+            return None
+        let digit = _digit_value(character)
+        if value > (9223372036854775807 - digit) / 10:
+            return None
+        value = value * 10 + digit
+        index = index + 1
+    return Some(value)
+def _parse_hex(text: str) -> option[int]:
+    if len(text) == 0:
+        return None
+    let mut value = 0
+    let mut index = 0
+    while index < len(text):
+        let digit = _hex_value(text[index])
+        if digit < 0:
+            return None
+        if value > (2147483647 - digit) / 16:
+            return None
+        value = value * 16 + digit
+        index = index + 1
+    return Some(value)
+def _find_char(text: str, character: str, start: int) -> int:
+    let mut index = start
+    while index < len(text):
+        if text[index] == character:
+            return index
+        index = index + 1
+    return -1
+def _contains_char(text: str, character: str) -> bool:
+    return _find_char(text, character, 0) >= 0
+def _find_text(text: str, needle: str, start: int) -> int:
+    let mut index = start
+    while index + len(needle) <= len(text):
+        if slice(text, index, index + len(needle)) == needle:
+            return index
+        index = index + 1
+    return -1
+-- Parse an http:// URL into Url; https and malformed authorities are Err(InvalidUrl).
+#[privileges()]
+def parse_url(text: str) -> result[Url, NetError]:
+    if not starts_with(text, "http://"):
+        return Err(InvalidUrl)
+    let rest = slice(text, 7, len(text))
+    let slash = _find_char(rest, "/", 0)
+    let mut authority_end = len(rest)
+    let mut path = "/"
+    if slash >= 0:
+        authority_end = slash
+        path = slice(rest, slash, len(rest))
+    let mut authority = slice(rest, 0, authority_end)
+    let mut at = _find_char(authority, "@", 0)
+    while at >= 0:
+        authority = slice(authority, at + 1, len(authority))
+        at = _find_char(authority, "@", 0)
+    let mut host = authority
+    let mut port = 80
+    if starts_with(authority, "["):
+        let close = _find_char(authority, "]", 0)
+        if close < 0:
+            return Err(InvalidUrl)
+        host = slice(authority, 1, close)
+        if close + 1 < len(authority):
+            if authority[close + 1] != ":":
+                return Err(InvalidUrl)
+            match _parse_uint(slice(authority, close + 2, len(authority))):
+                case None:
+                    return Err(InvalidUrl)
+                case Some(parsed):
+                    port = parsed
+    else:
+        let colon = _find_char(authority, ":", 0)
+        if colon >= 0:
+            host = slice(authority, 0, colon)
+            match _parse_uint(slice(authority, colon + 1, len(authority))):
+                case None:
+                    return Err(InvalidUrl)
+                case Some(parsed):
+                    port = parsed
+    if host == "":
+        return Err(InvalidUrl)
+    if port < 1 or port > 65535:
+        return Err(InvalidUrl)
+    if _contains_char(path, " "):
+        return Err(InvalidUrl)
+    return Ok(Url(host=host, port=port, path=path))
+-- First header value with the given name (case-insensitive), or None.
+#[privileges()]
+def header_value(headers: list[(str, str)], name: str) -> option[str]:
+    let wanted = lower(name)
+    let mut index = 0
+    while index < len(headers):
+        match headers[index]:
+            case (entry_name, entry_value):
+                if lower(entry_name) == wanted:
+                    return Some(entry_value)
+        index = index + 1
+    return None

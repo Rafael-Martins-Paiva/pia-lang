@@ -7,11 +7,12 @@ let attribute_name raw =
         String.sub trimmed 0 open_paren |> String.trim |> String.lowercase_ascii
       in
       let rest =
-        String.sub trimmed (open_paren + 1) (String.length trimmed - open_paren - 1)
+        String.sub trimmed (open_paren + 1)
+          (String.length trimmed - open_paren - 1)
       in
       let payload_raw =
-        if String.length rest > 0 && rest.[String.length rest - 1] = ')'
-        then String.sub rest 0 (String.length rest - 1)
+        if String.length rest > 0 && rest.[String.length rest - 1] = ')' then
+          String.sub rest 0 (String.length rest - 1)
         else rest
       in
       (name, payload_raw)

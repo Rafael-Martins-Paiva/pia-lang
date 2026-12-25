@@ -1,7 +1,6 @@
 module Diagnostic = Pia.Diagnostic
 module Source_file = Pia.Source_file
 module Span = Pia.Span
-
 open Harness
 
 let snippet_options =
@@ -59,7 +58,8 @@ def main() -> unit:
     print(caller(Pair(1)))
 |pia};
   expect_error "trait rejects concrete invalid type" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ntrait Render:\n\
+    "from std_io import print\n\n\
+     trait Render:\n\
     \    def render(value: Self) -> str\n\
      impl Render for int:\n\
     \    def render(value: int) -> str:\n\
@@ -67,7 +67,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(render(1.5))";
   expect_error "trait rejects concrete type conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ntrait Render:\n\
+    "from std_io import print\n\n\
+     trait Render:\n\
     \    def render(left: Self, right: Self) -> bool\n\
      impl Render for int:\n\
     \    def render(left: int, right: int) -> bool:\n\
@@ -75,7 +76,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(render(1, \"x\"))";
   expect_error "trait rejects type argument conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ntrait Render:\n\
+    "from std_io import print\n\n\
+     trait Render:\n\
     \    def render(left: Self, right: Self) -> bool\n\
      impl Render for int:\n\
     \    def render(left: int, right: int) -> bool:\n\
@@ -167,7 +169,8 @@ def main() -> unit:
     \    def render(value: int, extra: int) -> str:\n\
     \        return to_str(value)";
   expect_error "trait rejects ambiguous method" "E_TRAIT_METHOD_AMBIGUOUS"
-    "from std_io import print\n\ntrait Render:\n\
+    "from std_io import print\n\n\
+     trait Render:\n\
     \    def render(value: Self) -> str\n\
      impl Render for int:\n\
     \    def render(value: int) -> str:\n\
@@ -206,8 +209,7 @@ def render_it[T](value: T) -> str where T: Render:
         (string_contains rendered "\"kind\":\"trait\""
         && string_contains rendered "\"name\":\"Render\""
         && string_contains rendered "\"type_signature\":\"(Self) -> str\""
-        && string_contains rendered
-             "\"implementations\":[{\"target\":\"int\""
+        && string_contains rendered "\"implementations\":[{\"target\":\"int\""
         && string_contains rendered "\"methods\":[\"render\"]");
       match
         Pia.contract_source ~source_name:"test.pia"
@@ -268,8 +270,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait C backend builds" false;
@@ -339,7 +340,8 @@ def main() -> unit:
     \        return 1";
   expect_error "trait rejects concrete type argument mismatch"
     "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    def first(value: Self) -> T\n\
      impl Container[int] for list[int]:\n\
     \    def first(value: list[int]) -> int:\n\
@@ -347,7 +349,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(first([\"x\"]))";
   expect_error "trait rejects concrete type argument conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    def first(value: Self) -> T\n\
      impl Container[int] for list[int]:\n\
     \    def first(value: list[int]) -> int:\n\
@@ -355,7 +358,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(first([1, \"x\"]))";
   expect_error "trait rejects where type argument mismatch" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    def first(value: Self) -> T\n\
      impl Container[int] for list[int]:\n\
     \    def first(value: list[int]) -> int:\n\
@@ -365,7 +369,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(first_int([\"x\"]))";
   expect_error "trait rejects where type argument conflict" "E_TYPE_MISMATCH"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    def first(value: Self) -> T\n\
      impl Container[int] for list[int]:\n\
     \    def first(value: list[int]) -> int:\n\
@@ -375,7 +380,8 @@ def main() -> unit:
      def main()->unit:\n\
     \    print(first_int([1, \"x\"]))";
   expect_error "trait rejects wrong where type argument" "E_TYPE_CONSTRAINT"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    def first(value: Self) -> T\n\
      impl Container[int] for list[int]:\n\
     \    def first(value: list[int]) -> int:\n\
@@ -472,8 +478,7 @@ def first_it[X, T](input: X) -> T where X: Container[T]:
       check "container contract impl target"
         (string_contains rendered
            "\"implementations\":[{\"target\":\"list[int]\""
-        && string_contains rendered
-             "\"trait_type_args\":[{\"kind\":\"int\"}]");
+        && string_contains rendered "\"trait_type_args\":[{\"kind\":\"int\"}]");
       match
         Pia.contract_source ~source_name:"test.pia"
           ~contents:
@@ -536,8 +541,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "container C backend builds" false;
@@ -683,8 +687,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "checked kind runtime dictionary C backend builds" false;
@@ -918,7 +921,8 @@ def main() -> unit:
     "trait Container[T]:\n    def first(value: Self) -> Self::Item";
   expect_error "associated rejects concrete type argument conflict"
     "E_TYPE_MISMATCH"
-    "from std_io import print\n\ntrait Container[T]:\n\
+    "from std_io import print\n\n\
+     trait Container[T]:\n\
     \    type Item\n\
     \    def first(value: Self) -> Self::Item\n\
      impl Container[int] for list[int]:\n\
@@ -1076,8 +1080,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "associated C backend builds" false;
@@ -1138,8 +1141,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "runtime dictionary C backend builds" false;
@@ -1194,8 +1196,7 @@ def main() -> unit:
       check "PiaDict dictionary records"
         (string_contains generated_and_runtime "typedef struct PiaDict PiaDict;"
         && string_contains generated_and_runtime "struct PiaDict {");
-      check "PiaDict key"
-        (string_contains generated_and_runtime "char *key;");
+      check "PiaDict key" (string_contains generated_and_runtime "char *key;");
       check "PiaDict concrete dispatch targets"
         (string_contains generated_and_runtime
            "char **concrete_dispatch_targets;"
@@ -1218,8 +1219,9 @@ def main() -> unit:
         (string_contains generated_and_runtime "concrete_dispatch_count");
       check "shared PiaDict key only (assoc/nested/rendered dropped)"
         (string_contains generated_and_runtime "char *key;"
-        && not (string_contains generated_and_runtime
-                  "pia_dictionary_add_associated_type"));
+        && not
+             (string_contains generated_and_runtime
+                "pia_dictionary_add_associated_type"));
       if status <> 0 then prerr_endline output
 
 let test_supertraits () =
@@ -1346,13 +1348,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "supertrait dispatch builds" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -1370,11 +1371,11 @@ def main() -> unit:
         (String.concat "\n" [ "42"; "42"; "42"; "int"; "7"; "nums"; "" ])
         output;
       if status <> 0 then prerr_endline output;
-  let constrained_name =
-    Filename.concat directory "constrained_methods.pia"
-  in
-  let constrained_source =
-    {pia|from std_io import print
+      let constrained_name =
+        Filename.concat directory "constrained_methods.pia"
+      in
+      let constrained_source =
+        {pia|from std_io import print
 
 
 trait Converter:
@@ -1410,37 +1411,38 @@ def main() -> unit:
     print(label("x"))
     print(via_convert(7))
 |pia}
-  in
-  (match
-     Pia.build_source ~source_name:constrained_name
-       ~contents:constrained_source
-       ~options:snippet_options ()
-   with
-  | Error diagnostics ->
-      check "constrained generic trait methods build" false;
-      prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
-      let log_path = artifact ^ ".test.log" in
-      let status =
-        Sys.command
-          (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
       in
-      let output =
-        let channel = open_in_bin log_path in
-        Fun.protect
-          ~finally:(fun () -> close_in_noerr channel)
-          (fun () -> really_input_string channel (in_channel_length channel))
-      in
-      check_string "constrained generic trait methods output"
-        (String.concat "\n"
-           [ "hello"; "42"; "2.5"; "int"; "42"; "hi"; "echoer"; "7"; "" ])
-        output;
-      check "constrained generic trait methods run" (status = 0);
-      if status <> 0 then prerr_endline output;
-      Sys.remove artifact);
-  expect_error "impl constraints must match trait method constraints"
-    "E_TRAIT_METHOD"
-    {pia|
+      (match
+         Pia.build_source ~source_name:constrained_name
+           ~contents:constrained_source ~options:snippet_options ()
+       with
+      | Error diagnostics ->
+          check "constrained generic trait methods build" false;
+          prerr_endline (Diagnostic.render_all diagnostics)
+      | Ok artifact ->
+          let log_path = artifact ^ ".test.log" in
+          let status =
+            Sys.command
+              (Filename.quote artifact ^ " > " ^ Filename.quote log_path
+             ^ " 2>&1")
+          in
+          let output =
+            let channel = open_in_bin log_path in
+            Fun.protect
+              ~finally:(fun () -> close_in_noerr channel)
+              (fun () ->
+                really_input_string channel (in_channel_length channel))
+          in
+          check_string "constrained generic trait methods output"
+            (String.concat "\n"
+               [ "hello"; "42"; "2.5"; "int"; "42"; "hi"; "echoer"; "7"; "" ])
+            output;
+          check "constrained generic trait methods run" (status = 0);
+          if status <> 0 then prerr_endline output;
+          Sys.remove artifact);
+      expect_error "impl constraints must match trait method constraints"
+        "E_TRAIT_METHOD"
+        {pia|
 trait Converter:
     def convert[U: Ordered](value: Self, src: U) -> U
 
@@ -1448,17 +1450,18 @@ impl Converter for int:
     def convert[U](value: int, src: U) -> U:
         return src
 |pia};
-      (match
-         Pia.contract_source ~source_name ~contents:source
-           ~options:snippet_options ()
-       with
+      match
+        Pia.contract_source ~source_name ~contents:source
+          ~options:snippet_options ()
+      with
       | Error _ -> check "supertrait contract renders supertraits" false
       | Ok rendered ->
           check "supertrait contract renders supertraits"
             (string_contains rendered
                "\"supertraits\":[{\"name\":\"supertraits::Sized\""
-             && string_contains rendered
-                  "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[{\"kind\":\"var\",\"name\":\"T\"}]}]"))
+            && string_contains rendered
+                 "\"supertraits\":[{\"name\":\"supertraits::Source\",\"type_args\":[{\"kind\":\"var\",\"name\":\"T\"}]}]"
+            ))
 
 let test_trait_coherence () =
   let directory = Filename.temp_file "pia-coherence" ".pia" in
@@ -1527,8 +1530,7 @@ impl Render for int:
         (fun () -> really_input_string channel (in_channel_length channel))
     in
     match
-      Pia.check_source ~source_name:path ~contents
-        ~options:snippet_options ()
+      Pia.check_source ~source_name:path ~contents ~options:snippet_options ()
     with
     | Ok () -> check label true
     | Error diagnostics ->
@@ -1543,8 +1545,7 @@ impl Render for int:
         (fun () -> really_input_string channel (in_channel_length channel))
     in
     match
-      Pia.check_source ~source_name:path ~contents
-        ~options:snippet_options ()
+      Pia.check_source ~source_name:path ~contents ~options:snippet_options ()
     with
     | Ok () -> check label false
     | Error diagnostics -> check label (has_code code diagnostics)
@@ -1572,8 +1573,7 @@ def main() -> unit:
          (let channel = open_in_bin main_path in
           Fun.protect
             ~finally:(fun () -> close_in_noerr channel)
-            (fun () ->
-              really_input_string channel (in_channel_length channel)))
+            (fun () -> really_input_string channel (in_channel_length channel)))
        ~options:snippet_options ()
    with
   | Error diagnostics ->
@@ -1598,13 +1598,14 @@ def main() -> unit:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:a_path ~contents:a_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:a_path ~contents:a_source
+      ~options:object_options ()
+  with
   | Error _ -> check "coherence: contract duplicate setup builds object" false
-  | Ok _artifact -> (
-      write_text (Filename.concat directory "a.piai")
+  | Ok _artifact ->
+      write_text
+        (Filename.concat directory "a.piai")
         (match
            Pia.contract_source ~source_name:a_path ~contents:a_source
              ~options:snippet_options ()
@@ -1624,9 +1625,8 @@ impl Render for int:
 def main() -> unit:
     let _ = render(1)
 |pia};
-      check_file_code
-        "coherence: duplicate impl against contract rejected"
-        "E_TRAIT_IMPL_DUPLICATE" main2_path))
+      check_file_code "coherence: duplicate impl against contract rejected"
+        "E_TRAIT_IMPL_DUPLICATE" main2_path
 
 let test_trait_method_defaults () =
   expect_error "required trait method without default must be implemented"
@@ -1676,13 +1676,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait defaults build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -1700,9 +1699,10 @@ def main() -> unit:
       check "trait defaults run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(Greeter)]
 
 trait Greeter:
@@ -1714,8 +1714,8 @@ impl Greeter for int:
     def name(value: int) -> str:
         return "int"
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "trait default contract renders body" false
       | Ok rendered ->
           check "trait default contract renders body"
@@ -1741,8 +1741,7 @@ let test_associated_type_defaults () =
   in
   let run_program label source_name source expected =
     match
-      Pia.build_source ~source_name ~contents:source
-        ~options:snippet_options ()
+      Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
     with
     | Error diagnostics ->
         check label false;
@@ -1751,8 +1750,7 @@ let test_associated_type_defaults () =
         let log_path = artifact ^ ".test.log" in
         let status =
           Sys.command
-            (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-            ^ " 2>&1")
+            (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
         in
         let output = read_text log_path in
         check_string label expected output;
@@ -1814,15 +1812,16 @@ def first_item[X](input: X) -> X::Item where X: Container[int]:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:dep_path ~contents:dep_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:dep_path ~contents:dep_source
+      ~options:object_options ()
+  with
   | Error diagnostics ->
       check "associated defaults contract object builds" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok _artifact -> (
-      write_text (Filename.concat directory "dep.piai")
+  | Ok _artifact ->
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
@@ -1843,7 +1842,7 @@ def main() -> unit:
       in
       write_text main_path main_source;
       run_program "associated defaults contract output" main_path main_source
-        "5\n"))
+        "5\n"
 
 let test_generic_trait_methods () =
   expect_error "generic method type parameters must match the trait"
@@ -1894,13 +1893,12 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "generic trait methods build" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok artifact ->
+  | Ok artifact -> (
       let log_path = artifact ^ ".test.log" in
       let status =
         Sys.command
@@ -1919,9 +1917,10 @@ def main() -> unit:
       check "generic trait methods run" (status = 0);
       if status <> 0 then prerr_endline output;
       Sys.remove artifact;
-      (match
-         Pia.contract_source ~source_name ~contents:
-           {pia|
+      match
+        Pia.contract_source ~source_name
+          ~contents:
+            {pia|
 #[expose(Converter)]
 
 trait Converter:
@@ -1931,8 +1930,8 @@ impl Converter for int:
     def convert[U](value: int, src: U) -> U:
         return src
 |pia}
-           ~options:snippet_options ()
-       with
+          ~options:snippet_options ()
+      with
       | Error _ -> check "generic method contract renders type params" false
       | Ok rendered ->
           check "generic method contract renders type params"
@@ -1963,8 +1962,7 @@ trait Container[T]:
   in
   let run_program label source_name source expected =
     match
-      Pia.build_source ~source_name ~contents:source
-        ~options:snippet_options ()
+      Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
     with
     | Error diagnostics ->
         check label false;
@@ -1973,8 +1971,7 @@ trait Container[T]:
         let log_path = artifact ^ ".test.log" in
         let status =
           Sys.command
-            (Filename.quote artifact ^ " > " ^ Filename.quote log_path
-            ^ " 2>&1")
+            (Filename.quote artifact ^ " > " ^ Filename.quote log_path ^ " 2>&1")
         in
         let output = read_text log_path in
         check_string label expected output;
@@ -2034,15 +2031,16 @@ def get_first[X](input: X, key: str) -> X::Item[str] where X: Container[int]:
   let object_options =
     { snippet_options with Pia__Check_session.emit_object = true }
   in
-  (match
-     Pia.build_source ~source_name:dep_path ~contents:dep_source
-       ~options:object_options ()
-   with
+  match
+    Pia.build_source ~source_name:dep_path ~contents:dep_source
+      ~options:object_options ()
+  with
   | Error diagnostics ->
       check "generic associated contract object builds" false;
       prerr_endline (Diagnostic.render_all diagnostics)
-  | Ok _artifact -> (
-      write_text (Filename.concat directory "dep.piai")
+  | Ok _artifact ->
+      write_text
+        (Filename.concat directory "dep.piai")
         (match
            Pia.contract_source ~source_name:dep_path ~contents:dep_source
              ~options:snippet_options ()
@@ -2063,7 +2061,7 @@ def main() -> unit:
       in
       write_text main_path main_source;
       run_program "generic associated contract output" main_path main_source
-        "[k, k]\n"))
+        "[k, k]\n"
 
 let test_trait_specialization () =
   check_ok "generic impl plus specialized impl typecheck"
@@ -2250,8 +2248,7 @@ impl['a: Show, T] Render for Box[T]:
     def render(value: Self) -> str:
         return "x"
 |pia};
-  expect_error "impl lifetime bound where type constraint rejected"
-    "E_BORROW"
+  expect_error "impl lifetime bound where type constraint rejected" "E_BORROW"
     {pia|
 record Box['a, T]:
     value: T
@@ -2329,8 +2326,9 @@ def main() -> unit:
     print(f(Box(value=1)))
 |pia};
   (match
-     Pia.contract_source ~source_name:"test.pia" ~contents:
-       {pia|
+     Pia.contract_source ~source_name:"test.pia"
+       ~contents:
+         {pia|
 #[expose(Box, Render)]
 
 record Box['a, T]:
@@ -2345,13 +2343,12 @@ impl['a: 'b, 'b, T: Show] Render for Box['a, T]:
 |pia}
        ~options:snippet_options ()
    with
-   | Error _ -> check "contract renders impl lifetime bounds" false
-   | Ok rendered ->
-       check "contract renders impl lifetime bounds"
-         (string_contains rendered
-            "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"
-         && string_contains rendered
-              "\"lifetime_params\":[\"'a\",\"'b\"]"));
+  | Error _ -> check "contract renders impl lifetime bounds" false
+  | Ok rendered ->
+      check "contract renders impl lifetime bounds"
+        (string_contains rendered
+           "\"lifetime_bounds\":[{\"from\":\"'a\",\"to\":\"'b\"}]"
+        && string_contains rendered "\"lifetime_params\":[\"'a\",\"'b\"]"));
   check_ok "trait method lifetime bounds shorten at dispatch"
     {pia|
 record Token:
@@ -2467,8 +2464,9 @@ trait Bad:
     def m['a, 'a](value: Self, r: &'a Token) -> int
 |pia};
   (match
-     Pia.contract_source ~source_name:"test.pia" ~contents:
-       {pia|
+     Pia.contract_source ~source_name:"test.pia"
+       ~contents:
+         {pia|
 #[expose(Token, Shorten2)]
 
 record Token:
@@ -2479,13 +2477,13 @@ trait Shorten2:
 |pia}
        ~options:snippet_options ()
    with
-   | Error _ -> check "contract renders trait method lifetime bounds" false
-   | Ok rendered ->
-       check "contract renders trait method lifetime bounds"
-         (string_contains rendered
-            "\"lifetime_bounds\":[{\"from\":\"'long\",\"to\":\"'short\"}]"
-          && string_contains rendered
-               "\"lifetime_params\":[\"'long\",\"'short\"]"));
+  | Error _ -> check "contract renders trait method lifetime bounds" false
+  | Ok rendered ->
+      check "contract renders trait method lifetime bounds"
+        (string_contains rendered
+           "\"lifetime_bounds\":[{\"from\":\"'long\",\"to\":\"'short\"}]"
+        && string_contains rendered "\"lifetime_params\":[\"'long\",\"'short\"]"
+        ));
   let directory = Filename.temp_file "pia-specialization" ".pia" in
   Sys.remove directory;
   Sys.mkdir directory 0o700;
@@ -2543,8 +2541,7 @@ def main() -> unit:
 |pia}
   in
   match
-    Pia.build_source ~source_name ~contents:source
-      ~options:snippet_options ()
+    Pia.build_source ~source_name ~contents:source ~options:snippet_options ()
   with
   | Error diagnostics ->
       check "trait specialization builds" false;
@@ -2579,20 +2576,21 @@ def main() -> unit:
       Sys.remove artifact
 
 let () =
-  Harness.finish [
-    test_user_defined_trait_constraints;
-    test_user_defined_trait_c_backend;
-    test_container_trait_type_arguments;
-    test_container_trait_c_backend;
-    test_checked_kind_runtime_dictionaries;
-    test_checked_associated_types;
-    test_checked_associated_types_c_backend;
-    test_checked_associated_types_runtime_dictionaries;
-    test_supertraits;
-    test_trait_coherence;
-    test_trait_method_defaults;
-    test_associated_type_defaults;
-    test_generic_trait_methods;
-    test_generic_associated_types;
-    test_trait_specialization;
-  ]
+  Harness.finish
+    [
+      test_user_defined_trait_constraints;
+      test_user_defined_trait_c_backend;
+      test_container_trait_type_arguments;
+      test_container_trait_c_backend;
+      test_checked_kind_runtime_dictionaries;
+      test_checked_associated_types;
+      test_checked_associated_types_c_backend;
+      test_checked_associated_types_runtime_dictionaries;
+      test_supertraits;
+      test_trait_coherence;
+      test_trait_method_defaults;
+      test_associated_type_defaults;
+      test_generic_trait_methods;
+      test_generic_associated_types;
+      test_trait_specialization;
+    ]

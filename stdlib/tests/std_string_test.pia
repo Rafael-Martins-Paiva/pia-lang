@@ -1,4 +1,4 @@
-from std_string import codepoints, char_count, utf8_valid, from_codepoints, lower_unicode, upper_unicode, new_builder, builder_push, builder_build, builder_len, repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float
+from std_string import codepoints, char_count, utf8_valid, from_codepoints, InvalidCodepoint, lower_unicode, upper_unicode, new_builder, builder_push, builder_build, builder_len, repeat, pad_left, pad_right, center, truncate, slice, capitalize, lines, words, is_empty, word_count, quote, trim, lower, upper, starts_with, ends_with, replace, split, join, try_parse_int, try_parse_float
 
 def main() -> unit:
     assert repeat("ab", 3) == "ababab"
@@ -67,8 +67,8 @@ def main() -> unit:
     assert not utf8_valid("\xc0\x80")
     assert not utf8_valid("\xe2\x82")
     assert from_codepoints([104, 233, 8364]) == Ok("hé€")
-    assert from_codepoints([55296]) == Err("invalid codepoint")
-    assert from_codepoints([-1]) == Err("invalid codepoint")
+    assert from_codepoints([55296]) == Err(InvalidCodepoint(55296))
+    assert from_codepoints([-1]) == Err(InvalidCodepoint(-1))
     assert lower_unicode("ÄÖÜ ÀÉÎ") == "äöü àéî"
     assert upper_unicode("äöü ß") == "ÄÖÜ ß"
     assert lower_unicode("ΣΣ") == "σσ"

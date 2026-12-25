@@ -7,6 +7,8 @@
   std_option.pia
   std_result.pia
   std_string.pia
+  std_string_builder.pia
+  std_string_unicode.pia
   std_path.pia
   std_io.pia
   std_set.pia
@@ -16,9 +18,25 @@
   std_time.pia
   std_rng.pia
   std_json.pia
+  std_json_value.pia
+  std_json_parse.pia
+  std_json_encode.pia
   std_net.pia
+  std_net_socket.pia
+  std_net_tls.pia
+  std_net_url.pia
+  std_net_http.pia
+  std_net_server.pia
   std_crypto.pia
+  std_crypto_error.pia
+  std_crypto_codecs.pia
+  std_crypto_hash.pia
+  std_crypto_random.pia
+  std_crypto_kdf.pia
+  std_crypto_aead.pia
+  std_crypto_asym.pia
   std_security.pia
   std_html.pia
   std_sql.pia
-  std_process.pia))
+  std_process.pia
+  std_cli.pia))

@@ -20,7 +20,9 @@ let check_duplicate_names ~code ~kind names =
     | [] -> ()
     | name :: rest ->
         if List.mem name seen then
-          Check_error.fail ~code ~message:("duplicate " ^ kind ^ " `" ^ name ^ "`") ();
+          Check_error.fail ~code
+            ~message:("duplicate " ^ kind ^ " `" ^ name ^ "`")
+            ();
         scan (name :: seen) rest
   in
   scan [] names
@@ -44,12 +46,11 @@ let register_module_shell registry module_name module_path
       Check_error.fail ~code:"E_IMPORT_DUPLICATE_MODULE"
         ~message:
           ("module `" ^ module_name ^ "` is defined by both `"
-          ^ existing.Check_registry.module_path ^ "` and `" ^ module_path
-          ^ "`")
+         ^ existing.Check_registry.module_path ^ "` and `" ^ module_path ^ "`")
         ~hints:
           [
-            "a logical module name must come from exactly one source \
-             file (folder file vs nested `module` in another file)";
+            "a logical module name must come from exactly one source file \
+             (folder file vs nested `module` in another file)";
           ]
         ()
   | _ -> ());
@@ -64,8 +65,10 @@ let register_module_shell registry module_name module_path
       module_effects;
       module_privileges;
       module_trust = Check_attributes.trust_of module_.attributes "trust";
-      module_policy = Check_attributes.attribute_payload "policy" module_.attributes;
-      module_confirmations = Check_attributes.validate_confirm module_.attributes;
+      module_policy =
+        Check_attributes.attribute_payload "policy" module_.attributes;
+      module_confirmations =
+        Check_attributes.validate_confirm module_.attributes;
     }
   in
   Hashtbl.replace registry.Check_registry.modules module_name module_info;
@@ -76,7 +79,9 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
     (fun item ->
       match item with
       | Ast.Record record ->
-          let qualified_name = Check_registry.qualified module_name record.name in
+          let qualified_name =
+            Check_registry.qualified module_name record.name
+          in
           Check_attributes.check_duplicate_attributes record.attributes;
           Check_attributes.validate_derive record.attributes;
           Hashtbl.replace registry.Check_registry.types qualified_name
@@ -99,14 +104,16 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
               ctor_type = qualified_name;
             }
       | Ast.Opaque opaque ->
-          let qualified_name = Check_registry.qualified module_name opaque.name in
+          let qualified_name =
+            Check_registry.qualified module_name opaque.name
+          in
           Check_attributes.check_duplicate_attributes opaque.attributes;
           (match Check_attributes.attribute "derive" opaque.attributes with
           | Some attribute when List.mem "show" attribute.payload ->
               Check_error.fail ~code:"E_DERIVE"
                 ~message:
                   ("opaque type `" ^ opaque.name
-                  ^ "` cannot derive show (it would expose its representation)")
+                 ^ "` cannot derive show (it would expose its representation)")
                 ()
           | _ -> ());
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
@@ -149,8 +156,11 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
             };
           List.iter
             (fun (case : Ast.enum_case) ->
-              let constructor_name = Check_registry.qualified module_name case.name in
-              Hashtbl.replace registry.Check_registry.constructors constructor_name
+              let constructor_name =
+                Check_registry.qualified module_name case.name
+              in
+              Hashtbl.replace registry.Check_registry.constructors
+                constructor_name
                 {
                   Check_patterns.ctor_qualified_name = constructor_name;
                   ctor_short_name = case.name;
@@ -160,7 +170,9 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
                 })
             enum.cases
       | Ast.TypeAlias type_alias ->
-          let qualified_name = Check_registry.qualified module_name type_alias.name in
+          let qualified_name =
+            Check_registry.qualified module_name type_alias.name
+          in
           Check_attributes.check_duplicate_attributes type_alias.attributes;
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
             type_alias.type_params;
@@ -181,7 +193,9 @@ let register_type_shells registry module_name (module_ : Ast.module_) =
           Hashtbl.replace registry.Check_registry.type_aliases qualified_name
             (module_name, type_alias.type_params, type_alias.target)
       | Ast.Exception exception_ ->
-          let constructor_name = Check_registry.qualified module_name exception_.name in
+          let constructor_name =
+            Check_registry.qualified module_name exception_.name
+          in
           Check_attributes.check_duplicate_attributes exception_.attributes;
           Hashtbl.replace registry.Check_registry.constructors constructor_name
             {
@@ -226,8 +240,7 @@ let canonical_type_constraint registry module_name aliases constraint_name =
   else
     let from_alias table =
       match Hashtbl.find_opt table constraint_name with
-      | Some target
-        when Hashtbl.mem registry.Check_registry.traits target ->
+      | Some target when Hashtbl.mem registry.Check_registry.traits target ->
           Some target
       | _ -> None
     in
@@ -244,7 +257,8 @@ let canonical_type_constraint registry module_name aliases constraint_name =
               relative_name
             else constraint_name)
 
-let projection_type_params registry module_name aliases (func : Ast.function_decl) =
+let projection_type_params registry module_name aliases
+    (func : Ast.function_decl) =
   List.concat_map
     (fun type_param ->
       let constraints =
@@ -257,7 +271,9 @@ let projection_type_params registry module_name aliases (func : Ast.function_dec
       in
       List.concat_map
         (fun constraint_name ->
-          match Hashtbl.find_opt registry.Check_registry.traits constraint_name with
+          match
+            Hashtbl.find_opt registry.Check_registry.traits constraint_name
+          with
           | Some trait ->
               List.map
                 (fun associated_type -> type_param ^ "::" ^ associated_type)
@@ -288,21 +304,22 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               (List.map
                  (fun (param : Ast.parameter) -> param.type_expr)
                  func.params
-               @ (match func.return_type with
-                  | Some return_type -> [ return_type ]
-                  | None -> []))
+              @
+              match func.return_type with
+              | Some return_type -> [ return_type ]
+              | None -> [])
               func.type_param_constraints func.type_param_constraint_args
           in
           let lifetime_params =
             lifetime_params @ inferred_lifetimes
             @ List.filter
                 (fun name ->
-                  not
-                    (List.mem name (lifetime_params @ inferred_lifetimes)))
+                  not (List.mem name (lifetime_params @ inferred_lifetimes)))
                 (Check_registry.lifetime_names_of_statements func.body)
           in
-          let lifetime_bounds, type_param_constraints,
-              type_param_constraint_args =
+          let ( lifetime_bounds,
+                type_param_constraints,
+                type_param_constraint_args ) =
             Check_registry.extract_lifetime_bounds lifetime_params
               func.type_param_constraints func.type_param_constraint_args
           in
@@ -316,8 +333,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
           in
           if Check_attributes.attribute "linear" func.attributes <> None then
             Check_error.fail ~code:"E_LINEAR"
-              ~message:"#[linear] is only valid on record, enum, and opaque types"
-              ();
+              ~message:
+                "#[linear] is only valid on record, enum, and opaque types" ();
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"parameter"
             (List.map (fun (param : Ast.parameter) -> param.name) func.params);
           check_duplicate_names ~code:"E_TYPE_PARAM" ~kind:"type parameter"
@@ -347,7 +364,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                   if
                     not
                       (List.mem constraint_name known_type_constraints
-                      || Hashtbl.mem registry.Check_registry.traits constraint_name)
+                      || Hashtbl.mem registry.Check_registry.traits
+                           constraint_name)
                   then
                     Check_error.fail ~code:"E_TYPE_CONSTRAINT"
                       ~message:
@@ -356,7 +374,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                         ^ String.concat ", "
                             (known_type_constraints
                             @ List.map
-                                (fun (_, trait) -> trait.Check_registry.trait_short_name)
+                                (fun (_, trait) ->
+                                  trait.Check_registry.trait_short_name)
                                 (Hashtbl.fold
                                    (fun key trait accumulated ->
                                      (key, trait) :: accumulated)
@@ -376,13 +395,14 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
             @ scheme_env lifetime_params lifetime_vars
           in
           let check_type type_expr =
-            Check_resolve.check_type_known_with_params module_name aliases registry
+            Check_resolve.check_type_known_with_params module_name aliases
+              registry
               (func.type_params @ projection_params @ lifetime_params)
               type_expr
           in
           let type_of type_expr =
-            Check_resolve.type_of_with_params module_name aliases registry func_type_env
-              type_expr
+            Check_resolve.type_of_with_params module_name aliases registry
+              func_type_env type_expr
           in
           let checked_type_constraint_args =
             List.map
@@ -402,7 +422,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                   if List.mem constraint_name known_type_constraints then 0
                   else
                     match
-                      Hashtbl.find_opt registry.Check_registry.traits constraint_name
+                      Hashtbl.find_opt registry.Check_registry.traits
+                        constraint_name
                     with
                     | Some trait -> List.length trait.trait_type_params
                     | None -> 0
@@ -423,9 +444,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
             let rec visit visited key accumulated =
               if List.mem key visited then accumulated
               else
-                match
-                  Hashtbl.find_opt registry.Check_registry.traits key
-                with
+                match Hashtbl.find_opt registry.Check_registry.traits key with
                 | None -> accumulated
                 | Some trait_info ->
                     List.fold_left
@@ -446,9 +465,10 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                         (fun (param, name, _) ->
                           if param = base then Some name else None)
                         checked_type_constraint_args
-                      @ (match List.assoc_opt base type_param_constraints with
-                         | Some names -> names
-                         | None -> [])
+                      @
+                      match List.assoc_opt base type_param_constraints with
+                      | Some names -> names
+                      | None -> []
                     in
                     if
                       not
@@ -461,15 +481,15 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                       Check_error.fail ~code:"E_TYPE_UNKNOWN"
                         ~message:
                           ("unknown type projection `" ^ base ^ "::"
-                          ^ associated ^ "`")
+                         ^ associated ^ "`")
                         ())
                 (Check_types.type_expr_projections type_expr))
             (List.map
                (fun (param : Ast.parameter) -> param.type_expr)
                func.params
             @ (match func.return_type with
-               | Some type_expr -> [ type_expr ]
-               | None -> [])
+              | Some type_expr -> [ type_expr ]
+              | None -> [])
             @ List.concat_map
                 (fun (_, _, arg_exprs) -> arg_exprs)
                 func.type_param_constraint_args);
@@ -500,14 +520,39 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 | [ symbol ] ->
                     if func.type_params <> [] then
                       Check_error.fail ~code:"E_FFI"
+                        ~message:"extern functions cannot have type parameters"
+                        ();
+                    (* SECURITY: the symbol is emitted verbatim into the
+                       generated C (`extern PValue <symbol>(...)`).
+                       Anything but a plain C identifier would be code
+                       injection through the attribute — from source or
+                       from an untrusted .piai contract alike. *)
+                    let valid_symbol =
+                      let len = String.length symbol in
+                      len > 0
+                      && (match symbol.[0] with
+                          | 'a' .. 'z' | 'A' .. 'Z' | '_' -> true
+                          | _ -> false)
+                      && (let rec loop index =
+                            index >= len
+                            || (match symbol.[index] with
+                                | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_'
+                                  ->
+                                    loop (index + 1)
+                                | _ -> false)
+                          in
+                          loop 1)
+                    in
+                    if not valid_symbol then
+                      Check_error.fail ~code:"E_FFI"
                         ~message:
-                          "extern functions cannot have type parameters"
+                          ("extern symbol `" ^ symbol
+                         ^ "` is not a plain C identifier")
                         ();
                     Some symbol
                 | _ ->
                     Check_error.fail ~code:"E_FFI"
-                      ~message:
-                        "#[extern(symbol)] expects exactly one C symbol"
+                      ~message:"#[extern(symbol)] expects exactly one C symbol"
                       ())
           in
           (* FFI isolation: native declarations live only in a module
@@ -520,15 +565,13 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
           | Some _ ->
               let module_declares_ffi =
                 match
-                  Hashtbl.find_opt registry.Check_registry.modules
-                    module_name
+                  Hashtbl.find_opt registry.Check_registry.modules module_name
                 with
-                | Some info ->
-                    (match info.Check_registry.module_privileges with
+                | Some info -> (
+                    match info.Check_registry.module_privileges with
                     | Some privileges ->
                         List.exists
-                          (fun p ->
-                            p.Check_attributes.priv_name = "ffi.native")
+                          (fun p -> p.Check_attributes.priv_name = "ffi.native")
                           privileges
                     | None -> false)
                 | None -> false
@@ -538,14 +581,13 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                   ~message:
                     ("extern declaration `" ^ func.name
                    ^ "` must live in a module declaring \
-                      #[privileges(ffi.native)] (isolated FFI layer); \
-                      wrap native calls behind safe exposed functions")
+                      #[privileges(ffi.native)] (isolated FFI layer); wrap \
+                      native calls behind safe exposed functions")
                   ~hints:
                     [
-                      "module UnsafeFFI:\n    \
-                       #[privileges(ffi.native)]\n    …";
-                      "expose only safe wrappers and opaque handles, \
-                       never raw pointers";
+                      "module UnsafeFFI:\n    #[privileges(ffi.native)]\n    …";
+                      "expose only safe wrappers and opaque handles, never raw \
+                       pointers";
                     ]
                   ());
           let info =
@@ -562,8 +604,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               func_attributes = func.attributes;
               func_caps =
                 (match
-                   ( func_extern,
-                     Check_attributes.caps_of func.attributes "cap" )
+                   (func_extern, Check_attributes.caps_of func.attributes "cap")
                  with
                 | Some _, None -> Some [ "unsafe" ]
                 | _, caps -> caps);
@@ -576,8 +617,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                 | _, effects -> effects);
               func_privileges =
                 (match
-                   ( func_extern,
-                     Check_attributes.privileges_of func.attributes )
+                   (func_extern, Check_attributes.privileges_of func.attributes)
                  with
                 | Some _, None ->
                     Some
@@ -589,7 +629,8 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
                       ]
                 | _, privileges -> privileges);
               func_trust = Check_attributes.trust_of func.attributes "trust";
-              func_secret_return = Check_attributes.secret_of func.attributes "data";
+              func_secret_return =
+                Check_attributes.secret_of func.attributes "data";
               func_exposed =
                 (not (String.starts_with ~prefix:"__trait_" func.name))
                 && (exposed_all || List.mem func.name exposed_names);
@@ -604,8 +645,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               Check_attributes.check_privilege_consistency
                 ~caps:info.Check_registry.func_caps
                 ~effects:info.Check_registry.func_effects privileges);
-          Hashtbl.replace registry.Check_registry.functions qualified_name
-            info;
+          Hashtbl.replace registry.Check_registry.functions qualified_name info;
           (* Signature propagation: instantiations of constrained
              record/enum types in parameters, return and constraint
              arguments must satisfy those types' constraints, through
@@ -615,8 +655,7 @@ let register_functions registry module_name (module_ : Ast.module_) aliases
               Check_traits.check_named_type_constraints registry info
                 param.param_type)
             params;
-          Check_traits.check_named_type_constraints registry info
-            return_type;
+          Check_traits.check_named_type_constraints registry info return_type;
           List.iter
             (fun (_, _, tys) ->
               List.iter
@@ -636,10 +675,13 @@ let register_values registry module_name (module_ : Ast.module_) aliases =
             match value.type_expr with
             | None -> Check_types.fresh_var ()
             | Some type_expr ->
-                Check_resolve.check_type_known module_name aliases registry type_expr;
+                Check_resolve.check_type_known module_name aliases registry
+                  type_expr;
                 Check_resolve.type_of module_name aliases registry type_expr
           in
-          let qualified_name = Check_registry.qualified module_name value.name in
+          let qualified_name =
+            Check_registry.qualified module_name value.name
+          in
           Hashtbl.replace registry.Check_registry.values qualified_name
             {
               Check_registry.value_qualified_name = qualified_name;
@@ -648,8 +690,7 @@ let register_values registry module_name (module_ : Ast.module_) aliases =
               value_type;
               value_attributes = value.attributes;
               value_secret = Check_attributes.secret_of value.attributes "data";
-              value_privileges =
-                Check_attributes.privileges_of value.attributes;
+              value_privileges = Check_attributes.privileges_of value.attributes;
             }
       | _ -> ())
     module_.items
@@ -694,7 +735,7 @@ let register_import registry module_name ~unseal ~release
         ("unknown name `" ^ short_name ^ "` in module `" ^ import_.module_name
        ^ "`")
       ?span:import_.span ();
-  if (not name_exposed) && (not unseal_allowed) then
+  if (not name_exposed) && not unseal_allowed then
     Check_error.fail ~code:"E_IMPORT_UNEXPOSED"
       ~message:
         ("`" ^ short_name ^ "` is not exposed by module `" ^ import_.module_name

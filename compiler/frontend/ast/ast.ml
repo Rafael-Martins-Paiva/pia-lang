@@ -42,8 +42,7 @@ and fstring_part = FLiteral of string | FExpression of expression
 and closure_decl = {
   closure_type_params : ident list;
   closure_type_param_constraints : (ident * ident list) list;
-  closure_type_param_constraint_args :
-    (ident * ident * type_expr list) list;
+  closure_type_param_constraint_args : (ident * ident * type_expr list) list;
   closure_params : (ident * type_expr * expression option) list;
   closure_mutable_params : ident list;
   closure_return : type_expr option;
@@ -307,12 +306,13 @@ and module_ = {
    is alive during checking. *)
 let expression_spans : (int, Span.t) Hashtbl.t = Hashtbl.create 1024
 
-let expression_key expression =
-  (* Physical identity via the object address as an int. If the
-     minor GC moves the node after registration the entry simply
-     misses (or, worst case, collides with a reused address and
-     yields a nearby span) — never a crash. *)
-  (Obj.magic (Obj.repr expression) : int)
+let expression_key expression : int =
+  (* Physical identity via the object address as an int. Registration
+     happens after the parser promotes the finished AST to the major
+     heap (see Parser.parse), whose objects do not move, and the
+     table is cleared per compilation, so keys stay valid for the
+     checking phase that consumes them. *)
+  Obj.magic (Obj.repr expression)
 
 let register_expression_span expression span =
   if Hashtbl.length expression_spans > 200000 then
@@ -321,3 +321,5 @@ let register_expression_span expression span =
 
 let span_of_expression expression =
   Hashtbl.find_opt expression_spans (expression_key expression)
+
+let clear_expression_spans () = Hashtbl.clear expression_spans

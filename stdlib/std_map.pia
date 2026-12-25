@@ -4,20 +4,25 @@
 -- index); iteration order is insertion order.
 type Map[K, V] = map[K, V]
 
+-- The empty map.
 def empty[K, V]() -> Map[K, V]:
     return {}
 
+-- Value for key, or None when absent.
 def get[K, V](value: Map[K, V], key: K) -> option[V] where K: Eq:
     if key in value:
         return Some(value[key])
     return None
 
+-- True when key is present.
 def contains_key[K, V](value: Map[K, V], key: K) -> bool where K: Eq:
     return key in value
 
+-- Map with key -> entry inserted or replaced.
 def put[K, V](value: Map[K, V], key: K, entry: V) -> Map[K, V] where K: Eq:
     return value + {key: entry}
 
+-- Map without key (unchanged when absent).
 def remove[K, V](value: Map[K, V], key: K) -> Map[K, V] where K: Eq:
     let mut output: map[K, V] = {}
     for entry_key in keys(value):
@@ -25,12 +30,15 @@ def remove[K, V](value: Map[K, V], key: K) -> Map[K, V] where K: Eq:
             output = output + {entry_key: value[entry_key]}
     return output
 
+-- Keys in insertion order.
 def keys[K, V](value: Map[K, V]) -> list[K]:
     return [entry_key for entry_key in value]
 
+-- Values in insertion order.
 def values[K, V](value: Map[K, V]) -> list[V]:
     return [value[entry_key] for entry_key in value]
 
+-- Map built from pairs in order; later pairs win on duplicate keys.
 def from_pairs[K, V](pairs: list[(K, V)]) -> Map[K, V] where K: Eq:
     let mut output: map[K, V] = {}
     for pair in pairs:
@@ -39,8 +47,10 @@ def from_pairs[K, V](pairs: list[(K, V)]) -> Map[K, V] where K: Eq:
                 output = output + {key: entry}
     return output
 
+-- Number of entries.
 def size[K, V](value: Map[K, V]) -> int:
     return len(value)
 
+-- True when the map has no entries.
 def is_empty[K, V](value: Map[K, V]) -> bool:
     return len(value) == 0

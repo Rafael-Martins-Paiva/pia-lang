@@ -61,9 +61,8 @@ for src in runtime/pia_runtime*.c; do
         echo "coverage: FAIL cannot parse gcov summary for $src: $summary"
         exit 1
     fi
-    set -- $pct
-    hit_pct=$1
-    lines_total=$2
+    hit_pct=${pct%% *}
+    lines_total=${pct##* }
     lines_hit=$(awk -v p="$hit_pct" -v t="$lines_total" 'BEGIN { printf "%d", (p * t) / 100.0 }')
     total_lines=$((total_lines + lines_total))
     total_hit=$((total_hit + lines_hit))

@@ -10,12 +10,10 @@ and erase_node = function
   | MapLiteral entries ->
       MapLiteral
         (List.map
-           (fun (k, v) ->
-             (erase_expression_types k, erase_expression_types v))
+           (fun (k, v) -> (erase_expression_types k, erase_expression_types v))
            entries)
   | SetLiteral items -> SetLiteral (List.map erase_expression_types items)
-  | ArrayLiteral items ->
-      ArrayLiteral (List.map erase_expression_types items)
+  | ArrayLiteral items -> ArrayLiteral (List.map erase_expression_types items)
   | Tuple items -> Tuple (List.map erase_expression_types items)
   | Call (callee, arguments) ->
       Call
@@ -127,8 +125,7 @@ and erase_statement_types = function
             (fun (case : mir_select_case) ->
               {
                 case with
-                select_expr =
-                  Option.map erase_expression_types case.select_expr;
+                select_expr = Option.map erase_expression_types case.select_expr;
                 select_body = List.map erase_statement_types case.select_body;
               })
             cases,

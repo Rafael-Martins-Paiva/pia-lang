@@ -1,24 +1,31 @@
 #[expose(secret, untrusted, tenant_scoped, trusted, tenant_id, tenant_same, tenant_scoped_for, open_for_tenant, has_grant)]
 
+-- Label a value Secret[T]: the checker forbids it reaching public sinks (print).
 def secret[T](value: T) -> Secret[T]:
     return __secret_wrap(value)
 
+-- Label a value Untrusted[T] (attacker-controlled input).
 def untrusted[T](value: T) -> Untrusted[T]:
     return __untrusted_wrap(value)
 
+-- Label a value TenantScoped[T] (single-label tenant scoping).
 def tenant_scoped[T](value: T) -> TenantScoped[T]:
     return __tenant_wrap(value)
 
+-- Label a value Trusted[T] (vouched by a trusted source).
 def trusted[T](value: T) -> Trusted[T]:
     return __trusted_wrap(value)
 
+-- Mint an opaque TenantId from a name (only this module can mint).
 def tenant_id(name: str) -> TenantId:
     return __tenant_id(name)
 
+-- True when both TenantIds denote the same tenant.
 def tenant_same(left: TenantId, right: TenantId) -> bool:
     return __tenant_id_text(left) == __tenant_id_text(right)
 
 -- Scoped[Tenant, T] carries the tenant's type in the label:
+-- Label a value Scoped[Tenant, T] for a specific tenant id value.
 def tenant_scoped_for[Tenant, T](tenant: Tenant, value: T) -> Scoped[Tenant, T]:
     return __scoped_wrap(tenant, value)
 
@@ -28,6 +35,7 @@ def tenant_scoped_for[Tenant, T](tenant: Tenant, value: T) -> Scoped[Tenant, T]:
 -- Plain (non-literal) TenantId values do not unify with literal
 -- singleton types and are rejected here; use tenant_same for
 -- runtime comparison of dynamic tenant ids.
+-- Unwrap a Scoped value when the tenant matches (compile-time pairing sink).
 def open_for_tenant[Tenant](value: Scoped[Tenant, str], tenant: Tenant) -> str:
     return declassify(value, "tenant access", "tenant")
 
@@ -36,5 +44,6 @@ def open_for_tenant[Tenant](value: Scoped[Tenant, str], tenant: Tenant) -> str:
 -- the PIA_GRANTS environment variable (comma-separated
 -- verb:scope entries, "*" scope or trailing-"*" prefix match).
 -- Default deny when unset.
+-- True when the verb/scope pair has been granted (runtime capability check data).
 def has_grant(verb: str, scope: str) -> bool:
     return __has_grant(verb, scope)

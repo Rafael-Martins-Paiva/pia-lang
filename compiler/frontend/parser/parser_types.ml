@@ -35,22 +35,19 @@ module Make (P : S) = struct
 
   let rec parse_type state =
     let atom () =
-      if match_op state "'" then
-        Ast.Named ("'" ^ expect_ident state "lifetime")
-      else if match_op state "&" then (
+      if match_op state "'" then Ast.Named ("'" ^ expect_ident state "lifetime")
+      else if match_op state "&" then
         let lifetime, mutable_ =
-          if match_op state "'" then begin
+          if match_op state "'" then
             let name = "'" ^ expect_ident state "lifetime name" in
             let mutable_ = match_keyword state "mut" in
             (name, mutable_)
-          end else if match_keyword state "mut" then
+          else if match_keyword state "mut" then
             (fresh_elided_lifetime state, true)
           else (fresh_elided_lifetime state, false)
         in
         let inner = parse_type state in
-        Ast.Apply
-          ( "&" ^ lifetime ^ (if mutable_ then " mut" else ""),
-            [ inner ] ))
+        Ast.Apply (("&" ^ lifetime ^ if mutable_ then " mut" else ""), [ inner ])
       else if match_op state "(" then
         let first = parse_type state in
         if match_op state "," then
@@ -208,8 +205,7 @@ module Make (P : S) = struct
   let parse_where_constraints state accumulated accumulated_args =
     let rec constraints accumulated accumulated_args =
       let type_param =
-        if match_op state "'" then
-          "'" ^ expect_ident state "lifetime parameter"
+        if match_op state "'" then "'" ^ expect_ident state "lifetime parameter"
         else expect_type_ident state "type parameter"
       in
       expect_op state ":";

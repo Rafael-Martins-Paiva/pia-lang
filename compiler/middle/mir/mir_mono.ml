@@ -19,8 +19,10 @@ let call_instantiation_key callee arguments =
             "__read_all";
             "__eprint";
             "__read_file";
+            "__read_file_safe";
             "__read_file_chunks";
             "__write_file";
+            "__write_file_safe";
             "__file_exists";
             "__is_dir";
             "__list_dir";
@@ -36,6 +38,7 @@ let call_instantiation_key callee arguments =
             "__sleep_ms";
             "__random_int";
             "__tcp_connect";
+            "__tcp_connect_public";
             "__tcp_listen";
             "__tcp_accept";
             "__tcp_send";
@@ -48,11 +51,11 @@ let call_instantiation_key callee arguments =
             "__udp_close";
             "__set_sock_timeout";
             "__poll_readable";
-            "__tls_connect";
             "__tls_connect_verified";
             "__tls_send";
             "__tls_recv";
             "__tls_close";
+            "__tls_listener_close";
             "__tls_listen";
             "__tls_accept";
             "__sha256";
@@ -217,7 +220,9 @@ let rec monomorphization_keys_expression (expression : mir_expression) =
       List.concat_map monomorphization_keys_expression items
   | MapLiteral entries ->
       List.concat_map
-        (fun (k, v) -> monomorphization_keys_expression k @ monomorphization_keys_expression v)
+        (fun (k, v) ->
+          monomorphization_keys_expression k
+          @ monomorphization_keys_expression v)
         entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       monomorphization_keys_expression callee
@@ -303,7 +308,9 @@ and monomorphization_keys_statement = function
       monomorphization_keys_expression collection
       @ monomorphization_keys_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       monomorphization_keys_block body
   | Break | Continue -> []
@@ -401,7 +408,8 @@ let rec call_instantiations_expression (expression : mir_expression) =
       List.concat_map call_instantiations_expression items
   | MapLiteral entries ->
       List.concat_map
-        (fun (k, v) -> call_instantiations_expression k @ call_instantiations_expression v)
+        (fun (k, v) ->
+          call_instantiations_expression k @ call_instantiations_expression v)
         entries
   | Call (callee, arguments) | CallIndirect (callee, arguments) ->
       call_instantiations_expression callee
@@ -485,7 +493,9 @@ and call_instantiations_statement = function
   | For (_, collection, body, _) ->
       call_instantiations_expression collection @ call_instantiations_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       call_instantiations_block body
   | Break | Continue -> []
@@ -539,7 +549,9 @@ let rec value_instantiations_expression as_value (expression : mir_expression) =
       List.concat_map (value_instantiations_expression true) items
   | MapLiteral entries ->
       List.concat_map
-        (fun (k, v) -> (value_instantiations_expression true) k @ (value_instantiations_expression true) v)
+        (fun (k, v) ->
+          (value_instantiations_expression true) k
+          @ (value_instantiations_expression true) v)
         entries
   | Call (callee, arguments) ->
       value_instantiations_expression false callee
@@ -632,7 +644,9 @@ and value_instantiations_statement = function
       value_instantiations_expression true collection
       @ value_instantiations_block body
   | Phi _ -> []
-  | With (_, body, _) | Borrow (_, _, _, body, _) | SpawnScope (body, _)
+  | With (_, body, _)
+  | Borrow (_, _, _, body, _)
+  | SpawnScope (body, _)
   | Errdefer body ->
       value_instantiations_block body
   | Break | Continue -> []
@@ -832,8 +846,7 @@ and rewrite_mir_statement callback = function
       With (capabilities, rewrite_mir_block callback body, span)
   | Borrow (name, mutable_, region, body, span) ->
       Borrow (name, mutable_, region, rewrite_mir_block callback body, span)
-  | SpawnScope (body, span) ->
-      SpawnScope (rewrite_mir_block callback body, span)
+  | SpawnScope (body, span) -> SpawnScope (rewrite_mir_block callback body, span)
   | Select (cases, span) ->
       Select
         ( List.map
@@ -841,9 +854,7 @@ and rewrite_mir_statement callback = function
               {
                 case with
                 select_expr =
-                  Option.map
-                    (rewrite_mir_expression callback)
-                    case.select_expr;
+                  Option.map (rewrite_mir_expression callback) case.select_expr;
                 select_body = rewrite_mir_block callback case.select_body;
               })
             cases,
@@ -1058,27 +1069,25 @@ type aliased_mode =
 
 let rec aliased_traverse_expression mode env expression =
   (match mode with
-   | Collect_aliases found -> (
-       match expression.node with
-       | Variable name -> (
-           match function_value_params expression with
-           | Some param_types when param_types <> [] ->
-               let source =
-                 Option.value ~default:name (List.assoc_opt name env)
-               in
-               let entry = (source, param_types) in
-               if not (List.mem entry !found) then found := entry :: !found
-           | _ -> ())
-       | _ -> ())
-   | Rewrite_aliases _ -> ());
+  | Collect_aliases found -> (
+      match expression.node with
+      | Variable name -> (
+          match function_value_params expression with
+          | Some param_types when param_types <> [] ->
+              let source =
+                Option.value ~default:name (List.assoc_opt name env)
+              in
+              let entry = (source, param_types) in
+              if not (List.mem entry !found) then found := entry :: !found
+          | _ -> ())
+      | _ -> ())
+  | Rewrite_aliases _ -> ());
   { expression with node = aliased_traverse_node mode env expression.node }
 
 and aliased_traverse_node mode env = function
   | (Literal _ | Variable _ | Constructor _ | ConstructorValue _) as node ->
       node
-  | List items ->
-      List
-        (List.map (aliased_traverse_expression mode env) items)
+  | List items -> List (List.map (aliased_traverse_expression mode env) items)
   | MapLiteral entries ->
       MapLiteral
         (List.map
@@ -1090,9 +1099,7 @@ and aliased_traverse_node mode env = function
       SetLiteral (List.map (aliased_traverse_expression mode env) items)
   | ArrayLiteral items ->
       ArrayLiteral (List.map (aliased_traverse_expression mode env) items)
-  | Tuple items ->
-      Tuple
-        (List.map (aliased_traverse_expression mode env) items)
+  | Tuple items -> Tuple (List.map (aliased_traverse_expression mode env) items)
   | Call (callee, arguments) ->
       Call
         ( aliased_traverse_expression mode env callee,
@@ -1138,10 +1145,7 @@ and aliased_traverse_node mode env = function
           aliased_traverse_expression mode env index )
 
 and aliased_traverse_argument mode env argument =
-  {
-    argument with
-    value = aliased_traverse_expression mode env argument.value;
-  }
+  { argument with value = aliased_traverse_expression mode env argument.value }
 
 and aliased_traverse_fstring_part mode env = function
   | FLiteral value -> FLiteral value
@@ -1152,12 +1156,12 @@ and aliased_traverse_case mode env case =
   let env =
     List.fold_left
       (fun env name -> List.remove_assoc name env)
-      env (pattern_bound_names case.pattern)
+      env
+      (pattern_bound_names case.pattern)
   in
   {
     case with
-    guard =
-      Option.map (aliased_traverse_expression mode env) case.guard;
+    guard = Option.map (aliased_traverse_expression mode env) case.guard;
     body = aliased_traverse_block mode env case.body;
   }
 
@@ -1183,17 +1187,14 @@ and aliased_traverse_statement mode env = function
   | Expr expression ->
       (Expr (aliased_traverse_expression mode env expression), env)
   | Let let_decl ->
-      let value =
-        aliased_traverse_expression mode env let_decl.let_value
-      in
+      let value = aliased_traverse_expression mode env let_decl.let_value in
       let value =
         match mode with
         | Rewrite_aliases clones -> (
             match let_decl.let_value.node with
             | Variable source -> (
                 match List.assoc_opt source clones with
-                | Some clone_name ->
-                    { value with node = Variable clone_name }
+                | Some clone_name -> { value with node = Variable clone_name }
                 | None -> value)
             | _ -> value)
         | Collect_aliases _ -> value
@@ -1218,10 +1219,7 @@ and aliased_traverse_statement mode env = function
         env )
   | NestedFieldAssign (name, field_path, value, span) ->
       ( NestedFieldAssign
-          ( name,
-            field_path,
-            aliased_traverse_expression mode env value,
-            span ),
+          (name, field_path, aliased_traverse_expression mode env value, span),
         env )
   | IndexAssign (name, index, value, span) ->
       ( IndexAssign
@@ -1231,8 +1229,7 @@ and aliased_traverse_statement mode env = function
             span ),
         env )
   | Return (value, span) ->
-      ( Return
-          (Option.map (aliased_traverse_expression mode env) value, span),
+      ( Return (Option.map (aliased_traverse_expression mode env) value, span),
         env )
   | If if_stmt ->
       ( If
@@ -1247,9 +1244,7 @@ and aliased_traverse_statement mode env = function
                     aliased_traverse_block mode env body ))
                 if_stmt.elifs;
             else_body =
-              Option.map
-                (aliased_traverse_block mode env)
-                if_stmt.else_body;
+              Option.map (aliased_traverse_block mode env) if_stmt.else_body;
           },
         env )
   | While (condition, body, span) ->
@@ -1262,21 +1257,17 @@ and aliased_traverse_statement mode env = function
       ( For
           ( name,
             aliased_traverse_expression mode env collection,
-            aliased_traverse_block mode
-              (List.remove_assoc name env)
-              body,
+            aliased_traverse_block mode (List.remove_assoc name env) body,
             span ),
         env )
   | With (capabilities, body, span) ->
-      ( With
-          ( capabilities,
-            aliased_traverse_block mode env body,
-            span ),
-        env )
+      (With (capabilities, aliased_traverse_block mode env body, span), env)
   | Borrow (name, mutable_, region, body, span) ->
-      ( Borrow (name, mutable_, region, aliased_traverse_block mode env body, span), env )
+      ( Borrow
+          (name, mutable_, region, aliased_traverse_block mode env body, span),
+        env )
   | SpawnScope (body, span) ->
-      ( SpawnScope (aliased_traverse_block mode env body, span), env )
+      (SpawnScope (aliased_traverse_block mode env body, span), env)
   | Select (cases, span) ->
       ( Select
           ( List.map
@@ -1293,8 +1284,7 @@ and aliased_traverse_statement mode env = function
             span ),
         env )
   | Phi phi -> (Phi phi, env)
-  | Errdefer body ->
-      (Errdefer (aliased_traverse_block mode env body), env)
+  | Errdefer body -> (Errdefer (aliased_traverse_block mode env body), env)
   | Break -> (Break, env)
   | Continue -> (Continue, env)
 
@@ -1310,9 +1300,7 @@ and aliased_traverse_block mode env statements =
 
 let aliased_function_values block =
   let found = ref [] in
-  let _ =
-    aliased_traverse_block (Collect_aliases found) [] block
-  in
+  let _ = aliased_traverse_block (Collect_aliases found) [] block in
   !found
 
 let rewrite_aliased_function_values resolver block =
@@ -1325,7 +1313,6 @@ let rewrite_aliased_function_values resolver block =
   match clones with
   | [] -> block
   | _ -> aliased_traverse_block (Rewrite_aliases clones) [] block
-
 
 let lower_expression expression =
   lower_mir_expression (of_hir_expression expression)
@@ -1358,68 +1345,69 @@ let convert_closure ?(dictionary_captures = []) ?mono_resolver closure :
   in
   {
     params =
-      List.map
-        (fun (name, _, default) ->
-          {
-            name;
-            default =
-              Option.map
-                (fun default ->
-                  erase_expression_types
-                    (ssa_rename_expression
-                       (optimize_expression (rewrite_expression_types default))))
-                default;
-          })
-        lowered.closure_params
-      @ (let dict_names =
-           let short name =
-             match String.rindex_opt name ':' with
-             | Some index ->
-                 String.sub name (index + 1) (String.length name - index - 1)
-             | None -> name
-           in
-           let dict_param param cname =
-             "__pia_dict_" ^ param ^ "_" ^ short cname
-           in
-           let user_dicts =
-             List.concat_map
-               (fun (param, constraints) ->
-                 List.filter_map
-                   (fun cname ->
-                     if List.mem cname Check_traits.known_type_constraints
-                     then None
-                     else
-                       let tys =
-                         match
-                           List.find_opt
-                             (fun (p, n, _) -> p = param && n = cname)
-                             lowered.closure_type_constraint_args
-                         with
-                         | Some (_, _, tys) -> tys
-                         | None -> []
-                       in
-                       if
-                         List.exists
-                           Check_traits.trait_dictionary_type_has_vars tys
-                       then Some (dict_param param cname)
-                       else None)
-                   constraints)
-               lowered.closure_type_constraints
-           in
-           let kind_dicts =
-             List.concat_map
-               (fun (param, constraints) ->
-                 List.filter_map
-                   (fun cname ->
-                     if List.mem cname Check_traits.known_type_constraints
-                     then Some (dict_param param cname)
-                     else None)
-                   constraints)
-               lowered.closure_type_constraints
-           in
-           user_dicts @ kind_dicts
-         in
-         List.map (fun name -> { name; default = None }) dict_names);
+      (List.map
+         (fun (name, _, default) ->
+           {
+             name;
+             default =
+               Option.map
+                 (fun default ->
+                   erase_expression_types
+                     (ssa_rename_expression
+                        (optimize_expression (rewrite_expression_types default))))
+                 default;
+           })
+         lowered.closure_params
+      @
+      let dict_names =
+        let short name =
+          match String.rindex_opt name ':' with
+          | Some index ->
+              String.sub name (index + 1) (String.length name - index - 1)
+          | None -> name
+        in
+        let dict_param param cname =
+          "__pia_dict_" ^ param ^ "_" ^ short cname
+        in
+        let user_dicts =
+          List.concat_map
+            (fun (param, constraints) ->
+              List.filter_map
+                (fun cname ->
+                  if List.mem cname Check_traits.known_type_constraints then
+                    None
+                  else
+                    let tys =
+                      match
+                        List.find_opt
+                          (fun (p, n, _) -> p = param && n = cname)
+                          lowered.closure_type_constraint_args
+                      with
+                      | Some (_, _, tys) -> tys
+                      | None -> []
+                    in
+                    if
+                      List.exists Check_traits.trait_dictionary_type_has_vars
+                        tys
+                    then Some (dict_param param cname)
+                    else None)
+                constraints)
+            lowered.closure_type_constraints
+        in
+        let kind_dicts =
+          List.concat_map
+            (fun (param, constraints) ->
+              List.filter_map
+                (fun cname ->
+                  if List.mem cname Check_traits.known_type_constraints then
+                    Some (dict_param param cname)
+                  else None)
+                constraints)
+            lowered.closure_type_constraints
+        in
+        user_dicts @ kind_dicts
+      in
+      List.map (fun name -> { name; default = None }) dict_names);
     body =
       erase_block_types
         (eliminate_dead_code

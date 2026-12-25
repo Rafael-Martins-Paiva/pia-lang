@@ -16,12 +16,12 @@
 -- install is not yet usable with the source deleted.
 
 from std_io import print, eprint
-from std_fs import read_file, write_file, list_dir, make_dir, exists, is_dir, remove
+from std_fs import read_file, write_file, list_dir, make_dir, exists, is_dir, remove, fs_error_text
 from std_string import split, trim, starts_with, ends_with, replace, StringBuilder, new_builder, builder_push, builder_build
 from std_crypto import sha256_hex
 from std_path import join, basename, dirname, is_absolute, normalize
 from std_process import command, run_capture
-from std_json import Json, parse, field, as_str, as_list
+from std_json import Json, parse, field, as_str, as_list, json_error_text
 from std_list import sort_by
 
 record Dep:
@@ -239,7 +239,7 @@ def json_escape(value: str) -> str:
 def write_lock(dir_abs: str) -> result[unit, str]:
     match read_file(join(dir_abs, "pia.toml")):
         case Err(error):
-            return Err(error)
+            return Err(fs_error_text(error))
         case Ok(text):
             let builder = new_builder()
             builder_push(builder, "{\"version\":1,\"dependencies\":[")
@@ -258,7 +258,11 @@ def write_lock(dir_abs: str) -> result[unit, str]:
                     + "\",\"contract_sha256\":\"" + tree_checksum(dep_abs, true)
                     + "\"}")
             builder_push(builder, "]}\n")
-            return write_file(join(dir_abs, "pia.lock"), builder_build(builder))
+            match write_file(join(dir_abs, "pia.lock"), builder_build(builder)):
+                case Ok(_):
+                    return Ok(unit)
+                case Err(error):
+                    return Err(fs_error_text(error))
 
 def opt_str(value: option[str]) -> str:
     match value:
@@ -277,11 +281,11 @@ def json_field_str(value: Json, name: str) -> str:
 def lock_deps(dir_abs: str) -> result[list[LockDep], str]:
     match read_file(join(dir_abs, "pia.lock")):
         case Err(error):
-            return Err(error)
+            return Err(fs_error_text(error))
         case Ok(text):
             match parse(text):
                 case Err(error):
-                    return Err(error)
+                    return Err(json_error_text(error))
                 case Ok(root):
                     match field(root, "dependencies"):
                         case None:
@@ -365,7 +369,7 @@ def do_init(dir: str) -> int:
     let text = "[package]\nname = \"" + name + "\"\nversion = \"0.0.1\"\n\n[dependencies]\n\n[policy]\nstrict = true\nrequire_trusted_imports = false\n"
     match write_file(toml_path, text):
         case Err(error):
-            eprint("pion init: " + error)
+            eprint("pion init: " + fs_error_text(error))
             return 1
         case Ok(_):
             print("created " + toml_path)
@@ -375,7 +379,7 @@ def do_add(name: str, path: str, dir: str) -> int:
     let dir_abs = absolute(dir)
     match read_file(join(dir_abs, "pia.toml")):
         case Err(error):
-            eprint("pion add: " + error)
+            eprint("pion add: " + fs_error_text(error))
             return 1
         case Ok(text):
             for dep in dep_entries(text):
@@ -387,7 +391,7 @@ def do_add(name: str, path: str, dir: str) -> int:
                 return 1
             match write_file(join(dir_abs, "pia.toml"), rebuild_manifest(text, name, path, true)):
                 case Err(error):
-                    eprint("pion add: " + error)
+                    eprint("pion add: " + fs_error_text(error))
                     return 1
                 case Ok(_):
                     match write_lock(dir_abs):
@@ -402,7 +406,7 @@ def do_remove(name: str, dir: str) -> int:
     let dir_abs = absolute(dir)
     match read_file(join(dir_abs, "pia.toml")):
         case Err(error):
-            eprint("pion remove: " + error)
+            eprint("pion remove: " + fs_error_text(error))
             return 1
         case Ok(text):
             let mut found = false
@@ -414,7 +418,7 @@ def do_remove(name: str, dir: str) -> int:
                 return 1
             match write_file(join(dir_abs, "pia.toml"), rebuild_manifest(text, name, "", false)):
                 case Err(error):
-                    eprint("pion remove: " + error)
+                    eprint("pion remove: " + fs_error_text(error))
                     return 1
                 case Ok(_):
                     match write_lock(dir_abs):

@@ -22,8 +22,7 @@ let json_escape into value =
       | '\n' -> Buffer.add_string into "\\n"
       | '\r' -> Buffer.add_string into "\\r"
       | '\t' -> Buffer.add_string into "\\t"
-      | c when Char.code c < 0x20 ->
-          Printf.bprintf into "\\u%04x" (Char.code c)
+      | c when Char.code c < 0x20 -> Printf.bprintf into "\\u%04x" (Char.code c)
       | c -> Buffer.add_char into c)
     value
 
@@ -80,8 +79,7 @@ let canonical_escape into value =
       | '\t' -> Buffer.add_string into "\\t"
       | '\008' -> Buffer.add_string into "\\b"
       | '\012' -> Buffer.add_string into "\\f"
-      | c when Char.code c < 0x20 ->
-          Printf.bprintf into "\\u%04x" (Char.code c)
+      | c when Char.code c < 0x20 -> Printf.bprintf into "\\u%04x" (Char.code c)
       | c -> Buffer.add_char into c)
     value
 
@@ -126,9 +124,7 @@ let canonical_render value =
 let parse source =
   let length = String.length source in
   let position = ref 0 in
-  let peek () =
-    if !position >= length then None else Some source.[!position]
-  in
+  let peek () = if !position >= length then None else Some source.[!position] in
   let rec skip_ws () =
     match peek () with
     | Some (' ' | '\t' | '\n' | '\r') ->
@@ -143,7 +139,8 @@ let parse source =
     | _ -> raise (Parse_error (Printf.sprintf "expected `%c`" c))
   in
   let read_hex4 () =
-    if !position + 4 > length then raise (Parse_error "truncated unicode escape");
+    if !position + 4 > length then
+      raise (Parse_error "truncated unicode escape");
     let digits = String.sub source !position 4 in
     position := !position + 4;
     match int_of_string_opt ("0x" ^ digits) with
@@ -177,36 +174,37 @@ let parse source =
       | Some '\\' ->
           incr position;
           (match peek () with
-           | None -> raise (Parse_error "unterminated escape")
-           | Some esc ->
-               incr position;
-               (match esc with
-                | '"' -> Buffer.add_char into '"'
-                | '\\' -> Buffer.add_char into '\\'
-                | '/' -> Buffer.add_char into '/'
-                | 'b' -> Buffer.add_char into '\b'
-                | 'f' -> Buffer.add_char into '\012'
-                | 'n' -> Buffer.add_char into '\n'
-                | 'r' -> Buffer.add_char into '\r'
-                | 't' -> Buffer.add_char into '\t'
-                | 'u' ->
-                    let first = read_hex4 () in
-                    let codepoint =
-                      if
-                        first >= 0xD800 && first <= 0xDBFF && !position + 1 < length
-                        && source.[!position] = '\\'
-                        && source.[!position + 1] = 'u'
-                      then (
-                        position := !position + 2;
-                        let second = read_hex4 () in
-                        if second >= 0xDC00 && second <= 0xDFFF then
-                          0x10000 + ((first - 0xD800) lsl 10) + (second - 0xDC00)
-                        else 0xFFFD)
-                      else if first >= 0xD800 && first <= 0xDFFF then 0xFFFD
-                      else first
-                    in
-                    add_utf8 into codepoint
-                | _ -> raise (Parse_error "invalid escape")));
+          | None -> raise (Parse_error "unterminated escape")
+          | Some esc -> (
+              incr position;
+              match esc with
+              | '"' -> Buffer.add_char into '"'
+              | '\\' -> Buffer.add_char into '\\'
+              | '/' -> Buffer.add_char into '/'
+              | 'b' -> Buffer.add_char into '\b'
+              | 'f' -> Buffer.add_char into '\012'
+              | 'n' -> Buffer.add_char into '\n'
+              | 'r' -> Buffer.add_char into '\r'
+              | 't' -> Buffer.add_char into '\t'
+              | 'u' ->
+                  let first = read_hex4 () in
+                  let codepoint =
+                    if
+                      first >= 0xD800 && first <= 0xDBFF
+                      && !position + 1 < length
+                      && source.[!position] = '\\'
+                      && source.[!position + 1] = 'u'
+                    then (
+                      position := !position + 2;
+                      let second = read_hex4 () in
+                      if second >= 0xDC00 && second <= 0xDFFF then
+                        0x10000 + ((first - 0xD800) lsl 10) + (second - 0xDC00)
+                      else 0xFFFD)
+                    else if first >= 0xD800 && first <= 0xDFFF then 0xFFFD
+                    else first
+                  in
+                  add_utf8 into codepoint
+              | _ -> raise (Parse_error "invalid escape")));
           loop ()
       | Some c ->
           Buffer.add_char into c;
@@ -221,7 +219,8 @@ let parse source =
     let rec scan () =
       match peek () with
       | Some c
-        when is_digit c || c = '-' || c = '+' || c = '.' || c = 'e' || c = 'E' ->
+        when is_digit c || c = '-' || c = '+' || c = '.' || c = 'e' || c = 'E'
+        ->
           incr position;
           scan ()
       | _ -> ()
@@ -244,14 +243,19 @@ let parse source =
     position := !position + word_length;
     value
   in
-  let rec parse_value () =
+  (* Depth-bounded: contracts/lockfiles are untrusted input, and an
+     unbounded `[[[[…` would overflow the OCaml stack (a crash, not a
+     Parse_error) in servers embedding this parser (LSP, loader). *)
+  let max_depth = 512 in
+  let rec parse_value depth =
+    if depth > max_depth then raise (Parse_error "maximum nesting depth exceeded");
     skip_ws ();
     match peek () with
     | None -> raise (Parse_error "unexpected end of input")
-    | Some '{' ->
+    | Some '{' -> (
         incr position;
         skip_ws ();
-        (match peek () with
+        match peek () with
         | Some '}' ->
             incr position;
             Obj []
@@ -259,7 +263,7 @@ let parse source =
             let rec fields acc =
               let name = parse_string () in
               expect ':';
-              let value = parse_value () in
+              let value = parse_value (depth + 1) in
               skip_ws ();
               match peek () with
               | Some ',' ->
@@ -271,16 +275,16 @@ let parse source =
               | _ -> raise (Parse_error "expected `,` or `}` in object")
             in
             fields [])
-    | Some '[' ->
+    | Some '[' -> (
         incr position;
         skip_ws ();
-        (match peek () with
+        match peek () with
         | Some ']' ->
             incr position;
             Arr []
         | _ ->
             let rec items acc =
-              let value = parse_value () in
+              let value = parse_value (depth + 1) in
               skip_ws ();
               match peek () with
               | Some ',' ->
@@ -299,16 +303,15 @@ let parse source =
     | Some ('-' | '0' .. '9') -> parse_number ()
     | Some c -> raise (Parse_error (Printf.sprintf "unexpected `%c`" c))
   in
-  let value = parse_value () in
+  let value = parse_value 0 in
   skip_ws ();
   if !position <> length then raise (Parse_error "trailing characters");
   value
 
-let get name = function
-  | Obj fields -> List.assoc_opt name fields
-  | _ -> None
-
+let get name = function Obj fields -> List.assoc_opt name fields | _ -> None
 let as_string = function Str value -> Some value | _ -> None
 
-let as_int = function Int value -> Some value | Float value -> Some (int_of_float value) | _ -> None
-
+let as_int = function
+  | Int value -> Some value
+  | Float value -> Some (int_of_float value)
+  | _ -> None

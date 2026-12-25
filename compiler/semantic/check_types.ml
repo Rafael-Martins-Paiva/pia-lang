@@ -30,8 +30,7 @@ let fail = Check_error.fail
 
 let fresh_var () =
   incr Check_session.fresh_tyvar_counter;
-  TVar
-    { id = !Check_session.fresh_tyvar_counter; name = "_"; link = None }
+  TVar { id = !Check_session.fresh_tyvar_counter; name = "_"; link = None }
 
 let fresh_named_var name =
   match fresh_var () with TVar var -> TVar { var with name } | other -> other
@@ -142,7 +141,8 @@ let rec unify left right =
   | TNamed (name1, args1), TNamed (name2, args2) ->
       if
         name1 = "TenantId" && args1 = []
-        && String.starts_with ~prefix:"TenantId$" name2 && args2 = []
+        && String.starts_with ~prefix:"TenantId$" name2
+        && args2 = []
       then
         (* Directional singleton widening: a literal tenant id
            (TenantId$<literal>) flows into a plain TenantId slot,
@@ -196,8 +196,9 @@ let rec unify left right =
                      | Some (_, _, tys) -> tys
                      | None -> []
                    in
-                   param ^ ":" ^ cname ^ "[" 
-                   ^ String.concat "," (List.map type_name tys) ^ "]")
+                   param ^ ":" ^ cname ^ "["
+                   ^ String.concat "," (List.map type_name tys)
+                   ^ "]")
                  names)
              constraints)
       in
@@ -351,7 +352,7 @@ let normalize_label_set labels =
   in
   let rec dedup = function
     | a :: (b :: _ as rest) when a = b -> dedup rest
-    | (a :: _ as all) -> a :: dedup (List.tl all)
+    | a :: _ as all -> a :: dedup (List.tl all)
     | [] -> []
   in
   dedup sorted
@@ -372,10 +373,10 @@ let labels_of_type type_ =
 let wrap_labels labels type_ =
   List.fold_left
     (fun inner label -> wrap_label label inner)
-    type_ (List.rev (normalize_label_set labels))
+    type_
+    (List.rev (normalize_label_set labels))
 
-let join_label_sets left right =
-  normalize_label_set (left @ right)
+let join_label_sets left right = normalize_label_set (left @ right)
 
 let apply_join_labels labels type_ =
   let existing, inner = labels_of_type type_ in
@@ -384,8 +385,7 @@ let apply_join_labels labels type_ =
 let rec contains_label label type_ =
   match prune type_ with
   | TNamed (name, args) ->
-      label_of_name name = Some label
-      || List.exists (contains_label label) args
+      label_of_name name = Some label || List.exists (contains_label label) args
   | TList item | TOption item -> contains_label label item
   | TTuple items -> List.exists (contains_label label) items
   | TResult (ok, error) -> contains_label label ok || contains_label label error
@@ -395,7 +395,8 @@ let rec contains_label label type_ =
       List.exists (fun (_, type_, _) -> contains_label label type_) params
       || contains_label label return_
   | TFunGeneric generic ->
-      List.exists (fun (_, type_, _) -> contains_label label type_)
+      List.exists
+        (fun (_, type_, _) -> contains_label label type_)
         generic.generic_named_params
       || contains_label label generic.generic_return
   | _ -> false
@@ -441,9 +442,7 @@ let rec substitute_type replacements type_ =
           generic_constraint_args =
             List.map
               (fun (param, name, tys) ->
-                ( param,
-                  name,
-                  List.map (substitute_type replacements) tys ))
+                (param, name, List.map (substitute_type replacements) tys))
               generic.generic_constraint_args;
           generic_named_params =
             List.map
@@ -528,7 +527,7 @@ let rec render_type type_expr =
   | Ast.TypeProjection (base, associated_type, arguments) ->
       base ^ "::" ^ associated_type ^ "["
       ^ String.concat ", " (List.map render_type arguments)
-      ^ "]" 
+      ^ "]"
   | Ast.Apply (name, args) ->
       name ^ "[" ^ String.concat ", " (List.map render_type args) ^ "]"
   | Ast.ListOf item -> "list[" ^ render_type item ^ "]"
@@ -541,13 +540,13 @@ let rec render_type type_expr =
       "("
       ^ String.concat ", " (List.map render_type params)
       ^ ") -> " ^ render_type return
+
 (* All (base, associated) projections occurring in a type expression,
    including generic projections with arguments. *)
 let rec type_expr_projections type_expr =
   match type_expr with
   | Ast.TypeProjection (base, associated_type, arguments) ->
-      (base, associated_type)
-      :: List.concat_map type_expr_projections arguments
+      (base, associated_type) :: List.concat_map type_expr_projections arguments
   | Ast.Apply (_, arguments) | Ast.TupleOf arguments ->
       List.concat_map type_expr_projections arguments
   | Ast.FunctionOf (params, return_type) ->
@@ -596,6 +595,7 @@ let rec checked_type_name type_ =
         (TFunNamed (generic.generic_named_params, generic.generic_return))
   | TVar var -> if var.name = "_" then "unknown" else var.name
   | TError -> "error"
+
 let rec checked_type_to_ast type_ =
   match prune type_ with
   | TUnit -> Ast.Unit

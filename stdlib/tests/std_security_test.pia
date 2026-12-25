@@ -1,7 +1,7 @@
 from std_security import secret, untrusted, tenant_scoped, trusted
 from std_env import get_secret
-from std_fs import read_file_secret, write_file_safe
-from std_path import confine
+from std_fs import read_file_secret, write_file_safe, fs_error_text
+from std_path import confine, path_error_text
 
 record Config:
     host: str
@@ -70,17 +70,17 @@ def main() -> unit:
 
     match confine("/tmp", "pia_security_test.txt"):
         case Err(error):
-            panic("confine failed: " + error)
+            panic("confine failed: " + path_error_text(error))
             assert false
         case Ok(safe_path):
             match write_file_safe(safe_path, "confined secret body"):
                 case Err(error):
-                    panic("write_file_safe failed: " + error)
+                    panic("write_file_safe failed: " + fs_error_text(error))
                     assert false
                 case Ok(_unit):
                     match read_file_secret(to_str(safe_path)):
                         case Ok(content):
                             assert declassify(content, "test", "self") == "confined secret body"
                         case Err(error):
-                            panic("read_file_secret failed: " + error)
+                            panic("read_file_secret failed: " + fs_error_text(error))
                             assert false

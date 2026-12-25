@@ -24,7 +24,9 @@ let run_new directory =
         ("[package]\nname = \"" ^ package_name ^ "\"\nversion = \"0.0.0\"\n");
       write_file "pia.lock" "{\"version\":1,\"dependencies\":[]}\n";
       write_file "main.pia"
-        "from std_io import print\n\ndef main() -> unit:\n    print(\"hello, pia\")\n";
+        "from std_io import print\n\n\
+         def main() -> unit:\n\
+        \    print(\"hello, pia\")\n";
       print_endline directory;
       Ok ()
     with Sys_error message -> Error [ io_diagnostic directory message ]

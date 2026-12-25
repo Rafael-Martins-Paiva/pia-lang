@@ -1,20 +1,165 @@
-from std_fs import write_file, read_chunks, exists, is_dir, remove
+from std_fs import write_file, read_file, read_chunks, read_bytes, exists, is_dir, list_dir, make_dir, remove, rename, append, stat, fs_error_text, read_file_safe, write_file_safe
+from std_list import contains
+from std_io import print
+from std_path import confine
+from std_process import command, run_capture
 
 def main() -> unit:
     let path = "test_chunks.txt"
+    let renamed = "test_chunks_renamed.txt"
     match write_file(path, "abcdefghijklmnopqrstuvwxyz"):
         case Err(error):
-            panic("write_file failed: " + error)
+            panic("write_file failed: " + fs_error_text(error))
         case Ok(_):
             assert exists(path)
             assert not is_dir(path)
+            match read_file(path):
+                case Err(error):
+                    panic("read_file failed: " + fs_error_text(error))
+                case Ok(content):
+                    assert content == "abcdefghijklmnopqrstuvwxyz"
             match read_chunks(path, 5):
                 case Err(error):
-                    panic("read_chunks failed: " + error)
+                    panic("read_chunks failed: " + fs_error_text(error))
                 case Ok(chunks):
                     assert chunks == ["abcde", "fghij", "klmno", "pqrst", "uvwxy", "z"]
-            match remove(path):
+            match read_bytes(path):
+                case Err(error):
+                    panic("read_bytes failed: " + fs_error_text(error))
+                case Ok(content_bytes):
+                    assert len(content_bytes) == 26
+            match stat(path):
+                case Err(error):
+                    panic("stat failed: " + fs_error_text(error))
+                case Ok(info):
+                    assert info.size == 26
+                    assert not info.is_dir
+            match append(path, "!"):
+                case Err(error):
+                    panic("append failed: " + fs_error_text(error))
+                case Ok(_):
+                    assert true
+            match read_file(path):
+                case Err(error):
+                    panic("read_file after append failed: " + fs_error_text(error))
+                case Ok(content):
+                    assert content == "abcdefghijklmnopqrstuvwxyz!"
+            match list_dir("."):
+                case Err(error):
+                    panic("list_dir failed: " + fs_error_text(error))
+                case Ok(entries):
+                    assert contains(entries, path)
+            match rename(path, renamed):
+                case Err(error):
+                    panic("rename failed: " + fs_error_text(error))
+                case Ok(_):
+                    assert not exists(path)
+                    assert exists(renamed)
+            match remove(renamed):
                 case Ok(_):
                     assert true
                 case Err(_error):
                     assert true
+    -- Expected failures are Err, never aborts.
+    match read_file("pia_std_fs_missing_9f3b.txt"):
+        case Err(_error):
+            assert true
+        case Ok(_content):
+            panic("missing file must be Err")
+    assert is_dir(".")
+    let dir = "test_std_fs_dir"
+    match make_dir(dir):
+        case Ok(_):
+            assert is_dir(dir)
+            match remove(dir):
+                case Ok(_):
+                    assert true
+                case Err(_error):
+                    assert true
+        case Err(_error):
+            assert true
+    -- Confined paths stay confined even if a symlink is swapped in
+    -- after confine() (final-component TOCTOU must fail closed).
+    match make_dir("pia_confine_root"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    match make_dir("pia_confine_outside"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    match write_file("pia_confine_outside/secret.txt", "SECRET"):
+        case Ok(_):
+            unit
+        case Err(e):
+            panic("outside write failed: " + fs_error_text(e))
+            assert false
+    match confine("pia_confine_root", "target.txt"):
+        case Err(_e):
+            panic("confine failed")
+            assert false
+        case Ok(safe):
+            match write_file_safe(safe, "inside"):
+                case Ok(_):
+                    assert true
+                case Err(e):
+                    panic("confined write failed: " + fs_error_text(e))
+                    assert false
+            match remove("pia_confine_root/target.txt"):
+                case Ok(_):
+                    unit
+                case Err(_e):
+                    panic("remove confined target failed")
+                    assert false
+            match command("/bin/ln", ["-s", "../pia_confine_outside/secret.txt", "pia_confine_root/target.txt"]):
+                case Ok(cmd):
+                    match run_capture(cmd):
+                        case Ok(_out):
+                            assert true
+                        case Err(_e):
+                            panic("ln -s failed")
+                            assert false
+                case Err(_e):
+                    panic("ln command build failed")
+                    assert false
+            match write_file_safe(safe, "pwned"):
+                case Ok(_):
+                    panic("write through swapped symlink must fail")
+                    assert false
+                case Err(_e):
+                    assert true
+            match read_file_safe(safe):
+                case Ok(_c):
+                    panic("read through swapped symlink must fail")
+                    assert false
+                case Err(_e):
+                    assert true
+            match read_file("pia_confine_outside/secret.txt"):
+                case Ok(c):
+                    assert c == "SECRET"
+                case Err(_e):
+                    panic("outside secret unreadable")
+                    assert false
+    match remove("pia_confine_root/target.txt"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    match remove("pia_confine_outside/secret.txt"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    match remove("pia_confine_root"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    match remove("pia_confine_outside"):
+        case Ok(_):
+            unit
+        case Err(_):
+            unit
+    print("fs ok")
